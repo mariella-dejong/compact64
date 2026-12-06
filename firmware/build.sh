@@ -83,6 +83,23 @@ extra=()
 if [ -n "${unit:-}" ]; then
     flags="$flags -DCIA_UNIT=$unit"
 fi
+# Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
+# (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.
+if [ "$1" != exerciser ] && [ "${FREQ:-150}" -gt 300 ]; then
+    fqbn=${fqbn%,freq=*},freq=300
+    extra+=(--build-property "build.f_cpu=${FREQ}000000L")
+fi
+# Tuning builds: DEFS adds -D options, e.g. DEFS="CIA_BUS_SEGS=1 CIA_BUS_LATE=1".
+if [ -n "${DEFS:-}" ]; then
+    out=$out-tune
+    for d in $DEFS; do
+        flags="$flags -D$d"
+    done
+fi
+if [ -n "${VREG:-}" ]; then
+    out=$out-vreg$VREG
+    flags="$flags -DC64BUS_VREG=VREG_VOLTAGE_$VREG"
+fi
 if [ "${CLEAN:-0}" = 1 ]; then
     extra+=(--clean)
 fi
@@ -94,7 +111,13 @@ if [ -n "$flags" ]; then
     extra+=(--build-property "compiler.c.extra_flags=$flags"
             --build-property "compiler.cpp.extra_flags=$flags")
 fi
+# Each output folder has its own build folder and core cache: by default
+# arduino-cli shares them between builds of a sketch and keys the core by
+# board and menu options only, so a build.f_cpu override (FREQ above 300)
+# would reuse a core built for another clock.
+ARDUINO_BUILD_CACHE_PATH="$out/cache" \
 "$cli" compile --fqbn "$fqbn" --warnings all ${extra[@]+"${extra[@]}"} \
+    --build-path "$out/build" \
     --library "$here/libraries/Compact64Bus" \
     --library "$here/libraries/Compact64Cia" \
     --output-dir "$out" "$sketch"

@@ -14,11 +14,15 @@
 #include "hardware/structs/sio.h"
 #include "pico.h"
 
+// The hooks run in the bus loop on every cycle that needs them: as fast as
+// the library (the sketch is built with -Os).
+#pragma GCC optimize("O3")
+
 const char board_name[] = "cia2";
 const unsigned board_heartbeat_gpio = 47;
 
 // Open-drain lines in GPIO0 to GPIO31 and GPIO32 to GPIO47.
-#define LO_PORTS ((1u << CIA2_GPIO_PC) | (1u << CIA2_GPIO_PA2) | (1u << CIA2_GPIO_VA14N) | \
+#define LO_PORTS ((1u << CIA2_GPIO_PA2) | (1u << CIA2_GPIO_VA14N) | \
                   (1u << CIA2_GPIO_VA15N) | (0x1Fu << CIA2_GPIO_PB0))
 #define HI_PORTS 0x7u  // PB5 to PB7 on GPIO32 to GPIO34
 #define HI_BUS_OUT ((1u << (CIA2_GPIO_ATN_OUT - 32)) | (1u << (CIA2_GPIO_CLK_OUT - 32)) | \
@@ -64,7 +68,7 @@ static void __not_in_flash_func(outputs)(cia_t *cia) {
     const uint8_t pa = cia_pa_out(cia);
     const uint8_t pb = cia_pb_out(cia);
     const uint32_t out = pa | ((uint32_t)pb << 8) | ((uint32_t)(cia->ddra & 0xC0) << 16) |
-                         ((uint32_t)(cia->pra & 0xC0) << 18) | (cia->pc ? 1u << 31 : 0);
+                         ((uint32_t)(cia->pra & 0xC0) << 18);
     if (out == last_out) {
         return;
     }
@@ -75,7 +79,6 @@ static void __not_in_flash_func(outputs)(cia_t *cia) {
     lo |= (pa & 0x01) ? 0 : 1u << CIA2_GPIO_VA14N;
     lo |= (pa & 0x02) ? 0 : 1u << CIA2_GPIO_VA15N;
     lo |= (pa & 0x04) ? 0 : 1u << CIA2_GPIO_PA2;
-    lo |= cia->pc ? 1u << CIA2_GPIO_PC : 0;
     sio_hw->gpio_oe_clr = LO_PORTS & ~lo;
     sio_hw->gpio_oe_set = lo;
     const uint32_t hi = (uint32_t)(~pb >> 5) & HI_PORTS;
@@ -131,6 +134,7 @@ static void __not_in_flash_func(reset)(cia_t *cia) {
     outputs(cia);
 }
 
-const cia_board_t board = {inputs, outputs, reset, IN_MASK, IN_HI_MASK};
+// ~PC (GPIO14) is driven by the bus loop.
+const cia_board_t board = {inputs, outputs, reset, IN_MASK, IN_HI_MASK, 1u << CIA2_GPIO_PC};
 
 #endif

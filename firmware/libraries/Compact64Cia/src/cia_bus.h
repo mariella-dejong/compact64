@@ -57,15 +57,17 @@ typedef struct {
     // Sets cia->pa_pins and cia->pb_pins to what reads of PRA and PRB return
     // in the next cycle: the pins, and 0 where the port drives 0, as the pin
     // will be once outputs() has set it. Called after the model has stepped
-    // and before the ready flag, in every cycle but a quiet stretch's (the
-    // bus loop then compares the pins itself). in, in_hi: GPIO0 to GPIO31
-    // and GPIO32 to GPIO47, masked with in_mask and in_mask_hi; levels: the
-    // port's output levels may have changed (else the board may keep the
-    // last ones). Returns true if PRA or PRB changed.
+    // and before the ready flag, in a cycle in which the port's output
+    // levels or the input pins may have changed (levels: the former). in,
+    // in_hi: GPIO0 to GPIO31 and GPIO32 to GPIO47, masked with in_mask and
+    // in_mask_hi. Without levels the board may keep the last levels. Returns
+    // true if PRA or PRB changed. As the loop skips the call when levels is
+    // false and in, in_hi are as in the last call, the result may depend on
+    // nothing but these.
     bool (*inputs)(cia_t *cia, bool levels, uint32_t in, uint32_t in_hi);
-    // Sets the controller's output pins from the model (ports, ~PC, extra
-    // lines). Called after the ready flag, in a cycle in which they may have
-    // changed (a write, a port B access, a full model cycle with a timer on
+    // Sets the controller's output pins from the model (ports, extra lines;
+    // not ~PC, see pc_mask). Called after the ready flag, in a cycle in which
+    // they may have changed (a port write, a full model cycle with a timer on
     // PB6 or PB7) and in the cycle after.
     void (*outputs)(cia_t *cia);
     // Called once when ~RESET is low, after the model has been reset:
@@ -73,6 +75,11 @@ typedef struct {
     void (*reset)(cia_t *cia);
     // The input pins inputs() reads.
     uint32_t in_mask, in_mask_hi;
+    // ~PC in GPIO0 to GPIO31, open drain (output enable pulls it low; the
+    // board sets its output level low), or 0 if it is not connected. The
+    // loop drives it itself: it changes in the cycle after every port B
+    // access.
+    uint32_t pc_mask;
 } cia_board_t;
 
 typedef struct {
@@ -92,10 +99,45 @@ typedef struct {
     // CIA_BUS_KINDS.
     uint32_t kind_n[7], kind_max[7];
     uint64_t kind_sum[7];
+    // Clocks per part of the passes of kinds 0 to 5: before the access,
+    // access and TOD, model step, inputs, image and ready, after ready.
+    // Only with CIA_BUS_SEGS (cia_bus.c).
+    uint64_t seg[6][6];
 } cia_bus_stats_t;
 
 // Core 1 adds its counts every 256 cycles.
 extern volatile cia_bus_stats_t cia_bus_stats;
+
+// Tuning build: counts of reads, writes and quiet cycles, average and
+// longest pass, and pass times by kind (cia_bus_stats, DUT command `kinds`),
+// at a cost of a few dozen clocks per pass. Without it, the loop counts
+// cycles, lagging passes and the longest time to ready.
+#ifndef CIA_BUS_KINDS
+#define CIA_BUS_KINDS 0
+#endif
+
+// Tuning build: clocks per part of a pass (cia_bus_stats.seg), at a cost
+// of a few dozen clocks per pass. Needs CIA_BUS_KINDS.
+#ifndef CIA_BUS_SEGS
+#define CIA_BUS_SEGS 0
+#endif
+#if CIA_BUS_SEGS && !CIA_BUS_KINDS
+#error "CIA_BUS_SEGS needs CIA_BUS_KINDS"
+#endif
+
+// Tuning build: the log of late reads (cia_bus.c), about 15 clocks per pass.
+#ifndef CIA_BUS_LATE
+#define CIA_BUS_LATE 0
+#endif
+
+// Late reads, with CIA_BUS_LATE (cia_bus.c).
+#define CIA_BUS_LATE_N 16
+#define CIA_BUS_LATE_LEN 8
+extern volatile uint32_t cia_bus_late[CIA_BUS_LATE_N][CIA_BUS_LATE_LEN];
+// Per entry: clocks of the whole pass (bits 0 to 15), what it did (bits 16
+// on: inputs, ports changed, outputs, TOD, ~FLAG, levels, publish).
+extern volatile uint32_t cia_bus_late2[CIA_BUS_LATE_N][CIA_BUS_LATE_LEN];
+extern volatile uint32_t cia_bus_late_n, cia_bus_late_min, cia_bus_period;
 
 // TOD pin edges (50 or 60 Hz) to apply: core 0 increments it, core 1
 // passes each increment to the model.

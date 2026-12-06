@@ -18,6 +18,10 @@
 #include "hardware/structs/sio.h"
 #include "pico.h"
 
+// The hooks run in the bus loop on every cycle that needs them: as fast as
+// the library (the sketch is built with -Os).
+#pragma GCC optimize("O3")
+
 const char board_name[] = "cia1";
 const unsigned board_heartbeat_gpio = 45;
 
@@ -144,6 +148,7 @@ static void __not_in_flash_func(reset)(cia_t *cia) {
 #define IN_MASK ((1u << 28) | (1u << 29) | (1u << 30) | (1u << 31))
 #define IN_HI_MASK 0xFFu  // GPIO32 to GPIO39
 
-const cia_board_t board = {inputs, outputs, reset, IN_MASK, IN_HI_MASK};
+// CIA 1's ~PC is not connected.
+const cia_board_t board = {inputs, outputs, reset, IN_MASK, IN_HI_MASK, 0};
 
 #endif
