@@ -120,7 +120,9 @@ repository.
 The host tests of the 6526 model in [`tools/cia/test`](tools/cia/test)
 use two pieces of third-party test material, in
 [`tools/cia/third_party`](tools/cia/third_party). Neither is built into the
-firmware.
+Compact 64's own firmware; m6502.h is also built into the bench exerciser
+([`firmware/bench/exerciser`](firmware/bench/exerciser)), which runs 6510
+traffic against a CIA controller under test.
 
 - **m6502.h** from the [chips](https://github.com/floooh/chips) project:
   Copyright (c) 2018 Andre Weissflog, licensed under the zlib licence

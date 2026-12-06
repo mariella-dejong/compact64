@@ -24,6 +24,12 @@
 
 #include <string.h>
 
+// CIA_FAST_PATHS 0 builds the model without its fast paths (quiet cycles
+// and the usual timer cases), as the reference for tools/cia/test/quiet.c.
+#ifndef CIA_FAST_PATHS
+#define CIA_FAST_PATHS 1
+#endif
+
 // On the RP2350 the model runs in the bus loop, once per cycle, so it has to
 // run from SRAM; on the host this does nothing.
 #if defined(PICO_RP2350) || defined(ARDUINO_ARCH_RP2040)
@@ -54,12 +60,17 @@
 #define P_ONESHOT0 0x10
 #define P_RELOAD 0x20
 
-// Four TOD bytes; plain code, not memcmp/memcpy, which live in flash.
+// Four TOD bytes, word aligned: one compare. __builtin_memcpy of a
+// constant 4 bytes is a single load (no call into memcpy, which lives in
+// flash).
 static inline bool tod_equal(const uint8_t *a, const uint8_t *b) {
-    return a[0] == b[0] && a[1] == b[1] && a[2] == b[2] && a[3] == b[3];
+    uint32_t x, y;
+    __builtin_memcpy(&x, a, 4);
+    __builtin_memcpy(&y, b, 4);
+    return x == y;
 }
 
-static void timer_reset(cia_timer_t *t) {
+static void CIA_FN(timer_reset)(cia_timer_t *t) {
     t->counter = 0xFFFF;
     t->latch = 0xFFFF;
     t->cr = 0;
@@ -74,9 +85,9 @@ void cia_init(cia_t *cia, cia_model_t model) {
     cia_reset(cia);
 }
 
-void cia_reset(cia_t *cia) {
+void CIA_FN(cia_reset)(cia_t *cia) {
     const cia_model_t model = cia->model;
-    memset(cia, 0, sizeof(*cia));
+    memset(cia, 0, sizeof(*cia));  // padding too: tools/cia/test/quiet.c compares whole states
     cia->model = model;
     timer_reset(&cia->ta);
     timer_reset(&cia->tb);
@@ -90,19 +101,6 @@ void cia_reset(cia_t *cia) {
     cia->flag_prev = true;
     cia->cnt_out = true;
     cia->sp_out = true;
-}
-
-uint8_t CIA_FN(cia_pb_out)(const cia_t *cia) {
-    uint8_t v = (uint8_t)(cia->prb | (uint8_t)~cia->ddrb);
-    if (cia->ta.cr & CR_PBON) {
-        const bool b = (cia->ta.cr & CR_OUTMODE) ? cia->ta.toggle : cia->ta.underflow;
-        v = (uint8_t)((v & ~0x40) | (b ? 0x40 : 0));
-    }
-    if (cia->tb.cr & CR_PBON) {
-        const bool b = (cia->tb.cr & CR_OUTMODE) ? cia->tb.toggle : cia->tb.underflow;
-        v = (uint8_t)((v & ~0x80) | (b ? 0x80 : 0));
-    }
-    return v;
 }
 
 uint8_t CIA_FN(cia_pb_dir)(const cia_t *cia) {
@@ -152,31 +150,6 @@ uint8_t CIA_FN(cia_peek)(const cia_t *cia, unsigned reg) {
     }
 }
 
-void CIA_FN(cia_read_effects)(cia_t *cia, unsigned reg) {
-    switch (reg & 0xF) {
-    case CIA_PRB:
-        cia->pc_next = true;
-        break;
-    case CIA_TOD10:
-        cia->tod_latched = false;
-        break;
-    case CIA_TODHR:
-        if (!cia->tod_latched) {
-            for (unsigned i = 0; i < 4; i++) {
-                cia->tod_latch[i] = cia->tod[i];
-            }
-            cia->tod_latched = true;
-        }
-        break;
-    case CIA_ICR:
-        cia->icr = 0;
-        cia->irq_out = false;
-        cia->irq_pipe = 0;
-        break;
-    default:
-        break;
-    }
-}
 
 static void CIA_FN(write_cr)(cia_timer_t *t, uint8_t value) {
     if (!(t->cr & CR_START) && (value & CR_START)) {
@@ -189,8 +162,9 @@ static void CIA_FN(write_cr)(cia_timer_t *t, uint8_t value) {
 }
 
 static void CIA_FN(write_tod)(cia_t *cia, unsigned i, uint8_t value) {
-    static const uint8_t masks[4] = {0x0F, 0x7F, 0x7F, 0x9F};
-    value &= masks[i];
+    // Tenths 4 bits, seconds and minutes 7, hours 5 and PM. (No table: a
+    // const table would be read from flash on the RP2350.)
+    value &= i == 0 ? 0x0F : i == 3 ? 0x9F : 0x7F;
     if (cia->tb.cr & CRB_ALARM) {
         cia->alarm[i] = value;
     } else {
@@ -209,8 +183,40 @@ static void CIA_FN(write_tod)(cia_t *cia, unsigned i, uint8_t value) {
     const bool match = tod_equal(cia->tod, cia->alarm);
     if (match && !cia->tod_match) {
         cia->icr |= CIA_INT_ALARM;
+        cia->quiet = 0;
     }
     cia->tod_match = match;
+}
+
+// A write to the latch high byte of a stopped timer: the load at the end of
+// this cycle. With nothing in the timer's pipeline, it is all the full
+// cycle would do (counter from the latch, the pipeline at rest), so it is
+// done now and the cycle may stay quiet.
+static inline __attribute__((always_inline)) void load_stopped(cia_t *cia, cia_timer_t *t) {
+#if CIA_FAST_PATHS
+    if (!(t->pipe & (P_COUNT2 | P_COUNT3 | P_FLOAD | P_LOAD1 | P_RELOAD))) {
+        t->counter = t->latch;
+        t->pipe = (t->cr & CR_ONESHOT) ? P_ONESHOT0 : 0;
+        return;
+    }
+#endif
+    t->pipe |= P_LOAD1;
+    cia->quiet = 0;
+}
+
+// Control register bits that change what the timer, or the serial port,
+// does in the next cycles; the others (PBON, OUTMODE, TODIN, ALARM) only
+// change outputs and TOD, which quiet cycles handle. LOAD is a strobe.
+#define CR_BUSY_BITS (CR_START | CR_ONESHOT | 0x60)
+
+static inline __attribute__((always_inline)) bool cr_keeps_quiet(uint8_t cr, uint8_t value) {
+#if CIA_FAST_PATHS
+    return !(value & CR_LOAD) && !((cr ^ value) & CR_BUSY_BITS);
+#else
+    (void)cr;
+    (void)value;
+    return false;
+#endif
 }
 
 void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
@@ -234,7 +240,7 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
     case CIA_TAHI:
         cia->ta.latch = (uint16_t)((cia->ta.latch & 0x00FF) | (value << 8));
         if (!(cia->ta.cr & CR_START)) {
-            cia->ta.pipe |= P_LOAD1;
+            load_stopped(cia, &cia->ta);
         }
         break;
     case CIA_TBLO:
@@ -243,7 +249,7 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
     case CIA_TBHI:
         cia->tb.latch = (uint16_t)((cia->tb.latch & 0x00FF) | (value << 8));
         if (!(cia->tb.cr & CR_START)) {
-            cia->tb.pipe |= P_LOAD1;
+            load_stopped(cia, &cia->tb);
         }
         break;
     case CIA_TOD10:
@@ -256,6 +262,11 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
         cia->sdr = value;
         if (cia->ta.cr & CRA_SPMODE) {
             cia->sdr_full = true;
+            // Loaded into an empty shift register in the next full cycle;
+            // a byte being shifted out takes it at its end.
+            if (!CIA_FAST_PATHS || !cia->sr_count) {
+                cia->quiet = 0;
+            }
         }
         break;
     case CIA_ICR:
@@ -264,8 +275,16 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
         } else {
             cia->imr &= (uint8_t)~value;
         }
+        // Only an enabled source that is pending, with bit 7 still clear,
+        // starts the interrupt output.
+        if (!CIA_FAST_PATHS || (!cia->irq_out && (cia->icr & cia->imr))) {
+            cia->quiet = 0;
+        }
         break;
     case CIA_CRA:
+        if (!cr_keeps_quiet(cia->ta.cr, value)) {
+            cia->quiet = 0;
+        }
         if ((value ^ cia->ta.cr) & CRA_SPMODE) {
             // Switching the serial port direction ends a transfer.
             cia->sr_count = 0;
@@ -275,6 +294,9 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
         write_cr(&cia->ta, value);
         break;
     default:
+        if (!cr_keeps_quiet(cia->tb.cr, value)) {
+            cia->quiet = 0;
+        }
         write_cr(&cia->tb, value);
         break;
     }
@@ -288,12 +310,12 @@ static uint8_t CIA_FN(bcd_inc)(uint8_t v) {
     return v;
 }
 
-void CIA_FN(cia_tod_tick)(cia_t *cia) {
+unsigned CIA_FN(cia_tod_tick)(cia_t *cia) {
     if (cia->tod_stopped) {
-        return;
+        return 0;
     }
     if (++cia->tod_div < ((cia->ta.cr & CRA_TODIN) ? 5 : 6)) {
-        return;
+        return 0;
     }
     cia->tod_div = 0;
     uint8_t *t = cia->tod;
@@ -317,27 +339,51 @@ void CIA_FN(cia_tod_tick)(cia_t *cia) {
         }
     }
     const bool match = tod_equal(cia->tod, cia->alarm);
+    unsigned changed = CIA_TOD_REGS;
     if (match && !cia->tod_match) {
         cia->icr |= CIA_INT_ALARM;
+        cia->quiet = 0;
+        changed |= CIA_TOD_ICR;
     }
     cia->tod_match = match;
+    return changed;
 }
 
+// Timer steps for quiet cycles (see below): what timer_clock() found.
+enum { T_BUSY, T_STEADY, T_COUNTING };
+
 // One cycle of a timer. phi2: counts PHI2; step: a CNT edge or timer A
-// underflow to count in this cycle.
-static inline __attribute__((always_inline)) void timer_clock(cia_timer_t *t, bool phi2, bool step) {
+// underflow to count in this cycle. The three usual cases come first and
+// give the same result as the general path: counting PHI2 at least 2 away
+// from an underflow, stopped with nothing in the pipeline, and started but
+// counting events with none in this cycle. Returns T_COUNTING if the timer
+// is counting PHI2 and still at least 2 away from an underflow, T_STEADY if
+// nothing changes in the next cycle without an event, else T_BUSY.
+static inline __attribute__((always_inline)) unsigned timer_clock(cia_timer_t *t, bool phi2, bool step) {
+    const uint8_t cr = t->cr;
     const uint8_t pipe = t->pipe;
-    if (!(t->cr & CR_START) && !(pipe & (P_COUNT2 | P_COUNT3 | P_FLOAD | P_LOAD1 | P_RELOAD))) {
-        // Stopped, nothing in the pipeline: the fast path, same result.
-        t->pipe = (t->cr & CR_ONESHOT) ? P_ONESHOT0 : 0;
+    const uint8_t one = (cr & CR_ONESHOT) ? P_ONESHOT0 : 0;
+#if CIA_FAST_PATHS
+    if (cr & CR_START) {
+        if (phi2 && pipe == (P_COUNT2 | P_COUNT3 | one) && t->counter >= 2) {
+            t->underflow = false;
+            return --t->counter >= 2 ? T_COUNTING : T_BUSY;
+        }
+        if (!phi2 && !step && pipe == one) {
+            t->underflow = false;
+            return T_STEADY;
+        }
+    } else if (!(pipe & (P_COUNT2 | P_COUNT3 | P_FLOAD | P_LOAD1 | P_RELOAD))) {
+        t->pipe = one;
         t->underflow = false;
-        return;
+        return T_STEADY;
     }
+#endif
     if ((pipe & P_COUNT3) && t->counter) {
         t->counter--;
     }
-    const bool start = t->cr & CR_START;
-    uint8_t next = 0;
+    const bool start = cr & CR_START;
+    uint8_t next = one;
     if (start && phi2) {
         next |= P_COUNT2;
     }
@@ -346,9 +392,6 @@ static inline __attribute__((always_inline)) void timer_clock(cia_timer_t *t, bo
     }
     if (pipe & P_FLOAD) {
         next |= P_LOAD1;
-    }
-    if (t->cr & CR_ONESHOT) {
-        next |= P_ONESHOT0;
     }
     bool load = pipe & P_LOAD1;
     if (pipe & P_RELOAD) {
@@ -361,8 +404,8 @@ static inline __attribute__((always_inline)) void timer_clock(cia_timer_t *t, bo
         t->toggle = !t->toggle;
         load = true;
         next |= P_RELOAD;
-        if ((t->cr & CR_ONESHOT) || (pipe & P_ONESHOT0)) {
-            t->cr &= (uint8_t)~CR_START;
+        if ((cr & CR_ONESHOT) || (pipe & P_ONESHOT0)) {
+            t->cr = (uint8_t)(cr & ~CR_START);
             next &= (uint8_t)~P_COUNT2;
         }
     }
@@ -371,15 +414,54 @@ static inline __attribute__((always_inline)) void timer_clock(cia_timer_t *t, bo
         next &= (uint8_t)~P_COUNT3;
     }
     t->pipe = next;
+    return T_BUSY;
 }
 
-void CIA_FN(cia_clock)(cia_t *cia) {
-    const bool cnt_rise = cia->cnt_in && !cia->cnt_prev;
-    cia->cnt_prev = cia->cnt_in;
+#if CIA_FAST_PATHS
+// What the next cycle does to a timer, judged from its state at the end of
+// this one, for a timer whose step in this cycle was busy (a start, a load,
+// a reload): T_COUNTING if it counts PHI2 and the next cycle takes the fast
+// path of timer_clock(), T_STEADY if nothing changes without an event, else
+// T_BUSY. step_next: it may count an event in the next cycle (timer B
+// counting timer A's underflows).
+static inline __attribute__((always_inline)) unsigned timer_next(const cia_timer_t *t, bool phi2, bool step_next) {
+    const uint8_t one = (t->cr & CR_ONESHOT) ? P_ONESHOT0 : 0;
+    if (t->underflow) {
+        return T_BUSY;  // the next full cycle clears it
+    }
+    if (t->cr & CR_START) {
+        if (phi2) {
+            return (t->pipe == (P_COUNT2 | P_COUNT3 | one) && t->counter >= 2) ? T_COUNTING : T_BUSY;
+        }
+        return (!step_next && t->pipe == one) ? T_STEADY : T_BUSY;
+    }
+    return t->pipe == one ? T_STEADY : T_BUSY;
+}
+#endif
+
+// Quiet cycles. After a full cycle, the next ones are quiet while nothing
+// can change but the counters of timers that count PHI2 and are at least 2
+// away from an underflow: no reload, load or underflow in a pipeline, no
+// in output mode no byte waiting to be loaded into an empty shift register
+// (a byte being shifted out only moves at timer A underflows, which are full
+// cycles). What could end that early zeroes cia->quiet: writes to CRA, CRB
+// that change how a timer counts, ICR writes that enable a pending source,
+// TAHI or TBHI of a stopped timer with a busy pipeline, SDR in output mode
+// with an empty shift register, and an alarm match. CNT edges end it in
+// cia_clock_quiet(); while it lasts, an enabled source that is pending has
+// started its interrupt already (irq_out or irq_pipe set), and the quiet
+// path moves that pipeline on.
+// Reads, and writes of the
+// ports, the latches and TOD, keep it: the fast path does what the full one
+// does with them (~PC, ~IRQ after an ICR read).
+void CIA_FN(cia_clock_full)(cia_t *cia) {
+    const bool cnt_in = cia->cnt_in;
+    const bool cnt_rise = cnt_in && !cia->cnt_prev;
+    cia->cnt_prev = cnt_in;
 
     // Timer A: PHI2 or CNT.
     const bool ta_cnt = cia->ta.cr & CRA_INMODE;
-    timer_clock(&cia->ta, !ta_cnt, ta_cnt && cnt_rise);
+    const unsigned qa0 = timer_clock(&cia->ta, !ta_cnt, ta_cnt && cnt_rise);
 
     // Timer B: PHI2, CNT, timer A underflows, or those while CNT is high.
     bool tb_phi2 = false, tb_step = false;
@@ -394,10 +476,10 @@ void CIA_FN(cia_clock)(cia_t *cia) {
         tb_step = cia->ta_underflow_prev;
         break;
     default:
-        tb_step = cia->ta_underflow_prev && cia->cnt_in;
+        tb_step = cia->ta_underflow_prev && cnt_in;
         break;
     }
-    timer_clock(&cia->tb, tb_phi2, tb_step);
+    const unsigned qb0 = timer_clock(&cia->tb, tb_phi2, tb_step);
     cia->ta_underflow_prev = cia->ta.underflow;
 
     if (cia->ta.underflow) {
@@ -459,4 +541,35 @@ void CIA_FN(cia_clock)(cia_t *cia) {
 
     cia->pc = cia->pc_next;
     cia->pc_next = false;
+
+    cia->quiet = 0;
+#if !CIA_FAST_PATHS
+    (void)qa0;
+    (void)qb0;
+#else
+    // An enabled source that is pending has set irq_pipe (6526) or irq_out
+    // (8521) above; cia_clock_quiet() takes the pipeline on from there. A
+    // timer that was busy in this cycle may still be steady or counting from
+    // the next one on (after a start or a reload).
+    unsigned qa = qa0, qb = qb0;
+    if (qa == T_BUSY) {
+        qa = timer_next(&cia->ta, !ta_cnt, false);
+    }
+    if (qb == T_BUSY && qa != T_BUSY) {
+        const uint8_t mb = cia->tb.cr & CRB_INMODE;
+        qb = timer_next(&cia->tb, mb == 0x00, mb >= 0x40 && cia->ta.underflow);
+    }
+    if (qa != T_BUSY && qb != T_BUSY && (!(cia->ta.cr & CRA_SPMODE) || cia->sr_count || !cia->sdr_full)) {
+        unsigned quiet = 0xFFFF;
+        cia->quiet_dec_a = qa == T_COUNTING;
+        cia->quiet_dec_b = qb == T_COUNTING;
+        if (qa == T_COUNTING) {
+            quiet = cia->ta.counter - 1u;
+        }
+        if (qb == T_COUNTING && cia->tb.counter - 1u < quiet) {
+            quiet = cia->tb.counter - 1u;
+        }
+        cia->quiet = (uint16_t)quiet;
+    }
+#endif
 }

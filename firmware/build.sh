@@ -45,6 +45,7 @@ case ${BOARD:-rp2354b} in
         ;;
 esac
 
+flags=
 case ${1:-} in
     u1401)
         # U1401 runs at the RP2350's rated 150 MHz (README, Timing).
@@ -55,6 +56,9 @@ case ${1:-} in
         # 250 MHz gives the exerciser 4 ns steps.
         sketch=$here/bench/exerciser
         fqbn=$board,freq=250
+        # The CIA mode's cia_cpu.c runs m6502.h, which the host tests in
+        # tools/cia also use.
+        flags="-I$here/../tools/cia/third_party/chips"
         ;;
     *)
         echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser [port]" >&2
@@ -72,8 +76,11 @@ if [ "${CLEAN:-0}" = 1 ]; then
 fi
 if [ "${TRACE_PINS:-0}" = 1 ]; then
     out=$out-trace
-    extra+=(--build-property "compiler.c.extra_flags=-DBUS_TRACE_PINS=1"
-            --build-property "compiler.cpp.extra_flags=-DBUS_TRACE_PINS=1")
+    flags="$flags -DBUS_TRACE_PINS=1"
+fi
+if [ -n "$flags" ]; then
+    extra+=(--build-property "compiler.c.extra_flags=$flags"
+            --build-property "compiler.cpp.extra_flags=$flags")
 fi
 "$cli" compile --fqbn "$fqbn" --warnings all ${extra[@]+"${extra[@]}"} \
     --library "$here/libraries/Compact64Bus" \

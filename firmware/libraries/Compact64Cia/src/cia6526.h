@@ -29,6 +29,11 @@
 extern "C" {
 #endif
 
+// Helpers for the CIA controllers' bus loop (#182), which steps the model
+// once per bus cycle: always inlined, so that no copy of them ends up in
+// flash on the RP2350 (a caller built with -Os might not inline them).
+#define CIA_INLINE static inline __attribute__((always_inline))
+
 enum {
     CIA_PRA = 0x0,
     CIA_PRB = 0x1,
@@ -75,9 +80,11 @@ typedef struct {
     cia_model_t model;
 
     // Ports. pa_pins/pb_pins are the levels on the pins, set by the caller;
-    // a read of PRA/PRB returns them.
-    uint8_t pra, prb, ddra, ddrb;
-    uint8_t pa_pins, pb_pins;
+    // a read of PRA/PRB returns them. The first four are in the order of
+    // registers 0 to 3, word aligned, for the bus interface's register image.
+    _Alignas(4) uint8_t pa_pins;
+    uint8_t pb_pins, ddra, ddrb;
+    uint8_t pra, prb;
 
     cia_timer_t ta, tb;
     bool ta_underflow_prev;  // timer B sees A's underflows one cycle later
@@ -90,9 +97,10 @@ typedef struct {
     bool irq_prev;     // bit 7 at the end of the previous cycle
     bool irq_pin;      // interrupt output, one cycle after bit 7
 
-    // Time of day, BCD: tenths, seconds, minutes, hours (bit 7 PM).
-    uint8_t tod[4];
-    uint8_t alarm[4];
+    // Time of day, BCD: tenths, seconds, minutes, hours (bit 7 PM). Word
+    // aligned, as above.
+    _Alignas(4) uint8_t tod[4];
+    _Alignas(4) uint8_t alarm[4];
     uint8_t tod_latch[4];
     bool tod_latched;
     bool tod_stopped;
@@ -117,6 +125,11 @@ typedef struct {
     // ~PC is low for the cycle after a port B access.
     bool pc;
     bool pc_next;
+
+    // Quiet cycles (cia6526.c): how many of the next cycles cia_clock() may
+    // take the fast path, and what it subtracts from each counter in them.
+    uint16_t quiet;
+    uint8_t quiet_dec_a, quiet_dec_b;
 } cia_t;
 
 void cia_init(cia_t *cia, cia_model_t model);
@@ -124,8 +137,34 @@ void cia_reset(cia_t *cia);
 
 // Access of the 6510 in this cycle (reg 0 to 15).
 uint8_t cia_peek(const cia_t *cia, unsigned reg);
-void cia_read_effects(cia_t *cia, unsigned reg);
 void cia_write(cia_t *cia, unsigned reg, uint8_t value);
+
+// The side effects of a read (inline: the bus loop does it on most reads).
+CIA_INLINE void cia_read_effects(cia_t *cia, unsigned reg) {
+    switch (reg & 0xF) {
+    case CIA_PRB:
+        cia->pc_next = true;
+        break;
+    case CIA_TOD10:
+        cia->tod_latched = false;
+        break;
+    case CIA_TODHR:
+        if (!cia->tod_latched) {
+            for (unsigned i = 0; i < 4; i++) {
+                cia->tod_latch[i] = cia->tod[i];
+            }
+            cia->tod_latched = true;
+        }
+        break;
+    case CIA_ICR:
+        cia->icr = 0;
+        cia->irq_out = false;
+        cia->irq_pipe = 0;
+        break;
+    default:
+        break;
+    }
+}
 
 static inline uint8_t cia_read(cia_t *cia, unsigned reg) {
     const uint8_t v = cia_peek(cia, reg);
@@ -133,21 +172,104 @@ static inline uint8_t cia_read(cia_t *cia, unsigned reg) {
     return v;
 }
 
-// One TOD pin edge (50 or 60 Hz).
-void cia_tod_tick(cia_t *cia);
+// One TOD pin edge (50 or 60 Hz). Returns what changed: CIA_TOD_REGS when
+// the tenths advanced, plus CIA_TOD_ICR when the alarm set ICR bit 2 (which
+// also ends the quiet cycles).
+#define CIA_TOD_REGS 1u
+#define CIA_TOD_ICR 2u
+unsigned cia_tod_tick(cia_t *cia);
 
-// End of the cycle.
-void cia_clock(cia_t *cia);
+// End of the cycle: cia_clock_quiet() if it applies, else cia_clock_full().
+// The fast path does nothing the full one would not do; tools/cia/test
+// (quiet.c) checks that cycle by cycle.
+void cia_clock_full(cia_t *cia);
+
+// A quiet cycle: no timer reloads, underflows or pipeline changes, no
+// serial port activity and no CNT edge, so only the running counters, the
+// interrupt output's pipeline and ~PC move, and ~FLAG edges (a falling one
+// sets ICR bit 4 and may start an interrupt). Returns false, and changes
+// nothing, if this cycle is not one.
+CIA_INLINE bool cia_clock_quiet(cia_t *cia) {
+    if (!cia->quiet || cia->cnt_in != cia->cnt_prev) {
+        return false;
+    }
+    // Only a ~FLAG edge can make a source pending in a quiet cycle; any
+    // other source that is pending and enabled has already started the
+    // interrupt (irq_out or irq_pipe set).
+    bool start = false;
+    if (cia->flag_in != cia->flag_prev) {
+        if (!cia->flag_in) {
+            cia->icr |= CIA_INT_FLAG;
+            start = (cia->imr & CIA_INT_FLAG) && !cia->irq_out;
+        }
+        cia->flag_prev = cia->flag_in;
+    }
+    cia->quiet--;
+    cia->ta.counter = (uint16_t)(cia->ta.counter - cia->quiet_dec_a);
+    cia->tb.counter = (uint16_t)(cia->tb.counter - cia->quiet_dec_b);
+    // As in cia_clock_full: bit 7 one cycle after the source (6526) or in
+    // the same cycle (8521), the pin one cycle after bit 7.
+    cia->irq_pin = cia->irq_prev;
+    if (cia->irq_pipe) {
+        cia->irq_out = true;
+        cia->irq_pipe = 0;
+    } else if (start) {
+        if (cia->model == CIA_MODEL_8521) {
+            cia->irq_out = true;
+        } else {
+            cia->irq_pipe = 1;
+        }
+    }
+    cia->irq_prev = cia->irq_out;
+    cia->pc = cia->pc_next;
+    cia->pc_next = false;
+    return true;
+}
+
+// A ~FLAG edge (flag_in set) in a quiet cycle, taken ahead of
+// cia_clock_quiet(): if it starts no interrupt (a rising edge, or a falling
+// one with FLAG masked or bit 7 already set), it is done (ICR bit 4,
+// flag_prev) and returns true. Otherwise returns false and changes nothing.
+// For the bus loop's quiet stretch, where only the counters move.
+CIA_INLINE bool cia_flag_quiet(cia_t *cia) {
+    if (!cia->flag_in) {
+        if ((cia->imr & CIA_INT_FLAG) && !cia->irq_out) {
+            return false;
+        }
+        cia->icr |= CIA_INT_FLAG;
+    }
+    cia->flag_prev = cia->flag_in;
+    return true;
+}
+
+static inline void cia_clock(cia_t *cia) {
+    if (!cia_clock_quiet(cia)) {
+        cia_clock_full(cia);
+    }
+}
 
 // Outputs.
 static inline bool cia_irq(const cia_t *cia) { return cia->irq_pin; }
 
 // Port levels the chip drives: 1 where the bit is an input (the 6526 pulls
 // it up) or an output set to 1, 0 where it is an output set to 0.
-static inline uint8_t cia_pa_out(const cia_t *cia) {
+CIA_INLINE uint8_t cia_pa_out(const cia_t *cia) {
     return (uint8_t)(cia->pra | (uint8_t)~cia->ddra);
 }
-uint8_t cia_pb_out(const cia_t *cia);
+CIA_INLINE uint8_t cia_pb_out(const cia_t *cia) {
+    uint8_t v = (uint8_t)(cia->prb | (uint8_t)~cia->ddrb);
+    if ((cia->ta.cr | cia->tb.cr) & 0x02) {  // PB6 or PB7 on a timer (PBON)
+        if (cia->ta.cr & 0x02) {
+            const bool b = (cia->ta.cr & 0x04) ? cia->ta.toggle : cia->ta.underflow;
+            v = (uint8_t)((v & ~0x40) | (b ? 0x40 : 0));
+        }
+        if (cia->tb.cr & 0x02) {
+            const bool b = (cia->tb.cr & 0x04) ? cia->tb.toggle : cia->tb.underflow;
+            v = (uint8_t)((v & ~0x80) | (b ? 0x80 : 0));
+        }
+    }
+    return v;
+}
 // Port B direction, including PB6 and PB7 when they carry a timer output.
 uint8_t cia_pb_dir(const cia_t *cia);
 
