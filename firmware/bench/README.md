@@ -298,12 +298,35 @@ GPIO32 to GPIO47, for `~IRQ` (GPIO22; CIA 2 drives `~NMI` there). The
 pull-up is too slow for `~IRQ` at full speed, so the bench build of the
 controller drives it push-pull.
 
-**What a batch does:** each cycle is an idle cycle, a read of a random
+**What a batch does:** by default (`cia_cpu 1`) a 6502 core runs a random
+program against the CIA, so every access is one a real 6510 can make:
+opcode and operand fetches, dummy reads, read-modify-write cycles (the old
+value written back, then the new one), illegal opcodes, the interrupt
+sequence when the CIA's interrupt is active, and RDY stalls of badlines and
+sprite DMA, in which the 6510 repeats a read. The core is floooh's
+cycle-exact `m6502.h` (`exerciser/cia_cpu.c`, the program generator; see
+[`tools/cia/third_party`](../../tools/cia/third_party/README.md)). The CIA
+sits at `$DC00` on `~IRQ` (`cia_unit 1`) or at `$DD00` on `~NMI`
+(`cia_unit 2`); `cia_cpu_pct` of the memory operands point into its page, so
+it sees many more accesses than in a real program. The host test
+`tools/cia/test/busrules.c` checks the rules this traffic follows, such as
+at least 4 cycles from a CIA write to the next CIA read.
+
+This is the traffic the controllers' timing is measured against. Two things
+a C64 can do are left out on purpose: code run from `$D000` to `$DFFF`, so
+from the CIA's own registers (the generator moves such an opcode fetch to
+its code area), and DMA from the expansion port.
+
+With `cia_cpu 0` each cycle is instead an idle cycle, a read of a random
 register or a write of a random value to a random register (weights
-`cia_w_idle`, `cia_w_read`, `cia_w_write`). Timer latch writes are mostly
-small values, so the timers underflow often. The exerciser checks D at the
-6510's latch point for each read (or at `sample_off` ns after `PHI2` rises
-in sample mode 1), and `~IRQ` in every cycle. The read checks are grouped:
+`cia_w_idle`, `cia_w_read`, `cia_w_write`), for example a read straight
+after a write, which no 6510 makes. It is a stress test of the model and
+the bus interface at lower speeds. Timer latch writes are mostly small
+values, so the timers underflow often.
+
+The exerciser checks D at the 6510's latch point for each read (or at
+`sample_off` ns after `PHI2` rises in sample mode 1), and `~IRQ` in every
+cycle. The read checks are grouped:
 
 | Check | Registers |
 | ----- | --------- |
@@ -316,7 +339,11 @@ in sample mode 1), and `~IRQ` in every cycle. The read checks are grouped:
 
 | Parameter | Default | Meaning |
 | --------- | ------- | ------- |
-| `cia_w_idle`, `cia_w_read`, `cia_w_write` | 2, 4, 2 | Weights of the cycle kinds |
+| `cia_cpu` | 1 | 1: 6510 traffic from the 6502 core; 0: random accesses (stress test) |
+| `cia_cpu_pct` | 50 | 6510 traffic: percent of memory operands aimed at the CIA |
+| `cia_rdy` | 1 | 6510 traffic: 1 for badline and sprite RDY stalls |
+| `cia_unit` | 1 | 6510 traffic: 1 for CIA 1 (`$DC00`, `~IRQ`), 2 for CIA 2 (`$DD00`, `~NMI`); the interrupt reaches the core either way, the bench samples it on GPIO22 |
+| `cia_w_idle`, `cia_w_read`, `cia_w_write` | 2, 4, 2 | `cia_cpu 0`: weights of the cycle kinds |
 | `cia_ports` | 0 | 1: check reads of PRA and PRB. Leave it at 0 on this bench: the port pins only have the RP2350's pull-ups, too slow for a port that was just released |
 | `cia_tod` | 23 | Cycles between TOD pulses, 0 for none |
 | `cia_flag` | 97 | Cycles between `~FLAG` pulses, 0 for none |
@@ -339,7 +366,8 @@ and the DUT's counters: `overruns` (cycles it lost) and its loop's clocks
 per cycle (`loop_avg`, `loop_max`). `shmoo` takes its sample point from the
 rise of `PHI2` in CIA mode. `cal`, `trace` and `timings` are U1401 only.
 
-**Not covered** in CIA mode: the port pins (see `cia_ports`); `CNT` and
+**Not covered** in CIA mode: code run from the CIA's registers and DMA
+from the expansion port (see above); the port pins (see `cia_ports`); `CNT` and
 `SP` as outputs of the CIA, so the serial port in output mode and the
 timers' `CNT` output; the controller's own TOD clock from its crystal;
 `~IRQ` as an open-drain output with the board's pull-up.
