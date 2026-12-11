@@ -6,7 +6,6 @@
 #   make unit     only the unit tests (unit.c)
 #   make lorenz   only the Lorenz test suite programs
 #   make quiet    only the check of the model's fast paths (quiet.c)
-#   make ahead    only the check of the cycles ahead (ahead.c)
 #   make busrules only the bus rules of 6510 traffic (busrules.c)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
@@ -20,7 +19,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz quiet ahead busrules
+all: unit lorenz quiet busrules
 
 unit: build/unit
 	./build/unit
@@ -40,12 +39,6 @@ quiet: build/quiet
 build/quiet: quiet.c ref_cia.c $(CIA)/cia6526.c $(CIA)/cia6526.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ quiet.c ref_cia.c $(CIA)/cia6526.c
 
-ahead: build/ahead
-	./build/ahead
-
-build/ahead: ahead.c ref_cia.c $(CIA)/cia_ahead.c $(CIA)/cia_ahead.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ ahead.c ref_cia.c $(CIA)/cia_ahead.c $(CIA)/cia6526.c
-
 busrules: build/busrules
 	./build/busrules
 
@@ -58,4 +51,4 @@ build:
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz quiet ahead busrules clean
+.PHONY: all unit lorenz quiet busrules clean

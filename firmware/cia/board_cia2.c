@@ -65,33 +65,31 @@ static bool inputs_stale = true;
 #define IN_HI_MASK (0x7u | (1u << (CIA2_GPIO_CLK_IN - 32)) | (1u << (CIA2_GPIO_DATA_IN - 32)))
 
 static void __not_in_flash_func(outputs)(cia_t *cia) {
-    const uint8_t pa = cia_pa_out(cia);
-    const uint8_t pb = cia_pb_out(cia);
-    const uint32_t out = pa | ((uint32_t)pb << 8) | ((uint32_t)(cia->ddra & 0xC0) << 16) |
-                         ((uint32_t)(cia->pra & 0xC0) << 18);
+    const uint32_t pa = cia_pa_out(cia);
+    const uint32_t pb = cia_pb_out(cia);
+    const uint32_t low67 = cia->ddra & (uint8_t)~cia->pra & 0xC0u;  // PA6, PA7: outputs set to low
+    const uint32_t out = pa | (pb << 8) | (low67 << 16);
     if (out == last_out) {
         return;
     }
     last_out = out;
 
-    // Open drain: pull low where the port drives 0.
-    uint32_t lo = ((uint32_t)(~pb & 0x1Fu) << CIA2_GPIO_PB0);
-    lo |= (pa & 0x01) ? 0 : 1u << CIA2_GPIO_VA14N;
-    lo |= (pa & 0x02) ? 0 : 1u << CIA2_GPIO_VA15N;
-    lo |= (pa & 0x04) ? 0 : 1u << CIA2_GPIO_PA2;
+    // Open drain: pull low where the port drives 0. PA0, PA1 on GPIO16,
+    // GPIO17, PA2 on GPIO15, PB0 to PB4 on GPIO27 to GPIO31.
+    const uint32_t npa = ~pa, npb = ~pb;
+    const uint32_t lo = ((npb & 0x1Fu) << CIA2_GPIO_PB0) | ((npa & 0x3u) << CIA2_GPIO_VA14N) |
+                        ((npa & 0x4u) << (CIA2_GPIO_PA2 - 2));
     sio_hw->gpio_oe_clr = LO_PORTS & ~lo;
     sio_hw->gpio_oe_set = lo;
-    const uint32_t hi = (uint32_t)(~pb >> 5) & HI_PORTS;
+    const uint32_t hi = (npb >> 5) & HI_PORTS;
     sio_hw->gpio_hi_oe_clr = HI_PORTS & ~hi;
     sio_hw->gpio_hi_oe_set = hi;
 
     // Serial bus through U1602 (inverting): a high PA3 to PA5 pulls ATN,
     // CLK, DATA low, and so does PA6 or PA7 as an output set to low.
-    const bool clk_low = (pa & 0x10) || ((cia->ddra & 0x40) && !(cia->pra & 0x40));
-    const bool data_low = (pa & 0x20) || ((cia->ddra & 0x80) && !(cia->pra & 0x80));
-    uint32_t bus = (pa & 0x08) ? 1u << (CIA2_GPIO_ATN_OUT - 32) : 0;
-    bus |= clk_low ? 1u << (CIA2_GPIO_CLK_OUT - 32) : 0;
-    bus |= data_low ? 1u << (CIA2_GPIO_DATA_OUT - 32) : 0;
+    const uint32_t bus = (((pa >> 3) & 1u) << (CIA2_GPIO_ATN_OUT - 32)) |
+                         ((((pa >> 4) | (low67 >> 6)) & 1u) << (CIA2_GPIO_CLK_OUT - 32)) |
+                         ((((pa >> 5) | (low67 >> 7)) & 1u) << (CIA2_GPIO_DATA_OUT - 32));
     sio_hw->gpio_hi_clr = HI_BUS_OUT & ~bus;
     sio_hw->gpio_hi_set = bus;
 }
@@ -115,13 +113,10 @@ static bool __not_in_flash_func(inputs)(cia_t *cia, bool levels, uint32_t in, ui
     last_in = in;
     last_in_hi = in_hi;
     inputs_stale = false;
-    uint8_t ra = 0;
-    ra |= (in >> CIA2_GPIO_VA14N) & 1u ? 0x01 : 0;
-    ra |= (in >> CIA2_GPIO_VA15N) & 1u ? 0x02 : 0;
-    ra |= (in >> CIA2_GPIO_PA2) & 1u ? 0x04 : 0;
-    ra = (uint8_t)((ra & pa_level) | (pa_level & 0x38));
-    ra |= (in_hi >> (CIA2_GPIO_CLK_IN - 32)) & 1u ? 0x40 : 0;
-    ra |= (in_hi >> (CIA2_GPIO_DATA_IN - 32)) & 1u ? 0x80 : 0;
+    const uint32_t pins = ((in >> CIA2_GPIO_VA14N) & 0x3u) | ((in >> (CIA2_GPIO_PA2 - 2)) & 0x4u);
+    const uint8_t ra = (uint8_t)((pins & pa_level) | (pa_level & 0x38u) |
+                                 (((in_hi >> (CIA2_GPIO_CLK_IN - 32)) & 1u) << 6) |
+                                 (((in_hi >> (CIA2_GPIO_DATA_IN - 32)) & 1u) << 7));
     const uint8_t rb = (uint8_t)((((in >> CIA2_GPIO_PB0) & 0x1Fu) | ((in_hi & 0x7u) << 5)) & pb_level);
     const bool changed = ra != cia->pa_pins || rb != cia->pb_pins;
     cia->pa_pins = ra;

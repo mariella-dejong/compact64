@@ -58,6 +58,8 @@ static void strip(const cia_t *c, cia_t *out) {
     out->quiet = 0;
     out->quiet_dec_a = 0;
     out->quiet_dec_b = 0;
+    out->quiet_pipes = 0;
+    out->quiet_loop = 0;
 }
 
 static int compare(const cia_t *a, const cia_t *b, unsigned seed, unsigned cycle) {
@@ -66,6 +68,17 @@ static int compare(const cia_t *a, const cia_t *b, unsigned seed, unsigned cycle
     strip(b, &sb);
     if (memcmp(&sa, &sb, sizeof(sa)) != 0) {
         printf("seed %u cycle %u: state differs\n", seed, cycle);
+        printf("  ta %04x/%04x l %04x cr %02x/%02x pipe %02x/%02x uf %d/%d tg %d/%d\n", sa.ta.counter, sb.ta.counter,
+               sa.ta.latch, sa.ta.cr, sb.ta.cr, sa.ta.pipe, sb.ta.pipe, sa.ta.underflow, sb.ta.underflow,
+               sa.ta.toggle, sb.ta.toggle);
+        printf("  tb %04x/%04x l %04x cr %02x/%02x pipe %02x/%02x uf %d/%d tg %d/%d\n", sa.tb.counter, sb.tb.counter,
+               sa.tb.latch, sa.tb.cr, sb.tb.cr, sa.tb.pipe, sb.tb.pipe, sa.tb.underflow, sb.tb.underflow,
+               sa.tb.toggle, sb.tb.toggle);
+        printf("  icr %02x/%02x imr %02x irq_pipe %d/%d out %d/%d prev %d/%d tauprev %d/%d sr %d/%d sdrf %d/%d\n",
+               sa.icr, sb.icr, sa.imr, sa.irq_pipe, sb.irq_pipe, sa.irq_out, sb.irq_out, sa.irq_prev, sb.irq_prev,
+               sa.ta_underflow_prev, sb.ta_underflow_prev, sa.sr_count, sb.sr_count, sa.sdr_full, sb.sdr_full);
+        printf("  fast: quiet %u pipes %u dec %u/%u loop %u\n", a->quiet, a->quiet_pipes, a->quiet_dec_a,
+               a->quiet_dec_b, a->quiet_loop);
         return 1;
     }
     for (unsigned r = 0; r < 16; r++) {
@@ -81,10 +94,33 @@ static int compare(const cia_t *a, const cia_t *b, unsigned seed, unsigned cycle
     return 0;
 }
 
+// What the register holds: written back, as by a 6510 read-modify-write's
+// dummy write, it may be a no-op (cia_write_noop).
+static uint8_t value_held(const cia_t *c, unsigned reg) {
+    switch (reg) {
+    case CIA_PRA:
+        return c->pra;
+    case CIA_DDRA:
+        return c->ddra;
+    case CIA_DDRB:
+        return c->ddrb;
+    case CIA_TALO:
+        return (uint8_t)c->ta.latch;
+    case CIA_TBLO:
+        return (uint8_t)c->tb.latch;
+    case CIA_CRA:
+        return c->ta.cr;
+    case CIA_CRB:
+        return c->tb.cr;
+    default:
+        return value_for(reg);
+    }
+}
+
 int main(int argc, char **argv) {
     const unsigned seeds = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 400;
     const unsigned n = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 0) : 20000;
-    unsigned long quiet = 0, total = 0;
+    unsigned long quiet = 0, total = 0, noops = 0;
     int failed = 0;
     for (unsigned seed = 1; seed <= seeds && !failed; seed++) {
         rng = seed * 2654435761u | 1u;
@@ -108,8 +144,13 @@ int main(int argc, char **argv) {
             if (rnd() % access_in == 0) {
                 const unsigned reg = rnd() & 0xFu;
                 if (rnd() & 1u) {
-                    const uint8_t v = value_for(reg);
-                    cia_write(&a, reg, v);
+                    const uint8_t v = (rnd() & 3u) ? value_for(reg) : value_held(&a, reg);
+                    // The bus loop leaves out a write that changes nothing.
+                    if (cia_write_noop(&a, reg, v)) {
+                        noops++;
+                    } else {
+                        cia_write(&a, reg, v);
+                    }
                     ref_cia_write(&b, reg, v);
                 } else {
                     if (cia_peek(&a, reg) != ref_cia_peek(&b, reg)) {
@@ -153,6 +194,7 @@ int main(int argc, char **argv) {
     }
     printf("quiet: %lu of %lu cycles took the fast path (%.0f %%)\n", quiet, total,
            total ? 100.0 * (double)quiet / (double)total : 0.0);
+    printf("quiet: %lu writes left out as no-ops\n", noops);
     printf(failed ? "quiet: FAIL\n" : "quiet: all cycles match the reference\n");
     return failed;
 }

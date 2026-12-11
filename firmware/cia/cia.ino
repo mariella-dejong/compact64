@@ -54,155 +54,22 @@ static void print_stats() {
     const uint32_t n = cia_bus_stats.cycles;
 #if !CIA_BUS_KINDS
     // The rest needs a tuning build (CIA_BUS_KINDS).
-    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu lagging=%lu ready_max=%lu\n", (unsigned long)n,
-                  (unsigned long)cia_bus_stats.resets, (unsigned long)cia_bus_stats.overruns,
-                  (unsigned long)cia_bus_stats.lagging, (unsigned long)cia_bus_stats.ready_max);
+    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu ready_max=%lu\n",
+                  (unsigned long)n, (unsigned long)cia_bus_stats.resets, (unsigned long)cia_bus_stats.overruns,
+                  (unsigned long)cia_bus_stats.missed, (unsigned long)cia_bus_stats.lagging,
+                  (unsigned long)cia_bus_stats.ready_max);
     return;
 #endif
-    Serial.printf("stats cycles=%lu reads=%lu writes=%lu resets=%lu quiet=%lu overruns=%lu lagging=%lu "
+    Serial.printf("stats cycles=%lu reads=%lu writes=%lu resets=%lu quiet=%lu overruns=%lu missed=%lu lagging=%lu "
                   "ready_max=%lu ready_avg=%lu loop_max=%lu loop_avg=%lu\n",
                   (unsigned long)n, (unsigned long)cia_bus_stats.reads,
                   (unsigned long)cia_bus_stats.writes, (unsigned long)cia_bus_stats.resets,
                   (unsigned long)cia_bus_stats.quiet, (unsigned long)cia_bus_stats.overruns,
-                  (unsigned long)cia_bus_stats.lagging,
+                  (unsigned long)cia_bus_stats.missed, (unsigned long)cia_bus_stats.lagging,
                   (unsigned long)cia_bus_stats.ready_max,
                   (unsigned long)(n ? cia_bus_stats.ready_sum / n : 0),
                   (unsigned long)cia_bus_stats.loop_max,
                   (unsigned long)(n ? cia_bus_stats.loop_sum / n : 0));
-}
-
-// `prof`: clocks per call of the parts of the bus loop, on core 0 with
-// interrupts off, on copies of the model (core 1 keeps running). For
-// finding where the loop's time goes; not for the board.
-#define DEMCR (*(volatile uint32_t *)0xE000EDFCu)
-#define DWT_CTRL (*(volatile uint32_t *)0xE0001000u)
-#define DWT_CYCCNT (*(volatile uint32_t *)0xE0001004u)
-
-static cia_t prof_cia;
-static uint32_t prof_img[4];
-static void __not_in_flash_func(p_none)(void) {}
-static void __not_in_flash_func(p_clock)(void) { cia_clock_full(&prof_cia); }
-static void __not_in_flash_func(p_clock_q)(void) { cia_clock(&prof_cia); }
-static void __not_in_flash_func(p_image)(void) { cia_bus_image(&prof_cia, prof_img); }
-static void __not_in_flash_func(p_inputs)(void) {
-    (void)board.inputs(&prof_cia, true, sio_hw->gpio_in & board.in_mask, sio_hw->gpio_hi_in & board.in_mask_hi);
-}
-static cia_ahead_t prof_ahead;
-static cia_t prof_copy;
-static void __not_in_flash_func(p_extend)(void) {
-    cia_ahead_drop(&prof_ahead);
-    cia_ahead_extend(&prof_ahead, &prof_cia);
-}
-static void __not_in_flash_func(p_copy)(void) { cia_ahead_copy(&prof_copy, &prof_cia); }
-static void __not_in_flash_func(p_write)(void) { cia_write(&prof_cia, CIA_TALO, 0x10); }
-static void __not_in_flash_func(p_read_icr)(void) { cia_read_effects(&prof_cia, CIA_ICR); }
-static void __not_in_flash_func(p_sio)(void) { (void)sio_hw->gpio_in; }
-// 64 ALU instructions, and 32 load/add pairs, from SRAM and from flash.
-#define ALU8 "adds r0, #1\n adds r1, #1\n adds r2, #1\n adds r3, #1\n adds r0, #1\n adds r1, #1\n adds r2, #1\n adds r3, #1\n"
-#define LD4 "ldr r1, [%0]\n adds r0, r1\n ldr r2, [%0, #4]\n adds r0, r2\n ldr r3, [%0, #8]\n adds r0, r3\n ldr r1, [%0, #12]\n adds r0, r1\n"
-static void __not_in_flash_func(p_alu_ram)(void) {
-    asm volatile(ALU8 ALU8 ALU8 ALU8 ALU8 ALU8 ALU8 ALU8 ::: "r0", "r1", "r2", "r3", "cc");
-}
-static void p_alu_flash(void) {
-    asm volatile(ALU8 ALU8 ALU8 ALU8 ALU8 ALU8 ALU8 ALU8 ::: "r0", "r1", "r2", "r3", "cc");
-}
-#define BR4 "b 1f\n 1: b 2f\n 2: b 3f\n 3: b 4f\n 4:\n"
-static void __not_in_flash_func(p_br_ram)(void) { asm volatile(BR4 BR4 BR4 BR4 BR4 BR4 BR4 BR4); }
-static void p_br_flash(void) { asm volatile(BR4 BR4 BR4 BR4 BR4 BR4 BR4 BR4); }
-static void __scratch_y("prof") p_br_scy(void) { asm volatile(BR4 BR4 BR4 BR4 BR4 BR4 BR4 BR4); }
-#define LS4 "ldrb r1, [%0]\n strb r1, [%0, #1]\n ldrb r2, [%0, #2]\n strb r2, [%0, #3]\n"
-static void __not_in_flash_func(p_ls_ram)(void) {
-    asm volatile(LS4 LS4 LS4 LS4 LS4 LS4 LS4 LS4 ::"r"(prof_img) : "r1", "r2", "memory");
-}
-static void __not_in_flash_func(p_ld_ram)(void) {
-    asm volatile(LD4 LD4 LD4 LD4 LD4 LD4 LD4 LD4 ::"r"(prof_img) : "r0", "r1", "r2", "r3", "cc", "memory");
-}
-static void p_ld_flash(void) {
-    asm volatile(LD4 LD4 LD4 LD4 LD4 LD4 LD4 LD4 ::"r"(prof_img) : "r0", "r1", "r2", "r3", "cc", "memory");
-}
-
-static uint32_t __not_in_flash_func(prof_time)(void (*fn)(void), unsigned n) {
-    uint32_t total = 0;
-    for (unsigned i = 0; i < n; i++) {
-        const uint32_t t0 = DWT_CYCCNT;
-        fn();
-        total += DWT_CYCCNT - t0;
-    }
-    return total;
-}
-
-// One call of fn with the DWT event counters (8 bits each): clocks, extra
-// clocks of multi-cycle instructions (CPI) and of loads and stores (LSU),
-// folded instructions; instructions = clocks - CPI - LSU + folded.
-static void prof_events(const char *name, void (*fn)(void)) {
-    volatile uint32_t *const dwt = (volatile uint32_t *)0xE0001000u;
-    dwt[0] |= (1u << 17) | (1u << 20) | (1u << 21);  // CPIEVTENA, LSUEVTENA, FOLDEVTENA
-    const uint32_t irq = save_and_disable_interrupts();
-    fn();  // warm up
-    const uint32_t c0 = dwt[1], cpi0 = dwt[2], lsu0 = dwt[5], fold0 = dwt[6];
-    fn();
-    const uint32_t c1 = dwt[1], cpi1 = dwt[2], lsu1 = dwt[5], fold1 = dwt[6];
-    restore_interrupts(irq);
-    const uint32_t c = c1 - c0, cpi = (cpi1 - cpi0) & 0xFF, lsu = (lsu1 - lsu0) & 0xFF, fold = (fold1 - fold0) & 0xFF;
-    Serial.printf("events %s clocks=%lu cpi=%lu lsu=%lu fold=%lu instr=%ld\n", name, (unsigned long)c,
-                  (unsigned long)cpi, (unsigned long)lsu, (unsigned long)fold, (long)(c - cpi - lsu + fold));
-}
-
-static void prof() {
-    DEMCR |= 1u << 24;
-    DWT_CTRL |= 1u;
-    struct {
-        const char *name;
-        void (*fn)(void);
-        uint8_t cra, crb;  // control registers to start from (0x11: load and start)
-        bool live;         // start from a copy of the live model
-    } const cases[] = {
-        {"none", p_none, 0, 0, false},         {"clock_idle", p_clock, 0, 0, false},
-        {"clock_ta", p_clock, 0x11, 0, false}, {"clock_ta_tb", p_clock, 0x11, 0x11, false},
-        {"clock_live", p_clock, 0, 0, true},   {"extend_ta_tb", p_extend, 0x11, 0x11, false},
-        {"extend_idle", p_extend, 0, 0, false}, {"copy", p_copy, 0, 0, false},   {"clock_q_ta_tb", p_clock_q, 0x11, 0x11, false},   {"image", p_image, 0, 0, true},
-        {"inputs_live", p_inputs, 0, 0, true},   {"write_talo", p_write, 0, 0, false},
-        {"read_icr", p_read_icr, 0x11, 0, false}, {"sio_in", p_sio, 0, 0, false},
-        {"alu64_ram", p_alu_ram, 0, 0, false}, {"alu64_flash", p_alu_flash, 0, 0, false},
-        {"ld32_ram", p_ld_ram, 0, 0, false},   {"ld32_flash", p_ld_flash, 0, 0, false},
-        {"br32_ram", p_br_ram, 0, 0, false},   {"br32_flash", p_br_flash, 0, 0, false},
-        {"br32_scratch_y", p_br_scy, 0, 0, false}, {"ldst32_ram", p_ls_ram, 0, 0, false},
-    };
-    const unsigned n = 1000;
-    for (const auto &c : cases) {
-        if (c.live) {
-            memcpy(&prof_cia, &cia, sizeof(cia));
-        } else {
-            cia_init(&prof_cia, model);
-            cia_write(&prof_cia, CIA_TALO, 0x00);
-            cia_write(&prof_cia, CIA_TAHI, 0x10);
-            cia_write(&prof_cia, CIA_TBLO, 0x00);
-            cia_write(&prof_cia, CIA_TBHI, 0x10);
-            cia_write(&prof_cia, CIA_ICR, 0x83);
-            cia_write(&prof_cia, CIA_CRA, c.cra);
-            cia_write(&prof_cia, CIA_CRB, c.crb);
-            for (unsigned i = 0; i < 4; i++) {
-                cia_clock(&prof_cia);
-            }
-        }
-        const uint32_t irq = save_and_disable_interrupts();
-        const uint32_t t = prof_time(c.fn, n);
-        restore_interrupts(irq);
-        Serial.printf("prof %s clocks=%lu.%02lu\n", c.name, (unsigned long)(t / n),
-                      (unsigned long)((t % n) / 10));
-    }
-    cia_init(&prof_cia, model);
-    prof_events("none", p_none);
-    prof_events("clock_idle", p_clock);
-    prof_events("clock_q_idle", p_clock_q);
-    cia_write(&prof_cia, CIA_CRA, 0x11);
-    cia_write(&prof_cia, CIA_CRB, 0x11);
-    for (unsigned i = 0; i < 4; i++) {
-        cia_clock(&prof_cia);
-    }
-    prof_events("clock_ta_tb", p_clock);
-    prof_events("ld32_ram", p_ld_ram);
-    Serial.println("end");
 }
 
 static void handle_command(char *line) {
@@ -221,9 +88,9 @@ static void handle_command(char *line) {
         Serial.println("ok");
 #if CIA_BUS_KINDS
     } else if (!strcmp(cmd, "kinds")) {
-        static const char *const names[7] = {"idle", "idle_full", "read", "read_full", "write", "write_full",
-                                             "stretch"};
-        for (unsigned k = 0; k < 7; k++) {
+        static const char *const names[CIA_BUS_KINDS_N] = {"idle", "idle_full", "read", "read_full",
+                                                            "write", "write_full", "stretch", "medium", "event"};
+        for (unsigned k = 0; k < CIA_BUS_KINDS_N; k++) {
             const uint32_t n = cia_bus_stats.kind_n[k];
             Serial.printf("kind %s n=%lu avg=%lu max=%lu\n", names[k], (unsigned long)n,
                           (unsigned long)(n ? cia_bus_stats.kind_sum[k] / n : 0),
@@ -233,7 +100,7 @@ static void handle_command(char *line) {
 #endif
 #if CIA_BUS_LATE
     } else if (!strcmp(cmd, "late")) {
-        static const char *const names[7] = {"I", "IF", "R", "RF", "W", "WF", "S"};
+        static const char *const names[16] = {"I", "IF", "R", "RF", "W", "WF", "S", "M", "E"};
         for (unsigned i = 0; i < cia_bus_late_n; i++) {
             Serial.print("late");
             for (unsigned k = 0; k < CIA_BUS_LATE_LEN; k++) {
@@ -247,8 +114,8 @@ static void handle_command(char *line) {
                     }
                 }
                 w[wn] = '\0';
-                Serial.printf(" %s%s%lx%s:%lu/%lu%s%s", names[e & 7u], (e & 8u) ? "*" : "", (unsigned long)((e >> 4) & 15u),
-                              (e & 0x100u) ? "!" : "", (unsigned long)(e >> 9), (unsigned long)(e2 & 0xFFFFu),
+                Serial.printf(" %s%s%lx%s:%lu/%lu%s%s", names[e & 15u] ? names[e & 15u] : "?", (e & 0x10u) ? "*" : "",
+                              (unsigned long)((e >> 5) & 15u), (e & 0x200u) ? "!" : "", (unsigned long)(e >> 10), (unsigned long)(e2 & 0xFFFFu),
                               wn ? "." : "", w);
             }
             Serial.println();
@@ -260,21 +127,6 @@ static void handle_command(char *line) {
         }
         Serial.println("end");
 #endif
-#if CIA_BUS_SEGS
-    } else if (!strcmp(cmd, "segs")) {
-        static const char *const names[6] = {"idle", "idle_full", "read", "read_full", "write", "write_full"};
-        for (unsigned k = 0; k < 6; k++) {
-            const uint32_t n = cia_bus_stats.kind_n[k];
-            Serial.printf("seg %s n=%lu", names[k], (unsigned long)n);
-            for (unsigned j = 0; j < 6; j++) {
-                Serial.printf(" %lu", (unsigned long)(n ? cia_bus_stats.seg[k][j] / n : 0));
-            }
-            Serial.println();
-        }
-        Serial.println("end");
-#endif
-    } else if (!strcmp(cmd, "prof")) {
-        prof();
     } else if (!strcmp(cmd, "regs")) {
         // A snapshot taken while core 1 runs: for debugging only.
         Serial.print("regs");

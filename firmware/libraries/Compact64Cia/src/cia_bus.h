@@ -8,16 +8,20 @@
 //   PIO0 SM0 cia_read   drives D0 to D7 for a read, from a register image
 //                       the CPU writes into its RX FIFO registers
 //   PIO0 SM1 cia_cycle  pushes one sample of the bus pins per cycle, taken
-//                       just before PHI2 falls
+//                       just before PHI2 falls (a write's data)
+//   PIO0 SM2 cia_rise   pushes one sample per cycle when PHI2 rises: the
+//                       access (A0 to A3, R/~W, ~CS) and the other inputs
 //
-// Per cycle, core 1 takes the sample, applies a write or the side effects of
-// a read, steps the model, works out what PRA and PRB read (board->inputs),
-// writes the register image for the next cycle and sets the ready flag.
-// That part has to be done before the 6510 latches the data of a read in
-// the next cycle. Then, where the model's outputs may have changed, it sets
-// the port pins (board->outputs). The model's quiet cycles (cia6526.h) and
-// an image in which only the changed words are written keep the usual cycle
-// short; in a quiet stretch (cia_bus.c) the loop only counts.
+// Per cycle, core 1 starts when PHI2 rises: it applies the side effects of
+// a read, or a write with the data from the fall, steps the model and works
+// out what PRA and PRB read (board->inputs). Once PHI2 has fallen it drives
+// ~IRQ, writes the register image for the next cycle and sets the ready
+// flag (the read driver clears it at the fall). That has to be done before
+// the 6510 latches the data of a read in the next cycle. Then, where the
+// model's outputs may have changed, it sets the port pins
+// (board->outputs). The model's quiet cycles (cia6526.h) and an image in
+// which only the changed words are written keep the usual cycle short; in a
+// quiet stretch (cia_bus.c) the loop only counts.
 //
 // The bus loop may finish a pass after the next PHI2 fall, and catch up in
 // the cycles after: a 6510 never reads a CIA sooner than 4 cycles after it
@@ -41,6 +45,9 @@ extern "C" {
 // PIO0 interrupt flag the CPU sets when the register image for the next
 // cycle is written; the read driver waits for it before it drives.
 #define CIA_PIO_IRQ_READY 0
+// PIO0 IRQ flag the read driver sets when it gives up on a read: the
+// loop's image was not ready by the fall (the read is not driven).
+#define CIA_PIO_IRQ_MISSED 1
 
 // Bits of the cycle sample (GPIO0 to GPIO26).
 #define CIA_S_D 0x000000FFu
@@ -82,27 +89,26 @@ typedef struct {
     uint32_t pc_mask;
 } cia_board_t;
 
+#define CIA_BUS_KINDS_N 9
+
 typedef struct {
     uint32_t cycles;
     uint32_t reads;
     uint32_t writes;
     uint32_t resets;
     uint32_t overruns;  // checks that found cycle samples lost: the loop was too slow
+    uint32_t missed;    // checks (about every 256 cycles) that found a read not driven: the loop was too late
     uint32_t quiet;     // cycles in which the model took its fast path
     uint32_t lagging;   // passes that began with their sample already waiting
     uint32_t ready_max; // longest time from taking a sample to the ready flag, in clocks
     uint64_t ready_sum; // sum of those, for the average
     uint32_t loop_max;  // longest pass of the loop, in clocks, from taking a sample
     uint64_t loop_sum;  // sum of all passes, for the average
-    // Passes by kind: no access, read, write; each with a quiet or a full
-    // model cycle (index access * 2 + full); 6: quiet stretch. Only with
-    // CIA_BUS_KINDS.
-    uint32_t kind_n[7], kind_max[7];
-    uint64_t kind_sum[7];
-    // Clocks per part of the passes of kinds 0 to 5: before the access,
-    // access and TOD, model step, inputs, image and ready, after ready.
-    // Only with CIA_BUS_SEGS (cia_bus.c).
-    uint64_t seg[6][6];
+    // Passes by kind (cia_bus.c): slow passes with no access, a read, a
+    // write, each with a quiet or a full model cycle (index access * 2 +
+    // full); 6: stretch; 7: medium; 8: event. Only with CIA_BUS_KINDS.
+    uint32_t kind_n[CIA_BUS_KINDS_N], kind_max[CIA_BUS_KINDS_N];
+    uint64_t kind_sum[CIA_BUS_KINDS_N];
 } cia_bus_stats_t;
 
 // Core 1 adds its counts every 256 cycles.
@@ -114,15 +120,6 @@ extern volatile cia_bus_stats_t cia_bus_stats;
 // cycles, lagging passes and the longest time to ready.
 #ifndef CIA_BUS_KINDS
 #define CIA_BUS_KINDS 0
-#endif
-
-// Tuning build: clocks per part of a pass (cia_bus_stats.seg), at a cost
-// of a few dozen clocks per pass. Needs CIA_BUS_KINDS.
-#ifndef CIA_BUS_SEGS
-#define CIA_BUS_SEGS 0
-#endif
-#if CIA_BUS_SEGS && !CIA_BUS_KINDS
-#error "CIA_BUS_SEGS needs CIA_BUS_KINDS"
 #endif
 
 // Tuning build: the log of late reads (cia_bus.c), about 15 clocks per pass.

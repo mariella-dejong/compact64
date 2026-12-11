@@ -16,7 +16,9 @@
 ; A3 select until PHI2 falls. The CPU writes the image after the previous
 ; cycle and then sets interrupt flag 0 (CIA_PIO_IRQ_READY); a read waits for
 ; it, so the image only has to be ready by the 6510's data setup time, not
-; when PHI2 rises. The flag is cleared when PHI2 falls.
+; when PHI2 rises. Without it by the time PHI2 falls, the read is not
+; driven at all (never into the next cycle). The flag is cleared when PHI2
+; falls. jmp_pin PHI2; mov status: all ones while flag 0 is set.
 .program cia_read
 .fifo txget
 .wrap_target
@@ -25,14 +27,13 @@
     out isr, 2              ; A1, A0: byte in the entry
     out y, 2                ; A3, A2: entry
     out null, 13
-    out x, 2                ; R/~W + 2 * ~CS; 1 is a selected read
-    jmp x-- not_write
-    jmp done                ; 0: a selected write
-not_write:
-    jmp !x read
-    jmp done                ; 2, 3: not selected
+    out x, 1                ; R/~W
+    jmp !x done             ; a write
+    out x, 1                ; ~CS
+    jmp x-- done            ; not selected
 read:
-    wait 1 irq 0            ; the image of this cycle is written
+    mov x, status           ; the image of this cycle is written
+    jmp !x not_ready
     mov osr, rxfifo[y]
     mov y, isr
 shift:
@@ -47,11 +48,16 @@ done:
     mov pindirs, null
     irq clear 0
 .wrap
+not_ready:
+    jmp pin read            ; PHI2 still high: look again
+    irq nowait 1            ; a missed read (cia_bus_stats.missed)
+    jmp done
 
 ; Cycle sampler. While PHI2 is high, samples GPIO0 to GPIO26 (IN_COUNT 27)
-; again and again; when PHI2 falls, pushes the last sample: D0 to D7, A0 to
-; A3, CNT, SP, ~RESET, ~FLAG, R/~W and ~CS as they were at the end of the
-; cycle. One word per cycle; jmp_pin PHI2.
+; again and again; when PHI2 falls, pushes the last sample: D0 to D7 of a
+; write as they were at the end of the cycle (the CPU uses only those). One
+; word per cycle, which also tells the CPU that PHI2 has fallen; jmp_pin
+; PHI2.
 .program cia_cycle
 .wrap_target
     wait 1 gpio 24
@@ -59,4 +65,17 @@ hold:
     mov isr, pins
     jmp pin hold
     push noblock
+.wrap
+
+; Rise sampler. When PHI2 rises, pushes one sample of GPIO0 to GPIO26
+; (IN_COUNT 27), taken when the read driver takes the address: A0 to A3,
+; R/~W, ~CS, CNT, SP, ~RESET and ~FLAG of this cycle's access. The CPU
+; starts on the cycle with it, half a cycle before PHI2 falls (only a write
+; also needs the cycle sampler's word, for its data).
+.program cia_rise
+.wrap_target
+    wait 1 gpio 24
+    mov isr, pins
+    push noblock
+    wait 0 gpio 24
 .wrap

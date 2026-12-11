@@ -13,6 +13,7 @@
 #define cia_tod_tick ref_cia_tod_tick
 #define cia_clock_full ref_cia_clock_full
 #define cia_clock_quiet ref_cia_clock_quiet
+#define cia_quiet_pipes ref_cia_quiet_pipes
 #define cia_clock ref_cia_clock
 #define cia_read ref_cia_read
 #define cia_irq ref_cia_irq

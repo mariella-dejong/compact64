@@ -6,7 +6,6 @@
 
 #include "c64cia_pins.h"
 #include "cia6526.h"
-#include "cia_ahead.h"
 #include "cia_bus.h"
 
 #endif
