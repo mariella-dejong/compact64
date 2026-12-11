@@ -92,7 +92,7 @@ typedef struct {
     // Interrupts.
     uint8_t icr;       // pending sources, bits 0 to 4
     uint8_t imr;       // mask
-    uint8_t irq_pipe;  // interrupt output delay
+    uint8_t irq_pipe;  // 1: bit 7 is set in the next cycle; 2: an ICR write starts the delay
     bool irq_out;      // ICR bit 7: an enabled interrupt is pending
     bool irq_prev;     // bit 7 at the end of the previous cycle
     bool irq_pin;      // interrupt output, one cycle after bit 7
@@ -130,6 +130,13 @@ typedef struct {
     // take the fast path, and what it subtracts from each counter in them.
     uint16_t quiet;
     uint8_t quiet_dec_a, quiet_dec_b;
+    // Timers (bit 0 A, bit 1 B) whose pipeline still moves after a control
+    // register write, in quiet cycles (cia_quiet_pipes).
+    uint8_t quiet_pipes;
+    // Timers (bit 0 A, bit 1 B, as their ICR bits) running from a latch of 0:
+    // they underflow in every cycle, the same way each time, which a quiet
+    // cycle does too (cia_quiet_loop).
+    uint8_t quiet_loop;
 } cia_t;
 
 void cia_init(cia_t *cia, cia_model_t model);
@@ -184,8 +191,150 @@ unsigned cia_tod_tick(cia_t *cia);
 // (quiet.c) checks that cycle by cycle.
 void cia_clock_full(cia_t *cia);
 
-// A quiet cycle: no timer reloads, underflows or pipeline changes, no
-// serial port activity and no CNT edge, so only the running counters, the
+void cia_quiet_pipes(cia_t *cia);
+
+// Timer pipeline bits (see cia6526.c).
+#define CIA_P_COUNT2 0x01
+#define CIA_P_COUNT3 0x02
+#define CIA_P_FLOAD 0x04
+#define CIA_P_LOAD1 0x08
+#define CIA_P_ONESHOT0 0x10
+#define CIA_P_RELOAD 0x20
+
+// What a timer does in the next cycle without an event.
+#define CIA_T_BUSY 0      // its pipeline moves
+#define CIA_T_STEADY 1    // nothing changes
+#define CIA_T_COUNTING 2  // counts PHI2, at least 2 away from an underflow
+
+// One quiet cycle of a timer whose pipeline moves after a control register
+// write (quiet_pipes): timer_clock() and timer_next() for that case,
+// shortened. It is at least 2 away from an underflow, and with no reload in
+// the pipeline (the cycle after an underflow is a full one too, which ends
+// quiet_pipes), no underflow can come of the step. *c is its counter.
+CIA_INLINE unsigned cia_pipe_step(cia_timer_t *t, uint16_t *c, bool phi2) {
+    const uint8_t cr = t->cr;
+    const uint8_t pipe = t->pipe;
+    const uint8_t one = (cr & 0x08) ? CIA_P_ONESHOT0 : 0;  // ONESHOT
+    const bool count = (cr & 0x01) && phi2;                // START
+    uint16_t v = *c;
+    if (pipe & CIA_P_COUNT3) {
+        v--;
+    }
+    uint8_t next = one;
+    if (count) {
+        next |= CIA_P_COUNT2;
+    }
+    if (pipe & CIA_P_COUNT2) {
+        next |= CIA_P_COUNT3;
+    }
+    if (pipe & CIA_P_FLOAD) {
+        next |= CIA_P_LOAD1;
+    }
+    if (pipe & CIA_P_LOAD1) {
+        v = t->latch;
+        next &= (uint8_t)~CIA_P_COUNT3;
+    }
+    *c = v;
+    t->pipe = next;
+    t->underflow = false;
+    if (count) {
+        return (next == (CIA_P_COUNT2 | CIA_P_COUNT3 | one) && v >= 2) ? CIA_T_COUNTING : CIA_T_BUSY;
+    }
+    return next == one ? CIA_T_STEADY : CIA_T_BUSY;
+}
+
+// The quiet cycle's step of the pipelines in quiet_pipes, on the counters
+// as one word (timer A low, timer B high) and the quiet count, as the bus
+// loop keeps them: once a timer's pipeline is steady, or counting PHI2 at
+// least 2 away from an underflow, it leaves quiet_pipes and moves on as in
+// other quiet cycles (quiet_dec, quiet as after a full cycle).
+CIA_INLINE void cia_quiet_pipes_w(cia_t *cia, uint32_t *w1, uint32_t *q) {
+    uint8_t qp = cia->quiet_pipes;
+    if (qp & 1u) {
+        uint16_t c = (uint16_t)*w1;
+        const unsigned r = cia_pipe_step(&cia->ta, &c, !(cia->ta.cr & 0x20));  // CRA INMODE
+        *w1 = (*w1 & 0xFFFF0000u) | c;
+        if (r != CIA_T_BUSY) {
+            qp &= (uint8_t)~1u;
+            cia->quiet_dec_a = r == CIA_T_COUNTING;
+            if (r == CIA_T_COUNTING && c - 1u < *q) {
+                *q = c - 1u;
+            }
+        }
+    }
+    if (qp & 2u) {
+        uint16_t c = (uint16_t)(*w1 >> 16);
+        const unsigned r = cia_pipe_step(&cia->tb, &c, !(cia->tb.cr & 0x60));  // CRB INMODE
+        *w1 = (*w1 & 0xFFFFu) | ((uint32_t)c << 16);
+        if (r != CIA_T_BUSY) {
+            qp &= (uint8_t)~2u;
+            cia->quiet_dec_b = r == CIA_T_COUNTING;
+            if (r == CIA_T_COUNTING && c - 1u < *q) {
+                *q = c - 1u;
+            }
+        }
+    }
+    cia->quiet_pipes = qp;
+}
+
+// A write that changes nothing: the value the register holds already, for
+// the registers where storing it again has no side effect (as the dummy
+// write of a 6510 read-modify-write often is). cia_write() may be left out
+// for it.
+CIA_INLINE bool cia_write_noop(const cia_t *cia, unsigned reg, uint8_t value) {
+    switch (reg) {
+    case CIA_PRA:
+        return value == cia->pra;
+    case CIA_DDRA:
+        return value == cia->ddra;
+    case CIA_DDRB:
+        return value == cia->ddrb;
+    case CIA_TALO:
+        return value == (uint8_t)cia->ta.latch && !cia->quiet_loop;
+    case CIA_TBLO:
+        return value == (uint8_t)cia->tb.latch && !cia->quiet_loop;
+    case CIA_CRA:
+        return value == cia->ta.cr && !cia->quiet_loop;  // LOAD is never set in cr
+    case CIA_CRB:
+        return value == cia->tb.cr && !cia->quiet_loop;
+    default:
+        return false;
+    }
+}
+
+// A ~FLAG edge (flag_in differs from flag_prev) in a quiet cycle: a falling
+// one sets ICR bit 4. Returns true if that starts the interrupt.
+CIA_INLINE bool cia_flag_edge(cia_t *cia) {
+    bool start = false;
+    if (!cia->flag_in) {
+        cia->icr |= CIA_INT_FLAG;
+        start = (cia->imr & CIA_INT_FLAG) && !cia->irq_out;
+    }
+    cia->flag_prev = cia->flag_in;
+    return start;
+}
+
+// The timers in quiet_loop, in a quiet cycle: their toggle flips, their ICR
+// bit is set again (after an ICR read). Returns true if that starts the
+// interrupt.
+CIA_INLINE bool cia_quiet_loop(cia_t *cia) {
+    const uint8_t loop = cia->quiet_loop;
+    if (loop & 1u) {
+        cia->ta.toggle = !cia->ta.toggle;
+    }
+    if (loop & 2u) {
+        cia->tb.toggle = !cia->tb.toggle;
+    }
+    if (loop & ~cia->icr) {
+        cia->icr |= loop;
+        return (loop & cia->imr) && !cia->irq_out;
+    }
+    return false;
+}
+
+// A quiet cycle: no timer reloads or underflows, no serial port activity
+// and no CNT edge, so only the running counters, the pipelines of timers
+// started, stopped or loaded by a control register write (quiet_pipes), the
 // interrupt output's pipeline and ~PC move, and ~FLAG edges (a falling one
 // sets ICR bit 4 and may start an interrupt). Returns false, and changes
 // nothing, if this cycle is not one.
@@ -193,29 +342,38 @@ CIA_INLINE bool cia_clock_quiet(cia_t *cia) {
     if (!cia->quiet || cia->cnt_in != cia->cnt_prev) {
         return false;
     }
+    // A timer whose pipeline moves may count in this cycle: it must be at
+    // least 2 away from an underflow.
+    if (cia->quiet_pipes && (((cia->quiet_pipes & 1u) && cia->ta.counter < 2) ||
+                             ((cia->quiet_pipes & 2u) && cia->tb.counter < 2))) {
+        return false;
+    }
     // Only a ~FLAG edge can make a source pending in a quiet cycle; any
     // other source that is pending and enabled has already started the
     // interrupt (irq_out or irq_pipe set).
     bool start = false;
     if (cia->flag_in != cia->flag_prev) {
-        if (!cia->flag_in) {
-            cia->icr |= CIA_INT_FLAG;
-            start = (cia->imr & CIA_INT_FLAG) && !cia->irq_out;
-        }
-        cia->flag_prev = cia->flag_in;
+        start = cia_flag_edge(cia);
     }
     cia->quiet--;
     cia->ta.counter = (uint16_t)(cia->ta.counter - cia->quiet_dec_a);
     cia->tb.counter = (uint16_t)(cia->tb.counter - cia->quiet_dec_b);
+    if (cia->quiet_pipes) {
+        cia_quiet_pipes(cia);
+    }
+    if (cia->quiet_loop && cia_quiet_loop(cia)) {
+        start = true;
+    }
     // As in cia_clock_full: bit 7 one cycle after the source (6526) or in
     // the same cycle (8521), the pin one cycle after bit 7.
     cia->irq_pin = cia->irq_prev;
-    if (cia->irq_pipe) {
+    if (cia->irq_pipe == 1) {
         cia->irq_out = true;
         cia->irq_pipe = 0;
-    } else if (start) {
+    } else if (start || cia->irq_pipe) {  // irq_pipe 2: an ICR write's start
         if (cia->model == CIA_MODEL_8521) {
             cia->irq_out = true;
+            cia->irq_pipe = 0;
         } else {
             cia->irq_pipe = 1;
         }

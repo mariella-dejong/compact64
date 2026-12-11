@@ -52,13 +52,13 @@
 #define CRB_INMODE 0x60
 #define CRB_ALARM 0x80
 
-// Timer pipeline bits.
-#define P_COUNT2 0x01
-#define P_COUNT3 0x02
-#define P_FLOAD 0x04
-#define P_LOAD1 0x08
-#define P_ONESHOT0 0x10
-#define P_RELOAD 0x20
+// Timer pipeline bits (cia6526.h).
+#define P_COUNT2 CIA_P_COUNT2
+#define P_COUNT3 CIA_P_COUNT3
+#define P_FLOAD CIA_P_FLOAD
+#define P_LOAD1 CIA_P_LOAD1
+#define P_ONESHOT0 CIA_P_ONESHOT0
+#define P_RELOAD CIA_P_RELOAD
 
 // Four TOD bytes, word aligned: one compare. __builtin_memcpy of a
 // constant 4 bytes is a single load (no call into memcpy, which lives in
@@ -236,18 +236,30 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
         break;
     case CIA_TALO:
         cia->ta.latch = (uint16_t)((cia->ta.latch & 0xFF00) | value);
+        if (cia->quiet_loop & 1u) {
+            cia->quiet = 0;  // the next reload takes it
+        }
         break;
     case CIA_TAHI:
         cia->ta.latch = (uint16_t)((cia->ta.latch & 0x00FF) | (value << 8));
+        if (cia->quiet_loop & 1u) {
+            cia->quiet = 0;
+        }
         if (!(cia->ta.cr & CR_START)) {
             load_stopped(cia, &cia->ta);
         }
         break;
     case CIA_TBLO:
         cia->tb.latch = (uint16_t)((cia->tb.latch & 0xFF00) | value);
+        if (cia->quiet_loop & 2u) {
+            cia->quiet = 0;
+        }
         break;
     case CIA_TBHI:
         cia->tb.latch = (uint16_t)((cia->tb.latch & 0x00FF) | (value << 8));
+        if (cia->quiet_loop & 2u) {
+            cia->quiet = 0;
+        }
         if (!(cia->tb.cr & CR_START)) {
             load_stopped(cia, &cia->tb);
         }
@@ -276,14 +288,29 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
             cia->imr &= (uint8_t)~value;
         }
         // Only an enabled source that is pending, with bit 7 still clear,
-        // starts the interrupt output.
-        if (!CIA_FAST_PATHS || (!cia->irq_out && (cia->icr & cia->imr))) {
-            cia->quiet = 0;
+        // starts the interrupt output: in this cycle's clock, which may stay
+        // a quiet one (irq_pipe 2). One already started (irq_pipe 1) sets
+        // bit 7 in it anyway.
+#if CIA_FAST_PATHS
+        if (!cia->irq_out && !cia->irq_pipe && (cia->icr & cia->imr)) {
+            cia->irq_pipe = 2;
         }
+#else
+        cia->quiet = 0;
+#endif
         break;
     case CIA_CRA:
-        if (!cr_keeps_quiet(cia->ta.cr, value)) {
+        if (cia->quiet_loop) {
+            cia->quiet = 0;  // a timer's loop, or what it does, may change
+        } else if (!cr_keeps_quiet(cia->ta.cr, value)) {
+            // Its pipeline moves in quiet cycles (cia_quiet_pipes), as long
+            // as no underflow can come of it.
+#if CIA_FAST_PATHS
+            cia->quiet_pipes |= 1u;
+            cia->quiet_dec_a = 0;  // timer_clock() counts it now
+#else
             cia->quiet = 0;
+#endif
         }
         if ((value ^ cia->ta.cr) & CRA_SPMODE) {
             // Switching the serial port direction ends a transfer.
@@ -294,8 +321,15 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
         write_cr(&cia->ta, value);
         break;
     default:
-        if (!cr_keeps_quiet(cia->tb.cr, value)) {
+        if (cia->quiet_loop) {
             cia->quiet = 0;
+        } else if (!cr_keeps_quiet(cia->tb.cr, value)) {
+#if CIA_FAST_PATHS
+            cia->quiet_pipes |= 2u;
+            cia->quiet_dec_b = 0;
+#else
+            cia->quiet = 0;
+#endif
         }
         write_cr(&cia->tb, value);
         break;
@@ -350,7 +384,7 @@ unsigned CIA_FN(cia_tod_tick)(cia_t *cia) {
 }
 
 // Timer steps for quiet cycles (see below): what timer_clock() found.
-enum { T_BUSY, T_STEADY, T_COUNTING };
+enum { T_BUSY = CIA_T_BUSY, T_STEADY = CIA_T_STEADY, T_COUNTING = CIA_T_COUNTING };
 
 // One cycle of a timer. phi2: counts PHI2; step: a CNT edge or timer A
 // underflow to count in this cycle. The three usual cases come first and
@@ -439,22 +473,60 @@ static inline __attribute__((always_inline)) unsigned timer_next(const cia_timer
 }
 #endif
 
+#if CIA_FAST_PATHS
+// A timer that underflows in every cycle from a latch of 0, the same way
+// each time (counting PHI2, continuous): the pipeline reloads 0 and counts
+// again. With its output on PB6 or PB7 in toggle mode, the pin would change
+// in every cycle, so not that.
+static inline __attribute__((always_inline)) bool timer_loops(const cia_timer_t *t) {
+    return t->underflow && (t->cr & (CR_START | CR_ONESHOT)) == CR_START && t->pipe == (P_COUNT2 | P_RELOAD) &&
+           !t->counter && !t->latch && (t->cr & (CR_PBON | CR_OUTMODE)) != (CR_PBON | CR_OUTMODE);
+}
+#endif
+
 // Quiet cycles. After a full cycle, the next ones are quiet while nothing
 // can change but the counters of timers that count PHI2 and are at least 2
 // away from an underflow: no reload, load or underflow in a pipeline, no
 // in output mode no byte waiting to be loaded into an empty shift register
 // (a byte being shifted out only moves at timer A underflows, which are full
-// cycles). What could end that early zeroes cia->quiet: writes to CRA, CRB
-// that change how a timer counts, ICR writes that enable a pending source,
-// TAHI or TBHI of a stopped timer with a busy pipeline, SDR in output mode
-// with an empty shift register, and an alarm match. CNT edges end it in
+// cycles). What could end that early zeroes cia->quiet: TAHI or TBHI of a
+// stopped timer with a busy pipeline, SDR in output mode with an empty shift
+// register, an alarm match, and while a timer loops on a latch of 0
+// (quiet_loop) writes to CRA, CRB and its latch. CNT edges end it in
 // cia_clock_quiet(); while it lasts, an enabled source that is pending has
 // started its interrupt already (irq_out or irq_pipe set), and the quiet
-// path moves that pipeline on.
-// Reads, and writes of the
-// ports, the latches and TOD, keep it: the fast path does what the full one
-// does with them (~PC, ~IRQ after an ICR read).
+// path moves that pipeline on. Reads, and writes of the ports, the latches,
+// TOD and ICR, keep it: the fast path does what the full one does with them
+// (~PC, ~IRQ after an ICR read, an interrupt an ICR write enables). So do
+// CRA and CRB writes: one that changes how a timer counts sets its pipeline
+// moving in the quiet cycles (quiet_pipes, below).
+#if CIA_FAST_PATHS
+// The pipelines that move in a quiet cycle (cia_clock_quiet), after a
+// control register write: each such timer is at least 2 away from an
+// underflow, and a quiet cycle has no CNT edge or timer A underflow to
+// count, so its cycle is timer_clock() without an event. Once its pipeline
+// is steady, or counting PHI2 at least 2 away from an underflow, it moves on
+// as in other quiet cycles.
+//
+// The step itself is cia_quiet_pipes_w() (cia6526.h), which the bus loop
+// also uses with its own copy of the counters.
+void CIA_FN(cia_quiet_pipes)(cia_t *cia) {
+    uint32_t w1 = (uint32_t)cia->ta.counter | ((uint32_t)cia->tb.counter << 16);
+    uint32_t q = cia->quiet;
+    cia_quiet_pipes_w(cia, &w1, &q);
+    cia->ta.counter = (uint16_t)w1;
+    cia->tb.counter = (uint16_t)(w1 >> 16);
+    cia->quiet = (uint16_t)q;
+}
+#else
+void CIA_FN(cia_quiet_pipes)(cia_t *cia) {
+    (void)cia;
+}
+#endif
+
 void CIA_FN(cia_clock_full)(cia_t *cia) {
+    cia->quiet_pipes = 0;
+    cia->quiet_loop = 0;
     const bool cnt_in = cia->cnt_in;
     const bool cnt_rise = cnt_in && !cia->cnt_prev;
     cia->cnt_prev = cnt_in;
@@ -526,10 +598,10 @@ void CIA_FN(cia_clock_full)(cia_t *cia) {
     // it was at the end of that cycle: a read of ICR does not take back an
     // interrupt that bit 7 has already shown (ICR01, IMR, CIA2TA).
     cia->irq_pin = cia->irq_prev;
-    if (cia->irq_pipe) {
+    if (cia->irq_pipe == 1) {
         cia->irq_out = true;
     }
-    cia->irq_pipe = 0;
+    cia->irq_pipe = 0;  // a start (2) is taken from ICR and the mask below
     if (!cia->irq_out && (cia->icr & cia->imr)) {
         if (cia->model == CIA_MODEL_8521) {
             cia->irq_out = true;
@@ -552,12 +624,25 @@ void CIA_FN(cia_clock_full)(cia_t *cia) {
     // timer that was busy in this cycle may still be steady or counting from
     // the next one on (after a start or a reload).
     unsigned qa = qa0, qb = qb0;
+    uint8_t loop = 0;
+    const uint8_t mb = cia->tb.cr & CRB_INMODE;
     if (qa == T_BUSY) {
         qa = timer_next(&cia->ta, !ta_cnt, false);
+        // A loop if nothing counts its underflows: timer B (started, on
+        // timer A) or the serial port (output, shifting or loading).
+        if (qa == T_BUSY && !ta_cnt && timer_loops(&cia->ta) &&
+            !(mb >= 0x40 && (cia->tb.cr & CR_START)) &&
+            !((cia->ta.cr & CRA_SPMODE) && (cia->sr_count || cia->sdr_full))) {
+            qa = T_STEADY;
+            loop = 1u;
+        }
     }
     if (qb == T_BUSY && qa != T_BUSY) {
-        const uint8_t mb = cia->tb.cr & CRB_INMODE;
         qb = timer_next(&cia->tb, mb == 0x00, mb >= 0x40 && cia->ta.underflow);
+        if (qb == T_BUSY && mb == 0x00 && timer_loops(&cia->tb)) {
+            qb = T_STEADY;
+            loop |= 2u;
+        }
     }
     if (qa != T_BUSY && qb != T_BUSY && (!(cia->ta.cr & CRA_SPMODE) || cia->sr_count || !cia->sdr_full)) {
         unsigned quiet = 0xFFFF;
@@ -570,6 +655,7 @@ void CIA_FN(cia_clock_full)(cia_t *cia) {
             quiet = cia->tb.counter - 1u;
         }
         cia->quiet = (uint16_t)quiet;
+        cia->quiet_loop = loop;
     }
 #endif
 }
