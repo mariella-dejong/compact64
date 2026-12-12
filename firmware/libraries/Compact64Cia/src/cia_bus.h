@@ -64,22 +64,18 @@ typedef struct {
     // Sets cia->pa_pins and cia->pb_pins to what reads of PRA and PRB return
     // in the next cycle: the pins, and 0 where the port drives 0, as the pin
     // will be once outputs() has set it. Called after the model has stepped
-    // and before the ready flag, in a cycle in which the port's output
-    // levels or the input pins may have changed (levels: the former). in,
-    // in_hi: GPIO0 to GPIO31 and GPIO32 to GPIO47, masked with in_mask and
-    // in_mask_hi. Without levels the board may keep the last levels. Returns
-    // true if PRA or PRB changed. As the loop skips the call when levels is
-    // false and in, in_hi are as in the last call, the result may depend on
-    // nothing but these.
-    bool (*inputs)(cia_t *cia, bool levels, uint32_t in, uint32_t in_hi);
-    // Sets the controller's output pins from the model (ports, extra lines;
-    // not ~PC, see pc_mask). Called after the ready flag, in a cycle in which
-    // they may have changed (a port write, a full model cycle with a timer on
-    // PB6 or PB7) and in the cycle after.
-    void (*outputs)(cia_t *cia);
-    // Called once when ~RESET is low, after the model has been reset:
-    // release every output.
-    void (*reset)(cia_t *cia);
+    // and before the ready flag, only in a cycle in which the port's output
+    // levels or the input pins changed. levels: the port output levels
+    // (cia_pa_out() | cia_pb_out() << 8). in, in_hi: GPIO0 to GPIO31 and
+    // GPIO32 to GPIO47, masked with in_mask and in_mask_hi. Returns true if
+    // PRA or PRB changed. The result must depend on nothing but the
+    // arguments and cia->pa_pins, cia->pb_pins.
+    bool (*inputs)(cia_t *cia, uint32_t levels, uint32_t in, uint32_t in_hi);
+    // Sets the controller's output pins (ports, extra lines; not ~PC, see
+    // pc_mask) from the port output levels, as for inputs(), and from
+    // nothing else. Called after the ready flag, only when they changed, and
+    // after a reset (all released).
+    void (*outputs)(uint32_t levels);
     // The input pins inputs() reads.
     uint32_t in_mask, in_mask_hi;
     // ~PC in GPIO0 to GPIO31, open drain (output enable pulls it low; the
@@ -89,7 +85,7 @@ typedef struct {
     uint32_t pc_mask;
 } cia_board_t;
 
-#define CIA_BUS_KINDS_N 9
+#define CIA_BUS_KINDS_N 10
 
 typedef struct {
     uint32_t cycles;
@@ -106,7 +102,8 @@ typedef struct {
     uint64_t loop_sum;  // sum of all passes, for the average
     // Passes by kind (cia_bus.c): slow passes with no access, a read, a
     // write, each with a quiet or a full model cycle (index access * 2 +
-    // full); 6: stretch; 7: medium; 8: event. Only with CIA_BUS_KINDS.
+    // full); 6: stretch; 7: medium; 8: event; 9: write pass. Only with
+    // CIA_BUS_KINDS.
     uint32_t kind_n[CIA_BUS_KINDS_N], kind_max[CIA_BUS_KINDS_N];
     uint64_t kind_sum[CIA_BUS_KINDS_N];
 } cia_bus_stats_t;

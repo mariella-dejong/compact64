@@ -94,8 +94,13 @@ static void __attribute__((noinline)) __not_in_flash_func(note_pass)(unsigned ki
     ring_i = (ring_i + 1) & (CIA_BUS_LATE_LEN - 1);
     // This pass's sample holds a read (served with the last pass's image),
     // or the last pass changed ~IRQ.
+    // Or the read driver gave up on this pass's read (always logged).
     const bool read = !(s & CIA_S_CS) && (s & CIA_S_RW);
-    if ((read || prev_irq_chg) && prev_rf > cia_bus_late_min && cia_bus_late_n < CIA_BUS_LATE_N) {
+    const bool missed = pio0->irq & (1u << CIA_PIO_IRQ_MISSED);
+    if (missed) {
+        pio0->irq = 1u << CIA_PIO_IRQ_MISSED;
+    }
+    if ((missed || ((read || prev_irq_chg) && prev_rf > cia_bus_late_min)) && cia_bus_late_n < CIA_BUS_LATE_N) {
         for (unsigned k = 0; k < CIA_BUS_LATE_LEN; k++) {
             cia_bus_late[cia_bus_late_n][k] = ring[(ring_i + k) & (CIA_BUS_LATE_LEN - 1)];
             cia_bus_late2[cia_bus_late_n][k] = ring2[(ring_i + k) & (CIA_BUS_LATE_LEN - 1)];
@@ -296,6 +301,7 @@ enum {
     K_STRETCH = 6,
     K_MEDIUM = 7,
     K_EVENT = 8,
+    K_LEAN_WRITE = 9,  // the write pass
 };
 
 typedef struct {
@@ -394,11 +400,11 @@ static void __not_in_flash_func(publish)(acc_t *a) {
 // The loop's state, shared by its passes (core 1 only).
 typedef struct {
     cia_t *cia;
-    bool (*inputs)(cia_t *, bool, uint32_t, uint32_t);
-    void (*outputs)(cia_t *);
-    void (*reset)(cia_t *);
+    bool (*inputs)(cia_t *, uint32_t, uint32_t, uint32_t);
+    void (*outputs)(uint32_t);
     uint32_t in_mask, in_mask_hi, pc_mask;
     uint32_t prev;     // the last sample
+    unsigned image_next;  // image words a pass handing on to the slow pass changed (W_*)
     uint32_t tod_seen; // TOD edges taken from cia_bus_tod_edges
     // The pins inputs() was last called with: it is only called again when
     // they or the port levels may have changed.
@@ -479,7 +485,9 @@ static void __attribute__((noinline)) __not_in_flash_func(count_kind)(unsigned k
 //            ~RESET, the port outputs.
 //
 // The read driver gives up on a read whose image is not ready by the fall:
-// that read is not driven at all (cia_bus_stats.missed).
+// that read is not driven at all (cia_bus_stats.missed). ~IRQ for a cycle
+// is set after the fall of the cycle before; a pass that ends after that
+// fall sets it itself (irq_early), so that it need not wait for the next.
 //
 // The slow pass is a function of its own, so that the other passes keep
 // their values in registers. Its state is in L.
@@ -488,6 +496,21 @@ static void __attribute__((noinline)) __not_in_flash_func(count_kind)(unsigned k
 // read of any other register changes nothing, so a stretch serves it from
 // the image and goes on.
 #define READ_EFFECTS ((1u << CIA_PRB) | (1u << CIA_TOD10) | (1u << CIA_TODHR) | (1u << CIA_ICR))
+
+// At the end of a pass that ran past the next cycle's PHI2 fall: ~IRQ for
+// the cycle after that may change now, so it need not wait for the next
+// pass (which sets it after taking that fall).
+static inline __attribute__((always_inline)) void irq_early(const cia_t *cia, pio_hw_t *pio) {
+    if (cia->irq_prev != L.irq_shown && !(pio->fstat & EMPTY_CYCLE)) {
+        L.irq_shown = cia->irq_prev;
+        set_irq(L.irq_shown, L.irq_pp);
+    }
+}
+
+// The port output levels, as the board hooks take them.
+static inline __attribute__((always_inline)) uint32_t port_levels(const cia_t *c) {
+    return cia_pa_out(c) | ((uint32_t)cia_pb_out(c) << 8);
+}
 
 static inline __attribute__((always_inline)) bool stretch_access_ok(uint32_t s) {
     return (s & CIA_S_CS) || ((s & CIA_S_RW) && !((READ_EFFECTS >> cia_s_reg(s)) & 1u));
@@ -505,6 +528,11 @@ static inline __attribute__((always_inline)) bool pipes_ok(const cia_t *c, uint3
 static inline __attribute__((always_inline)) bool moving(const cia_t *c) {
     return c->irq_pipe || c->quiet_pipes || c->quiet_loop || c->pc || c->pc_next || c->irq_pin != c->irq_out ||
            c->irq_prev != c->irq_out;
+}
+
+// Whether this cycle has a TOD edge (tod_edge() takes it).
+static inline __attribute__((always_inline)) bool tod_pending(uint32_t s, uint32_t prev) {
+    return L.tod_pin ? ((s & ~prev) & CIA_S_TOD_BENCH) != 0 : cia_bus_tod_edges != L.tod_seen;
 }
 
 // The TOD edge of this cycle, if any (the bench pin's rising edge, or one
@@ -546,11 +574,11 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
         set_irq(false, L.irq_pp);
         L.pc_shown = false;
         sio_hw->gpio_oe_clr = L.pc_mask;
-        L.shown_levels = 0xFFFFFFFFu;
-        L.reset(cia);
+        L.shown_levels = port_levels(cia);  // all released
+        L.outputs(L.shown_levels);
         L.last_in = sio_hw->gpio_in & L.in_mask;
         L.last_in_hi = sio_hw->gpio_hi_in & L.in_mask_hi;
-        L.inputs(cia, true, L.last_in, L.last_in_hi);
+        L.inputs(cia, L.shown_levels, L.last_in, L.last_in_hi);
         if (!fell) {
             (void)take_fall();
         }
@@ -582,7 +610,8 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
     cia->sp_in = s & CIA_S_SP;
     cia->flag_in = s & CIA_S_FLAG;
     unsigned kind = K_IDLE;
-    unsigned image = 0;           // image words besides the counters that may have changed
+    unsigned image = L.image_next;  // image words besides the counters that may have changed
+    L.image_next = 0;
     bool levels = L.pulse_prev;  // the port's output levels may have changed
     bool pulse = false;
     if (!(s & CIA_S_CS)) {
@@ -590,7 +619,7 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
         if (s & CIA_S_RW) {
             cia_read_effects(cia, reg);
             kind = K_READ;
-            image = reg == CIA_ICR ? W_CTRL : (reg == CIA_TOD10 || reg == CIA_TODHR) ? W_TOD : 0;
+            image |= reg == CIA_ICR ? W_CTRL : (reg == CIA_TOD10 || reg == CIA_TODHR) ? W_TOD : 0;
             COUNT(L.acc.reads++);
         } else {
             // The data comes with the fall: everything before this point is
@@ -611,7 +640,7 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
             // The written register's word; a TOD write may also set the
             // alarm in ICR. (Latches, ICR's mask and the port registers
             // only show through the counters, a full cycle or the pins.)
-            image = (1u << (reg >> 2)) | ((reg >> 2) == 2 ? W_CTRL : 0);
+            image |= (1u << (reg >> 2)) | ((reg >> 2) == 2 ? W_CTRL : 0);
             levels = (WRITE_OUTPUTS >> reg) & 1u;  // checked below
             COUNT(L.acc.writes++);
         }
@@ -645,7 +674,7 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
     // works out the inputs again and sets the pins. (A 6510
     // read-modify-write first writes the old value back.)
     if (levels) {
-        const uint32_t lv = cia_pa_out(cia) | ((uint32_t)cia_pb_out(cia) << 8);
+        const uint32_t lv = port_levels(cia);
         levels = lv != L.shown_levels;
         L.shown_levels = lv;
     }
@@ -656,7 +685,7 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
         L.last_in = in;
         L.last_in_hi = in_hi;
         WHAT(WHAT_INPUTS | (levels ? WHAT_LEVELS : 0));
-        if (L.inputs(cia, levels, in, in_hi)) {
+        if (L.inputs(cia, L.shown_levels, in, in_hi)) {
             image |= W_PORTS;
             WHAT(WHAT_PORTS);
         }
@@ -685,8 +714,9 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
     }
     if (out) {
         WHAT(WHAT_OUTPUTS);
-        L.outputs(cia);
+        L.outputs(L.shown_levels);
     }
+    irq_early(cia, pio);
     L.pulse_prev = pulse;
     const uint32_t dr = t_ready - t_start;
     if (dr > L.acc.ready_max) {
@@ -763,7 +793,6 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
     L.cia = cia;
     L.inputs = board->inputs;
     L.outputs = board->outputs;
-    L.reset = board->reset;
     L.in_mask = board->in_mask;
     L.in_mask_hi = board->in_mask_hi;
     L.pc_mask = board->pc_mask;
@@ -771,12 +800,12 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
     L.pulse_prev = true;
     L.irq_pp = cia_bus_irq_push_pull;
     L.tod_pin = cia_bus_tod_pin;
-    L.shown_levels = 0xFFFFFFFFu;
+    L.shown_levels = port_levels(cia);
     sio_hw->gpio_oe_clr = L.pc_mask;
-    L.outputs(cia);
+    L.outputs(L.shown_levels);
     L.last_in = sio_hw->gpio_in & L.in_mask;
     L.last_in_hi = sio_hw->gpio_hi_in & L.in_mask_hi;
-    L.inputs(cia, true, L.last_in, L.last_in_hi);
+    L.inputs(cia, L.shown_levels, L.last_in, L.last_in_hi);
     for (unsigned i = 0; i < 4; i++) {
         shown[i] = image_word(cia, i);  // all four, whatever the PIO held
         rx[i] = shown[i];
@@ -787,7 +816,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
     resync();
     pio->fdebug = STALL;
 
-    bool (*const inputs)(cia_t *, bool, uint32_t, uint32_t) = board->inputs;
+    bool (*const inputs)(cia_t *, uint32_t, uint32_t, uint32_t) = board->inputs;
     const uint32_t in_mask = board->in_mask, in_mask_hi = board->in_mask_hi;
     // Stretch and medium passes (fast): the counters (st_w1) and the quiet
     // cycles left (st_q) are here, not in the model; the counters' step per
@@ -900,7 +929,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
             }
             bool out = false;
             if (levels) {
-                const uint32_t lv = cia_pa_out(cia) | ((uint32_t)cia_pb_out(cia) << 8);
+                const uint32_t lv = port_levels(cia);
                 if (lv != L.shown_levels) {
                     L.shown_levels = lv;
                     out = true;
@@ -911,7 +940,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                 in_hi = in2;
                 L.last_in = in;
                 L.last_in_hi = in2;
-                if (inputs(cia, out, in, in2)) {
+                if (inputs(cia, L.shown_levels, in, in2)) {
                     image |= W_PORTS;
                 }
             }
@@ -936,8 +965,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                 }
             }
             if (out) {
-                L.outputs(cia);
+                L.outputs(L.shown_levels);
             }
+            irq_early(cia, pio);
             prev = s;
             L.acc.passes++;
             const uint32_t dr = t_ready - t_start;
@@ -949,13 +979,13 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
 #endif
 #if CIA_BUS_KINDS
             L.acc.quiet++;
-            count_kind(K_WRITE, dr, dt);
+            count_kind(K_LEAN_WRITE, dr, dt);
 #endif
 #if CIA_BUS_LATE
             unsigned what = L.what_next;
             L.what_next = 0;
 #endif
-            NOTE(K_WRITE, late, s, dr, irq_chg, dt);
+            NOTE(K_LEAN_WRITE, late, s, dr, irq_chg, dt);
             continue;
         }
         if (fast) {
@@ -1032,7 +1062,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                         in_hi = in4;
                         L.last_in = in3;
                         L.last_in_hi = in4;
-                        ports = inputs(cia, false, in3, in4);
+                        ports = inputs(cia, L.shown_levels, in3, in4);
                     }
                 }
                 prev = s;
@@ -1066,11 +1096,12 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
             const bool sel = !(s & CIA_S_CS);
             const unsigned reg = cia_s_reg(s);
             if (!(chg & (CIA_S_RESET | CIA_S_CNT)) && st_q && !move && (!sel || (s & CIA_S_RW)) &&
-                !(sel && (reg == CIA_PRB || (reg == CIA_ICR && cia->irq_out))) &&
+                !(sel && (reg == CIA_PRB || (reg == CIA_ICR && (cia->irq_out || tod_pending(s, prev))))) &&
                 !((chg & CIA_S_FLAG) && !(s & CIA_S_FLAG) && (cia->imr & CIA_INT_FLAG) && !cia->irq_out)) {
                 // Event pass: a stretch pass that also takes what changes
                 // nothing but the image (and the model's TOD and ICR): a read
-                // of ICR with no interrupt (it clears the sources that wait),
+                // of ICR with no interrupt and no TOD edge (it clears the
+                // sources that wait, the alarm too),
                 // of TOD 10ths or hours (the latch), a ~FLAG edge that starts
                 // no interrupt, a TOD edge, the input pins.
 #if CIA_BUS_LATE
@@ -1103,13 +1134,16 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                 const unsigned tod = tod_edge(cia, s, prev);
                 if (tod) {
                     WHAT(WHAT_TOD);
-                    if (tod & CIA_TOD_ICR) {
-                        // The alarm: a full cycle, in a slow pass, which takes
-                        // the read's side effects again (they do nothing the
-                        // second time) but not the TOD edge (taken: L.prev,
-                        // L.tod_seen).
+                    if (tod & W_CTRL) {
+                        // The alarm (ICR bit 2, which may start the
+                        // interrupt): on in a slow pass, which takes the
+                        // read's side effects again (they do nothing the
+                        // second time: an ICR read with a TOD edge is not
+                        // an event pass) but not the TOD edge (taken:
+                        // L.prev, L.tod_seen).
                         st_q = 0;
                         prev = s;
+                        L.image_next = image | tod;
                         goto leave;
                     }
                     image |= tod;
@@ -1120,7 +1154,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                     L.last_in = in;
                     L.last_in_hi = in2;
                     WHAT(WHAT_INPUTS);
-                    if (inputs(cia, false, in, in2)) {
+                    if (inputs(cia, L.shown_levels, in, in2)) {
                         image |= W_PORTS;
                         WHAT(WHAT_PORTS);
                     }
@@ -1215,7 +1249,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                     L.last_in = in;
                     L.last_in_hi = in2;
                     WHAT(WHAT_INPUTS);
-                    if (inputs(cia, false, in, in2)) {
+                    if (inputs(cia, L.shown_levels, in, in2)) {
                         image |= W_PORTS;
                         WHAT(WHAT_PORTS);
                     }
@@ -1244,6 +1278,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                         sio_hw->gpio_oe_clr = L.pc_mask;
                     }
                 }
+                irq_early(cia, pio);
                 move = moving(cia);
                 prev = s;
                 L.acc.passes++;

@@ -51,28 +51,14 @@ void board_init(void) {
     }
 }
 
-// What the outputs were last set from; the pins only change with these.
-static uint32_t last_out = 0xFFFFFFFFu;
-// The port output levels, as inputs() last worked them out.
-static uint8_t pa_level = 0xFF, pb_level = 0xFF;
-// The input pins as last read, and whether PRA and PRB must be worked out
-// again although they did not change (after outputs()).
-static uint32_t last_in, last_in_hi;
-static bool inputs_stale = true;
-
 #define IN_MASK ((1u << CIA2_GPIO_VA14N) | (1u << CIA2_GPIO_VA15N) | (1u << CIA2_GPIO_PA2) | \
                  (0x1Fu << CIA2_GPIO_PB0))
 #define IN_HI_MASK (0x7u | (1u << (CIA2_GPIO_CLK_IN - 32)) | (1u << (CIA2_GPIO_DATA_IN - 32)))
 
-static void __not_in_flash_func(outputs)(cia_t *cia) {
-    const uint32_t pa = cia_pa_out(cia);
-    const uint32_t pb = cia_pb_out(cia);
-    const uint32_t low67 = cia->ddra & (uint8_t)~cia->pra & 0xC0u;  // PA6, PA7: outputs set to low
-    const uint32_t out = pa | (pb << 8) | (low67 << 16);
-    if (out == last_out) {
-        return;
-    }
-    last_out = out;
+static void __not_in_flash_func(outputs)(uint32_t levels) {
+    const uint32_t pa = levels & 0xFFu;
+    const uint32_t pb = levels >> 8;
+    const uint32_t low67 = ~pa & 0xC0u;  // PA6, PA7: outputs set to low
 
     // Open drain: pull low where the port drives 0. PA0, PA1 on GPIO16,
     // GPIO17, PA2 on GPIO15, PB0 to PB4 on GPIO27 to GPIO31.
@@ -94,25 +80,12 @@ static void __not_in_flash_func(outputs)(cia_t *cia) {
     sio_hw->gpio_hi_set = bus;
 }
 
-static bool __not_in_flash_func(inputs)(cia_t *cia, bool levels, uint32_t in, uint32_t in_hi) {
+static bool __not_in_flash_func(inputs)(cia_t *cia, uint32_t levels, uint32_t in, uint32_t in_hi) {
     // What PRA and PRB read: the pins, low where the port pulls them low
     // (outputs() may not have done so yet). PA3 to PA5 only drive U1602, so
     // they read as the port drives them; PA6, PA7 read CLK and DATA.
-    if (levels) {
-        const uint8_t pa = cia_pa_out(cia);
-        const uint8_t pb = cia_pb_out(cia);
-        if (pa != pa_level || pb != pb_level) {
-            pa_level = pa;
-            pb_level = pb;
-            inputs_stale = true;
-        }
-    }
-    if (in == last_in && in_hi == last_in_hi && !inputs_stale) {
-        return false;
-    }
-    last_in = in;
-    last_in_hi = in_hi;
-    inputs_stale = false;
+    const uint32_t pa_level = levels & 0xFFu;
+    const uint32_t pb_level = (levels >> 8) & 0xFFu;
     const uint32_t pins = ((in >> CIA2_GPIO_VA14N) & 0x3u) | ((in >> (CIA2_GPIO_PA2 - 2)) & 0x4u);
     const uint8_t ra = (uint8_t)((pins & pa_level) | (pa_level & 0x38u) |
                                  (((in_hi >> (CIA2_GPIO_CLK_IN - 32)) & 1u) << 6) |
@@ -124,12 +97,7 @@ static bool __not_in_flash_func(inputs)(cia_t *cia, bool levels, uint32_t in, ui
     return changed;
 }
 
-static void __not_in_flash_func(reset)(cia_t *cia) {
-    last_out = 0xFFFFFFFFu;
-    outputs(cia);
-}
-
 // ~PC (GPIO14) is driven by the bus loop.
-const cia_board_t board = {inputs, outputs, reset, IN_MASK, IN_HI_MASK, 1u << CIA2_GPIO_PC};
+const cia_board_t board = {inputs, outputs, IN_MASK, IN_HI_MASK, 1u << CIA2_GPIO_PC};
 
 #endif
