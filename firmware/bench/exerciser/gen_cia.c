@@ -220,7 +220,9 @@ static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first) {
     if (p->cia_cpu) {
         const cia_cpu_cfg_t cfg = {.unit = p->cia_unit == 2 ? 2u : 1u,
                                    .cia_pct = (unsigned)(p->cia_cpu_pct < 0 ? 0 : p->cia_cpu_pct),
-                                   .badlines = p->cia_rdy != 0, .sprites = p->cia_rdy != 0};
+                                   .badlines = p->cia_rdy != 0, .sprites = p->cia_rdy != 0,
+                                   .poll = (int32_t)(seed % 100u) < p->cia_poll,
+                                   .poll_min = (uint8_t)(p->cia_poll_min < 0 ? 0 : p->cia_poll_min > 194 ? 194 : p->cia_poll_min)};
         cia_cpu_init(cpu, &cfg, seed);
     }
 

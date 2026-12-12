@@ -342,6 +342,8 @@ cycle. The read checks are grouped:
 | `cia_cpu` | 1 | 1: 6510 traffic from the 6502 core; 0: random accesses (stress test) |
 | `cia_cpu_pct` | 50 | 6510 traffic: percent of memory operands aimed at the CIA |
 | `cia_rdy` | 1 | 6510 traffic: 1 for badline and sprite RDY stalls |
+| `cia_poll` | 50 | 6510 traffic: percent of batches that run a polling program (short timers, loops that read the CIA) instead of a random one |
+| `cia_poll_min` | 0 | 6510 traffic: added to the timer latches of the polling programs (0 to 61), up to 194: for longer timers |
 | `cia_unit` | 1 | 6510 traffic: 1 for CIA 1 (`$DC00`, `~IRQ`), 2 for CIA 2 (`$DD00`, `~NMI`); the interrupt reaches the core either way, the bench samples it on GPIO22 |
 | `cia_w_idle`, `cia_w_read`, `cia_w_write` | 2, 4, 2 | `cia_cpu 0`: weights of the cycle kinds |
 | `cia_ports` | 0 | 1: check reads of PRA and PRB. Leave it at 0 on this bench: the port pins only have the RP2350's pull-ups, too slow for a port that was just released |
