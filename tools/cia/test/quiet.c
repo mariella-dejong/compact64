@@ -46,6 +46,13 @@ static uint8_t value_for(unsigned reg) {
     case CIA_CRB:
         // Mostly started; TOD bits rarely, as they change TOD writes.
         return (uint8_t)(((r >> 8) & 0x7Fu) | ((r & 0x10u) ? 0x01 : 0) | ((r & 0x3E0u) ? 0 : 0x80));
+    case CIA_TOD10:
+    case CIA_TODSEC:
+    case CIA_TODMIN:
+    case CIA_TODHR:
+        // Mostly 0 or 1, so that TOD often matches the alarm (0 after a
+        // reset).
+        return (r & 3u) ? (uint8_t)((r >> 8) & 1u) : (uint8_t)(r >> 8);
     default:
         return (uint8_t)(r >> 8);
     }

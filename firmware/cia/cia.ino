@@ -89,7 +89,8 @@ static void handle_command(char *line) {
 #if CIA_BUS_KINDS
     } else if (!strcmp(cmd, "kinds")) {
         static const char *const names[CIA_BUS_KINDS_N] = {"idle", "idle_full", "read", "read_full",
-                                                            "write", "write_full", "stretch", "medium", "event"};
+                                                            "write", "write_full", "stretch", "medium", "event",
+                                                            "lean_write"};
         for (unsigned k = 0; k < CIA_BUS_KINDS_N; k++) {
             const uint32_t n = cia_bus_stats.kind_n[k];
             Serial.printf("kind %s n=%lu avg=%lu max=%lu\n", names[k], (unsigned long)n,
@@ -100,7 +101,7 @@ static void handle_command(char *line) {
 #endif
 #if CIA_BUS_LATE
     } else if (!strcmp(cmd, "late")) {
-        static const char *const names[16] = {"I", "IF", "R", "RF", "W", "WF", "S", "M", "E"};
+        static const char *const names[16] = {"I", "IF", "R", "RF", "W", "WF", "S", "M", "E", "Wl"};
         for (unsigned i = 0; i < cia_bus_late_n; i++) {
             Serial.print("late");
             for (unsigned k = 0; k < CIA_BUS_LATE_LEN; k++) {

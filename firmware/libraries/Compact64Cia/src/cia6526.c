@@ -161,6 +161,20 @@ static void CIA_FN(write_cr)(cia_timer_t *t, uint8_t value) {
     t->cr = (uint8_t)(value & ~CR_LOAD);
 }
 
+// An alarm match sets ICR bit 2. If that starts the interrupt, it does so in
+// this cycle's clock, as an ICR write does (irq_pipe 2): the cycle may stay
+// a quiet one.
+static inline __attribute__((always_inline)) void alarm_match(cia_t *cia) {
+    cia->icr |= CIA_INT_ALARM;
+#if CIA_FAST_PATHS
+    if (!cia->irq_out && !cia->irq_pipe && (cia->imr & CIA_INT_ALARM)) {
+        cia->irq_pipe = 2;
+    }
+#else
+    cia->quiet = 0;
+#endif
+}
+
 static void CIA_FN(write_tod)(cia_t *cia, unsigned i, uint8_t value) {
     // Tenths 4 bits, seconds and minutes 7, hours 5 and PM. (No table: a
     // const table would be read from flash on the RP2350.)
@@ -182,8 +196,7 @@ static void CIA_FN(write_tod)(cia_t *cia, unsigned i, uint8_t value) {
     }
     const bool match = tod_equal(cia->tod, cia->alarm);
     if (match && !cia->tod_match) {
-        cia->icr |= CIA_INT_ALARM;
-        cia->quiet = 0;
+        alarm_match(cia);
     }
     cia->tod_match = match;
 }
@@ -375,8 +388,7 @@ unsigned CIA_FN(cia_tod_tick)(cia_t *cia) {
     const bool match = tod_equal(cia->tod, cia->alarm);
     unsigned changed = CIA_TOD_REGS;
     if (match && !cia->tod_match) {
-        cia->icr |= CIA_INT_ALARM;
-        cia->quiet = 0;
+        alarm_match(cia);
         changed |= CIA_TOD_ICR;
     }
     cia->tod_match = match;
@@ -491,13 +503,14 @@ static inline __attribute__((always_inline)) bool timer_loops(const cia_timer_t 
 // (a byte being shifted out only moves at timer A underflows, which are full
 // cycles). What could end that early zeroes cia->quiet: TAHI or TBHI of a
 // stopped timer with a busy pipeline, SDR in output mode with an empty shift
-// register, an alarm match, and while a timer loops on a latch of 0
-// (quiet_loop) writes to CRA, CRB and its latch. CNT edges end it in
+// register, and while a timer loops on a latch of 0 (quiet_loop) writes to
+// CRA, CRB and its latch. CNT edges end it in
 // cia_clock_quiet(); while it lasts, an enabled source that is pending has
 // started its interrupt already (irq_out or irq_pipe set), and the quiet
 // path moves that pipeline on. Reads, and writes of the ports, the latches,
-// TOD and ICR, keep it: the fast path does what the full one does with them
-// (~PC, ~IRQ after an ICR read, an interrupt an ICR write enables). So do
+// TOD and ICR, keep it, and so does an alarm match: the fast path does what
+// the full one does with them (~PC, ~IRQ after an ICR read, an interrupt an
+// ICR write enables or the alarm starts). So do
 // CRA and CRB writes: one that changes how a timer counts sets its pipeline
 // moving in the quiet cycles (quiet_pipes, below).
 #if CIA_FAST_PATHS
