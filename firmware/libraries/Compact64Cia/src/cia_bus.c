@@ -125,7 +125,26 @@ static void __attribute__((noinline)) __not_in_flash_func(note_pass)(unsigned ki
 #define WHAT_TOD 0x08u      // TOD edge
 #define WHAT_FLAG 0x10u     // ~FLAG falling edge
 #define WHAT_LEVELS 0x20u   // port levels may have changed
-#define WHAT_PUBLISH 0x40u  // counters published
+#define WHAT_REQUEST 0x40u  // core 0's request taken
+#if CIA_BUS_TRACE
+// Every pass of the last batch (from its reset on): start, ready, and the
+// sample with the kind of pass in bits 27 to 31 (tuning only).
+uint32_t cia_bus_trace[CIA_BUS_TRACE_N][3];
+static uint32_t *tr_p = cia_bus_trace[0];
+#define TRACE(kind, s, t_rdy)                                  \
+    do {                                                       \
+        uint32_t *const q_ = tr_p;                             \
+        const uint32_t r_ = (t_rdy);                           \
+        q_[0] = t_start;                                       \
+        q_[1] = r_;                                            \
+        q_[2] = ((s) & 0x07FFFFFFu) | ((uint32_t)(kind) << 27); \
+        if (q_ != cia_bus_trace[CIA_BUS_TRACE_N - 1]) {        \
+            tr_p = q_ + 3;                                     \
+        }                                                      \
+    } while (0)
+#else
+#define TRACE(kind, s, t_rdy)
+#endif
 volatile uint32_t cia_bus_tod_edges;
 volatile bool cia_bus_tod_pin;
 volatile bool cia_bus_irq_push_pull;
@@ -233,7 +252,7 @@ void cia_bus_init(void) {
 }
 
 // The image the read driver holds; only changed words are written.
-static uint32_t shown[4];
+static uint32_t __scratch_x("cia") shown[4];
 
 static inline __attribute__((always_inline)) void put_word(io_rw_32 *rx, unsigned i, uint32_t w) {
     if (w != shown[i]) {
@@ -289,10 +308,6 @@ static inline __attribute__((always_inline)) void set_irq(bool active, bool push
 #define WRITE_OUTPUTS ((1u << CIA_PRA) | (1u << CIA_PRB) | (1u << CIA_DDRA) | (1u << CIA_DDRB) | \
                        (1u << CIA_CRA) | (1u << CIA_CRB))
 
-// Counters kept by core 1 and published to cia_bus_stats about every
-// PUBLISH passes, in a pass with time to spare (a stretch pass).
-#define PUBLISH 256u
-
 // Kinds of passes (cia_bus_stats_t).
 enum {
     K_IDLE = 0,  // slow passes: no access, read, write; each + 1 with a full model cycle
@@ -302,8 +317,11 @@ enum {
     K_MEDIUM = 7,
     K_EVENT = 8,
     K_LEAN_WRITE = 9,  // the write pass
+    K_TIMER = 10,
 };
 
+// Counters of core 1, only ever counting up (the maxima aside): core 0
+// collects them (cia_bus_poll), so that no pass has to.
 typedef struct {
     uint32_t passes, lagging, ready_max;
 #if CIA_BUS_KINDS
@@ -355,55 +373,18 @@ static void __not_in_flash_func(resync)(void) {
     }
 }
 
-static void __not_in_flash_func(publish)(acc_t *a) {
-    volatile cia_bus_stats_t *const st = &cia_bus_stats;
-    st->cycles += a->passes;
-    st->lagging += a->lagging;
-    if (a->ready_max > st->ready_max) {
-        st->ready_max = a->ready_max;
-    }
-#if CIA_BUS_KINDS
-    st->reads += a->reads;
-    st->writes += a->writes;
-    st->quiet += a->quiet;
-    st->ready_sum += a->ready_sum;
-    st->loop_sum += a->loop_sum;
-    if (a->loop_max > st->loop_max) {
-        st->loop_max = a->loop_max;
-    }
-    for (unsigned k = 0; k < CIA_BUS_KINDS_N; k++) {
-        st->kind_n[k] += a->kind_n[k];
-        st->kind_sum[k] += a->kind_sum[k];
-        if (a->kind_max[k] > st->kind_max[k]) {
-            st->kind_max[k] = a->kind_max[k];
-        }
-    }
-#endif
-    // The read driver's flag for a read it gave up on is sticky too: one or
-    // more since the last look.
-    if (pio0->irq & (1u << CIA_PIO_IRQ_MISSED)) {
-        pio0->irq = 1u << CIA_PIO_IRQ_MISSED;
-        st->missed++;
-    }
-    // The PIO's stall flag is sticky: one or more samples were lost since
-    // the last look.
-    if (pio0->fdebug & STALL) {
-        pio0->fdebug = STALL;
-        st->overruns++;
-        resync();
-    }
-    for (uint32_t *w = (uint32_t *)a; w < (uint32_t *)(a + 1); w++) {
-        *w = 0;
-    }
-}
-
-// The loop's state, shared by its passes (core 1 only).
+// The loop's state, shared by its passes. Core 0 only touches acc and
+// request (cia_bus_poll).
 typedef struct {
     cia_t *cia;
     bool (*inputs)(cia_t *, uint32_t, uint32_t, uint32_t);
     void (*outputs)(uint32_t);
     uint32_t in_mask, in_mask_hi, pc_mask;
     uint32_t prev;     // the last sample
+    // From the timer passes (timer_pass()): the cycle they leave to the slow
+    // pass, and whether the interrupt output or ~PC move in the next one.
+    uint32_t s, t_start;
+    bool move;
     unsigned image_next;  // image words a pass handing on to the slow pass changed (W_*)
     uint32_t tod_seen; // TOD edges taken from cia_bus_tod_edges
     // The pins inputs() was last called with: it is only called again when
@@ -416,24 +397,97 @@ typedef struct {
     // A PB6 or PB7 timer output changed in the last cycle: in pulse mode it
     // goes back in this one, so the levels and pins are worked out again.
     bool pulse_prev;
-    // Settings from core 0, read again when the counters are published.
+    // Settings from core 0, read again when it asks for it (request).
     bool irq_pp, tod_pin;
+    volatile bool request;
 #if CIA_BUS_LATE
-    unsigned what_next;  // a publish ends in the next pass's time
+    unsigned what_next;  // a request taken ends in the next pass's time
 #endif
     acc_t acc;
 } loop_t;
 
-static loop_t L;
+static loop_t __scratch_x("cia") L;
 
-static void __not_in_flash_func(publish_now)(void) {
-    publish(&L.acc);
+// What core 0 asked for: the settings, and back in step with the samplers
+// after lost samples. Rare, so a pass only looks at L.request.
+static void __attribute__((noinline)) __not_in_flash_func(take_request)(void) {
+    L.request = false;
+    __dmb();  // the settings as they are after this
     L.irq_pp = cia_bus_irq_push_pull;
     L.tod_pin = cia_bus_tod_pin;
     set_irq(L.irq_shown, L.irq_pp);
+    if (pio0->fdebug & STALL) {
+        pio0->fdebug = STALL;
+        cia_bus_stats.overruns++;
+        resync();
+    }
 #if CIA_BUS_LATE
-    L.what_next = WHAT_PUBLISH;
+    L.what_next = WHAT_REQUEST;
 #endif
+}
+
+// Core 0: adds what core 1 counted since the last call to cia_bus_stats.
+void cia_bus_poll(void) {
+    static acc_t last;
+    const uint32_t irqs = save_and_disable_interrupts();
+    volatile cia_bus_stats_t *const st = &cia_bus_stats;
+    volatile acc_t *const a = &L.acc;
+#define TAKE(field, sum)                    \
+    do {                                    \
+        const uint32_t v = a->field;        \
+        sum += v - last.field;              \
+        last.field = v;                     \
+    } while (0)
+#define TAKE_MAX(field, max)                \
+    do {                                    \
+        const uint32_t v = a->field;        \
+        a->field = 0;                       \
+        if (v > max) {                      \
+            max = v;                        \
+        }                                   \
+    } while (0)
+    TAKE(passes, st->cycles);
+    TAKE(lagging, st->lagging);
+    TAKE_MAX(ready_max, st->ready_max);
+#if CIA_BUS_KINDS
+    TAKE(reads, st->reads);
+    TAKE(writes, st->writes);
+    TAKE(quiet, st->quiet);
+    TAKE(ready_sum, st->ready_sum);
+    TAKE(loop_sum, st->loop_sum);
+    TAKE_MAX(loop_max, st->loop_max);
+    for (unsigned k = 0; k < CIA_BUS_KINDS_N; k++) {
+        TAKE(kind_n[k], st->kind_n[k]);
+        TAKE(kind_sum[k], st->kind_sum[k]);
+        TAKE_MAX(kind_max[k], st->kind_max[k]);
+    }
+#endif
+#undef TAKE
+#undef TAKE_MAX
+#if !CIA_BUS_LATE
+    // The read driver's flag for a read it gave up on is sticky: one or more
+    // since the last look. (The late log takes it itself.)
+    if (pio0->irq & (1u << CIA_PIO_IRQ_MISSED)) {
+        pio0->irq = 1u << CIA_PIO_IRQ_MISSED;
+        st->missed++;
+    }
+#endif
+    // So is the PIO's stall flag: one or more samples were lost.
+    static bool irq_pp, tod_pin;
+    if ((pio0->fdebug & STALL) || irq_pp != cia_bus_irq_push_pull || tod_pin != cia_bus_tod_pin) {
+        irq_pp = cia_bus_irq_push_pull;
+        tod_pin = cia_bus_tod_pin;
+        __dmb();
+        L.request = true;
+    }
+    restore_interrupts(irqs);
+}
+
+void cia_bus_clear_stats(void) {
+    const uint32_t irqs = save_and_disable_interrupts();
+    cia_bus_poll();
+    memset((void *)&cia_bus_stats, 0, sizeof(cia_bus_stats));
+    restore_interrupts(irqs);
 }
 
 #if CIA_BUS_KINDS
@@ -454,7 +508,7 @@ static void __attribute__((noinline)) __not_in_flash_func(count_kind)(unsigned k
 #endif
 
 // Quiet cycles in which nothing happens but the counters are the usual
-// case, and the loop has five kinds of passes. Each begins at its cycle's
+// case, and the loop has six kinds of passes. Each begins at its cycle's
 // PHI2 rise (cia_rise), when the access is known, does what it can, waits
 // for the fall (cia_cycle: a write's data, the cycle's end), finishes the
 // cycle and sets the ready flag for the next one's read.
@@ -481,8 +535,11 @@ static void __attribute__((noinline)) __not_in_flash_func(count_kind)(unsigned k
 //   medium   The model stays in its quiet cycles, but something besides the
 //            counters moves: a read with side effects (~PC, ICR), the
 //            interrupt output's pipeline, ~PC. The model takes a quiet cycle.
+//   timer    A timer underflows, or did in the last cycle (timer_pass): the
+//            full model cycle for just that, with any read and most writes.
+//            It goes on by itself until the model is quiet again.
 //   slow     Everything else (slow_pass): full model cycles, CNT edges,
-//            ~RESET, the port outputs.
+//            ~RESET, control register writes near an underflow.
 //
 // The read driver gives up on a read whose image is not ready by the fall:
 // that read is not driven at all (cia_bus_stats.missed). ~IRQ for a cycle
@@ -568,6 +625,9 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
         if (!L.in_reset) {
             cia_bus_stats.resets++;
             L.in_reset = true;
+#if CIA_BUS_TRACE
+            tr_p = cia_bus_trace[0];
+#endif
         }
         cia_reset(cia);
         L.irq_shown = false;
@@ -729,12 +789,295 @@ static bool __attribute__((noinline)) __not_in_flash_func(slow_pass)(uint32_t s,
     count_kind(kind, dr, dt);
 #endif
     NOTE(kind, late, s, dr, irq_chg, dt);
-    // Usually in a stretch pass, which has the time; here only if no stretch
-    // came for a while.
-    if (L.acc.passes >= 4 * PUBLISH && kind == K_IDLE) {
-        publish_now();
+    TRACE(kind, s, t_ready);
+    if (L.request && kind == K_IDLE) {
+        take_request();
     }
     return cia->quiet && !pulse;
+}
+
+// Timer passes: the cycles in which a timer underflows, and those right
+// after it (the reload, timer B counting timer A), until the model is quiet
+// again for at least a cycle. Each is cia_clock_full() for a state that was
+// quiet before the underflow, so that each timer is steady or counts PHI2
+// with its pipeline full, with any read, TOD or ~FLAG edge and change on the
+// input pins. The counters, their step and what follows an underflow stay in
+// registers from pass to pass; on return the model holds the whole state.
+//
+// Takes the cycle of sample s and the ones after it. Returns T_DONE if the
+// next cycle is for another pass to begin, else T_SLOW with that cycle's
+// sample and start in L.s and L.t_start: one that is not for these passes
+// (a control register write, a CNT edge, ~RESET, the serial port, a latch of
+// 0, a control register's pipeline), which the slow pass takes.
+#define AFTER_A 1u        // timer A underflowed in the last cycle
+#define AFTER_B 2u        // timer B did
+#define AFTER_COUNT_B 4u  // timer B counts an underflow of timer A now
+enum { T_DONE, T_SLOW };
+static unsigned __attribute__((noinline)) __not_in_flash_func(timer_pass)(uint32_t s, uint32_t prev, uint32_t t_start,
+                                                                          uint32_t w1) {
+    cia_t *const cia = L.cia;
+    pio_hw_t *const pio = pio0;
+    uint32_t ca = w1 & 0xFFFFu, cb = w1 >> 16;
+    uint32_t da = cia->quiet_dec_a, db = cia->quiet_dec_b;
+    uint32_t after = 0, q = 0;
+    unsigned result = T_SLOW;
+    bool move = true;
+    if (cia->quiet_pipes || cia->quiet_loop) {
+        goto leave;
+    }
+    for (;;) {
+        const uint32_t cra = cia->ta.cr, crb = cia->tb.cr;
+        uint32_t next = 0;
+        if (after) {
+            if (((after & AFTER_A) && (!cia->ta.latch || ((crb & 0x41u) == 0x41u && !cb))) ||
+                ((after & AFTER_B) && !cia->tb.latch)) {
+                break;
+            }
+        }
+        if (da && ca == 1 && !(after & AFTER_A)) {
+            next = AFTER_A;
+            if (cra & 0x40u) {
+                break;  // the serial port shifts
+            }
+        }
+        if (db && cb == 1 && !(after & AFTER_B)) {
+            next |= AFTER_B;
+        }
+        if ((s ^ prev) & (CIA_S_RESET | CIA_S_CNT)) {
+            break;
+        }
+        // A write: not of a control register, of SDR in output mode, of a
+        // stopped timer's latch (it loads the counter) or of one the reload
+        // in this cycle takes (it may be 0).
+        const bool write = !(s & (CIA_S_CS | CIA_S_RW));
+        if (write) {
+            uint32_t ok = (1u << CIA_PRA) | (1u << CIA_PRB) | (1u << CIA_DDRA) | (1u << CIA_DDRB) | (1u << CIA_TOD10) |
+                          (1u << CIA_TODSEC) | (1u << CIA_TODMIN) | (1u << CIA_TODHR) | (1u << CIA_ICR);
+            if (!(after & (AFTER_A | AFTER_B))) {
+                ok |= (1u << CIA_TALO) | (1u << CIA_TBLO) | ((cra & 1u) << CIA_TAHI) | ((crb & 1u) << CIA_TBHI);
+            }
+            if (!(cra & 0x40u)) {
+                ok |= 1u << CIA_SDR;
+            }
+            if (!((ok >> cia_s_reg(s)) & 1u)) {
+                break;
+            }
+        }
+
+        // The read, the TOD and ~FLAG edges.
+        const bool irq = cia->irq_prev;
+        const bool irq_chg = irq != L.irq_shown;
+        unsigned image = 0;
+        bool levels = false;
+        if (write) {
+            const uint32_t d = take_fall() & CIA_S_D;
+            if (irq_chg) {
+                L.irq_shown = irq;
+                set_irq(irq, L.irq_pp);
+            }
+            const unsigned reg = cia_s_reg(s);
+            cia_write(cia, reg, (uint8_t)d);
+            image = W_PORTS | W_TOD;
+            levels = reg <= CIA_DDRB;
+            COUNT(L.acc.writes++);
+        } else if (!(s & CIA_S_CS)) {
+            const unsigned reg = cia_s_reg(s);
+            if ((READ_EFFECTS >> reg) & 1u) {
+                cia_read_effects(cia, reg);
+                image = W_TOD;
+            }
+            COUNT(L.acc.reads++);
+        }
+        if (tod_pending(s, prev)) {
+            image |= tod_edge(cia, s, prev);
+        }
+        uint32_t icr = cia->icr;
+        if ((s ^ prev) & CIA_S_FLAG) {
+            const bool flag = s & CIA_S_FLAG;
+            if (!flag) {
+                icr |= CIA_INT_FLAG;
+            }
+            cia->flag_in = flag;
+            cia->flag_prev = flag;
+        }
+
+        // Timer A.
+        if (after & AFTER_A) {
+            ca = cia->ta.latch;
+            const uint32_t one = (cra & 0x08u) ? CIA_P_ONESHOT0 : 0;
+            cia->ta.underflow = false;
+            da = cra & 1u;
+            cia->ta.pipe = (uint8_t)(da ? CIA_P_COUNT2 | CIA_P_COUNT3 | one : one);
+            cia->ta_underflow_prev = false;
+        } else if (next & AFTER_A) {
+            ca = cia->ta.latch;
+            cia->ta.underflow = true;
+            cia->ta.toggle = !cia->ta.toggle;
+            if (cra & 0x08u) {
+                cia->ta.cr = (uint8_t)(cra & ~1u);
+                cia->ta.pipe = CIA_P_RELOAD | CIA_P_ONESHOT0;
+            } else {
+                cia->ta.pipe = CIA_P_RELOAD | CIA_P_COUNT2;
+            }
+            icr |= CIA_INT_TA;
+            cia->ta_underflow_prev = true;
+        } else {
+            ca -= da;
+        }
+        // Timer B.
+        if (after & AFTER_B) {
+            cb = cia->tb.latch;
+            const uint32_t one = (crb & 0x08u) ? CIA_P_ONESHOT0 : 0;
+            cia->tb.underflow = false;
+            db = crb & 1u;
+            cia->tb.pipe = (uint8_t)(db ? CIA_P_COUNT2 | CIA_P_COUNT3 | one : one);
+        } else if (next & AFTER_B) {
+            cb = cia->tb.latch;
+            cia->tb.underflow = true;
+            cia->tb.toggle = !cia->tb.toggle;
+            if (crb & 0x08u) {
+                cia->tb.cr = (uint8_t)(crb & ~1u);
+                cia->tb.pipe = CIA_P_RELOAD | CIA_P_ONESHOT0;
+            } else {
+                cia->tb.pipe = CIA_P_RELOAD | CIA_P_COUNT2;
+            }
+            icr |= CIA_INT_TB;
+        } else {
+            cb -= db;
+            // Timer B counts timer A's underflows (while CNT is high): one
+            // is in its pipeline in the cycle after it, then counted.
+            if ((after & (AFTER_A | AFTER_COUNT_B)) && (crb & 0x41u) == 0x41u) {
+                uint32_t pipe = (crb & 0x08u) ? CIA_P_ONESHOT0 : 0;
+                if (after & AFTER_COUNT_B) {
+                    cb--;
+                }
+                if ((after & AFTER_A) && (!(crb & 0x20u) || (s & CIA_S_CNT))) {
+                    pipe |= CIA_P_COUNT3;
+                    next |= AFTER_COUNT_B;
+                }
+                cia->tb.pipe = (uint8_t)pipe;
+            }
+        }
+
+        // The interrupt output and ~PC, as in cia_clock_full().
+        bool out = cia->irq_out || cia->irq_pipe == 1;
+        uint32_t ip = 0;
+        if (!out && (icr & cia->imr)) {
+            if (cia->model == CIA_MODEL_8521) {
+                out = true;
+            } else {
+                ip = 1;
+            }
+        }
+        cia->icr = (uint8_t)icr;
+        cia->irq_pipe = (uint8_t)ip;
+        cia->irq_out = out;
+        cia->irq_prev = out;
+        cia->irq_pin = irq;
+        const bool pc = cia->pc_next;
+        cia->pc = pc;
+        cia->pc_next = false;
+
+        // PB6, PB7: a timer output may change in the cycle of an underflow
+        // and in the one after it.
+        bool out_pins = false;
+        const uint32_t touched = next | after;
+        if (levels || ((touched & AFTER_A) && (cra & 0x02u)) || ((touched & AFTER_B) && (crb & 0x02u))) {
+            const uint32_t lv = port_levels(cia);
+            out_pins = lv != L.shown_levels;
+            L.shown_levels = lv;
+        }
+        const uint32_t in = sio_hw->gpio_in & L.in_mask;
+        const uint32_t in_hi = sio_hw->gpio_hi_in & L.in_mask_hi;
+        if (out_pins || in != L.last_in || in_hi != L.last_in_hi) {
+            L.last_in = in;
+            L.last_in_hi = in_hi;
+            if (L.inputs(cia, L.shown_levels, in, in_hi)) {
+                image |= W_PORTS;
+            }
+        }
+        const uint32_t w3 = image_word(cia, 3);
+        if (!write) {
+            (void)take_fall();
+            if (irq_chg) {
+                L.irq_shown = irq;
+                set_irq(irq, L.irq_pp);
+            }
+        }
+        w1 = ca | (cb << 16);
+        pio->rxf_putget[SM_READ][1] = w1;
+        pio->rxf_putget[SM_READ][3] = w3;
+        if (image & (W_PORTS | W_TOD)) {
+            put_word(pio->rxf_putget[SM_READ], 0, image_word(cia, 0));
+            put_word(pio->rxf_putget[SM_READ], 2, image_word(cia, 2));
+        }
+        set_ready(pio, true);
+        const uint32_t t_ready = DWT_CYCCNT;
+        shown[3] = w3;
+        if (pc != L.pc_shown) {
+            L.pc_shown = pc;
+            if (pc) {
+                sio_hw->gpio_oe_set = L.pc_mask;
+            } else {
+                sio_hw->gpio_oe_clr = L.pc_mask;
+            }
+        }
+        if (out_pins) {
+            L.outputs(L.shown_levels);
+        }
+        if (out != irq) {
+            irq_early(cia, pio);
+        }
+        L.acc.passes++;
+        const uint32_t dr = t_ready - t_start;
+        if (dr > L.acc.ready_max) {
+            L.acc.ready_max = dr;
+        }
+#if CIA_BUS_KINDS
+        count_kind(K_TIMER, dr, DWT_CYCCNT - t_start);
+#endif
+        TRACE(K_TIMER, s, t_ready);
+        prev = s;
+        after = next;
+        if (!next) {
+            q = 0xFFFF;
+            if (da) {
+                q = ca - 1u;
+            }
+            if (db && cb - 1u < q) {
+                q = cb - 1u;
+            }
+            if (q) {
+                move = ip || pc || irq != out;
+                result = T_DONE;
+                break;
+            }
+        }
+        // The next cycle.
+        if (pio->fstat & EMPTY_RISE) {
+            while (pio->fstat & EMPTY_RISE) {
+            }
+        } else {
+            L.acc.lagging++;
+        }
+        s = pio->rxf[SM_RISE];
+        t_start = DWT_CYCCNT;
+    }
+leave:
+    // The model takes the state back.
+    cia->ta.counter = (uint16_t)ca;
+    cia->tb.counter = (uint16_t)cb;
+    cia->quiet = (uint16_t)q;
+    cia->quiet_dec_a = (uint8_t)da;
+    cia->quiet_dec_b = (uint8_t)db;
+    shown[1] = w1;
+    L.move = move;
+    L.prev = prev;
+    L.s = s;
+    L.t_start = t_start;
+    // The slow pass sets PB6 and PB7 back after an underflow.
+    L.pulse_prev = ((after & AFTER_A) && (cia->ta.cr & 0x02u)) || ((after & AFTER_B) && (cia->tb.cr & 0x02u));
+    return result;
 }
 
 // The model cycle of a stretch or write pass in which the interrupt output,
@@ -858,11 +1201,11 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
 #endif
 
         bool wrote = false;
-        if (fast && wr) {
+        if (fast && wr && st_q) {
             const uint32_t chg = (s ^ prev) & STRETCH_WATCH;
             const uint32_t in = sio_hw->gpio_in & in_mask;
             const uint32_t in2 = sio_hw->gpio_hi_in & in_mask_hi;
-            if (!(!(chg & ~(CIA_S_FLAG | CIA_S_TOD_BENCH)) && st_q && (!move || pipes_ok(cia, st_w1)))) {
+            if (!(!(chg & ~(CIA_S_FLAG | CIA_S_TOD_BENCH)) && (!move || pipes_ok(cia, st_w1)))) {
                 goto leave;
             }
             // Write pass: a write in a quiet cycle that keeps it quiet, with
@@ -986,9 +1329,30 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
             L.what_next = 0;
 #endif
             NOTE(K_LEAN_WRITE, late, s, dr, irq_chg, dt);
+            TRACE(K_LEAN_WRITE, s, t_ready);
             continue;
         }
         if (fast) {
+            if (__builtin_expect(!st_q, 0)) {
+                // A timer underflows.
+                const unsigned r = timer_pass(s, prev, t_start, st_w1);
+                prev = L.prev;
+                if (r == T_SLOW) {
+                    fast = false;
+                    s = L.s;
+                    if (slow_pass(s, L.t_start, true, false, false)) {
+                        goto resume;
+                    }
+                    continue;
+                }
+                st_w1 = shown[1];
+                st_dec = cia->quiet_dec_a | ((uint32_t)cia->quiet_dec_b << 16);
+                st_q = cia->quiet;
+                move = L.move;
+                in_lo = L.last_in;
+                in_hi = L.last_in_hi;
+                continue;
+            }
             const uint32_t chg = (s ^ prev) & STRETCH_WATCH;
             const uint32_t in = sio_hw->gpio_in & in_mask;
             const uint32_t in2 = sio_hw->gpio_hi_in & in_mask_hi;
@@ -1074,6 +1438,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                     put_word(rx, 3, image_word(cia, 3));
                 }
                 set_ready(pio, late);
+                TRACE(K_STRETCH, s, DWT_CYCCNT);
                 L.acc.passes++;
 #if CIA_BUS_KINDS || CIA_BUS_LATE
                 const uint32_t dt = DWT_CYCCNT - t_start;
@@ -1088,8 +1453,8 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                 L.what_next = 0;
                 NOTE(K_STRETCH, late, s, dt, false, dt);
 #endif
-                if (L.acc.passes >= PUBLISH) {
-                    publish_now();
+                if (__builtin_expect(L.request, 0)) {
+                    take_request();
                 }
                 continue;
             }
@@ -1188,6 +1553,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                 count_kind(K_EVENT, dr, dt);
 #endif
                 NOTE(K_EVENT, late, s, dr, false, dt);
+                TRACE(K_EVENT, s, t_ready);
                 continue;
             }
             if (!(chg & (CIA_S_RESET | CIA_S_CNT)) && st_q && (s & (CIA_S_CS | CIA_S_RW)) && pipes_ok(cia, st_w1)) {
@@ -1293,9 +1659,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
                 count_kind(K_MEDIUM, dr, dt);
 #endif
                 NOTE(K_MEDIUM, late, s, dr, irq_chg, dt);
-                if (L.acc.passes >= 4 * PUBLISH) {
-                    publish_now();
-                }
+                TRACE(K_MEDIUM, s, t_ready);
                 continue;
             }
         leave:
@@ -1310,6 +1674,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board) {
 
     slow:
         if (slow_pass(s, t_start, late, wrote, wrote)) {
+        resume:
             fast = true;
             st_w1 = shown[1];
             st_dec = cia->quiet_dec_a | ((uint32_t)cia->quiet_dec_b << 16);
