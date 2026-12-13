@@ -5,7 +5,7 @@
 #   make          build and run all tests
 #   make unit     only the unit tests (unit.c)
 #   make lorenz   only the Lorenz test suite programs
-#   make quiet    only the check of the model's fast paths (quiet.c)
+#   make core     only the check of the bus loop's model (core.c)
 #   make busrules only the bus rules of 6510 traffic (busrules.c)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
@@ -19,7 +19,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz quiet busrules
+all: unit lorenz core busrules
 
 unit: build/unit
 	./build/unit
@@ -33,11 +33,11 @@ lorenz: build/lorenz
 build/lorenz: lorenz.c $(CIA)/cia6526.c $(CIA)/cia6526.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-unused-parameter -o $@ lorenz.c $(CIA)/cia6526.c
 
-quiet: build/quiet
-	./build/quiet
+core: build/core
+	./build/core
 
-build/quiet: quiet.c ref_cia.c $(CIA)/cia6526.c $(CIA)/cia6526.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ quiet.c ref_cia.c $(CIA)/cia6526.c
+build/core: core.c $(CIA)/cia_core.c $(CIA)/cia_core.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ core.c $(CIA)/cia_core.c $(CIA)/cia6526.c
 
 busrules: build/busrules
 	./build/busrules
@@ -51,4 +51,4 @@ build:
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz quiet busrules clean
+.PHONY: all unit lorenz core busrules clean

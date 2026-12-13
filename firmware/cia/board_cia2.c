@@ -22,8 +22,8 @@ const char board_name[] = "cia2";
 const unsigned board_heartbeat_gpio = 47;
 
 // Open-drain lines in GPIO0 to GPIO31 and GPIO32 to GPIO47.
-#define LO_PORTS ((1u << CIA2_GPIO_PA2) | (1u << CIA2_GPIO_VA14N) | \
-                  (1u << CIA2_GPIO_VA15N) | (0x1Fu << CIA2_GPIO_PB0))
+#define LO_PA ((1u << CIA2_GPIO_PA2) | (1u << CIA2_GPIO_VA14N) | (1u << CIA2_GPIO_VA15N))
+#define LO_PB (0x1Fu << CIA2_GPIO_PB0)
 #define HI_PORTS 0x7u  // PB5 to PB7 on GPIO32 to GPIO34
 #define HI_BUS_OUT ((1u << (CIA2_GPIO_ATN_OUT - 32)) | (1u << (CIA2_GPIO_CLK_OUT - 32)) | \
                     (1u << (CIA2_GPIO_DATA_OUT - 32)))
@@ -55,49 +55,45 @@ void board_init(void) {
                  (0x1Fu << CIA2_GPIO_PB0))
 #define IN_HI_MASK (0x7u | (1u << (CIA2_GPIO_CLK_IN - 32)) | (1u << (CIA2_GPIO_DATA_IN - 32)))
 
-static void __not_in_flash_func(outputs)(uint32_t levels) {
+static void __not_in_flash_func(outputs)(uint32_t levels, uint32_t changed) {
     const uint32_t pa = levels & 0xFFu;
     const uint32_t pb = levels >> 8;
-    const uint32_t low67 = ~pa & 0xC0u;  // PA6, PA7: outputs set to low
 
     // Open drain: pull low where the port drives 0. PA0, PA1 on GPIO16,
-    // GPIO17, PA2 on GPIO15, PB0 to PB4 on GPIO27 to GPIO31.
+    // GPIO17, PA2 on GPIO15, PB0 to PB4 on GPIO27 to GPIO31, PB5 to PB7 on
+    // GPIO32 to GPIO34.
     const uint32_t npa = ~pa, npb = ~pb;
-    const uint32_t lo = ((npb & 0x1Fu) << CIA2_GPIO_PB0) | ((npa & 0x3u) << CIA2_GPIO_VA14N) |
-                        ((npa & 0x4u) << (CIA2_GPIO_PA2 - 2));
-    sio_hw->gpio_oe_clr = LO_PORTS & ~lo;
-    sio_hw->gpio_oe_set = lo;
-    const uint32_t hi = (npb >> 5) & HI_PORTS;
-    sio_hw->gpio_hi_oe_clr = HI_PORTS & ~hi;
-    sio_hw->gpio_hi_oe_set = hi;
-
-    // Serial bus through U1602 (inverting): a high PA3 to PA5 pulls ATN,
-    // CLK, DATA low, and so does PA6 or PA7 as an output set to low.
-    const uint32_t bus = (((pa >> 3) & 1u) << (CIA2_GPIO_ATN_OUT - 32)) |
-                         ((((pa >> 4) | (low67 >> 6)) & 1u) << (CIA2_GPIO_CLK_OUT - 32)) |
-                         ((((pa >> 5) | (low67 >> 7)) & 1u) << (CIA2_GPIO_DATA_OUT - 32));
-    sio_hw->gpio_hi_clr = HI_BUS_OUT & ~bus;
-    sio_hw->gpio_hi_set = bus;
+    if (changed >> 8) {
+        const uint32_t lo = (npb & 0x1Fu) << CIA2_GPIO_PB0;
+        sio_hw->gpio_oe_clr = LO_PB & ~lo;
+        sio_hw->gpio_oe_set = lo;
+        const uint32_t hi = (npb >> 5) & HI_PORTS;
+        sio_hw->gpio_hi_oe_clr = HI_PORTS & ~hi;
+        sio_hw->gpio_hi_oe_set = hi;
+    }
+    if (changed & 0xFFu) {
+        const uint32_t lo = ((npa & 0x3u) << CIA2_GPIO_VA14N) | ((npa & 0x4u) << (CIA2_GPIO_PA2 - 2));
+        sio_hw->gpio_oe_clr = LO_PA & ~lo;
+        sio_hw->gpio_oe_set = lo;
+        // Serial bus through U1602 (inverting): a high PA3 to PA5 pulls ATN,
+        // CLK, DATA low, and so does PA6 or PA7 as an output set to low.
+        const uint32_t low67 = npa & 0xC0u;
+        const uint32_t bus = (((pa >> 3) & 1u) << (CIA2_GPIO_ATN_OUT - 32)) |
+                             ((((pa >> 4) | (low67 >> 6)) & 1u) << (CIA2_GPIO_CLK_OUT - 32)) |
+                             ((((pa >> 5) | (low67 >> 7)) & 1u) << (CIA2_GPIO_DATA_OUT - 32));
+        sio_hw->gpio_hi_clr = HI_BUS_OUT & ~bus;
+        sio_hw->gpio_hi_set = bus;
+    }
 }
 
-static bool __not_in_flash_func(inputs)(cia_t *cia, uint32_t levels, uint32_t in, uint32_t in_hi) {
-    // What PRA and PRB read: the pins, low where the port pulls them low
-    // (outputs() may not have done so yet). PA3 to PA5 only drive U1602, so
-    // they read as the port drives them; PA6, PA7 read CLK and DATA.
-    const uint32_t pa_level = levels & 0xFFu;
-    const uint32_t pb_level = (levels >> 8) & 0xFFu;
-    const uint32_t pins = ((in >> CIA2_GPIO_VA14N) & 0x3u) | ((in >> (CIA2_GPIO_PA2 - 2)) & 0x4u);
-    const uint8_t ra = (uint8_t)((pins & pa_level) | (pa_level & 0x38u) |
-                                 (((in_hi >> (CIA2_GPIO_CLK_IN - 32)) & 1u) << 6) |
-                                 (((in_hi >> (CIA2_GPIO_DATA_IN - 32)) & 1u) << 7));
-    const uint8_t rb = (uint8_t)((((in >> CIA2_GPIO_PB0) & 0x1Fu) | ((in_hi & 0x7u) << 5)) & pb_level);
-    const bool changed = ra != cia->pa_pins || rb != cia->pb_pins;
-    cia->pa_pins = ra;
-    cia->pb_pins = rb;
-    return changed;
+static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi) {
+    // PA3 to PA5 only drive U1602, so they read as the port drives them.
+    return ((in >> CIA2_GPIO_VA14N) & 0x3u) | ((in >> (CIA2_GPIO_PA2 - 2)) & 0x4u) | 0x38u |
+           (((in_hi >> (CIA2_GPIO_CLK_IN - 32)) & 1u) << 6) | (((in_hi >> (CIA2_GPIO_DATA_IN - 32)) & 1u) << 7) |
+           (((in >> CIA2_GPIO_PB0) & 0x1Fu) << 8) | ((in_hi & 0x7u) << 13);
 }
 
-// ~PC (GPIO14) is driven by the bus loop.
-const cia_board_t board = {inputs, outputs, IN_MASK, IN_HI_MASK, 1u << CIA2_GPIO_PC};
+// PA6 and PA7 read CLK and DATA, whatever the port drives.
+const cia_board_t board = {pins, outputs, IN_MASK, IN_HI_MASK, 0xC0u, 1u << CIA2_GPIO_PC};
 
 #endif

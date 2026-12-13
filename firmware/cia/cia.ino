@@ -30,7 +30,7 @@ static unsigned tod_hz = 0;  // 0: from the bench pin (GPIO18)
 static repeating_timer_t tod_timer;
 
 static bool tod_edge(repeating_timer_t *) {
-    cia_bus_tod_edges = cia_bus_tod_edges + 1;
+    cia_bus_tod_edge();
     return true;
 }
 
@@ -61,25 +61,10 @@ static void print_info() {
 
 static void print_stats() {
     cia_bus_poll();
-    const uint32_t n = cia_bus_stats.cycles;
-#if !CIA_BUS_KINDS
-    // The rest needs a tuning build (CIA_BUS_KINDS).
-    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu ready_max=%lu\n",
-                  (unsigned long)n, (unsigned long)cia_bus_stats.resets, (unsigned long)cia_bus_stats.overruns,
-                  (unsigned long)cia_bus_stats.missed, (unsigned long)cia_bus_stats.lagging,
-                  (unsigned long)cia_bus_stats.ready_max);
-    return;
-#endif
-    Serial.printf("stats cycles=%lu reads=%lu writes=%lu resets=%lu quiet=%lu overruns=%lu missed=%lu lagging=%lu "
-                  "ready_max=%lu ready_avg=%lu loop_max=%lu loop_avg=%lu\n",
-                  (unsigned long)n, (unsigned long)cia_bus_stats.reads,
-                  (unsigned long)cia_bus_stats.writes, (unsigned long)cia_bus_stats.resets,
-                  (unsigned long)cia_bus_stats.quiet, (unsigned long)cia_bus_stats.overruns,
-                  (unsigned long)cia_bus_stats.missed, (unsigned long)cia_bus_stats.lagging,
-                  (unsigned long)cia_bus_stats.ready_max,
-                  (unsigned long)(n ? cia_bus_stats.ready_sum / n : 0),
-                  (unsigned long)cia_bus_stats.loop_max,
-                  (unsigned long)(n ? cia_bus_stats.loop_sum / n : 0));
+    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu\n",
+                  (unsigned long)cia_bus_stats.cycles, (unsigned long)cia_bus_stats.resets,
+                  (unsigned long)cia_bus_stats.overruns, (unsigned long)cia_bus_stats.missed,
+                  (unsigned long)cia_bus_stats.lagging);
 }
 
 static void handle_command(char *line) {
@@ -95,48 +80,6 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "clear")) {
         cia_bus_clear_stats();
         Serial.println("ok");
-#if CIA_BUS_KINDS
-    } else if (!strcmp(cmd, "kinds")) {
-        static const char *const names[CIA_BUS_KINDS_N] = {"idle", "idle_full", "read", "read_full",
-                                                            "write", "write_full", "stretch", "medium", "event",
-                                                            "lean_write", "timer"};
-        for (unsigned k = 0; k < CIA_BUS_KINDS_N; k++) {
-            const uint32_t n = cia_bus_stats.kind_n[k];
-            Serial.printf("kind %s n=%lu avg=%lu max=%lu\n", names[k], (unsigned long)n,
-                          (unsigned long)(n ? cia_bus_stats.kind_sum[k] / n : 0),
-                          (unsigned long)cia_bus_stats.kind_max[k]);
-        }
-        Serial.println("end");
-#endif
-#if CIA_BUS_LATE
-    } else if (!strcmp(cmd, "late")) {
-        static const char *const names[16] = {"I", "IF", "R", "RF", "W", "WF", "S", "M", "E", "Wl"};
-        for (unsigned i = 0; i < cia_bus_late_n; i++) {
-            Serial.print("late");
-            for (unsigned k = 0; k < CIA_BUS_LATE_LEN; k++) {
-                const uint32_t e = cia_bus_late[i][k];
-                const uint32_t e2 = cia_bus_late2[i][k];
-                char w[8];
-                unsigned wn = 0;
-                for (unsigned b = 0; b < 7; b++) {
-                    if ((e2 >> 16) & (1u << b)) {
-                        w[wn++] = "IPOTFLU"[b];
-                    }
-                }
-                w[wn] = '\0';
-                Serial.printf(" %s%s%lx%s:%lu/%lu%s%s", names[e & 15u] ? names[e & 15u] : "?", (e & 0x10u) ? "*" : "",
-                              (unsigned long)((e >> 5) & 15u), (e & 0x200u) ? "!" : "", (unsigned long)(e >> 10), (unsigned long)(e2 & 0xFFFFu),
-                              wn ? "." : "", w);
-            }
-            Serial.println();
-        }
-        Serial.printf("period %lu\n", (unsigned long)cia_bus_period);
-        cia_bus_late_n = 0;
-        if (arg) {
-            cia_bus_late_min = strtoul(arg, nullptr, 0);
-        }
-        Serial.println("end");
-#endif
 #if CIA_BUS_TRACE
     } else if (!strcmp(cmd, "trace")) {
         for (unsigned i = 0; i < CIA_BUS_TRACE_N; i++) {
@@ -146,12 +89,16 @@ static void handle_command(char *line) {
         Serial.println("end");
 #endif
     } else if (!strcmp(cmd, "regs")) {
-        // A snapshot taken while core 1 runs: for debugging only.
+        uint32_t image[4];
+        if (!core1_ready || !cia_bus_image(image)) {
+            Serial.println("error no PHI2");
+            return;
+        }
         Serial.print("regs");
         for (unsigned r = 0; r < 16; r++) {
-            Serial.printf(" %02x", cia_peek(&cia, r));
+            Serial.printf(" %02lx", (unsigned long)((image[r >> 2] >> (8 * (r & 3))) & 0xFF));
         }
-        Serial.printf(" irq=%d\n", cia_irq(&cia));
+        Serial.println();
     } else if (!strcmp(cmd, "tod") && arg) {
         const unsigned hz = !strcmp(arg, "pin") ? 0 : strtoul(arg, nullptr, 0);
         if (hz == 0 || hz == 50 || hz == 60) {
