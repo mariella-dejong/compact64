@@ -364,8 +364,9 @@ tools/bench/bench.py shmoo --mode cia --ex <port> --dut <port> --speeds 40:100:2
 ```
 
 `speeds` runs the batches at each speed and prints the errors of each check
-and the DUT's counters: `overruns` (cycles it lost) and its loop's clocks
-per cycle (`loop_avg`, `loop_max`). `shmoo` takes its sample point from the
+and the DUT's counters: `overruns` (cycles it lost), `missed` (it was too
+late for a read) and `lagging` (passes of its loop that ended after the next
+cycle had begun). `shmoo` takes its sample point from the
 rise of `PHI2` in CIA mode. `cal`, `trace` and `timings` are U1401 only.
 
 **Not covered** in CIA mode: code run from the CIA's registers and DMA

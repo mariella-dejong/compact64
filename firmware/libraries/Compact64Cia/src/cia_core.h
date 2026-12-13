@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// The 6526 model as the controllers' bus loop (cia_bus.c) runs it, once per
+// PHI2 cycle: cia6526.c packed into a few words, so that every cycle costs
+// about the same, whatever the timers do. cia6526.c is the reference, and
+// the place to read how the chip works; tools/cia/test/core.c checks after
+// each cycle that both show the same registers and outputs.
+//
+// Both timers are stepped at once. A word holds timer A in its lower half
+// and timer B in its upper half, for the counters, the latches and the
+// delay pipelines (CIA_P_*):
+//
+//   - START and ONESHOT put the same bits into the pipeline in every cycle
+//     (feed). COUNT2 moves on to COUNT3, and FLOAD to LOAD1: both are one
+//     shift left.
+//   - COUNT3 takes one off the counter.
+//   - RELOAD is in the pipeline in the cycle after an underflow, so it also
+//     is the timer's underflow output, for PB6, PB7 and timer B.
+//
+// The counters, and SDR, ICR, CRA and CRB, are kept as the words the read
+// driver shows. What a cycle seldom needs (ports, TOD, the serial port)
+// stays in the cia_t, whose timers and interrupt fields are not used, but
+// for the copies that cia_tod_tick() and the TOD writes look at.
+//
+// Per cycle, in this order: one access at most (cia_core_read_effects() or
+// cia_core_write()), the edges (cia_core_tod(), cia_core_cnt(),
+// cia_core_flag()), cia_core_clock(). ~IRQ in the next
+// cycle is bit 7 of ICR before all of that (cia_core_irq()).
+
+#ifndef CIA_CORE_H
+#define CIA_CORE_H
+
+#include <string.h>
+
+#include "cia6526.h"
+
+#if defined(__ARM_FEATURE_DSP) && __ARM_FEATURE_DSP
+#include <arm_acle.h>
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    uint32_t counters;  // registers 4 to 7
+    uint32_t latches;
+    uint32_t pipes;
+    uint32_t feed;      // what each pipeline gets in every cycle
+    uint32_t ctrl;      // registers 12 to 15: SDR, ICR with bit 7, CRA, CRB
+    uint32_t mask;      // ICR mask, in the place of ICR in ctrl
+    uint32_t irq_now;   // CIA_CORE_IRQ on the 8521, which does not wait for it
+    uint32_t b_counts;  // CIA_P_RELOAD if timer B counts timer A's underflows
+    uint32_t toggles;   // PB6, PB7 toggle flip-flops, in the place of RELOAD
+    uint32_t ports;     // cia_pa_out(), and cia_pb_out() << 8, without the timers
+    uint32_t on_pb;     // RELOAD of the timers shown on PB6, PB7 (PBON)
+} cia_core_t;
+
+// More bits in pipes: what the next clock has to do besides the timers.
+#define CIA_CORE_P_SERIAL 0x100u  // SDR goes into the shift register
+#define CIA_CORE_P_IRQ 0x200u     // ICR bit 7 is set
+#define CIA_CORE_P_CHECK 0x400u   // a source or the mask changed: may start the interrupt
+
+#define CIA_CORE_B(x) ((uint32_t)(x) << 16)  // timer B's half
+#define CIA_CORE_BOTH(x) ((uint32_t)(x) * 0x00010001u)
+#define CIA_CORE_ICR(x) ((uint32_t)(x) << 8)  // in ctrl
+#define CIA_CORE_IRQ CIA_CORE_ICR(0x80)
+#define CIA_CORE_CRA(x) ((uint32_t)(x) << 16)
+#define CIA_CORE_CRB(x) ((uint32_t)(x) << 24)
+
+// Image words (registers 4n to 4n + 3) an access changed, besides the
+// counters and ctrl, which the caller shows in every cycle; and whether the
+// port output levels may have changed.
+#define CIA_CORE_PORTS 0x1u
+#define CIA_CORE_TOD 0x4u
+#define CIA_CORE_LEVELS 0x10u
+
+// cia_core.c
+void cia_core_init(cia_core_t *k, const cia_t *cia);  // after cia_reset()
+void cia_core_serial_load(cia_t *cia);
+uint32_t cia_core_serial_out(cia_t *cia);
+uint32_t cia_core_serial_in(cia_t *cia, bool sp);
+void cia_core_serial_stop(cia_t *cia);
+uint32_t cia_core_tod_write(cia_t *cia, unsigned reg, uint8_t value);
+uint32_t cia_core_tod_edge(cia_t *cia);
+
+CIA_INLINE void cia_core_ports(cia_core_t *k, const cia_t *cia) {
+    k->ports = (cia->pra | (~(uint32_t)cia->ddra & 0xFFu)) | ((cia->prb | (~(uint32_t)cia->ddrb & 0xFFu)) << 8);
+}
+
+CIA_INLINE bool cia_core_irq(const cia_core_t *k) { return k->ctrl & CIA_CORE_IRQ; }
+
+// Both counters less 1 where n has bit 0 of the half set; never below 0.
+CIA_INLINE uint32_t cia_core_count(uint32_t counters, uint32_t n) {
+#if defined(__ARM_FEATURE_DSP) && __ARM_FEATURE_DSP
+    return __uqsub16(counters, n);
+#else
+    const uint32_t a = counters & 0xFFFFu, b = counters >> 16;
+    return (a - (a && (n & 1u))) | ((b - (b && (n >> 16))) << 16);
+#endif
+}
+CIA_INLINE uint32_t cia_core_load_a(uint32_t counters, uint32_t latches) {
+    return (counters & 0xFFFF0000u) | (latches & 0xFFFFu);
+}
+CIA_INLINE uint32_t cia_core_load_b(uint32_t counters, uint32_t latches) {
+    return (counters & 0xFFFFu) | (latches & 0xFFFF0000u);
+}
+
+// Returns the image words it changed.
+CIA_INLINE unsigned cia_core_read_effects(cia_core_t *k, cia_t *cia, unsigned reg) {
+    if (reg == CIA_ICR) {
+        k->ctrl &= ~CIA_CORE_ICR(0xFF);
+        k->pipes &= ~CIA_CORE_P_IRQ;
+    } else if (reg == CIA_TOD10 || reg == CIA_TODHR) {
+        cia_read_effects(cia, reg);
+        return CIA_CORE_TOD;
+    }
+    return 0;
+}
+
+// cnt: the CNT pin in this cycle. Returns the image words it changed, and
+// CIA_CORE_LEVELS.
+CIA_INLINE unsigned cia_core_write(cia_core_t *k, cia_t *cia, unsigned reg, uint32_t d, bool cnt) {
+    switch (reg) {
+    case CIA_PRA:
+        cia->pra = (uint8_t)d;
+        cia_core_ports(k, cia);
+        return CIA_CORE_LEVELS;
+    case CIA_PRB:
+        cia->prb = (uint8_t)d;
+        cia_core_ports(k, cia);
+        return CIA_CORE_LEVELS;
+    case CIA_DDRA:
+        cia->ddra = (uint8_t)d;
+        cia_core_ports(k, cia);
+        return CIA_CORE_PORTS | CIA_CORE_LEVELS;
+    case CIA_DDRB:
+        cia->ddrb = (uint8_t)d;
+        cia_core_ports(k, cia);
+        return CIA_CORE_PORTS | CIA_CORE_LEVELS;
+    case CIA_TALO:
+        k->latches = (k->latches & ~0xFFu) | d;
+        return 0;
+    case CIA_TAHI:
+        k->latches = (k->latches & ~0xFF00u) | (d << 8);
+        if (!(k->ctrl & CIA_CORE_CRA(0x01))) {
+            k->pipes |= CIA_P_LOAD1;
+        }
+        return 0;
+    case CIA_TBLO:
+        k->latches = (k->latches & ~0xFF0000u) | (d << 16);
+        return 0;
+    case CIA_TBHI:
+        k->latches = (k->latches & ~0xFF000000u) | (d << 24);
+        if (!(k->ctrl & CIA_CORE_CRB(0x01))) {
+            k->pipes |= CIA_CORE_B(CIA_P_LOAD1);
+        }
+        return 0;
+    case CIA_SDR:
+        k->ctrl = (k->ctrl & ~0xFFu) | d;
+        cia->sdr = (uint8_t)d;
+        if (k->ctrl & CIA_CORE_CRA(0x40)) {
+            cia->sdr_full = true;
+            if (!cia->sr_count) {  // else at the end of the byte being shifted
+                k->pipes |= CIA_CORE_P_SERIAL;
+            }
+        }
+        return 0;
+    case CIA_ICR:
+        if (d & 0x80u) {
+            k->mask |= CIA_CORE_ICR(d & 0x1Fu);
+        } else {
+            k->mask &= ~CIA_CORE_ICR(d);
+        }
+        k->pipes |= CIA_CORE_P_CHECK;
+        return 0;
+    case CIA_CRA: {
+        const uint32_t old = k->ctrl;
+        if (d & ~(old >> 16) & 0x01u) {
+            k->toggles |= CIA_P_RELOAD;  // a rising edge of START
+        }
+        k->pipes |= (d & 0x10u) >> 2;  // LOAD: FLOAD
+        d &= ~0x10u;
+        k->feed = (k->feed & 0xFFFF0000u) | ((d & 0x21u) == 0x01u ? CIA_P_COUNT2 : 0) | ((d & 0x08u) << 1);
+        k->ctrl = (old & ~CIA_CORE_CRA(0xFF)) | CIA_CORE_CRA(d);
+        const uint32_t on_pb = k->on_pb;
+        k->on_pb = (on_pb & ~(uint32_t)CIA_P_RELOAD) | ((d & 0x02u) << 4);
+        cia->ta.cr = (uint8_t)d;  // TODIN
+        if ((old ^ k->ctrl) & CIA_CORE_CRA(0x40)) {
+            k->pipes &= ~CIA_CORE_P_SERIAL;
+            cia_core_serial_stop(cia);
+        }
+        return (on_pb | k->on_pb) ? CIA_CORE_LEVELS : 0;
+    }
+    case CIA_CRB: {
+        const uint32_t old = k->ctrl;
+        if (d & ~(old >> 24) & 0x01u) {
+            k->toggles |= CIA_CORE_B(CIA_P_RELOAD);
+        }
+        k->pipes |= (d & 0x10u) << 14;
+        d &= ~0x10u;
+        k->feed = (k->feed & 0xFFFFu) | ((d & 0x61u) == 0x01u ? CIA_CORE_B(CIA_P_COUNT2) : 0) | ((d & 0x08u) << 17);
+        k->b_counts = ((d & 0x41u) == 0x41u && (cnt || !(d & 0x20u))) ? CIA_P_RELOAD : 0;
+        k->ctrl = (old & ~CIA_CORE_CRB(0xFF)) | CIA_CORE_CRB(d);
+        const uint32_t on_pb = k->on_pb;
+        k->on_pb = (on_pb & 0xFFFFu) | ((d & 0x02u) << 20);
+        cia->tb.cr = (uint8_t)d;  // ALARM
+        return (on_pb | k->on_pb) ? CIA_CORE_LEVELS : 0;
+    }
+    default:  // TOD
+        k->ctrl |= CIA_CORE_ICR(cia_core_tod_write(cia, reg, (uint8_t)d));
+        k->pipes |= CIA_CORE_P_CHECK;
+        return CIA_CORE_TOD;
+    }
+}
+
+// A TOD pin edge. Returns the image words it changed.
+CIA_INLINE unsigned cia_core_tod(cia_core_t *k, cia_t *cia) {
+    // As cia_tod_tick(): most edges only move its divider.
+    if (cia->tod_stopped) {
+        return 0;
+    }
+    if (cia->tod_div + 1u < ((k->ctrl & CIA_CORE_CRA(0x80)) ? 5u : 6u)) {
+        cia->tod_div++;
+        return 0;
+    }
+    k->ctrl |= CIA_CORE_ICR(cia_core_tod_edge(cia));
+    k->pipes |= CIA_CORE_P_CHECK;
+    return CIA_CORE_TOD;
+}
+
+// A falling ~FLAG edge.
+CIA_INLINE void cia_core_flag(cia_core_t *k) {
+    k->ctrl |= CIA_CORE_ICR(CIA_INT_FLAG);
+    k->pipes |= CIA_CORE_P_CHECK;
+}
+
+// A CNT edge, after the access: what a rising one puts into the timers'
+// pipelines, for cia_core_clock(). sp: the SP pin.
+CIA_INLINE uint32_t cia_core_cnt(cia_core_t *k, cia_t *cia, bool cnt, bool sp) {
+    const uint32_t ctrl = k->ctrl;
+    if ((ctrl & CIA_CORE_CRB(0x61)) == CIA_CORE_CRB(0x61)) {
+        k->b_counts = cnt ? CIA_P_RELOAD : 0;
+    }
+    uint32_t step = 0;
+    if (cnt) {
+        if ((ctrl & CIA_CORE_CRA(0x21)) == CIA_CORE_CRA(0x21)) {
+            step = CIA_P_COUNT3;
+        }
+        if ((ctrl & CIA_CORE_CRB(0x61)) == CIA_CORE_CRB(0x21)) {
+            step |= CIA_CORE_B(CIA_P_COUNT3);
+        }
+        if (!(ctrl & CIA_CORE_CRA(0x40)) && cia_core_serial_in(cia, sp)) {
+            k->ctrl = (ctrl & ~0xFFu) | cia->sdr | CIA_CORE_ICR(CIA_INT_SP);
+            k->pipes |= CIA_CORE_P_CHECK;
+        }
+    }
+    return step;
+}
+
+// The end of the cycle. step: from cia_core_cnt(). Returns whether PB6 or
+// PB7 may have changed.
+CIA_INLINE bool cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
+    const uint32_t p = k->pipes;
+    uint32_t n = k->feed | ((p & CIA_CORE_BOTH(CIA_P_COUNT2 | CIA_P_FLOAD)) << 1) | step;
+    uint32_t c = cia_core_count(k->counters, (p >> 1) & CIA_CORE_BOTH(1u));
+    uint32_t moved = 0;  // timers whose underflow output may have changed
+    bool check = false;
+    if (p & (CIA_CORE_BOTH(CIA_P_RELOAD) | CIA_CORE_P_SERIAL | CIA_CORE_P_IRQ | CIA_CORE_P_CHECK)) {
+        // The reload lasts into the cycle after the underflow. Timer B may
+        // count timer A's: RELOAD to COUNT3.
+        if (p & CIA_P_RELOAD) {
+            c = cia_core_load_a(c, k->latches);
+            n |= k->b_counts << 12;
+        }
+        if (p & CIA_CORE_B(CIA_P_RELOAD)) {
+            c = cia_core_load_b(c, k->latches);
+        }
+        moved = p;
+        if (p & CIA_CORE_P_SERIAL) {
+            cia_core_serial_load(cia);
+        }
+        if (p & CIA_CORE_P_IRQ) {
+            k->ctrl |= CIA_CORE_IRQ;
+        }
+        check = p & CIA_CORE_P_CHECK;
+    }
+    if ((n & CIA_P_COUNT3) && !(c & 0xFFFFu)) {
+        // Timer A underflows.
+        c = cia_core_load_a(c, k->latches);
+        n = (n & ~(uint32_t)CIA_P_COUNT3) | CIA_P_RELOAD;
+        k->toggles ^= CIA_P_RELOAD;
+        k->ctrl |= CIA_CORE_ICR(CIA_INT_TA);
+        if ((k->feed | p) & CIA_P_ONESHOT0) {
+            k->ctrl &= ~CIA_CORE_CRA(0x01);
+            k->feed &= ~(uint32_t)CIA_P_COUNT2;
+            n &= ~(uint32_t)CIA_P_COUNT2;
+        }
+        // The serial port, in output mode, shifts.
+        if (k->ctrl & CIA_CORE_CRA(0x40)) {
+            k->ctrl |= CIA_CORE_ICR(cia_core_serial_out(cia));
+            if (!cia->sr_count && cia->sdr_full) {
+                n |= CIA_CORE_P_SERIAL;
+            }
+        }
+        moved |= CIA_P_RELOAD;
+        check = true;
+    }
+    if ((n & CIA_CORE_B(CIA_P_COUNT3)) && !(c >> 16)) {
+        c = cia_core_load_b(c, k->latches);
+        n = (n & ~CIA_CORE_B(CIA_P_COUNT3)) | CIA_CORE_B(CIA_P_RELOAD);
+        k->toggles ^= CIA_CORE_B(CIA_P_RELOAD);
+        k->ctrl |= CIA_CORE_ICR(CIA_INT_TB);
+        if ((k->feed | p) & CIA_CORE_B(CIA_P_ONESHOT0)) {
+            k->ctrl &= ~CIA_CORE_CRB(0x01);
+            k->feed &= ~CIA_CORE_B(CIA_P_COUNT2);
+            n &= ~CIA_CORE_B(CIA_P_COUNT2);
+            k->b_counts = 0;
+        }
+        moved |= CIA_CORE_B(CIA_P_RELOAD);
+        check = true;
+    }
+    if (p & CIA_CORE_BOTH(CIA_P_LOAD1)) {
+        if (p & CIA_P_LOAD1) {
+            c = cia_core_load_a(c, k->latches);
+            n &= ~(uint32_t)CIA_P_COUNT3;
+        }
+        if (p & CIA_CORE_B(CIA_P_LOAD1)) {
+            c = cia_core_load_b(c, k->latches);
+            n &= ~CIA_CORE_B(CIA_P_COUNT3);
+        }
+    }
+    // ICR bit 7: one cycle after the source (6526), or with it (8521).
+    if (check && (k->ctrl & k->mask) && !(k->ctrl & CIA_CORE_IRQ)) {
+        if (k->irq_now) {
+            k->ctrl |= CIA_CORE_IRQ;
+        } else {
+            n |= CIA_CORE_P_IRQ;
+        }
+    }
+    k->counters = c;
+    k->pipes = n;
+    return moved & k->on_pb;
+}
+
+// The port output levels: cia_pa_out(), and cia_pb_out() << 8.
+CIA_INLINE uint32_t cia_core_levels(const cia_core_t *k) {
+    uint32_t v = k->ports;
+    if (k->on_pb) {
+        const uint32_t ctrl = k->ctrl;
+        if (ctrl & CIA_CORE_CRA(0x02)) {  // PB6: bit 14
+            const uint32_t t = (ctrl & CIA_CORE_CRA(0x04)) ? k->toggles : k->pipes;
+            v = (v & ~0x4000u) | ((t & CIA_P_RELOAD) << 9);
+        }
+        if (ctrl & CIA_CORE_CRB(0x02)) {  // PB7: bit 15
+            const uint32_t t = (ctrl & CIA_CORE_CRB(0x04)) ? k->toggles : k->pipes;
+            v = (v & ~0x8000u) | ((t & CIA_CORE_B(CIA_P_RELOAD)) >> 6);
+        }
+    }
+    return v;
+}
+
+// Image words 0 and 2; 1 is counters, 3 is ctrl. Little endian, register 4n
+// in bits 0 to 7.
+// ports: what PRA and PRB read.
+CIA_INLINE uint32_t cia_core_ports_word(const cia_t *cia, uint32_t ports) {
+    uint16_t ddr;
+    memcpy(&ddr, &cia->ddra, sizeof(ddr));  // one load
+    return ports | ((uint32_t)ddr << 16);
+}
+CIA_INLINE uint32_t cia_core_tod_word(const cia_t *cia) {
+    uint32_t w;
+    memcpy(&w, cia->tod_latched ? cia->tod_latch : cia->tod, sizeof(w));
+    return w;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

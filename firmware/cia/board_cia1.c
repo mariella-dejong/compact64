@@ -70,7 +70,8 @@ static inline bool level(uint32_t in, uint32_t in_hi, unsigned gpio) {
     return gpio < 32 ? (in >> gpio) & 1u : (in_hi >> (gpio - 32)) & 1u;
 }
 
-static void __not_in_flash_func(outputs)(uint32_t levels) {
+static void __not_in_flash_func(outputs)(uint32_t levels, uint32_t changed) {
+    (void)changed;
     const uint32_t pa = levels & 0xFFu;
     const uint32_t pb = (levels >> 8) & 0xFFu;
     uint32_t lo = 0, hi = 0;
@@ -90,25 +91,16 @@ static void __not_in_flash_func(outputs)(uint32_t levels) {
     sio_hw->gpio_hi_oe_set = hi;
 }
 
-static bool __not_in_flash_func(inputs)(cia_t *cia, uint32_t levels, uint32_t in, uint32_t in_hi) {
-    // The pins, low where the port pulls them low (outputs() may not have
-    // done so yet); PA5 and PB5 to PB7 have no pin and read as driven.
-    const uint8_t pa_level = (uint8_t)levels;
-    const uint8_t pb_level = (uint8_t)(levels >> 8);
-    uint8_t ra = (uint8_t)(pa_level & 0x20);
-    uint8_t rb = (uint8_t)(pb_level & 0xE0);
+static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi) {
+    // PA5 and PB5 to PB7 have no pin and read as driven.
+    uint32_t v = 0xE020u;
     for (unsigned i = 0; i < 5; i++) {
-        ra |= level(in, in_hi, cia1_pa_gpio[i]) ? 1u << i : 0;
-        rb |= level(in, in_hi, cia1_pb_gpio[i]) ? 1u << i : 0;
+        v |= level(in, in_hi, cia1_pa_gpio[i]) ? 0x1u << i : 0;
+        v |= level(in, in_hi, cia1_pb_gpio[i]) ? 0x100u << i : 0;
     }
-    ra |= (in >> CIA1_GPIO_PA6) & 1u ? 0x40 : 0;
-    ra |= (in >> CIA1_GPIO_PA7) & 1u ? 0x80 : 0;
-    ra &= pa_level;
-    rb &= pb_level;
-    const bool changed = ra != cia->pa_pins || rb != cia->pb_pins;
-    cia->pa_pins = ra;
-    cia->pb_pins = rb;
-    return changed;
+    v |= (in >> CIA1_GPIO_PA6) & 1u ? 0x40 : 0;
+    v |= (in >> CIA1_GPIO_PA7) & 1u ? 0x80 : 0;
+    return v;
 }
 
 // The joystick lines and PA6, PA7 (c64cia_pins.h); board_init() checks them
@@ -117,6 +109,6 @@ static bool __not_in_flash_func(inputs)(cia_t *cia, uint32_t levels, uint32_t in
 #define IN_HI_MASK 0xFFu  // GPIO32 to GPIO39
 
 // CIA 1's ~PC is not connected.
-const cia_board_t board = {inputs, outputs, IN_MASK, IN_HI_MASK, 0};
+const cia_board_t board = {pins, outputs, IN_MASK, IN_HI_MASK, 0, 0};
 
 #endif
