@@ -85,7 +85,7 @@ typedef struct {
     uint32_t pc_mask;
 } cia_board_t;
 
-#define CIA_BUS_KINDS_N 10
+#define CIA_BUS_KINDS_N 11
 
 typedef struct {
     uint32_t cycles;
@@ -93,7 +93,7 @@ typedef struct {
     uint32_t writes;
     uint32_t resets;
     uint32_t overruns;  // checks that found cycle samples lost: the loop was too slow
-    uint32_t missed;    // checks (about every 256 cycles) that found a read not driven: the loop was too late
+    uint32_t missed;    // polls (CIA_BUS_POLL_US) that found a read not driven: the loop was too late
     uint32_t quiet;     // cycles in which the model took its fast path
     uint32_t lagging;   // passes that began with their sample already waiting
     uint32_t ready_max; // longest time from taking a sample to the ready flag, in clocks
@@ -102,14 +102,20 @@ typedef struct {
     uint64_t loop_sum;  // sum of all passes, for the average
     // Passes by kind (cia_bus.c): slow passes with no access, a read, a
     // write, each with a quiet or a full model cycle (index access * 2 +
-    // full); 6: stretch; 7: medium; 8: event; 9: write pass. Only with
-    // CIA_BUS_KINDS.
+    // full); 6: stretch; 7: medium; 8: event; 9: write pass; 10: timer
+    // pass. Only with CIA_BUS_KINDS.
     uint32_t kind_n[CIA_BUS_KINDS_N], kind_max[CIA_BUS_KINDS_N];
     uint64_t kind_sum[CIA_BUS_KINDS_N];
 } cia_bus_stats_t;
 
-// Core 1 adds its counts every 256 cycles.
+// Kept by core 0: cia_bus_poll() adds what core 1 counted since the last
+// call, and passes changed settings (cia_bus_irq_push_pull, cia_bus_tod_pin)
+// and lost samples on to the bus loop. Call it from a timer on core 0, every
+// CIA_BUS_POLL_US; the loop itself spends no time on either.
+#define CIA_BUS_POLL_US 250
 extern volatile cia_bus_stats_t cia_bus_stats;
+void cia_bus_poll(void);
+void cia_bus_clear_stats(void);
 
 // Tuning build: counts of reads, writes and quiet cycles, average and
 // longest pass, and pass times by kind (cia_bus_stats, DUT command `kinds`),
@@ -124,12 +130,20 @@ extern volatile cia_bus_stats_t cia_bus_stats;
 #define CIA_BUS_LATE 0
 #endif
 
+// Tuning build: a trace of the passes of one batch, about 10 clocks per
+// pass (DUT command `trace`).
+#ifndef CIA_BUS_TRACE
+#define CIA_BUS_TRACE 0
+#endif
+#define CIA_BUS_TRACE_N 600
+extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][3];
+
 // Late reads, with CIA_BUS_LATE (cia_bus.c).
 #define CIA_BUS_LATE_N 16
 #define CIA_BUS_LATE_LEN 8
 extern volatile uint32_t cia_bus_late[CIA_BUS_LATE_N][CIA_BUS_LATE_LEN];
 // Per entry: clocks of the whole pass (bits 0 to 15), what it did (bits 16
-// on: inputs, ports changed, outputs, TOD, ~FLAG, levels, publish).
+// on: inputs, ports changed, outputs, TOD, ~FLAG, levels, request).
 extern volatile uint32_t cia_bus_late2[CIA_BUS_LATE_N][CIA_BUS_LATE_LEN];
 extern volatile uint32_t cia_bus_late_n, cia_bus_late_min, cia_bus_period;
 

@@ -203,6 +203,114 @@ static void gen_code(cia_cpu_t *c, uint32_t lo, uint32_t hi) {
     }
 }
 
+// A polling program, as software that times something with the CIA: it sets
+// up short timers, then reads registers in a tight loop, now and then
+// writes one, and reads ICR in the interrupt handler. In the random
+// programs a timer underflows about every 500 cycles, and hardly ever right
+// before a read; here reads meet underflows in every phase.
+#define POLL_CODE 0x1000u
+#define POLL_HANDLER 0x1800u
+
+typedef struct {
+    cia_cpu_t *c;
+    uint32_t a;
+} asm_t;
+
+static void emit3(asm_t *s, uint8_t op, uint16_t v) {
+    s->c->mem[s->a++] = op;
+    put16(s->c, s->a, v);
+    s->a += 2;
+}
+
+static void emit_store(asm_t *s, unsigned reg, uint8_t v) {
+    s->c->mem[s->a++] = 0xA9;  // LDA #
+    s->c->mem[s->a++] = v;
+    emit3(s, 0x8D, (uint16_t)(s->c->base | reg));  // STA
+}
+
+static uint8_t poll_cra(cia_cpu_t *c) {
+    static const uint8_t v[8] = {0x11, 0x11, 0x11, 0x19, 0x01, 0x09, 0x91, 0x13};
+    return v[rnd(c) >> 8 & 7u];
+}
+
+static uint8_t poll_crb(cia_cpu_t *c) {
+    static const uint8_t v[8] = {0x11, 0x11, 0x51, 0x51, 0x19, 0x59, 0x01, 0x13};
+    return v[rnd(c) >> 8 & 7u];
+}
+
+static uint8_t poll_latch(cia_cpu_t *c) {
+    const uint32_t r = rnd(c);
+    return (uint8_t)(c->cfg.poll_min + ((r & 7u) ? 2u + (r >> 8) % 60u : (r >> 8) & 7u));
+}
+
+static void gen_poll(cia_cpu_t *c) {
+    asm_t s = {c, POLL_CODE};
+    emit_store(&s, 0x4, poll_latch(c));
+    emit_store(&s, 0x5, 0);
+    emit_store(&s, 0x6, poll_latch(c));
+    emit_store(&s, 0x7, 0);
+    const uint32_t r = rnd(c);
+    emit_store(&s, 0xD, (uint8_t)(0x80u | ((r >> 8) & 0x1Fu)));
+    emit_store(&s, 0xE, poll_cra(c));
+    emit_store(&s, 0xF, poll_crb(c));
+    if (r & 1u) {
+        c->mem[s.a++] = 0x58;  // CLI
+    }
+    const uint32_t loop = s.a;
+    const unsigned n = 2u + (r >> 16) % 30u;
+    for (unsigned i = 0; i < n; i++) {
+        // LDA, LDX, LDY, BIT, CMP, AND, LAX absolute, LDA abs,X
+        static const uint8_t reads[8] = {0xAD, 0xAE, 0xAC, 0x2C, 0xCD, 0x2D, 0xAF, 0xBD};
+        static const uint8_t fill[8] = {0xEA, 0xC9, 0x29, 0xA5, 0xE8, 0xCA, 0x24, 0xEA};
+        static const uint8_t rmw[4] = {0xEE, 0xCE, 0x0E, 0x4E};  // INC, DEC, ASL, LSR
+        const uint32_t k = rnd(c), k2 = rnd(c);
+        const unsigned reg = (k2 & 3u) == 0 ? 0xDu : (k2 >> 8) & 0xFu;
+        switch (k >> 8 & 31u) {
+        case 0:
+            emit_store(&s, 0xE, poll_cra(c));
+            break;
+        case 1:
+            emit_store(&s, 0xF, poll_crb(c));
+            break;
+        case 2:
+            emit_store(&s, (k2 & 1u) ? 0x4 : 0x6, poll_latch(c));
+            break;
+        case 3:
+            emit3(&s, rmw[k2 & 3u], (uint16_t)(c->base | ((k2 >> 8) & 3u)));  // the ports
+            break;
+        case 4:
+            emit_store(&s, 0xD, (uint8_t)((k2 & 0x80u) | ((k2 >> 8) & 0x1Fu)));
+            break;
+        case 5:
+        case 6:
+        case 7:
+        case 8:
+        case 9: {
+            const uint8_t op = fill[k2 & 7u];
+            c->mem[s.a++] = op;
+            if (op != 0xEA && op != 0xE8 && op != 0xCA) {
+                c->mem[s.a++] = (uint8_t)(k2 >> 8);
+            }
+            break;
+        }
+        default:
+            emit3(&s, reads[k & 7u], (uint16_t)(c->base | reg));
+            break;
+        }
+    }
+    emit3(&s, 0x4C, (uint16_t)loop);  // JMP
+    // The interrupt handler: reads ICR and perhaps another register.
+    s.a = POLL_HANDLER;
+    emit3(&s, 0xAD, (uint16_t)(c->base | 0xDu));
+    if (r & 2u) {
+        emit3(&s, 0xAC, (uint16_t)(c->base | ((r >> 4) & 0xFu)));
+    }
+    c->mem[s.a++] = 0x40;  // RTI
+    put16(c, 0xFFFAu, POLL_HANDLER);
+    put16(c, 0xFFFCu, POLL_CODE);
+    put16(c, 0xFFFEu, POLL_HANDLER);
+}
+
 void cia_cpu_init(cia_cpu_t *c, const cia_cpu_cfg_t *cfg, uint32_t seed) {
     memset(c, 0, sizeof(*c));
     c->cfg = *cfg;
@@ -226,6 +334,9 @@ void cia_cpu_init(cia_cpu_t *c, const cia_cpu_cfg_t *cfg, uint32_t seed) {
     gen_code(c, CODE2_LO, CODE2_HI);
     for (uint32_t v = 0xFFFAu; v < 0x10000u; v += 2) {
         put16(c, v, code_addr(c));
+    }
+    if (cfg->poll) {
+        gen_poll(c);
     }
 
     m6502_desc_t desc;

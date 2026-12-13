@@ -39,6 +39,8 @@ typedef struct {
     unsigned cia_pct;     // percent of memory operands aimed at the CIA
     bool badlines;        // RDY stalls like a VIC-II badline every 8 raster lines
     bool sprites;         // short RDY stalls like sprite DMA
+    bool poll;            // a polling program: short timers, loops that read the CIA
+    uint8_t poll_min;     // added to its timer latches (0 to 61): up to 194
 } cia_cpu_cfg_t;
 
 // One bus cycle.

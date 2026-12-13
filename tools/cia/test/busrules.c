@@ -36,7 +36,7 @@ int main(int argc, char **argv) {
     cia_cpu_stats_t tot = {0};
     tot.write_gap_min = UINT32_MAX;
     for (unsigned seed = 1; seed <= seeds; seed++) {
-        const cia_cpu_cfg_t cfg = {.unit = 1u + (seed & 1u), .cia_pct = 20u + seed % 60u,
+        const cia_cpu_cfg_t cfg = {.unit = 1u + (seed & 1u), .poll = (seed >> 1) & 1u, .cia_pct = 20u + seed % 60u,
                                    .badlines = seed % 3u != 0, .sprites = seed % 4u != 0};
         cia_cpu_init(c, &cfg, seed);
         cia_t cia;
