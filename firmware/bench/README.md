@@ -293,10 +293,18 @@ exerciser drives only:
 | 24 to 26 | `PHI2`, `R/~W`, `~CS` | |
 
 Every other pin is an input with its pull-up, since the controllers' port
-lines are open drain. The second sampler reads GPIO16 to GPIO31 instead of
+lines are open drain. With `cia_ports 1` the exerciser also pulls port lines
+low, as a joystick does: in half of the batches, a random quarter of them.
+Both controllers work on the same cable. The second sampler reads GPIO16 to GPIO31 instead of
 GPIO32 to GPIO47, for `~IRQ` (GPIO22; CIA 2 drives `~NMI` there). The
 pull-up is too slow for `~IRQ` at full speed, so the bench build of the
 controller drives it push-pull.
+
+The exerciser starts in U1401 mode, in which it drives pins that the
+controllers drive too (GPIO46 on CIA 1, GPIO47 on CIA 2). So send it
+`mode cia` after it starts and before the controller's firmware runs, and
+set `cia_unit` to match the controller before `cia_ports 1`. `bench.py` with
+`--dut` does the last two itself.
 
 **What a batch does:** by default (`cia_cpu 1`) a 6502 core runs a random
 program against the CIA, so every access is one a real 6510 can make:
@@ -344,9 +352,10 @@ cycle. The read checks are grouped:
 | `cia_rdy` | 1 | 6510 traffic: 1 for badline and sprite RDY stalls |
 | `cia_poll` | 50 | 6510 traffic: percent of batches that run a polling program (short timers, loops that read the CIA) instead of a random one |
 | `cia_poll_min` | 0 | 6510 traffic: added to the timer latches of the polling programs (0 to 61), up to 194: for longer timers |
-| `cia_unit` | 1 | 6510 traffic: 1 for CIA 1 (`$DC00`, `~IRQ`), 2 for CIA 2 (`$DD00`, `~NMI`); the interrupt reaches the core either way, the bench samples it on GPIO22 |
+| `cia_unit` | 1 | 6510 traffic: 1 for CIA 1 (`$DC00`, `~IRQ`), 2 for CIA 2 (`$DD00`, `~NMI`), and whose port pins `cia_ports` checks; the interrupt reaches the core either way, the bench samples it on GPIO22 |
 | `cia_w_idle`, `cia_w_read`, `cia_w_write` | 2, 4, 2 | `cia_cpu 0`: weights of the cycle kinds |
-| `cia_ports` | 0 | 1: check reads of PRA and PRB. Leave it at 0 on this bench: the port pins only have the RP2350's pull-ups, too slow for a port that was just released |
+| `cia_ports` | 0 | 1: check reads of PRA and PRB, with lines pulled low by the exerciser (1 with `bench.py --dut`) |
+| `cia_settle` | 4000 | `cia_ports 1`: ns after a port line is released before its level is checked. The RP2350's pull-ups need 1.5 to 3 us to raise a line of this bench |
 | `cia_tod` | 23 | Cycles between TOD pulses, 0 for none |
 | `cia_flag` | 97 | Cycles between `~FLAG` pulses, 0 for none |
 | `cia_cnt` | 0 | Cycles between `CNT` edges, 0 for none |
@@ -370,7 +379,8 @@ cycle had begun). `shmoo` takes its sample point from the
 rise of `PHI2` in CIA mode. `cal`, `trace` and `timings` are U1401 only.
 
 **Not covered** in CIA mode: code run from the CIA's registers and DMA
-from the expansion port (see above); the port pins (see `cia_ports`); `CNT` and
+from the expansion port (see above); how fast the port outputs follow a write,
+and CIA 2's serial bus outputs; `CNT` and
 `SP` as outputs of the CIA, so the serial port in output mode and the
 timers' `CNT` output; the controller's own TOD clock from its crystal;
 `~IRQ` as an open-drain output with the board's pull-up.

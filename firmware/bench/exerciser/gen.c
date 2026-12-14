@@ -56,7 +56,7 @@ const ex_param_ref_t ex_param_refs[] = {
     W(ram_r, K_C_RAM_R), W(ram_w, K_C_RAM_W), W(basic, K_C_BASIC), W(kernal, K_C_KERNAL),
     W(char, K_C_CHAR), W(col_r, K_C_COL_R), W(col_w, K_C_COL_W), W(idle, K_C_IDLE),
     W(release, K_C_RELEASE), W(readback, K_C_READBACK), W(cacc, K_B_CACC),
-    P(cia_w_idle), P(cia_w_read), P(cia_w_write), P(cia_ports), P(cia_tod), P(cia_flag),
+    P(cia_w_idle), P(cia_w_read), P(cia_w_write), P(cia_ports), P(cia_settle), P(cia_tod), P(cia_flag),
     P(cia_cnt), P(cia_model), P(cia_cpu), P(cia_cpu_pct), P(cia_rdy), P(cia_poll), P(cia_poll_min), P(cia_unit),
 };
 const unsigned ex_param_count = sizeof(ex_param_refs) / sizeof(ex_param_refs[0]);
@@ -97,6 +97,7 @@ void ex_params_default_pal(void) {
     ex_params.cia_w_read = 4;
     ex_params.cia_w_write = 2;
     ex_params.cia_ports = 0;
+    ex_params.cia_settle = 4000;
     ex_params.cia_tod = 23;
     ex_params.cia_flag = 97;
     ex_params.cia_cnt = 0;

@@ -121,6 +121,14 @@ def prepare(args):
         ex.command(f"fill {args.seed}")
         if dut:
             dut.command(f"fill {args.seed}")
+    elif dut:
+        # The port pins differ per controller: check them as the DUT has them.
+        firmware = fields(dut.command("info", until=("info",))[-1]).get("firmware", "")
+        unit = {"cia1-bench": 1, "cia2-bench": 2}.get(firmware)
+        if unit is None:
+            sys.exit(f"bench.py: the DUT runs {firmware or 'unknown firmware'}, not a CIA controller")
+        ex.command(f"set cia_unit {unit}")
+        ex.command("set cia_ports 1")
     apply_sets(ex, args.set)
     return ex, dut
 

@@ -8,6 +8,7 @@
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/sync.h"
 #include "pico/time.h"
 
 uint32_t ex_w0[EX_W0_WORDS];
@@ -103,6 +104,28 @@ bool ex_engine_cia(void) {
     return cia_mode;
 }
 
+void ex_set_pulls(uint64_t mask) {
+    if (cia_mode) {
+        gpio_set_dir_masked64(EX_PORT_PINS, mask & EX_PORT_PINS);
+    }
+}
+
+// The port lines to the CPU's GPIOs (CIA mode: released, low when driven) or
+// back to what ex_engine_init() made them.
+static void port_pins(bool cia) {
+    for (uint g = 0; g < 48; g++) {
+        const uint64_t bit = 1ull << g;
+        if (!(EX_PORT_PINS & bit)) {
+            continue;
+        }
+        if (cia || !((W0_PINS | W1_PINS) & bit)) {
+            gpio_init(g);  // input, low
+        } else {
+            pio_gpio_init(g < 32 ? P0 : P1, g);
+        }
+    }
+}
+
 void ex_engine_set_cia(bool on) {
     stop_all();
     const uint64_t w0_out = on ? W0_CIA : W0_PINS;
@@ -112,6 +135,7 @@ void ex_engine_set_cia(bool on) {
     if (mark_on) {
         ex_set_mark(true);
     }
+    port_pins(on);
     for (uint g = 8; g < 48; g++) {
         const uint64_t bit = 1ull << g;
         if (on && !((w0_out | w1_out) & bit) && !(mark_on && g == EX_GPIO_MARK)) {
@@ -256,19 +280,31 @@ void ex_run(const ex_lists_t *l, uint64_t first_pins, ex_run_result_t *r) {
     pio_enable_sm_multi_mask_in_sync(P1, MASK_P0, MASK_P1, 0);
 
     const uint32_t mhz = ex_sys_hz() / 1000000u;
-    const uint64_t deadline = time_us_64() + l->total_ticks / (mhz ? mhz : 1u) + 2000u;
+    const uint64_t end = time_us_64() + l->total_ticks / (mhz ? mhz : 1u);
+    const uint64_t deadline = end + 2000u;
 
     // When the last words are in the FIFOs, every list still holds its padding
     // (several microseconds), so a stall flag set now means a list ran dry
-    // during the run.
+    // during the run. That holds if it is read before the padding is over, so
+    // no interrupt (USB) may come in between.
+    bool irqs_off = false;
+    uint32_t irqs = 0;
     while (tx_busy()) {
-        if (time_us_64() > deadline) {
+        const uint64_t now = time_us_64();
+        if (!irqs_off && now + 100u > end) {
+            irqs = save_and_disable_interrupts();
+            irqs_off = true;
+        }
+        if (now > deadline) {
             r->timeout = true;
             break;
         }
     }
     r->tx_stall = ((P0->fdebug >> PIO_FDEBUG_TXSTALL_LSB) & MASK_P0) != 0 ||
                   ((P1->fdebug >> PIO_FDEBUG_TXSTALL_LSB) & MASK_P1) != 0;
+    if (irqs_off) {
+        restore_interrupts(irqs);
+    }
 
     while (!r->timeout && (dma_channel_is_busy((uint)ch_rx0) || dma_channel_is_busy((uint)ch_rx1))) {
         if (time_us_64() > deadline) {
