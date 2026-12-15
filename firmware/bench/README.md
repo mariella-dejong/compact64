@@ -407,7 +407,7 @@ the write:
 | CIA 2 port lines | 195 | 350 | 700 |
 | CIA 2 `~PC` | 486 | 250 | 800 |
 
-CIA 2's port lines after 350 ns are PB6 and PB7 when a write to CRA or CRB
+CIA 2's port lines after 400 ns are PB6 and PB7 when a write to CRA or CRB
 turns them into timer outputs, or off; CIA 1 has no such pins. `~PC` is late
 after a write to PRB. The datasheet of the 1 MHz 6526 allows at most 960 ns
 (T_PD, output delay from `PHI2`).
