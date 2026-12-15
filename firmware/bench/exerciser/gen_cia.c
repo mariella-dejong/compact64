@@ -58,7 +58,74 @@ static uint64_t cia_idle_pins(void) {
     return CM_CNT | CM_SP | CM_RESET | CM_FLAG | CM_RW | CM_CS;  // PHI2 low
 }
 
+// The ports' pins (c64cia_pins.h), per bit, 0 for none. Every line is open
+// drain with a pull-up here.
+static const uint8_t port_gpio[2][16] = {
+    {34, 31, 32, 30, 33, 0, CIA1_GPIO_PA6, CIA1_GPIO_PA7, 39, 37, 36, 35, 38, 0, 0, 0},
+    {CIA2_GPIO_VA14N, CIA2_GPIO_VA15N, CIA2_GPIO_PA2, 0, 0, 0, CIA2_GPIO_CLK_IN, CIA2_GPIO_DATA_IN,
+     27, 28, 29, 30, 31, 32, 33, 34},
+};
+// Bits that read their pin whatever the port drives: CIA 2's CLK and DATA
+// inputs, whose outputs are other pins.
+static const uint16_t port_input_only[2] = {0, 0x00C0};
+
+static uint16_t port_pulled;         // bits whose line the exerciser holds low in this batch
+static uint16_t port_out;            // what the ports drive, as of the last cycle
+static uint32_t port_released[16];   // cycle in which the bit's line was last released
+
+// With cia_ports: which lines the exerciser pulls low in this batch, as a
+// joystick does: none in half of the batches, else a random quarter. Taken
+// from the seed alone, so that the traffic stays the same.
+static uint64_t ports_begin(uint32_t seed) {
+    const unsigned u = p->cia_unit == 2;
+    uint64_t pulls = 0;
+    port_pulled = 0;
+    if (p->cia_ports) {
+        const uint32_t h = c64bench_hash32(seed ^ 0x504F5254u);
+        const uint32_t h2 = c64bench_hash32(h);
+        port_pulled = (h & 0x10000u) ? (uint16_t)(h2 & (h2 >> 16)) : 0;
+    }
+    for (unsigned i = 0; i < 16; i++) {
+        if (!port_gpio[u][i]) {
+            port_pulled &= (uint16_t)~(1u << i);
+        } else if (port_pulled & (1u << i)) {
+            pulls |= 1ull << port_gpio[u][i];
+        }
+        port_released[i] = RESET_CYCLES;
+    }
+    port_out = 0xFFFF;
+    return pulls;
+}
+
+// The levels on the pins for the read in cycle c, from what the ports drive.
+// Returns the bits to check: not those of a line released less than
+// cia_settle ns ago, which the pull-ups may not have raised yet.
+static uint16_t ports_step(uint32_t c) {
+    const unsigned u = p->cia_unit == 2;
+    const uint16_t out = (uint16_t)(cia_pa_out(&model) | (cia_pb_out(&model) << 8));
+    const uint16_t released = out & (uint16_t)~port_out;
+    const float cycle_ns = 2.0f * (float)p->half_ns * ks / kd;
+    uint16_t check = 0xFFFF;
+    port_out = out;
+    for (unsigned i = 0; i < 16; i++) {
+        if (!port_gpio[u][i]) {
+            continue;
+        }
+        if (released & (1u << i)) {
+            port_released[i] = c;
+        }
+        if ((float)(c - port_released[i]) * cycle_ns < (float)p->cia_settle) {
+            check &= (uint16_t)~(1u << i);
+        }
+    }
+    const uint16_t pins_now = (uint16_t)((out | port_input_only[u]) & ~port_pulled);
+    model.pa_pins = (uint8_t)pins_now;
+    model.pb_pins = (uint8_t)(pins_now >> 8);
+    return check;
+}
+
 void ex_cia_go_idle(void) {
+    ex_set_pulls(0);
     ex_set_idle(cia_idle_pins());
 }
 
@@ -175,6 +242,7 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
     r.exp_c = cia_irq(&model) ? 0 : 1;  // ~IRQ: low while active
     r.mask_c = 1;
 
+    const uint16_t port_check = p->cia_ports ? ports_step(c) : 0;
     if (acc == A_READ) {
         const uint8_t v = cia_peek(&model, reg);
         if (p->cia_cpu) {
@@ -182,7 +250,7 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
         }
         r.check = check_of(reg);
         r.exp_d = v;
-        r.mask_d = (r.check == CK_CIA_PORT && !p->cia_ports) ? 0 : 0xFF;
+        r.mask_d = r.check != CK_CIA_PORT ? 0xFF : (uint8_t)(reg == CIA_PRA ? port_check : port_check >> 8);
         // Precharge D to the inverse in phi1, released before PHI2 rises.
         const uint32_t pre = DL(s0, p->t_pre_start);
         const uint32_t pre_end = DL(s1, -p->t_pre_end);
@@ -211,7 +279,8 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
     sample(t_s, &r);
 }
 
-static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first) {
+static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first, uint64_t *pulls) {
+    *pulls = ports_begin(seed);
     rng = c64bench_hash32(seed) | 1u;
     *first = cia_idle_pins() & ~CM_RESET;
     lists_begin(seed, *first);
@@ -277,10 +346,10 @@ static void check_cia_batch(uint32_t batch, ex_stats_t *st) {
 
 void ex_cia_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *st) {
     ex_lists_t l;
-    uint64_t first;
+    uint64_t first, pulls;
     ex_run_result_t res;
     for (uint32_t b = 0; b < batches; b++) {
-        const uint32_t cycles = build_cia_batch(seed + b, &l, &first);
+        const uint32_t cycles = build_cia_batch(seed + b, &l, &first, &pulls);
         st->moved += moved;
         if (max_move > st->max_move) {
             st->max_move = max_move;
@@ -291,6 +360,7 @@ void ex_cia_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *st) {
         if (full) {
             continue;
         }
+        ex_set_pulls(pulls);
         ex_run(&l, first, &res);
         st->batches++;
         st->cycles += cycles;

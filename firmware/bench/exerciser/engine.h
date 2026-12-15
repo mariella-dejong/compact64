@@ -63,6 +63,11 @@ void ex_engine_init(void);
 // GPIO31 instead of GPIO32 to GPIO47. Off: the U1401 set-up of #159.
 void ex_engine_set_cia(bool on);
 bool ex_engine_cia(void);
+// CIA mode: the lines of the controllers' ports that the exerciser may pull
+// low, open drain (GPIO15 to GPIO17 and GPIO27 to GPIO39). Not GPIO36, GPIO38
+// and GPIO39 with CIA 2, which drives them high too. Nothing in U1401 mode.
+#define EX_PORT_PINS 0x000000FFF8038000ull
+void ex_set_pulls(uint64_t mask);
 // Drives MARK (GPIO45) or leaves it an input. Only enable it when GPIO45 is
 // not connected to the DUT.
 void ex_set_mark(bool on);

@@ -76,7 +76,8 @@ typedef struct {
     int32_t cia_w_idle;   // weights: cycle without an access to the CIA,
     int32_t cia_w_read;   //   a read of a random register,
     int32_t cia_w_write;  //   a write of a random value to a random register
-    int32_t cia_ports;    // 1: check reads of PRA and PRB (pins on the bench, see README)
+    int32_t cia_ports;    // 1: check reads of PRA and PRB, with lines pulled low (see README)
+    int32_t cia_settle;   // ns from a port line's release until its level is checked
     int32_t cia_tod;      // cycles between TOD edges on GPIO18, 0 for none
     int32_t cia_flag;     // cycles between ~FLAG pulses, 0 for none
     int32_t cia_cnt;      // cycles between CNT edges, 0 for none
