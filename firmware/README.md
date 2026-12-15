@@ -8,6 +8,7 @@ contains the Pico SDK.
 | Path | Contents |
 | ---- | -------- |
 | `u1401/` | RAM and ROM controller (U1401, #11). For now the bench build of #159 |
+| `cia/` | CIA controllers U1501 (CIA 1, #25) and U1601 (CIA 2, #68), one sketch for both. For now the bench build of #182 |
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
@@ -34,17 +35,18 @@ Then, from the repository root:
 firmware/build.sh u1401                    # compile
 firmware/build.sh exerciser /dev/ttyACM0   # compile and upload
 BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
+FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 ```
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).
-The port may be a link such as `/dev/serial/by-id/...`. U1401 runs at
-150 MHz, the RP2350's rated speed, unless `FREQ` (in MHz) says otherwise;
-the bench needs about 300 (bench/README.md). The exerciser runs at
-250 MHz, for 4 ns steps. Above 150 MHz both raise the core voltage from
-1.10 to 1.20 V before they switch the clock (`c64bus_clock.h`): at 300 MHz
-and 1.10 V, U1401 failed 5 to 17 % of its starts.
+The port may be a link such as `/dev/serial/by-id/...`. U1401 and the CIA
+controllers run at 150 MHz, the RP2350's rated speed, unless `FREQ` (in MHz)
+says otherwise; the bench needs about 300 (bench/README.md). The exerciser
+runs at 250 MHz, for 4 ns steps. Above 150 MHz they all raise the core
+voltage from 1.10 to 1.20 V before they switch the clock (`c64bus_clock.h`):
+at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 `BOARD` selects the board:
 
 | `BOARD` | Board | FQBN |
@@ -57,28 +59,30 @@ In the Arduino IDE, link or copy `libraries/Compact64Bus` and
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 
-The PIO programs are in `u1401/bus.pio` and `bench/exerciser/exerciser.pio`;
-the Arduino tools do not assemble them, so the generated `.pio.h` files are
-in the repository. After changing a program, run the `pioasm` that comes
-with the core:
+The PIO programs are in `u1401/bus.pio`, `bench/exerciser/exerciser.pio` and
+`libraries/Compact64Cia/src/cia_bus.pio`; the Arduino tools do not assemble
+them, so the generated `.pio.h` files are in the repository. After changing a
+program, run the `pioasm` that comes with the core:
 
 ```sh
 pioasm=$(echo ~/.arduino15/packages/rp2040/tools/pqt-pioasm/*/pioasm)
 $pioasm -v 1 -o c-sdk firmware/u1401/bus.pio firmware/u1401/bus.pio.h
 $pioasm -v 1 -o c-sdk firmware/bench/exerciser/exerciser.pio firmware/bench/exerciser/exerciser.pio.h
+$pioasm -v 1 -o c-sdk firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/libraries/Compact64Cia/src/cia_bus.pio.h
 ```
 
 ## Continuous integration
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
-`main` and on pull requests that change `firmware/`, on the self-hosted
-`linux-x64` agents, with arduino-pico 6.3.2. It:
+`main` and on pull requests that change `firmware/` or the 6510 emulator the
+exerciser uses (`tools/cia/third_party/chips`), on the self-hosted `linux-x64`
+agents, with arduino-pico 6.3.2. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
-- builds U1401 at 150 and 300 MHz and the exerciser at 250 MHz, each for the
-  RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
-  compiler warning;
-- publishes two pipeline artifacts, `u1401-firmware` and
+- builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
+  300 MHz and the exerciser at 250 MHz, each for the RP2354B board and the
+  WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
+- publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example
   `u1401-weact-300mhz-20261125.1.uf2`), a `BUILD_INFO.txt` with the commit,

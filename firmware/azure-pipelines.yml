@@ -2,7 +2,9 @@
 # boards and publishes the images as pipeline artifacts:
 #
 #   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
-#   exerciser-firmware   the bus exerciser of the U1401 bench test, at 250 MHz
+#   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
+#                        RP2354B and WeAct
+#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
 #
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
@@ -25,6 +27,8 @@ trigger:
   paths:
     include:
       - firmware/**
+      # The exerciser compiles m6502.h from here (build.sh).
+      - tools/cia/third_party/chips/**
 
 pr:
   branches:
@@ -33,6 +37,8 @@ pr:
   paths:
     include:
       - firmware/**
+      # The exerciser compiles m6502.h from here (build.sh).
+      - tools/cia/third_party/chips/**
 
 pool:
   name: linux-x64
@@ -93,7 +99,8 @@ stages:
               PIOASM=$(find "${DATA_DIR}/packages/rp2040/tools/pqt-pioasm" -type f -name pioasm | sort -V | tail -n 1)
               test -x "${PIOASM}"
               STALE=0
-              for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio; do
+              for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
+                         firmware/libraries/Compact64Cia/src/cia_bus.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2
@@ -107,8 +114,9 @@ stages:
               set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
-              # sketch:board:clock in MHz (empty: the sketch's own)
+              # build.sh target:board:clock in MHz (empty: the sketch's own)
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
+                      cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
@@ -132,6 +140,10 @@ stages:
                       rp2354b/u1401-300mhz:u1401:u1401-firmware:u1401-rp2354b-300mhz
                       weact/u1401:u1401:u1401-firmware:u1401-weact-150mhz
                       weact/u1401-300mhz:u1401:u1401-firmware:u1401-weact-300mhz
+                      rp2354b/cia1-300mhz:cia:cia-firmware:cia1-rp2354b-300mhz
+                      weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
+                      rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
+                      weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
                       weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz)
               for i in "${IMAGES[@]}"; do
@@ -148,7 +160,7 @@ stages:
                   cp "${SRC}" "$(OUT_DIR)/${ARTIFACT}/${NAME}-${V}.${ext}"
                 done
               done
-              for d in u1401-firmware exerciser-firmware; do
+              for d in u1401-firmware cia-firmware exerciser-firmware; do
                 (
                   cd "$(OUT_DIR)/${d}"
                   {
@@ -171,6 +183,13 @@ stages:
             inputs:
               targetPath: '$(OUT_DIR)/u1401-firmware'
               artifact: u1401-firmware
+              publishLocation: pipeline
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish cia-firmware
+            inputs:
+              targetPath: '$(OUT_DIR)/cia-firmware'
+              artifact: cia-firmware
               publishLocation: pipeline
 
           - task: PublishPipelineArtifact@1
