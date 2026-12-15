@@ -17,7 +17,9 @@
 // ~RESET) change in phi1, so the DUT samples them at the falling edge of
 // PHI2 as the model sees them. Every cycle has one sample at the 6510's latch
 // point: D for a read, and ~IRQ, which must show the model's interrupt
-// output after the previous cycle.
+// output after the previous cycle. With `cia_ports 1` the sample also checks
+// the output pins, which must show what the model drives after the previous
+// cycle.
 //
 // The DUT and the model step in the same order each cycle: inputs, the
 // access (a write, or the side effects of a read), the TOD edge, the clock.
@@ -43,7 +45,7 @@
 #define CM_RW CB(CIA_GPIO_RW)
 #define CM_CS CB(CIA_GPIO_CS)
 
-// ~IRQ in the second sampler's word (GPIO16 to GPIO31 in CIA mode).
+// ~IRQ in the second sampler's word (GPIO16 to GPIO47 in CIA mode).
 #define RX1_IRQ (CIA_GPIO_IRQ - 16)
 
 #define RESET_CYCLES 3
@@ -68,6 +70,15 @@ static const uint8_t port_gpio[2][16] = {
 // Bits that read their pin whatever the port drives: CIA 2's CLK and DATA
 // inputs, whose outputs are other pins.
 static const uint16_t port_input_only[2] = {0, 0x00C0};
+
+// The output pins in exp_o and mask_o: GPIO14 to GPIO45.
+#define OUT_BASE 14
+#define OUT_BIT(g) (1u << ((g) - OUT_BASE))
+#define OUT_PC OUT_BIT(CIA2_GPIO_PC)
+#define OUT_SERIAL (OUT_BIT(CIA2_GPIO_ATN_OUT) | OUT_BIT(CIA2_GPIO_CLK_OUT) | OUT_BIT(CIA2_GPIO_DATA_OUT))
+
+static uint32_t pc_cycle;     // last cycle with an access to PRB
+static bool pc_seen;          // there was one in this batch
 
 static uint16_t port_pulled;         // bits whose line the exerciser holds low in this batch
 static uint16_t port_out;            // what the ports drive, as of the last cycle
@@ -94,6 +105,7 @@ static uint64_t ports_begin(uint32_t seed) {
         port_released[i] = RESET_CYCLES;
     }
     port_out = 0xFFFF;
+    pc_seen = false;
     return pulls;
 }
 
@@ -122,6 +134,37 @@ static uint16_t ports_step(uint32_t c) {
     model.pa_pins = (uint8_t)pins_now;
     model.pb_pins = (uint8_t)(pins_now >> 8);
     return check;
+}
+
+// The levels on the output pins in cycle c, after ports_step(); `check` is
+// what that returned.
+static void outputs_step(uint32_t c, uint16_t check, rec_t *r) {
+    const unsigned u = p->cia_unit == 2;
+    const uint16_t pins_now = (uint16_t)(model.pa_pins | (model.pb_pins << 8));
+    for (unsigned i = 0; i < 16; i++) {
+        if (port_gpio[u][i] && (check & ~port_input_only[u] & (1u << i))) {
+            r->mask_o |= OUT_BIT(port_gpio[u][i]);
+            r->exp_o |= (pins_now & (1u << i)) ? OUT_BIT(port_gpio[u][i]) : 0;
+        }
+    }
+    if (!u) {
+        return;  // CIA 1's ~PC is not connected
+    }
+    // Serial bus, through the inverting driver U1602: a high PA3 to PA5 pulls
+    // ATN, CLK and DATA low, and so does PA6 or PA7 as an output set to low.
+    const unsigned pa = port_out & 0xFFu;
+    r->mask_o |= OUT_SERIAL;
+    r->exp_o |= (pa & 0x08u) ? OUT_BIT(CIA2_GPIO_ATN_OUT) : 0;
+    r->exp_o |= ((pa & 0x10u) || !(pa & 0x40u)) ? OUT_BIT(CIA2_GPIO_CLK_OUT) : 0;
+    r->exp_o |= ((pa & 0x20u) || !(pa & 0x80u)) ? OUT_BIT(CIA2_GPIO_DATA_OUT) : 0;
+    // ~PC: low in the cycle after an access to PRB, then released.
+    const float cycle_ns = 2.0f * (float)p->half_ns * ks / kd;
+    if (pc_seen && c == pc_cycle + 1) {
+        r->mask_o |= OUT_PC;
+    } else if (!pc_seen || (float)(c - pc_cycle - 2) * cycle_ns >= (float)p->cia_settle) {
+        r->mask_o |= OUT_PC;
+        r->exp_o |= OUT_PC;
+    }
 }
 
 void ex_cia_go_idle(void) {
@@ -243,6 +286,13 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
     r.mask_c = 1;
 
     const uint16_t port_check = p->cia_ports ? ports_step(c) : 0;
+    if (p->cia_ports) {
+        outputs_step(c, port_check, &r);
+    }
+    if (acc != A_IDLE && reg == CIA_PRB) {
+        pc_cycle = c;
+        pc_seen = true;
+    }
     if (acc == A_READ) {
         const uint8_t v = cia_peek(&model, reg);
         if (p->cia_cpu) {
@@ -315,6 +365,25 @@ static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first, u
     return c;
 }
 
+// The output pins in sample i. A group counts the samples right after a
+// change that can be seen, so err / n is the part of the changes that came
+// after the sample point.
+static bool check_outputs(uint32_t i, uint32_t got, ex_stats_t *st, uint8_t *check) {
+    const rec_t *r = &recs[i];
+    const uint32_t serial = p->cia_unit == 2 ? OUT_SERIAL : 0;
+    const uint32_t groups[] = {~(serial | OUT_PC), serial, OUT_PC};
+    const uint32_t changed = i ? recs[i - 1].mask_o & r->mask_o & (recs[i - 1].exp_o ^ r->exp_o) : 0;
+    const uint32_t wrong = (got ^ r->exp_o) & r->mask_o;
+    for (unsigned g = 0; g < 3; g++) {
+        st->n[CK_CIA_OUT + g] += (changed & groups[g]) != 0;
+        if (wrong & groups[g]) {
+            st->err[CK_CIA_OUT + g]++;
+            *check = (uint8_t)(CK_CIA_OUT + g);
+        }
+    }
+    return wrong != 0;
+}
+
 static void check_cia_batch(uint32_t batch, ex_stats_t *st) {
     for (uint32_t i = 0; i < n_recs; i++) {
         const rec_t *r = &recs[i];
@@ -325,6 +394,9 @@ static void check_cia_batch(uint32_t batch, ex_stats_t *st) {
         const uint8_t got_c = (uint8_t)((ex_rx1[i] >> RX1_IRQ) & 1u);
         const bool bad_d = ((got_d ^ r->exp_d) & r->mask_d) != 0;
         const bool bad_c = ((got_c ^ r->exp_c) & r->mask_c) != 0;
+        const uint32_t got_o = ((ex_rx0[i] & 0xFFFFu) >> OUT_BASE) | (ex_rx1[i] << (16 - OUT_BASE));
+        uint8_t check_o = 0;
+        const bool bad_o = check_outputs(i, got_o, st, &check_o);
         st->samples++;
         if (r->check != CK_CIA_IRQ) {
             st->n[r->check]++;
@@ -332,13 +404,14 @@ static void check_cia_batch(uint32_t batch, ex_stats_t *st) {
         }
         st->n[CK_CIA_IRQ]++;
         st->err[CK_CIA_IRQ] += bad_c;
-        if (bad_d || bad_c) {
+        if (bad_d || bad_c || bad_o) {
             st->errors++;
             if (ex_failure_count < EX_MAX_FAILURES) {
                 ex_failures[ex_failure_count++] = (ex_failure_t){
-                    .batch = batch, .cycle = r->cycle, .check = bad_d ? r->check : CK_CIA_IRQ,
+                    .batch = batch, .cycle = r->cycle, .check = bad_d ? r->check : bad_c ? CK_CIA_IRQ : check_o,
                     .addr = r->addr, .exp_d = r->exp_d, .got_d = got_d, .mask_d = r->mask_d,
-                    .exp_c = r->exp_c, .got_c = got_c, .mask_c = r->mask_c};
+                    .exp_c = r->exp_c, .got_c = got_c, .mask_c = r->mask_c,
+                    .exp_o = r->exp_o, .got_o = got_o, .mask_o = r->mask_o};
             }
         }
     }

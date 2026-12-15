@@ -43,6 +43,7 @@ const char *const ex_check_names[CK_COUNT] = {
     "ram_read", "ram_readback", "basic", "kernal", "char", "color_read", "color_readback",
     "vic_ram", "vic_char", "cacc_ram", "cacc_color", "release",
     "cia_port", "cia_reg", "cia_timer", "cia_tod", "cia_icr", "cia_irq",
+    "cia_out", "cia_serial", "cia_pc",
 };
 
 #define P(name) {#name, &ex_params.name}

@@ -29,7 +29,7 @@ enum { SM_W1 = 0, SM_S1 = 1 };            // on PIO1
 #define W1_PINS ((uint64_t)EX_W1_OUTPUTS << 32)          // see engine.h
 #define D_PINS  0x00000000000000FFull                    // GPIO0 to GPIO7
 
-static uint off_w24, off_d8, off_s0, off_w16, off_s1;
+static uint off_w24, off_d8, off_s0, off_w16, off_s1, off_s1_cia;
 static bool mark_on = false;
 static bool cia_mode = false;
 
@@ -42,13 +42,14 @@ uint32_t ex_sys_hz(void) {
     return clock_get_hz(clk_sys);
 }
 
-static void init_sm(PIO p, uint sm, uint off, pio_sm_config *c, uint out_base, uint out_count, int in_base) {
+static void init_sm(PIO p, uint sm, uint off, pio_sm_config *c, uint out_base, uint out_count, int in_base,
+                    uint in_count) {
     if (out_count) {
         sm_config_set_out_pins(c, out_base, out_count);
     }
     if (in_base >= 0) {
         sm_config_set_in_pin_base(c, (uint)in_base);
-        sm_config_set_in_shift(c, false, true, 16);  // shift left: pins land in bits 0-15
+        sm_config_set_in_shift(c, false, true, in_count);  // shift left: pins land in bits 0 up
     }
     sm_config_set_out_shift(c, true, true, 32);
     if (in_base < 0) {
@@ -126,6 +127,18 @@ static void port_pins(bool cia) {
     }
 }
 
+// The second sampler: GPIO32 to GPIO47, or GPIO16 to GPIO47 in CIA mode.
+static void init_s1(bool cia) {
+    pio_sm_config c;
+    if (cia) {
+        c = sample32_program_get_default_config(off_s1_cia);
+        init_sm(P1, SM_S1, off_s1_cia, &c, 0, 0, 16, 32);
+    } else {
+        c = sample16_program_get_default_config(off_s1);
+        init_sm(P1, SM_S1, off_s1, &c, 0, 0, 32, 16);
+    }
+}
+
 void ex_engine_set_cia(bool on) {
     stop_all();
     const uint64_t w0_out = on ? W0_CIA : W0_PINS;
@@ -144,8 +157,8 @@ void ex_engine_set_cia(bool on) {
             gpio_disable_pulls(g);
         }
     }
-    pio_sm_set_in_pins(P1, SM_S1, on ? 16 : 32);
-    P1->input_sync_bypass = on ? 0x0000FFFFu : 0x1FFu << (36 - 16);
+    init_s1(on);
+    P1->input_sync_bypass = on ? 0xFFFFFFFFu : 0x1FFu << (36 - 16);
     cia_mode = on;
 }
 
@@ -157,6 +170,7 @@ void ex_engine_init(void) {
     off_s0 = pio_add_program(P0, &sample16_program);
     off_w16 = pio_add_program(P1, &wave16_program);
     off_s1 = pio_add_program(P1, &sample16_program);
+    off_s1_cia = pio_add_program(P1, &sample32_program);
     pio_claim_sm_mask(P0, MASK_P0);
     pio_claim_sm_mask(P1, MASK_P1);
 
@@ -177,15 +191,14 @@ void ex_engine_init(void) {
 
     pio_sm_config c;
     c = wave24_program_get_default_config(off_w24);
-    init_sm(P0, SM_W0, off_w24, &c, 8, 24, -1);
+    init_sm(P0, SM_W0, off_w24, &c, 8, 24, -1, 0);
     c = data8_program_get_default_config(off_d8);
-    init_sm(P0, SM_D, off_d8, &c, 0, 8, -1);
+    init_sm(P0, SM_D, off_d8, &c, 0, 8, -1, 0);
     c = sample16_program_get_default_config(off_s0);
-    init_sm(P0, SM_S0, off_s0, &c, 0, 0, 0);
+    init_sm(P0, SM_S0, off_s0, &c, 0, 0, 0, 16);
     c = wave16_program_get_default_config(off_w16);
-    init_sm(P1, SM_W1, off_w16, &c, 32, 16, -1);
-    c = sample16_program_get_default_config(off_s1);
-    init_sm(P1, SM_S1, off_s1, &c, 0, 0, 32);
+    init_sm(P1, SM_W1, off_w16, &c, 32, 16, -1, 0);
+    init_s1(false);
 
     pio_sm_set_pindirs_with_mask64(P0, SM_W0, W0_PINS, W0_PINS);
     pio_sm_set_pindirs_with_mask64(P0, SM_D, 0, D_PINS);
@@ -259,7 +272,7 @@ void ex_run(const ex_lists_t *l, uint64_t first_pins, ex_run_result_t *r) {
     reset_sm(P0, SM_D, off_d8);
     reset_sm(P0, SM_S0, off_s0);
     reset_sm(P1, SM_W1, off_w16);
-    reset_sm(P1, SM_S1, off_s1);
+    reset_sm(P1, SM_S1, cia_mode ? off_s1_cia : off_s1);
     P0->fdebug = 0xFFFFFFFFu;
     P1->fdebug = 0xFFFFFFFFu;
 

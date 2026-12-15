@@ -295,10 +295,10 @@ exerciser drives only:
 Every other pin is an input with its pull-up, since the controllers' port
 lines are open drain. With `cia_ports 1` the exerciser also pulls port lines
 low, as a joystick does: in half of the batches, a random quarter of them.
-Both controllers work on the same cable. The second sampler reads GPIO16 to GPIO31 instead of
-GPIO32 to GPIO47, for `~IRQ` (GPIO22; CIA 2 drives `~NMI` there). The
-pull-up is too slow for `~IRQ` at full speed, so the bench build of the
-controller drives it push-pull.
+Both controllers work on the same cable. The second sampler reads GPIO16 to
+GPIO47 instead of GPIO32 to GPIO47, for `~IRQ` (GPIO22; CIA 2 drives `~NMI`
+there) and the port lines. The pull-up is too slow for `~IRQ` at full speed,
+so the bench build of the controller drives it push-pull.
 
 The exerciser starts in U1401 mode, in which it drives pins that the
 controllers drive too (GPIO46 on CIA 1, GPIO47 on CIA 2). So send it
@@ -345,6 +345,21 @@ cycle. The read checks are grouped:
 | `cia_reg` | the rest: DDRA, DDRB, SDR, CRA, CRB |
 | `cia_irq` | `~IRQ`, every cycle |
 
+With `cia_ports 1` it also checks the controller's output pins in every
+cycle. At the latch point they must show what the model drives after the
+previous cycle, so a change has about 0.9 us at 100 % PAL:
+
+| Check | Pins |
+| ----- | ---- |
+| `cia_out` | the port lines, with CIA 2's VIC-II bank (`~VA14`, `~VA15`) and PB6 and PB7 as timer outputs |
+| `cia_serial` | CIA 2's serial bus outputs (GPIO36, GPIO38, GPIO39) |
+| `cia_pc` | CIA 2's `~PC` |
+
+For these, `n` counts the cycles after a change that can be seen, and `err`
+every wrong sample. The lines are open drain, except the serial bus outputs,
+and the bench's pull-ups are slow, so only their falling edges show how fast
+the firmware is; a released line is checked after `cia_settle`.
+
 | Parameter | Default | Meaning |
 | --------- | ------- | ------- |
 | `cia_cpu` | 1 | 1: 6510 traffic from the 6502 core; 0: random accesses (stress test) |
@@ -354,7 +369,7 @@ cycle. The read checks are grouped:
 | `cia_poll_min` | 0 | 6510 traffic: added to the timer latches of the polling programs (0 to 61), up to 194: for longer timers |
 | `cia_unit` | 1 | 6510 traffic: 1 for CIA 1 (`$DC00`, `~IRQ`), 2 for CIA 2 (`$DD00`, `~NMI`), and whose port pins `cia_ports` checks; the interrupt reaches the core either way, the bench samples it on GPIO22 |
 | `cia_w_idle`, `cia_w_read`, `cia_w_write` | 2, 4, 2 | `cia_cpu 0`: weights of the cycle kinds |
-| `cia_ports` | 0 | 1: check reads of PRA and PRB, with lines pulled low by the exerciser (1 with `bench.py --dut`) |
+| `cia_ports` | 0 | 1: check reads of PRA and PRB, with lines pulled low by the exerciser, and the output pins (1 with `bench.py --dut`) |
 | `cia_settle` | 4000 | `cia_ports 1`: ns after a port line is released before its level is checked. The RP2350's pull-ups need 1.5 to 3 us to raise a line of this bench |
 | `cia_tod` | 23 | Cycles between TOD pulses, 0 for none |
 | `cia_flag` | 97 | Cycles between `~FLAG` pulses, 0 for none |
@@ -370,19 +385,37 @@ cycle. The read checks are grouped:
 tools/bench/bench.py run --mode cia --ex <port> --dut <port> --batches 20 --set speed=40
 tools/bench/bench.py speeds --mode cia --ex <port> --dut <port> --speeds 25,40,60,100
 tools/bench/bench.py shmoo --mode cia --ex <port> --dut <port> --speeds 40:100:20 --offsets 100:500:50
+tools/bench/bench.py outputs --mode cia --ex <port> --dut <port> --batches 400 --set cia_poll=0
 ```
 
 `speeds` runs the batches at each speed and prints the errors of each check
 and the DUT's counters: `overruns` (cycles it lost), `missed` (it was too
 late for a read) and `lagging` (passes of its loop that ended after the next
 cycle had begun). `shmoo` takes its sample point from the
-rise of `PHI2` in CIA mode. `cal`, `trace` and `timings` are U1401 only.
+rise of `PHI2` in CIA mode. `outputs` moves the sample point over the cycle
+after a change and prints how many changes the output pins do not show yet.
+`cal`, `trace` and `timings` are U1401 only.
+
+**Output timing:** measured with `outputs` (the command above) at 300 MHz,
+1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of
+the write:
+
+| Pins | Changes | Most by | All by |
+| ---- | ------: | ------: | -----: |
+| CIA 1 port lines | 171 | 300 | 350 |
+| CIA 2 serial bus outputs | 63 | 300 | 350 |
+| CIA 2 port lines | 195 | 350 | 700 |
+| CIA 2 `~PC` | 486 | 250 | 800 |
+
+CIA 2's port lines after 350 ns are PB6 and PB7 when a write to CRA or CRB
+turns them into timer outputs, or off; CIA 1 has no such pins. `~PC` is late
+after a write to PRB. The datasheet of the 1 MHz 6526 allows at most 960 ns
+(T_PD, output delay from `PHI2`).
 
 **Not covered** in CIA mode: code run from the CIA's registers and DMA
-from the expansion port (see above); how fast the port outputs follow a write,
-and CIA 2's serial bus outputs; `CNT` and
-`SP` as outputs of the CIA, so the serial port in output mode and the
-timers' `CNT` output; the controller's own TOD clock from its crystal;
+from the expansion port (see above); the rise time of the open-drain lines
+with the board's pull-ups; `CNT` and `SP` as outputs of the CIA, so the
+serial port in output mode and the timers' `CNT` output; the controller's own TOD clock from its crystal;
 `~IRQ` as an open-drain output with the board's pull-up.
 
 ## Simulation

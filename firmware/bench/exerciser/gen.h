@@ -42,8 +42,10 @@ enum {
 enum {
     CK_RAM_R, CK_RAM_RB, CK_BASIC, CK_KERNAL, CK_CHAR, CK_COL_R, CK_COL_RB,
     CK_VIC_RAM, CK_VIC_CHAR, CK_CACC_RAM, CK_CACC_COL, CK_RELEASE,
-    // CIA mode (gen_cia.c): reads by register group, and ~IRQ every cycle.
+    // CIA mode (gen_cia.c): reads by register group, ~IRQ every cycle, and the
+    // output pins: port lines, CIA 2's serial bus outputs and ~PC.
     CK_CIA_PORT, CK_CIA_REG, CK_CIA_TIMER, CK_CIA_TOD, CK_CIA_ICR, CK_CIA_IRQ,
+    CK_CIA_OUT, CK_CIA_SERIAL, CK_CIA_PC,
     CK_COUNT
 };
 extern const char *const ex_check_names[CK_COUNT];
@@ -76,7 +78,7 @@ typedef struct {
     int32_t cia_w_idle;   // weights: cycle without an access to the CIA,
     int32_t cia_w_read;   //   a read of a random register,
     int32_t cia_w_write;  //   a write of a random value to a random register
-    int32_t cia_ports;    // 1: check reads of PRA and PRB, with lines pulled low (see README)
+    int32_t cia_ports;    // 1: check reads of PRA and PRB, with lines pulled low, and the output pins (see README)
     int32_t cia_settle;   // ns from a port line's release until its level is checked
     int32_t cia_tod;      // cycles between TOD edges on GPIO18, 0 for none
     int32_t cia_flag;     // cycles between ~FLAG pulses, 0 for none
@@ -117,6 +119,7 @@ typedef struct {
     uint8_t check;
     uint16_t addr;
     uint8_t exp_d, got_d, mask_d, exp_c, got_c, mask_c, exp_s, got_s, mask_s;
+    uint32_t exp_o, got_o, mask_o;  // CIA mode: the output pins, GPIO14 to GPIO45
 } ex_failure_t;
 
 #define EX_MAX_FAILURES 8
