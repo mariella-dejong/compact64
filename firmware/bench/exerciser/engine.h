@@ -57,9 +57,9 @@ typedef struct {
 } ex_run_result_t;
 
 void ex_engine_init(void);
-// CIA mode (#182): only A0 to A3, CNT, SP, the bench TOD pin (GPIO18),
-// ~RESET, ~FLAG, PHI2, R/~W and ~CS are outputs (plus D0 to D7 as the lists
-// say); every other pin is an input with its pull-up, as the CIA
+// CIA mode (#182): only A0 to A3, the bench TOD pin (GPIO18), ~RESET,
+// ~FLAG, PHI2, R/~W and ~CS are outputs (plus D0 to D7 as the lists say, and
+// CNT and SP after ex_set_serial()); every other pin is an input with its pull-up, as the CIA
 // controller's lines are open drain; the second sampler reads GPIO16 to
 // GPIO47 instead of GPIO32 to GPIO47. Off: the U1401 set-up of #159.
 void ex_engine_set_cia(bool on);
@@ -69,6 +69,11 @@ bool ex_engine_cia(void);
 // and GPIO39 with CIA 2, which drives them high too. Nothing in U1401 mode.
 #define EX_PORT_PINS 0x000000FFF8038000ull
 void ex_set_pulls(uint64_t mask);
+// CIA mode: drives CNT and SP (GPIO12, GPIO13) as the lists say, or leaves
+// them to the CIA. Only between runs, and only drive them after a run that
+// ended with ~RESET low, so that the CIA has let go of them.
+#define EX_SERIAL_PINS 0x3000ull
+void ex_set_serial(bool drive);
 // Drives MARK (GPIO45) or leaves it an input. Only enable it when GPIO45 is
 // not connected to the DUT.
 void ex_set_mark(bool on);

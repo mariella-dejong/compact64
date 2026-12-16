@@ -286,19 +286,30 @@ exerciser drives only:
 | ---- | ------ | ----- |
 | 0 to 7 | D0 to D7 | in phi2 of a write; before a read, a precharge to the inverse of the expected value in phi1 |
 | 8 to 11 | A0 to A3 (RS0 to RS3) | |
-| 12, 13 | `CNT`, `SP` | |
+| 12, 13 | `CNT`, `SP` | only in some batches, see below |
 | 18 | TOD | bench only: one pulse per `cia_tod` cycles, instead of the controller's crystal |
-| 21 | `~RESET` | low for the first three cycles of a batch |
+| 21 | `~RESET` | low for the first and the last three cycles of a batch |
 | 23 | `~FLAG` | |
 | 24 to 26 | `PHI2`, `R/~W`, `~CS` | |
 
 Every other pin is an input with its pull-up, since the controllers' port
 lines are open drain. With `cia_ports 1` the exerciser also pulls port lines
 low, as a joystick does: in half of the batches, a random quarter of them.
+`CNT` and `SP` are outputs of the CIA while its serial port is in output mode
+(CRA bit 6), so only one side may drive them. In `cia_serial` percent of the
+batches the exerciser does, with random edges (at least two cycles apart) and
+data, and takes bit 6 out of every write to CRA: this tests the input mode and
+the timers that count `CNT`. In the other batches it lets go and checks both
+pins, and the controller sees its own `CNT`, which timer B can count. Every
+batch ends with a reset, so that the controller has let go before the
+exerciser drives the lines.
+
 Both controllers work on the same cable. The second sampler reads GPIO16 to
 GPIO47 instead of GPIO32 to GPIO47, for `~IRQ` (GPIO22; CIA 2 drives `~NMI`
 there) and the port lines. The pull-up is too slow for `~IRQ` at full speed,
-so the bench build of the controller drives it push-pull.
+so the bench build of the controller drives it push-pull. The same goes for
+`CNT` and `SP`; `serial od` switches those two to open drain, as on the board,
+which with the bench's pull-ups only works at low speed (`speed=20`).
 
 The exerciser starts in U1401 mode, in which it drives pins that the
 controllers drive too (GPIO46 on CIA 1, GPIO47 on CIA 2). So send it
@@ -354,10 +365,11 @@ previous cycle, so a change has about 0.9 us at 100 % PAL:
 | `cia_out` | the port lines, with CIA 2's VIC-II bank (`~VA14`, `~VA15`) and PB6 and PB7 as timer outputs |
 | `cia_serial` | CIA 2's serial bus outputs (GPIO36, GPIO38, GPIO39) |
 | `cia_pc` | CIA 2's `~PC` |
+| `cia_sp` | `CNT` and `SP`, in batches in which the exerciser does not drive them |
 
 For these, `n` counts the cycles after a change that can be seen, and `err`
 every wrong sample. The lines are open drain, except the serial bus outputs,
-and the bench's pull-ups are slow, so only their falling edges show how fast
+`CNT` and `SP`, and the bench's pull-ups are slow, so only their falling edges show how fast
 the firmware is; a released line is checked after `cia_settle`.
 
 | Parameter | Default | Meaning |
@@ -366,14 +378,16 @@ the firmware is; a released line is checked after `cia_settle`.
 | `cia_cpu_pct` | 50 | 6510 traffic: percent of memory operands aimed at the CIA |
 | `cia_rdy` | 1 | 6510 traffic: 1 for badline and sprite RDY stalls |
 | `cia_poll` | 50 | 6510 traffic: percent of batches that run a polling program (short timers, loops that read the CIA) instead of a random one |
-| `cia_poll_min` | 0 | 6510 traffic: added to the timer latches of the polling programs (0 to 61), up to 194: for longer timers |
+| `cia_poll_serial` | 50 | 6510 traffic: percent of the polling programs that use the serial port: bytes to SDR, timer A with a latch of 1 or more (the 6526's limit is one bit in four cycles), timer B mostly counting `CNT`, switches of the direction |
+| `cia_poll_min` | 0 | 6510 traffic: added to the timer latches of the polling programs (0 to 61), up to 194: for longer timers (not in those that use the serial port) |
 | `cia_unit` | 1 | 6510 traffic: 1 for CIA 1 (`$DC00`, `~IRQ`), 2 for CIA 2 (`$DD00`, `~NMI`), and whose port pins `cia_ports` checks; the interrupt reaches the core either way, the bench samples it on GPIO22 |
 | `cia_w_idle`, `cia_w_read`, `cia_w_write` | 2, 4, 2 | `cia_cpu 0`: weights of the cycle kinds |
 | `cia_ports` | 0 | 1: check reads of PRA and PRB, with lines pulled low by the exerciser, and the output pins (1 with `bench.py --dut`) |
 | `cia_settle` | 4000 | `cia_ports 1`: ns after a port line is released before its level is checked. The RP2350's pull-ups need 1.5 to 3 us to raise a line of this bench |
 | `cia_tod` | 23 | Cycles between TOD pulses, 0 for none |
 | `cia_flag` | 97 | Cycles between `~FLAG` pulses, 0 for none |
-| `cia_cnt` | 0 | Cycles between `CNT` edges, 0 for none |
+| `cia_serial` | 50 | Percent of batches in which the exerciser drives `CNT` and `SP` |
+| `cia_cnt` | 0 | Cycles between `CNT` edges in them, 0 for random |
 | `cia_model` | 0 | 0: 6526, 1: 8521; set the DUT to the same |
 
 `half_ns`, `t_addr`, `t_pla`, `t_dv`, `t_dhold`, `t_setup`, `t_pre_start`,
@@ -406,17 +420,24 @@ the write:
 | CIA 2 serial bus outputs | 63 | 300 | 350 |
 | CIA 2 port lines | 195 | 350 | 700 |
 | CIA 2 `~PC` | 486 | 250 | 800 |
+| `CNT` and `SP` | 11018 | 350 | over 1000 |
 
 CIA 2's port lines after 400 ns are PB6 and PB7 when a write to CRA or CRB
 turns them into timer outputs, or off; CIA 1 has no such pins. `~PC` is late
 after a write to PRB. The datasheet of the 1 MHz 6526 allows at most 960 ns
 (T_PD, output delay from `PHI2`).
 
+The `CNT` and `SP` row is from serial programs (`--set cia_poll=100 --set
+cia_poll_serial=100 --set cia_serial=0`) on CIA 2. The late edges are
+mostly in a cycle that also has a register write or a TOD tick; 6 of the 11018
+were not there yet after 1000 ns. The controller's own count of `CNT` does not
+depend on this delay.
+
 **Not covered** in CIA mode: code run from the CIA's registers and DMA
 from the expansion port (see above); the rise time of the open-drain lines
-with the board's pull-ups; `CNT` and `SP` as outputs of the CIA, so the
-serial port in output mode and the timers' `CNT` output; the controller's own TOD clock from its crystal;
-`~IRQ` as an open-drain output with the board's pull-up.
+with the board's pull-ups; an external device that pulls `CNT` low while the
+CIA drives it; timer A latch 0 in serial output mode, where `CNT` would change
+in every cycle; the controller's own TOD clock from its crystal; `~IRQ` as an open-drain output with the board's pull-up.
 
 ## Simulation
 

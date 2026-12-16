@@ -6,6 +6,7 @@
 #include "cia_core.h"
 
 #include <stddef.h>
+#include <string.h>
 
 // On the RP2350 all of this runs in the bus loop, so from SRAM.
 #if defined(PICO_RP2350) || defined(ARDUINO_ARCH_RP2040)
@@ -31,45 +32,19 @@ void CIA_FN(cia_core_init)(cia_core_t *k, const cia_t *cia) {
     k->b_counts = 0;
     k->toggles = 0;
     k->on_pb = 0;
+    k->sr_in = 1;
+    k->sr_out = CIA_CORE_CNT | CIA_CORE_SP;
     cia_core_ports(k, cia);
 }
 
-void CIA_FN(cia_core_serial_load)(cia_t *cia) {
-    cia->sr = cia->sdr;
-    cia->sdr_full = false;
-    cia->sr_count = 16;
-}
-
-// An underflow of timer A in output mode. Returns the ICR bit it sets.
-uint32_t CIA_FN(cia_core_serial_out)(cia_t *cia) {
-    if (!cia->sr_count) {
-        return 0;
+// An underflow of timer A while a byte is shifted out: CNT toggles, and when
+// it falls, SP takes the next bit. sr: cia_core_t.sr_out.
+uint32_t CIA_FN(cia_core_shift_out)(uint32_t sr) {
+    sr = (sr ^ CIA_CORE_CNT) - CIA_CORE_SR_ONE;
+    if (!(sr & CIA_CORE_CNT)) {
+        sr = (sr & CIA_CORE_SR_LEFT) | ((sr >> 31) ? CIA_CORE_SP : 0) | ((sr & 0x7F000000u) << 1);
     }
-    cia->cnt_out = !cia->cnt_out;
-    if (!cia->cnt_out) {
-        cia->sp_out = cia->sr & 0x80;
-        cia->sr = (uint8_t)(cia->sr << 1);
-    }
-    return --cia->sr_count ? 0 : CIA_INT_SP;
-}
-
-// A rising CNT edge in input mode. Returns the ICR bit it sets, with the
-// byte in cia->sdr.
-uint32_t CIA_FN(cia_core_serial_in)(cia_t *cia, bool sp) {
-    cia->sr = (uint8_t)((cia->sr << 1) | (sp ? 1 : 0));
-    if (++cia->sr_count < 8) {
-        return 0;
-    }
-    cia->sdr = cia->sr;
-    cia->sr_count = 0;
-    return CIA_INT_SP;
-}
-
-// Switching the serial port's direction ends a transfer.
-void CIA_FN(cia_core_serial_stop)(cia_t *cia) {
-    cia->sr_count = 0;
-    cia->sdr_full = false;
-    cia->cnt_out = true;
+    return sr;
 }
 
 // TOD as in cia6526.c, which sets the alarm's bit in cia->icr. Both return
@@ -81,6 +56,18 @@ uint32_t CIA_FN(cia_core_tod_write)(cia_t *cia, unsigned reg, uint8_t value) {
 }
 
 uint32_t CIA_FN(cia_core_tod_edge)(cia_t *cia) {
+    // Nine times out of ten only the tenths move: no carry.
+    uint32_t tod, alarm;
+    memcpy(&tod, cia->tod, sizeof(tod));
+    if ((tod & 0xFu) < 9u) {
+        tod++;  // register 8, the tenths, in bits 0 to 7
+        memcpy(cia->tod, &tod, sizeof(tod));
+        memcpy(&alarm, cia->alarm, sizeof(alarm));
+        cia->tod_div = 0;
+        const bool before = cia->tod_match;
+        cia->tod_match = tod == alarm;
+        return cia->tod_match && !before ? CIA_INT_ALARM : 0;
+    }
     cia->icr = 0;
     cia_tod_tick(cia);
     return cia->icr;

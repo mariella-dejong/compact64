@@ -208,6 +208,10 @@ static void gen_code(cia_cpu_t *c, uint32_t lo, uint32_t hi) {
 // writes one, and reads ICR in the interrupt handler. In the random
 // programs a timer underflows about every 500 cycles, and hardly ever right
 // before a read; here reads meet underflows in every phase.
+//
+// With cfg.serial it uses the serial port: bytes to SDR, timer A short, so
+// that a byte (16 underflows) fits in a batch several times, timer B mostly
+// counting CNT, and now and then a switch of the direction.
 #define POLL_CODE 0x1000u
 #define POLL_HANDLER 0x1800u
 
@@ -229,17 +233,30 @@ static void emit_store(asm_t *s, unsigned reg, uint8_t v) {
 }
 
 static uint8_t poll_cra(cia_cpu_t *c) {
+    if (c->cfg.serial) {
+        static const uint8_t v[8] = {0x51, 0x51, 0x51, 0x41, 0x53, 0x57, 0x11, 0x71};
+        return v[rnd(c) >> 8 & 7u];
+    }
     static const uint8_t v[8] = {0x11, 0x11, 0x11, 0x19, 0x01, 0x09, 0x91, 0x13};
     return v[rnd(c) >> 8 & 7u];
 }
 
 static uint8_t poll_crb(cia_cpu_t *c) {
+    if (c->cfg.serial) {
+        static const uint8_t v[8] = {0x31, 0x31, 0x21, 0x71, 0x71, 0x51, 0x39, 0x33};
+        return v[rnd(c) >> 8 & 7u];
+    }
     static const uint8_t v[8] = {0x11, 0x11, 0x51, 0x51, 0x19, 0x59, 0x01, 0x13};
     return v[rnd(c) >> 8 & 7u];
 }
 
 static uint8_t poll_latch(cia_cpu_t *c) {
     const uint32_t r = rnd(c);
+    if (c->cfg.serial) {
+        // At least 1: CNT then changes every other cycle, the 6526's limit
+        // (one bit in four cycles).
+        return (uint8_t)((r & 7u) ? 2u + (r >> 8) % 10u : 1u + (r >> 8) % 7u);
+    }
     return (uint8_t)(c->cfg.poll_min + ((r & 7u) ? 2u + (r >> 8) % 60u : (r >> 8) & 7u));
 }
 
@@ -251,7 +268,12 @@ static void gen_poll(cia_cpu_t *c) {
     emit_store(&s, 0x7, 0);
     const uint32_t r = rnd(c);
     emit_store(&s, 0xD, (uint8_t)(0x80u | ((r >> 8) & 0x1Fu)));
-    emit_store(&s, 0xE, poll_cra(c));
+    if (c->cfg.serial) {
+        emit_store(&s, 0xE, 0x51);
+        emit_store(&s, 0xC, (uint8_t)rnd(c));
+    } else {
+        emit_store(&s, 0xE, poll_cra(c));
+    }
     emit_store(&s, 0xF, poll_crb(c));
     if (r & 1u) {
         c->mem[s.a++] = 0x58;  // CLI
@@ -283,6 +305,11 @@ static void gen_poll(cia_cpu_t *c) {
             break;
         case 5:
         case 6:
+            if (c->cfg.serial) {
+                emit_store(&s, 0xC, (uint8_t)(k2 >> 8));
+                break;
+            }
+            // fall through
         case 7:
         case 8:
         case 9: {

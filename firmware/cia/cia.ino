@@ -53,10 +53,11 @@ static void start_tod(unsigned hz) {
 }
 
 static void print_info() {
-    Serial.printf("info firmware=%s-bench sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s\n", board_name,
+    Serial.printf("info firmware=%s-bench sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s\n", board_name,
                   (unsigned long)rp2040.f_cpu(), (unsigned)vreg_get_voltage(), (unsigned long)qmi_hw->m[0].timing,
                   model == CIA_MODEL_6526 ? "6526" : "8521", tod_hz ? (tod_hz == 50 ? "50" : "60") : "pin",
-                  tod_hz ? "hz" : "", cia_bus_irq_push_pull ? "pp" : "od");
+                  tod_hz ? "hz" : "", cia_bus_irq_push_pull ? "pp" : "od",
+                  cia_bus_serial_push_pull ? "pp" : "od");
 }
 
 static void print_stats() {
@@ -110,11 +111,14 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "irq") && arg) {
         cia_bus_irq_push_pull = !strcmp(arg, "pp");
         Serial.println("ok");
+    } else if (!strcmp(cmd, "serial") && arg) {
+        cia_bus_serial_push_pull = !strcmp(arg, "pp");
+        Serial.println("ok");
     } else if (!strcmp(cmd, "sync") && arg) {
         cia_bus_set_sync_bypass(!strcmp(arg, "bypass"));
         Serial.println("ok");
     } else {
-        Serial.println("error commands: info stats clear regs tod 50|60|pin irq od|pp sync bypass|normal");
+        Serial.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp sync bypass|normal");
     }
 }
 
@@ -151,6 +155,7 @@ void loop() {
 
 void setup1() {
     cia_bus_irq_push_pull = true;  // bench: no pull-up on ~IRQ
+    cia_bus_serial_push_pull = true;  // nor on CNT and SP
     cia_init(&cia, model);
     board_init();
     cia_bus_init();

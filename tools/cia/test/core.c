@@ -54,6 +54,7 @@ typedef struct {
     cia_t cia;
     uint32_t image[4];
     uint32_t levels;
+    bool cnt_pin, sp_pin;  // as the loop last set them
     bool irq, pc;
     bool cnt_prev, flag_prev;
 } dut_t;
@@ -68,6 +69,7 @@ static void dut_init(dut_t *d, cia_model_t model) {
     d->image[1] = d->k.counters;
     d->image[3] = d->k.ctrl;
     d->cnt_prev = d->flag_prev = true;
+    d->cnt_pin = d->sp_pin = true;
 }
 
 // One pass of the bus loop. access: -1 none, else the register.
@@ -89,13 +91,16 @@ static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool c
     if (d->flag_prev && !flag) {
         cia_core_flag(&d->k);
     }
-    if (cia_core_clock(&d->k, &d->cia, step)) {
-        chg |= CIA_CORE_LEVELS;
-    }
+    chg |= cia_core_clock(&d->k, &d->cia, step);
     d->cnt_prev = cnt;
     d->flag_prev = flag;
     if (chg & CIA_CORE_LEVELS) {
         d->levels = cia_core_levels(&d->k);
+    }
+    if (chg & CIA_CORE_SERIAL) {
+        const bool drives = cia_core_serial_drives(&d->k);
+        d->cnt_pin = !drives || (d->k.sr_out & CIA_CORE_CNT);
+        d->sp_pin = !drives || (d->k.sr_out & CIA_CORE_SP);
     }
     d->image[1] = d->k.counters;
     d->image[3] = d->k.ctrl;
@@ -116,11 +121,11 @@ static int compare(const dut_t *d, const cia_t *r, unsigned seed, unsigned cycle
         }
     }
     const uint32_t levels = cia_pa_out(r) | ((uint32_t)cia_pb_out(r) << 8);
-    if (d->irq != cia_irq(r) || d->levels != levels || d->pc != r->pc || d->cia.cnt_out != r->cnt_out ||
-        d->cia.sp_out != r->sp_out) {
+    if (d->irq != cia_irq(r) || d->levels != levels || d->pc != r->pc || d->cnt_pin != r->cnt_out ||
+        d->sp_pin != (!(r->ta.cr & 0x40) || r->sp_out)) {
         printf("seed %u cycle %u: outputs differ: irq %d/%d levels %04x/%04x pc %d/%d cnt %d/%d sp %d/%d\n", seed,
-               cycle, d->irq, cia_irq(r), (unsigned)d->levels, (unsigned)levels, d->pc, r->pc, d->cia.cnt_out,
-               r->cnt_out, d->cia.sp_out, r->sp_out);
+               cycle, d->irq, cia_irq(r), (unsigned)d->levels, (unsigned)levels, d->pc, r->pc, d->cnt_pin,
+               r->cnt_out, d->sp_pin, !(r->ta.cr & 0x40) || r->sp_out);
         return 1;
     }
     return 0;
@@ -169,7 +174,10 @@ int main(int argc, char **argv) {
                                           : (uint8_t)(0x01u | ((rnd() & 3u) ? 0x40u : 0));
                 }
             }
-            r.cnt_in = cnt;
+            // In half of the seeds both models see their own CNT, as on the
+            // board.
+            const bool cnt_in = cnt && ((seed & 8u) || r.cnt_out);
+            r.cnt_in = cnt_in;
             r.flag_in = flag;
             r.sp_in = sp;
             if (reg >= 0) {
@@ -184,7 +192,7 @@ int main(int argc, char **argv) {
             }
             const uint8_t icr = r.icr;
             cia_clock(&r);
-            dut_cycle(&d, reg, write, v, tod, cnt, sp, flag);
+            dut_cycle(&d, reg, write, v, tod, cnt_in, sp, flag);
             underflows += r.ta.underflow + r.tb.underflow;
             starts += r.irq_out && !r.irq_prev;
             bytes += (r.icr & ~icr & CIA_INT_SP) != 0;

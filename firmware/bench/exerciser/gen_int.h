@@ -35,7 +35,7 @@ typedef struct {
     uint8_t check;
     uint8_t exp_d, mask_d, exp_c, mask_c, exp_s, mask_s;
     uint32_t cycle;
-    uint32_t exp_o, mask_o;  // CIA mode: the output pins, GPIO14 to GPIO45
+    uint32_t exp_o, mask_o;  // CIA mode: the output pins, GPIO12 to GPIO43
 } rec_t;
 
 enum { EV_W, EV_D, EV_S };

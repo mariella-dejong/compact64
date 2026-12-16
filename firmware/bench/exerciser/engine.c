@@ -34,8 +34,8 @@ static bool mark_on = false;
 static bool cia_mode = false;
 
 // CIA mode outputs on GPIO8 to GPIO31 (see engine.h).
-#define W0_CIA ((0xFull << 8) | (1ull << 12) | (1ull << 13) | (1ull << 18) | (1ull << 21) | \
-                (1ull << 23) | (1ull << 24) | (1ull << 25) | (1ull << 26))
+#define W0_CIA ((0xFull << 8) | (1ull << 18) | (1ull << 21) | (1ull << 23) | \
+                (1ull << 24) | (1ull << 25) | (1ull << 26))
 static int ch_w0, ch_d, ch_s0, ch_w1, ch_s1, ch_rx0, ch_rx1;
 
 uint32_t ex_sys_hz(void) {
@@ -108,6 +108,12 @@ bool ex_engine_cia(void) {
 void ex_set_pulls(uint64_t mask) {
     if (cia_mode) {
         gpio_set_dir_masked64(EX_PORT_PINS, mask & EX_PORT_PINS);
+    }
+}
+
+void ex_set_serial(bool drive) {
+    if (cia_mode) {
+        pio_sm_set_pindirs_with_mask64(P0, SM_W0, drive ? EX_SERIAL_PINS : 0, EX_SERIAL_PINS);
     }
 }
 
