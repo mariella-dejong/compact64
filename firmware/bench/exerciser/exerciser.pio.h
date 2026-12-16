@@ -151,3 +151,37 @@ static inline pio_sm_config sample16_program_get_default_config(uint offset) {
 }
 #endif
 
+// -------- //
+// sample32 //
+// -------- //
+
+#define sample32_wrap_target 0
+#define sample32_wrap 2
+#define sample32_pio_version 1
+
+static __pio_const uint16_t sample32_program_instructions[] = {
+            //     .wrap_target
+    0x6020, //  0: out    x, 32
+    0x0041, //  1: jmp    x--, 1
+    0x4000, //  2: in     pins, 32
+            //     .wrap
+};
+
+#if !PICO_NO_HARDWARE
+static __pio_const struct pio_program sample32_program = {
+    .instructions = sample32_program_instructions,
+    .length = 3,
+    .origin = -1,
+    .pio_version = sample32_pio_version,
+#if PICO_PIO_VERSION > 0
+    .used_gpio_ranges = 0x0
+#endif
+};
+
+static inline pio_sm_config sample32_program_get_default_config(uint offset) {
+    pio_sm_config c = pio_get_default_sm_config();
+    sm_config_set_wrap(&c, offset + sample32_wrap_target, offset + sample32_wrap);
+    return c;
+}
+#endif
+

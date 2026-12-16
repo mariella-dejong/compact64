@@ -10,6 +10,7 @@
 //   PIO1 (GPIO base 16)  SM0 wave16   GPIO32 to GPIO47: GR/~W, ~VA14, ~VA15, AEC, PHI2, ~CAS,
 //                                     and MARK when enabled
 //                        SM1 sample16 reads GPIO32 to GPIO47: COLORD, sense wires, DUT trigger
+//                            (sample32 in CIA mode: GPIO16 to GPIO47)
 
 #ifndef EXERCISER_ENGINE_H
 #define EXERCISER_ENGINE_H
@@ -42,7 +43,7 @@ extern uint32_t ex_w1[EX_W1_WORDS];
 extern uint32_t ex_d[EX_D_WORDS];
 extern uint32_t ex_s[EX_S_WORDS];   // sampler hold times, shared by both samplers
 extern uint32_t ex_rx0[EX_S_WORDS]; // GPIO0 to GPIO15 at each sample
-extern uint32_t ex_rx1[EX_S_WORDS]; // GPIO32 to GPIO47 at each sample
+extern uint32_t ex_rx1[EX_S_WORDS]; // GPIO32 to GPIO47 at each sample, GPIO16 to GPIO47 in CIA mode
 
 typedef struct {
     uint32_t n_w0, n_w1, n_d, n_s;
@@ -60,7 +61,7 @@ void ex_engine_init(void);
 // ~RESET, ~FLAG, PHI2, R/~W and ~CS are outputs (plus D0 to D7 as the lists
 // say); every other pin is an input with its pull-up, as the CIA
 // controller's lines are open drain; the second sampler reads GPIO16 to
-// GPIO31 instead of GPIO32 to GPIO47. Off: the U1401 set-up of #159.
+// GPIO47 instead of GPIO32 to GPIO47. Off: the U1401 set-up of #159.
 void ex_engine_set_cia(bool on);
 bool ex_engine_cia(void);
 // CIA mode: the lines of the controllers' ports that the exerciser may pull

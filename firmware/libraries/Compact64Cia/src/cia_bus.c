@@ -357,6 +357,19 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash
                     set_irq(irq, L.irq_pp);
                 }
                 chg |= cia_core_write(&k, cia, reg, d, s & CIA_S_CNT);
+                if (reg <= CIA_DDRB) {
+                    // The port lines follow at once: the VIC-II bank and the
+                    // serial bus are on them. PB6 and PB7 as timer outputs
+                    // are still as in the last cycle; the clock below tells
+                    // when they change.
+                    const uint32_t levels = cia_core_levels(&k);
+                    const uint32_t diff = levels ^ L.levels;
+                    if (diff) {
+                        L.levels = levels;
+                        board.outputs(levels, diff);
+                    }
+                    chg = (chg & ~CIA_CORE_LEVELS) | CIA_CORE_PORTS;
+                }
             }
         }
 
@@ -407,6 +420,12 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash
             levels_chg = levels ^ L.levels;
             L.levels = levels;
             chg = (chg & ~CIA_CORE_LEVELS) | CIA_CORE_PORTS;
+            if (fell && levels_chg) {
+                // PB6 or PB7, in a cycle with a write (CRA or CRB, mostly).
+                // Without one it is too early here: PHI2 may still be high.
+                board.outputs(levels, levels_chg);
+                levels_chg = 0;
+            }
         }
 
         behind = !(pio->fstat & EMPTY_RISE);
@@ -472,7 +491,8 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash
         }
 #endif
 
-        // Off the critical path: the port outputs, ~PC, the counters.
+        // Off the critical path: PB6 and PB7 as timer outputs, ~PC, the
+        // counters.
         if (levels_chg) {
             board.outputs(L.levels, levels_chg);
         }

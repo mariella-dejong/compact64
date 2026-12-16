@@ -17,6 +17,7 @@ controller's bench build. Both print `key=value` lines
   bench.py trace --ex /dev/ttyACM0 --dut /dev/ttyACM1 --cycles 4
   bench.py timings --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 2 --csv timings.csv
   bench.py speeds --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --speeds 25,40,60,100
+  bench.py outputs --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 200
 
 Requires pyserial.
 """
@@ -235,6 +236,39 @@ def cmd_speeds(args):
     return 0 if all(r["valid"] and not r["errors"] for r in rows) else 1
 
 
+def cmd_outputs(args):
+    """How fast a CIA controller's output pins follow: the part of the
+    changes that the pins do not show yet, by the time after the fall of
+    PHI2 that ends the cycle of the write or the timer underflow."""
+    if args.mode != "cia":
+        sys.exit("bench.py outputs: --mode cia only")
+    if not args.dut:
+        sys.exit("bench.py outputs: needs --dut, for the controller's pins")
+    ex, dut = prepare(args)
+    half = next(int(f["half_ns"]) for f in map(fields, ex.command("get")) if "half_ns" in f)
+    ex.command("set sample_mode 1")
+    rows, ok = [], True
+    for speed in [int(x) for x in args.speeds.split(",")]:
+        ex.command(f"set speed {speed}")
+        print(f"speed {speed} %: changes not there yet, by ns after PHI2 falls")
+        print(f"{'ns':>6} " + " ".join(f"{c:>12}" for c in OUTPUT_CHECKS))
+        for t in span(args.times):
+            # sample_off counts from the rise of PHI2, half a cycle later.
+            ex.command(f"set sample_off {round(t - half * 100 / speed)}")
+            summary, checks, _, stats = run_step(ex, dut, f"{args.batches} {args.seed_run}")
+            row = {"speed": speed, "ns": t, "valid": int(valid(summary)), **dut_columns(args, stats)}
+            cells = []
+            for name in OUTPUT_CHECKS:
+                n, err = checks.get(name, (0, 0))
+                row[f"{name}_n"], row[f"{name}_late"] = n, err
+                cells.append(f"{f'{err}/{n}' if n else '-':>12}")
+            rows.append(row)
+            ok = ok and row["valid"]
+            print(f"{t:>6} " + " ".join(cells) + ("" if row["valid"] else "  invalid run"), flush=True)
+    write_csv(args.csv, rows)
+    return 0 if ok else 1
+
+
 def cmd_cal(args):
     u1401_only(args)
     ex = Port(args.ex)
@@ -246,6 +280,9 @@ def cmd_cal(args):
 SHMOO_CHECKS = {"u1401": "ram_read,ram_readback,vic_ram,cacc_ram",
                 "cia": "cia_reg,cia_timer,cia_tod,cia_icr"}
 
+
+# Checks of `outputs`: port lines, CIA 2's serial bus outputs, ~PC.
+OUTPUT_CHECKS = ("cia_out", "cia_serial", "cia_pc")
 
 # Trace columns: name, GPIO, active low. Exerciser outputs come from `out`,
 # the DUT's pins from the samples (rx0: GPIO0 to 15, rx1: GPIO32 to 47).
@@ -521,6 +558,10 @@ def main():
     tm.add_argument("--max-rate", type=float, default=0.005, help="error rate that still counts as passing")
     sd = sub.add_parser("speeds", parents=[common])
     sd.add_argument("--speeds", default="25,40,60,80,100,110", help="comma-separated, percent")
+    op = sub.add_parser("outputs", parents=[common])
+    op.add_argument("--speeds", default="100", help="comma-separated, percent")
+    op.add_argument("--times", default="200:900:50", help="from:to:step, ns after PHI2 falls")
+    op.add_argument("--seed-run", type=int, default=1, help="first batch seed: every step plays the same traffic")
     tp = sub.add_parser("trace", parents=[common])
     tp.add_argument("--cycles", type=int, default=4, help="cycles to trace")
     tp.add_argument("--step", type=int, default=6, help="exerciser clocks between samples in one pass (6 or more)")
@@ -530,7 +571,8 @@ def main():
     tp.add_argument("--all", action="store_true", help="print every sample, not only changes")
     args = ap.parse_args()
     handler = {"info": cmd_info, "run": cmd_run, "sweep": cmd_sweep, "shmoo": cmd_shmoo, "cal": cmd_cal,
-               "trace": cmd_trace, "timings": cmd_timings, "speeds": cmd_speeds}
+               "trace": cmd_trace, "timings": cmd_timings, "speeds": cmd_speeds,
+               "outputs": cmd_outputs}
     return handler[args.cmd](args) or 0
 
 

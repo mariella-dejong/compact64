@@ -53,10 +53,11 @@ static void report(const ex_stats_t &st, uint32_t seed) {
     for (unsigned i = 0; i < ex_failure_count; i++) {
         const ex_failure_t *f = &ex_failures[i];
         Serial.printf("fail batch=%lu cycle=%lu check=%s addr=0x%04x exp_d=0x%02x got_d=0x%02x mask_d=0x%02x "
-                      "exp_c=0x%x got_c=0x%x mask_c=0x%x exp_s=%u got_s=%u mask_s=%u\n",
+                      "exp_c=0x%x got_c=0x%x mask_c=0x%x exp_s=%u got_s=%u mask_s=%u "
+                      "exp_o=0x%08lx got_o=0x%08lx mask_o=0x%08lx\n",
                       (unsigned long)f->batch, (unsigned long)f->cycle, ex_check_names[f->check], f->addr,
                       f->exp_d, f->got_d, f->mask_d, f->exp_c, f->got_c, f->mask_c, f->exp_s, f->got_s,
-                      f->mask_s);
+                      f->mask_s, (unsigned long)f->exp_o, (unsigned long)f->got_o, (unsigned long)f->mask_o);
     }
 }
 

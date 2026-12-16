@@ -46,3 +46,12 @@ hold:
     jmp x-- hold
     in pins, 16
 .wrap
+
+; The same for 32 input pins, in CIA mode (GPIO16 to GPIO47).
+.program sample32
+.wrap_target
+    out x, 32
+hold:
+    jmp x-- hold
+    in pins, 32
+.wrap
