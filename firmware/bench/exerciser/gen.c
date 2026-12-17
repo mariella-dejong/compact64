@@ -43,7 +43,7 @@ const char *const ex_check_names[CK_COUNT] = {
     "ram_read", "ram_readback", "basic", "kernal", "char", "color_read", "color_readback",
     "vic_ram", "vic_char", "cacc_ram", "cacc_color", "release",
     "cia_port", "cia_reg", "cia_timer", "cia_tod", "cia_icr", "cia_irq",
-    "cia_out", "cia_serial", "cia_pc",
+    "cia_out", "cia_serial", "cia_pc", "cia_sp",
 };
 
 #define P(name) {#name, &ex_params.name}
@@ -58,7 +58,7 @@ const ex_param_ref_t ex_param_refs[] = {
     W(char, K_C_CHAR), W(col_r, K_C_COL_R), W(col_w, K_C_COL_W), W(idle, K_C_IDLE),
     W(release, K_C_RELEASE), W(readback, K_C_READBACK), W(cacc, K_B_CACC),
     P(cia_w_idle), P(cia_w_read), P(cia_w_write), P(cia_ports), P(cia_settle), P(cia_tod), P(cia_flag),
-    P(cia_cnt), P(cia_model), P(cia_cpu), P(cia_cpu_pct), P(cia_rdy), P(cia_poll), P(cia_poll_min), P(cia_unit),
+    P(cia_serial), P(cia_cnt), P(cia_model), P(cia_cpu), P(cia_cpu_pct), P(cia_rdy), P(cia_poll), P(cia_poll_serial), P(cia_poll_min), P(cia_unit),
 };
 const unsigned ex_param_count = sizeof(ex_param_refs) / sizeof(ex_param_refs[0]);
 
@@ -101,12 +101,14 @@ void ex_params_default_pal(void) {
     ex_params.cia_settle = 4000;
     ex_params.cia_tod = 23;
     ex_params.cia_flag = 97;
+    ex_params.cia_serial = 50;
     ex_params.cia_cnt = 0;
     ex_params.cia_model = 0;
     ex_params.cia_cpu = 1;
     ex_params.cia_cpu_pct = 50;
     ex_params.cia_rdy = 1;
     ex_params.cia_poll = 50;
+    ex_params.cia_poll_serial = 50;
     ex_params.cia_unit = 1;
 }
 

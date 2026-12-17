@@ -43,9 +43,9 @@ enum {
     CK_RAM_R, CK_RAM_RB, CK_BASIC, CK_KERNAL, CK_CHAR, CK_COL_R, CK_COL_RB,
     CK_VIC_RAM, CK_VIC_CHAR, CK_CACC_RAM, CK_CACC_COL, CK_RELEASE,
     // CIA mode (gen_cia.c): reads by register group, ~IRQ every cycle, and the
-    // output pins: port lines, CIA 2's serial bus outputs and ~PC.
+    // output pins: port lines, CIA 2's serial bus outputs, ~PC, CNT and SP.
     CK_CIA_PORT, CK_CIA_REG, CK_CIA_TIMER, CK_CIA_TOD, CK_CIA_ICR, CK_CIA_IRQ,
-    CK_CIA_OUT, CK_CIA_SERIAL, CK_CIA_PC,
+    CK_CIA_OUT, CK_CIA_SERIAL, CK_CIA_PC, CK_CIA_SP,
     CK_COUNT
 };
 extern const char *const ex_check_names[CK_COUNT];
@@ -82,12 +82,14 @@ typedef struct {
     int32_t cia_settle;   // ns from a port line's release until its level is checked
     int32_t cia_tod;      // cycles between TOD edges on GPIO18, 0 for none
     int32_t cia_flag;     // cycles between ~FLAG pulses, 0 for none
-    int32_t cia_cnt;      // cycles between CNT edges, 0 for none
+    int32_t cia_serial;   // percent of batches in which the exerciser drives CNT and SP; else the CIA may
+    int32_t cia_cnt;      // ... cycles between CNT edges in them, 0 for random
     int32_t cia_model;    // 0: 6526, 1: 8521 (set the DUT to the same)
     int32_t cia_cpu;      // 1: 6510 traffic from a 6502 core (cia_cpu.c); 0: random accesses (stress)
     int32_t cia_cpu_pct;  // 6510 traffic: percent of memory operands aimed at the CIA
     int32_t cia_rdy;      // 6510 traffic: 1 for badline and sprite RDY stalls
     int32_t cia_poll;     // 6510 traffic: percent of batches that run a polling program
+    int32_t cia_poll_serial; // ... percent of those that use the serial port
     int32_t cia_poll_min; // ... added to its timer latches (0 to 61), up to 194
     int32_t cia_unit;     // 6510 traffic: the CIA's interrupt on ~IRQ (1) or ~NMI (2)
 } ex_params_t;
@@ -119,7 +121,7 @@ typedef struct {
     uint8_t check;
     uint16_t addr;
     uint8_t exp_d, got_d, mask_d, exp_c, got_c, mask_c, exp_s, got_s, mask_s;
-    uint32_t exp_o, got_o, mask_o;  // CIA mode: the output pins, GPIO14 to GPIO45
+    uint32_t exp_o, got_o, mask_o;  // CIA mode: the output pins, GPIO12 to GPIO43
 } ex_failure_t;
 
 #define EX_MAX_FAILURES 8

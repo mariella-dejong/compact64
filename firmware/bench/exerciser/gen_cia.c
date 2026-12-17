@@ -13,13 +13,21 @@
 // A cycle is PHI2 low (phi1), then PHI2 high (phi2). In phi1 the exerciser
 // sets A0 to A3 and R/~W, then ~CS for an access, and precharges D to the
 // inverse of the expected value before a read; in phi2 it drives D for a
-// write. Its inputs to the CIA (CNT, SP, ~FLAG, the bench TOD pin and
-// ~RESET) change in phi1, so the DUT samples them at the falling edge of
-// PHI2 as the model sees them. Every cycle has one sample at the 6510's latch
+// write. Its inputs to the CIA (~FLAG, the bench TOD pin, ~RESET, and CNT
+// and SP in some batches) change in phi1, so the DUT samples them when PHI2
+// rises as the model sees them. Every cycle has one sample at the 6510's latch
 // point: D for a read, and ~IRQ, which must show the model's interrupt
 // output after the previous cycle. With `cia_ports 1` the sample also checks
 // the output pins, which must show what the model drives after the previous
 // cycle.
+//
+// CNT and SP are outputs of the CIA in the serial port's output mode (CRA bit
+// 6), so only one side may drive them. In `cia_serial` percent of the batches
+// the exerciser does, with random edges and data, and takes bit 6 out of what
+// the program writes to CRA. In the others it lets go: the program switches
+// the CIA's direction as it likes, the sample checks both lines, and the CIA
+// sees its own CNT. Every batch ends with ~RESET low, so that the CIA has let
+// go before the exerciser may drive them.
 //
 // The DUT and the model step in the same order each cycle: inputs, the
 // access (a write, or the side effects of a read), the TOD edge, the clock.
@@ -71,14 +79,20 @@ static const uint8_t port_gpio[2][16] = {
 // inputs, whose outputs are other pins.
 static const uint16_t port_input_only[2] = {0, 0x00C0};
 
-// The output pins in exp_o and mask_o: GPIO14 to GPIO45.
-#define OUT_BASE 14
+// The output pins in exp_o and mask_o: GPIO12 to GPIO43.
+#define OUT_BASE 12
 #define OUT_BIT(g) (1u << ((g) - OUT_BASE))
 #define OUT_PC OUT_BIT(CIA2_GPIO_PC)
+#define OUT_SP (OUT_BIT(CIA_GPIO_CNT) | OUT_BIT(CIA_GPIO_SP))
 #define OUT_SERIAL (OUT_BIT(CIA2_GPIO_ATN_OUT) | OUT_BIT(CIA2_GPIO_CLK_OUT) | OUT_BIT(CIA2_GPIO_DATA_OUT))
 
 static uint32_t pc_cycle;     // last cycle with an access to PRB
 static bool pc_seen;          // there was one in this batch
+
+static bool serial_driven;    // the exerciser drives CNT and SP in this batch
+static uint32_t serial_rng;   // for them alone, so that the program stays the same
+static uint32_t cnt_span, cnt_left;  // most cycles between CNT edges, and until the next one
+static bool cnt_level, sp_level;
 
 static uint16_t port_pulled;         // bits whose line the exerciser holds low in this batch
 static uint16_t port_out;            // what the ports drive, as of the last cycle
@@ -167,7 +181,38 @@ static void outputs_step(uint32_t c, uint16_t check, rec_t *r) {
     }
 }
 
+// Who drives CNT and SP in this batch, from the seed alone.
+static void serial_begin(uint32_t seed) {
+    serial_rng = c64bench_hash32(seed ^ 0x53455249u);
+    serial_driven = (int32_t)(serial_rng % 100u) < p->cia_serial;
+    static const uint8_t spans[4] = {1, 4, 16, 64};
+    cnt_span = spans[(serial_rng >> 16) & 3u];
+    cnt_left = RESET_CYCLES + 2;
+    cnt_level = sp_level = true;
+}
+
+// The levels on CNT and SP in the next cycle. Edges are at least two cycles
+// apart.
+static void serial_step(bool in_reset) {
+    if (in_reset) {
+        cnt_level = sp_level = true;
+    } else if (!serial_driven) {
+        // As the CIA left them after the previous cycle; pulled up when it
+        // does not drive them.
+        cnt_level = model.cnt_out;
+        sp_level = !(model.ta.cr & 0x40u) || model.sp_out;
+    } else {
+        serial_rng = c64bench_hash32(serial_rng);
+        sp_level = serial_rng & 1u;
+        if (--cnt_left == 0) {
+            cnt_level = !cnt_level;
+            cnt_left = p->cia_cnt > 0 ? (uint32_t)p->cia_cnt : 2u + (serial_rng >> 8) % cnt_span;
+        }
+    }
+}
+
 void ex_cia_go_idle(void) {
+    ex_set_serial(false);
     ex_set_pulls(0);
     ex_set_idle(cia_idle_pins());
 }
@@ -230,16 +275,17 @@ static int pick_access(void) {
 }
 
 // One cycle from s0 (PHI2 falls, phi1 starts) to s2 (the next fall).
-static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
-    const bool in_reset = c < RESET_CYCLES;
-
+static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c, bool in_reset) {
     // Inputs as they will be at the end of this cycle.
     const bool tod = p->cia_tod > 0 && (c % (uint32_t)p->cia_tod) == 0;
     const bool flag_low = p->cia_flag > 0 && (c % (uint32_t)p->cia_flag) == 0;
-    const bool cnt = p->cia_cnt > 0 ? ((c / (uint32_t)p->cia_cnt) & 1u) == 0 : true;
+    serial_step(in_reset);
     const uint32_t mid1 = DL(s0, 150);
-    w_set(mid1, CM_TOD | CM_FLAG | CM_CNT | CM_RESET,
-          (tod ? CM_TOD : 0) | (flag_low ? 0 : CM_FLAG) | (cnt ? CM_CNT : 0) | (in_reset ? 0 : CM_RESET));
+    w_set(mid1, CM_TOD | CM_FLAG | CM_RESET,
+          (tod ? CM_TOD : 0) | (flag_low ? 0 : CM_FLAG) | (in_reset ? 0 : CM_RESET));
+    if (serial_driven) {
+        w_set(mid1, CM_CNT | CM_SP, (cnt_level ? CM_CNT : 0) | (sp_level ? CM_SP : 0));
+    }
 
     w_set(s1, CM_PHI2, CM_PHI2);
     w_set(s2, CM_PHI2, 0);
@@ -265,6 +311,9 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
         rw = acc != A_WRITE;
         wvalue = write_value(reg);
     }
+    if (serial_driven && reg == CIA_CRA) {
+        wvalue &= (uint8_t)~0x40u;  // the CIA must not drive CNT and SP
+    }
     const uint32_t t_a = SC(s0, p->t_addr);
     w_set(t_a, CM_A | CM_RW, ((uint64_t)reg << CIA_GPIO_A0) | (rw ? CM_RW : 0));
     if (acc != A_IDLE) {
@@ -272,8 +321,8 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
     }
 
     rec_t r = {.check = CK_CIA_IRQ, .addr = (uint16_t)reg, .cycle = c};
-    model.cnt_in = cnt;
-    model.sp_in = true;
+    model.cnt_in = cnt_level;
+    model.sp_in = sp_level;
     model.flag_in = !flag_low;
     if (in_reset) {
         cia_reset(&model);
@@ -288,6 +337,10 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
     const uint16_t port_check = p->cia_ports ? ports_step(c) : 0;
     if (p->cia_ports) {
         outputs_step(c, port_check, &r);
+        if (!serial_driven) {
+            r.mask_o |= OUT_SP;
+            r.exp_o |= (cnt_level ? OUT_BIT(CIA_GPIO_CNT) : 0) | (sp_level ? OUT_BIT(CIA_GPIO_SP) : 0);
+        }
     }
     if (acc != A_IDLE && reg == CIA_PRB) {
         pc_cycle = c;
@@ -331,6 +384,7 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c) {
 
 static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first, uint64_t *pulls) {
     *pulls = ports_begin(seed);
+    serial_begin(seed);
     rng = c64bench_hash32(seed) | 1u;
     *first = cia_idle_pins() & ~CM_RESET;
     lists_begin(seed, *first);
@@ -341,28 +395,29 @@ static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first, u
                                    .cia_pct = (unsigned)(p->cia_cpu_pct < 0 ? 0 : p->cia_cpu_pct),
                                    .badlines = p->cia_rdy != 0, .sprites = p->cia_rdy != 0,
                                    .poll = (int32_t)(seed % 100u) < p->cia_poll,
+                                   .serial = (int32_t)((serial_rng >> 8) % 100u) < p->cia_poll_serial,
                                    .poll_min = (uint8_t)(p->cia_poll_min < 0 ? 0 : p->cia_poll_min > 194 ? 194 : p->cia_poll_min)};
         cia_cpu_init(cpu, &cfg, seed);
     }
 
     const uint32_t t0 = DL(0, 2000);
     const float half = (float)p->half_ns * ks;
-    uint32_t c = 0;
-    for (; c < (uint32_t)p->cycles; c++) {
-        if (full || l_w0.n + 32 > l_w0.cap || l_d.n + 16 > l_d.cap || s_n + 4 > EX_S_WORDS) {
-            break;
+    uint32_t c = 0, end = (uint32_t)p->cycles;  // then RESET_CYCLES with ~RESET low
+    for (; c < end + RESET_CYCLES; c++) {
+        if (c < end && (full || l_w0.n + 32 > l_w0.cap || l_d.n + 16 > l_d.cap || s_n + 4 > EX_S_WORDS)) {
+            end = c;
         }
         const uint32_t s0 = t0 + (uint32_t)lroundf((float)(2 * c) * half);
         const uint32_t s1 = t0 + (uint32_t)lroundf((float)(2 * c + 1) * half);
         const uint32_t s2 = t0 + (uint32_t)lroundf((float)(2 * c + 2) * half);
-        gen_cycle(s0, s1, s2, c);
+        gen_cycle(s0, s1, s2, c, c < RESET_CYCLES || c >= end);
         q_flush(s1);
     }
     const uint32_t t_end = t0 + (uint32_t)lroundf((float)(2 * c) * half) + DL(0, 300);
-    w_set(t_end, CM_CS | CM_RW | CM_TOD | CM_FLAG | CM_CNT, CM_CS | CM_RW | CM_FLAG | CM_CNT);
+    w_set(t_end, CM_CS | CM_RW | CM_TOD | CM_FLAG | CM_CNT | CM_SP, CM_CS | CM_RW | CM_FLAG | CM_CNT | CM_SP);
     d_set(t_end, 0, 0, 0xFF);
     lists_end(t_end, l);
-    return c;
+    return end;
 }
 
 // The output pins in sample i. A group counts the samples right after a
@@ -371,10 +426,10 @@ static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first, u
 static bool check_outputs(uint32_t i, uint32_t got, ex_stats_t *st, uint8_t *check) {
     const rec_t *r = &recs[i];
     const uint32_t serial = p->cia_unit == 2 ? OUT_SERIAL : 0;
-    const uint32_t groups[] = {~(serial | OUT_PC), serial, OUT_PC};
+    const uint32_t groups[] = {~(serial | OUT_PC | OUT_SP), serial, OUT_PC, OUT_SP};
     const uint32_t changed = i ? recs[i - 1].mask_o & r->mask_o & (recs[i - 1].exp_o ^ r->exp_o) : 0;
     const uint32_t wrong = (got ^ r->exp_o) & r->mask_o;
-    for (unsigned g = 0; g < 3; g++) {
+    for (unsigned g = 0; g < 4; g++) {
         st->n[CK_CIA_OUT + g] += (changed & groups[g]) != 0;
         if (wrong & groups[g]) {
             st->err[CK_CIA_OUT + g]++;
@@ -434,6 +489,7 @@ void ex_cia_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *st) {
             continue;
         }
         ex_set_pulls(pulls);
+        ex_set_serial(serial_driven);
         ex_run(&l, first, &res);
         st->batches++;
         st->cycles += cycles;

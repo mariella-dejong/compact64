@@ -40,6 +40,7 @@ typedef struct {
     bool badlines;        // RDY stalls like a VIC-II badline every 8 raster lines
     bool sprites;         // short RDY stalls like sprite DMA
     bool poll;            // a polling program: short timers, loops that read the CIA
+    bool serial;          // ... that uses the serial port
     uint8_t poll_min;     // added to its timer latches (0 to 61): up to 194
 } cia_cpu_cfg_t;
 

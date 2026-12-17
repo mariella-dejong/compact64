@@ -115,8 +115,11 @@ void cia_bus_tod_edge(void);
 // driven by the exerciser, instead of cia_bus_tod_edge(), so that the
 // exerciser's model sees them in the same cycle. irq_push_pull: drive ~IRQ
 // high as well as low, since the bench has no 3k3 pull-up on it.
+// serial_push_pull: the same for CNT and SP while the serial port is in
+// output mode.
 extern volatile bool cia_bus_tod_pin;
 extern volatile bool cia_bus_irq_push_pull;
+extern volatile bool cia_bus_serial_push_pull;
 
 // Pins and PIO. Call from core 1 before cia_bus_run().
 void cia_bus_init(void);

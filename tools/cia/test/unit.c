@@ -216,6 +216,27 @@ static void test_serial_out(void) {
     CHECK(c.cnt_out);  // CNT idles high
 }
 
+// Timer B counting CNT counts the CIA's own pulses: CNT reads its pin.
+static void test_serial_own_cnt(void) {
+    cia_t c;
+    cia_init(&c, CIA_MODEL_6526);
+    cia_write(&c, CIA_TALO, 0x03);
+    cia_write(&c, CIA_TAHI, 0x00);
+    cia_write(&c, CIA_TBLO, 0xFF);
+    cia_write(&c, CIA_TBHI, 0x00);
+    cia_clock(&c);
+    cia_write(&c, CIA_CRB, 0x21);  // count CNT, start
+    cia_clock(&c);
+    cia_write(&c, CIA_CRA, 0x51);
+    cia_clock(&c);
+    cia_write(&c, CIA_SDR, 0x5A);
+    for (int i = 0; i < 100; i++) {
+        c.cnt_in = c.cnt_out;
+        cia_clock(&c);
+    }
+    CHECK_EQ(cia_peek(&c, CIA_TBLO), 0xFF - 8);  // eight bits
+}
+
 static void test_serial_in(void) {
     cia_t c;
     cia_init(&c, CIA_MODEL_6526);
@@ -260,6 +281,7 @@ int main(void) {
     test_tod();
     test_alarm();
     test_serial_out();
+    test_serial_own_cnt();
     test_serial_in();
     test_timer_basics();
     printf("unit: %d of %d checks passed\n", checks - failures, checks);
