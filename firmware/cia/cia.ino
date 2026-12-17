@@ -84,8 +84,10 @@ static void handle_command(char *line) {
 #if CIA_BUS_TRACE
     } else if (!strcmp(cmd, "trace")) {
         for (unsigned i = 0; i < CIA_BUS_TRACE_N; i++) {
-            Serial.printf("tr %lu %lu %08lx\n", (unsigned long)cia_bus_trace[i][0], (unsigned long)cia_bus_trace[i][1],
-                          (unsigned long)cia_bus_trace[i][2]);
+            const uint32_t *const q = cia_bus_trace[i];
+            Serial.printf("tr %lu %lu %08lx %lu %lu %lu %lu\n", (unsigned long)q[0], (unsigned long)q[1],
+                          (unsigned long)q[2], (unsigned long)q[3], (unsigned long)q[4], (unsigned long)q[5],
+                          (unsigned long)q[6]);
         }
         Serial.println("end");
 #endif

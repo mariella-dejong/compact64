@@ -55,20 +55,37 @@ uint32_t CIA_FN(cia_core_tod_write)(cia_t *cia, unsigned reg, uint8_t value) {
     return cia->icr;
 }
 
+// The next BCD value.
+static inline __attribute__((always_inline)) uint32_t bcd_next(uint32_t v) {
+    return (v & 0xFu) == 9u ? v + 7u : v + 1u;
+}
+
+// The tenths move: as cia_tod_tick(), but on one word, as the bus loop has
+// little time even for the carries.
 uint32_t CIA_FN(cia_core_tod_edge)(cia_t *cia) {
-    // Nine times out of ten only the tenths move: no carry.
-    uint32_t tod, alarm;
+    uint32_t tod, alarm;  // tenths in bits 0 to 7, hours in bits 24 to 31
     memcpy(&tod, cia->tod, sizeof(tod));
-    if ((tod & 0xFu) < 9u) {
-        tod++;  // register 8, the tenths, in bits 0 to 7
-        memcpy(cia->tod, &tod, sizeof(tod));
-        memcpy(&alarm, cia->alarm, sizeof(alarm));
-        cia->tod_div = 0;
-        const bool before = cia->tod_match;
-        cia->tod_match = tod == alarm;
-        return cia->tod_match && !before ? CIA_INT_ALARM : 0;
+    memcpy(&alarm, cia->alarm, sizeof(alarm));
+    const uint32_t tenths = tod & 0xFu;
+    tod = (tod & ~0xFu) | ((tenths + 1u) & 0xFu);
+    if (tenths == 9u) {
+        uint32_t v = (tod >> 8) & 0xFFu;
+        v = v == 0x59u ? 0 : bcd_next(v) & 0xFFu;
+        tod = (tod & 0xFFFF0000u) | (v << 8);
+        if (v == 0) {
+            v = (tod >> 16) & 0xFFu;
+            v = v == 0x59u ? 0 : bcd_next(v) & 0xFFu;
+            tod = (tod & 0xFF000000u) | (v << 16);
+            if (v == 0) {
+                const uint32_t pm = tod & 0x80000000u;
+                v = (tod >> 24) & 0x1Fu;
+                tod = v == 0x11u ? (0x12000000u | pm) ^ 0x80000000u : ((v == 0x12u ? 1u : bcd_next(v)) << 24) | pm;
+            }
+        }
     }
-    cia->icr = 0;
-    cia_tod_tick(cia);
-    return cia->icr;
+    memcpy(cia->tod, &tod, sizeof(tod));
+    cia->tod_div = 0;
+    const bool before = cia->tod_match;
+    cia->tod_match = tod == alarm;
+    return cia->tod_match && !before ? CIA_INT_ALARM : 0;
 }
