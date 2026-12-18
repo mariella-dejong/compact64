@@ -416,22 +416,21 @@ the write:
 
 | Pins | Changes | Most by | All by |
 | ---- | ------: | ------: | -----: |
-| CIA 1 port lines | 171 | 300 | 350 |
-| CIA 2 serial bus outputs | 63 | 300 | 350 |
-| CIA 2 port lines | 195 | 350 | 700 |
-| CIA 2 `~PC` | 486 | 250 | 800 |
-| `CNT` and `SP` | 11018 | 350 | over 1000 |
+| CIA 1 port lines | 169 | 350 | 450 |
+| CIA 2 serial bus outputs | 65 | 400 | 450 |
+| CIA 2 port lines | 189 | 400 | 600 |
+| CIA 2 `~PC` | 484 | 250 | 400 |
+| `CNT` and `SP` | 11018 | 350 | 800 |
 
-CIA 2's port lines after 400 ns are PB6 and PB7 when a write to CRA or CRB
-turns them into timer outputs, or off; CIA 1 has no such pins. `~PC` is late
-after a write to PRB. The datasheet of the 1 MHz 6526 allows at most 960 ns
-(T_PD, output delay from `PHI2`).
+A write's pass runs the model's clock before the data comes (#205), which
+makes the port lines after a write about 50 ns later than before, and
+everything else sooner. The datasheet of the 1 MHz 6526 allows at most
+960 ns (T_PD, output delay from `PHI2`).
 
 The `CNT` and `SP` row is from serial programs (`--set cia_poll=100 --set
-cia_poll_serial=100 --set cia_serial=0`) on CIA 2. The late edges are
-mostly in a cycle that also has a register write or a TOD tick; 6 of the 11018
-were not there yet after 1000 ns. The controller's own count of `CNT` does not
-depend on this delay.
+cia_poll_serial=100 --set cia_serial=0`) on CIA 2, the other rows from
+`--set cia_poll=0`. The controller's own count of `CNT` does not depend on
+this delay.
 
 **Not covered** in CIA mode: code run from the CIA's registers and DMA
 from the expansion port (see above); the rise time of the open-drain lines

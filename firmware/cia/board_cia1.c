@@ -106,7 +106,8 @@ static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi) {
 #define IN_MASK (LINES << LINE0)
 #define IN_HI_MASK (LINES >> (32 - LINE0))  // GPIO32 to GPIO39
 
-// CIA 1's ~PC is not connected.
-const cia_board_t board = {pins, outputs, IN_MASK, IN_HI_MASK, 0, 0};
+// CIA 1's ~PC is not connected, nor are PB6 and PB7.
+static uint32_t no_timer_pins;
+const cia_board_t board = {pins, outputs, IN_MASK, IN_HI_MASK, 0, 0, &no_timer_pins, 0};
 
 #endif

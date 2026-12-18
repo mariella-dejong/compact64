@@ -57,6 +57,7 @@ typedef struct {
     bool cnt_pin, sp_pin;  // as the loop last set them
     bool irq, pc;
     bool cnt_prev, flag_prev;
+    unsigned long first, late;  // writes before and after the clock
 } dut_t;
 
 static void dut_init(dut_t *d, cia_model_t model) {
@@ -77,12 +78,17 @@ static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool c
     d->irq = cia_core_irq(&d->k);
     d->pc = reg == CIA_PRB;
     unsigned chg = 0;
-    if (reg >= 0) {
-        chg = write ? cia_core_write(&d->k, &d->cia, (unsigned)reg, v, cnt)
-                    : cia_core_read_effects(&d->k, &d->cia, (unsigned)reg);
-    }
-    if (tod) {
-        chg |= cia_core_tod(&d->k, &d->cia);
+    const bool rise = cnt && !d->cnt_prev;
+    const cia_core_before_t before = cia_core_before(&d->k);
+    bool late = false;
+    if (reg >= 0 && !write) {
+        chg = cia_core_read_effects(&d->k, &d->cia, (unsigned)reg);
+    } else if (reg >= 0) {
+        late = !cia_core_write_first(&d->k, (unsigned)reg, rise);
+        if (!late) {
+            chg = cia_core_write(&d->k, &d->cia, (unsigned)reg, v, cnt);
+            d->first++;
+        }
     }
     uint32_t step = 0;
     if (cnt != d->cnt_prev) {
@@ -92,6 +98,13 @@ static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool c
         cia_core_flag(&d->k);
     }
     chg |= cia_core_clock(&d->k, &d->cia, step);
+    if (late) {
+        chg |= cia_core_write_late(&d->k, &d->cia, &before, (unsigned)reg, v, cnt, rise, sp);
+        d->late++;
+    }
+    if (tod) {
+        chg |= cia_core_tod(&d->k, &d->cia);
+    }
     d->cnt_prev = cnt;
     d->flag_prev = flag;
     if (chg & CIA_CORE_LEVELS) {
@@ -134,6 +147,7 @@ static int compare(const dut_t *d, const cia_t *r, unsigned seed, unsigned cycle
 int main(int argc, char **argv) {
     const unsigned seeds = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1000;
     const unsigned n = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 0) : 20000;
+    unsigned long first = 0, late = 0;
     unsigned long total = 0, underflows = 0, starts = 0, bytes = 0, alarms = 0;
     int failed = 0;
     for (unsigned seed = 1; seed <= seeds && !failed; seed++) {
@@ -145,6 +159,10 @@ int main(int argc, char **argv) {
         // Every fourth one keeps the serial port busy: fast bytes out, and
         // its direction switched at any time.
         const bool serial = seed % 4u == 0;
+        // Every fourth other one writes the timers' control registers and
+        // latches back to back, with fast CNT edges: writes that come after
+        // the clock in the bus loop (cia_core_write_late()).
+        const bool controls = seed % 4u == 2;
         const cia_model_t model = (seed % 3u) ? CIA_MODEL_6526 : CIA_MODEL_8521;
         dut_t d;
         cia_t r;
@@ -161,7 +179,17 @@ int main(int argc, char **argv) {
             int reg = -1;
             bool write = false;
             uint8_t v = 0;
-            if (rnd() % access_in == 0) {
+            if (controls) {
+                static const uint8_t regs[8] = {CIA_CRA, CIA_CRB, CIA_CRA, CIA_CRB, CIA_TAHI, CIA_TBHI, CIA_TALO, CIA_ICR};
+                if (rnd() & 1u) {
+                    cnt = !cnt;
+                }
+                if (rnd() % 3u) {
+                    reg = regs[rnd() & 7u];
+                    write = true;
+                    v = value_for((unsigned)reg);
+                }
+            } else if (rnd() % access_in == 0) {
                 reg = (int)(rnd() & 0xFu);
                 write = rnd() & 1u;
                 v = value_for((unsigned)reg);
@@ -200,10 +228,13 @@ int main(int argc, char **argv) {
             total++;
             failed |= compare(&d, &r, seed, c);
         }
+        first += d.first;
+        late += d.late;
     }
     (void)starts;
     printf("core: %lu cycles, %lu underflows, %lu serial bytes, %lu cycles with an alarm\n", total, underflows, bytes,
            alarms);
+    printf("core: %lu writes before the clock, %lu after it\n", first, late);
     printf(failed ? "core: FAIL\n" : "core: all cycles match the reference\n");
     return failed;
 }

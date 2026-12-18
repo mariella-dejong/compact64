@@ -94,6 +94,9 @@ static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi) {
 }
 
 // PA6 and PA7 read CLK and DATA, whatever the port drives.
-const cia_board_t board = {pins, outputs, IN_MASK, IN_HI_MASK, 0xC0u, 1u << CIA2_GPIO_PC};
+// PB6 and PB7 on GPIO33 and GPIO34.
+_Static_assert(CIA2_GPIO_PB0 + 6 == 33, "PB6 on GPIO33");
+const cia_board_t board = {pins,          outputs, IN_MASK, IN_HI_MASK, 0xC0u, 1u << CIA2_GPIO_PC,
+                           &sio_hw->gpio_hi_oe_togl, 14 - (33 - 32)};
 
 #endif

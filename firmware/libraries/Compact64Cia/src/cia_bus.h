@@ -81,6 +81,13 @@ typedef struct {
     // loop drives it itself: it changes in the cycle after every port B
     // access.
     uint32_t pc_mask;
+    // PB6 and PB7, when only the timers change them (bits 14 and 15 of the
+    // levels): the loop writes the changed bits, shifted right by
+    // timer_shift, to timer_togl, a toggle register (SIO's gpio_hi_oe_togl
+    // for open-drain pins on GPIO32 up, for example), instead of calling
+    // outputs(). For a board without them on pins: a word that nothing reads.
+    volatile uint32_t *timer_togl;
+    uint32_t timer_shift;
 } cia_board_t;
 
 typedef struct {
@@ -106,7 +113,7 @@ void cia_bus_clear_stats(void);
 #define CIA_BUS_TRACE 0
 #endif
 #define CIA_BUS_TRACE_N 600
-extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][3];
+extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][7];
 
 // Core 0: a TOD pin edge (50 or 60 Hz).
 void cia_bus_tod_edge(void);
