@@ -92,9 +92,18 @@ typedef struct {
 
 // cia_core.c
 void cia_core_init(cia_core_t *k, const cia_t *cia);  // after cia_reset()
-uint32_t cia_core_shift_out(uint32_t sr);
 uint32_t cia_core_tod_write(cia_t *cia, unsigned reg, uint8_t value);
 uint32_t cia_core_tod_edge(cia_t *cia);
+
+// An underflow of timer A while a byte is shifted out: CNT toggles, and when
+// it falls, SP takes the next bit. sr: cia_core_t.sr_out.
+CIA_INLINE uint32_t cia_core_shift_out(uint32_t sr) {
+    sr = (sr ^ CIA_CORE_CNT) - CIA_CORE_SR_ONE;
+    if (!(sr & CIA_CORE_CNT)) {
+        sr = (sr & CIA_CORE_SR_LEFT) | ((sr >> 31) ? CIA_CORE_SP : 0) | ((sr & 0x7F000000u) << 1);
+    }
+    return sr;
+}
 
 CIA_INLINE void cia_core_ports(cia_core_t *k, const cia_t *cia) {
     k->ports = (cia->pra | (~(uint32_t)cia->ddra & 0xFFu)) | ((cia->prb | (~(uint32_t)cia->ddrb & 0xFFu)) << 8);
