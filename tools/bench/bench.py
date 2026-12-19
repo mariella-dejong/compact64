@@ -18,6 +18,7 @@ controller's bench build. Both print `key=value` lines
   bench.py timings --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 2 --csv timings.csv
   bench.py speeds --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --speeds 25,40,60,100
   bench.py outputs --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 200
+  bench.py tod --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --seconds 60
 
 Requires pyserial.
 """
@@ -266,6 +267,42 @@ def cmd_outputs(args):
             ok = ok and row["valid"]
             print(f"{t:>6} " + " ".join(cells) + ("" if row["valid"] else "  invalid run"), flush=True)
     write_csv(args.csv, rows)
+    return 0 if ok else 1
+
+
+def cmd_tod(args):
+    """A CIA controller's TOD reference from its crystal (#157): for each
+    rate, the mean period between the edges by the controller's own clock
+    (`stats`), which must be exactly 1/50 or 1/60 s, while the exerciser runs
+    traffic. Its model knows nothing of these edges, so this command does not
+    count errors: a batch is too short (under 1 ms) to see one anyway."""
+    if args.mode != "cia" or not args.dut:
+        sys.exit("bench.py tod: --mode cia with --dut only")
+    ex, dut = prepare(args)
+    ex.command("set cia_tod 0")
+
+    def stats():
+        f = fields(dut.command("stats", until=("stats",))[-1])
+        return {k: int(f[k]) for k in ("tod_edges", "tod_last_us", "cycles")}
+
+    ok = True
+    for hz in [int(x) for x in args.hz.split(",")]:
+        dut.command(f"tod {hz}")
+        time.sleep(0.2)
+        a = stats()
+        t_end, batch = time.time() + args.seconds, args.seed_run
+        while time.time() < t_end:
+            ex.command(f"run 1 {batch}")
+            batch += 1
+        b = stats()
+        n = b["tod_edges"] - a["tod_edges"]
+        period = (b["tod_last_us"] - a["tod_last_us"]) / n if n else 0.0
+        good = n > 0 and abs(period - 1e6 / hz) < 0.05
+        ok = ok and good
+        print(f"tod {hz} Hz: {n} edges, period {period:.3f} us (exactly {1e6 / hz:.3f}); "
+              f"{batch - args.seed_run} batches, "
+              f"{b['cycles'] - a['cycles']} cycles{'' if good else '  FAIL'}", flush=True)
+    dut.command("tod pin")
     return 0 if ok else 1
 
 
@@ -562,6 +599,10 @@ def main():
     op.add_argument("--speeds", default="100", help="comma-separated, percent")
     op.add_argument("--times", default="200:900:50", help="from:to:step, ns after PHI2 falls")
     op.add_argument("--seed-run", type=int, default=1, help="first batch seed: every step plays the same traffic")
+    td = sub.add_parser("tod", parents=[common])
+    td.add_argument("--hz", default="50,60", help="comma-separated: 50, 60")
+    td.add_argument("--seconds", type=float, default=60, help="per rate")
+    td.add_argument("--seed-run", type=int, default=1, help="first batch seed")
     tp = sub.add_parser("trace", parents=[common])
     tp.add_argument("--cycles", type=int, default=4, help="cycles to trace")
     tp.add_argument("--step", type=int, default=6, help="exerciser clocks between samples in one pass (6 or more)")
@@ -572,7 +613,7 @@ def main():
     args = ap.parse_args()
     handler = {"info": cmd_info, "run": cmd_run, "sweep": cmd_sweep, "shmoo": cmd_shmoo, "cal": cmd_cal,
                "trace": cmd_trace, "timings": cmd_timings, "speeds": cmd_speeds,
-               "outputs": cmd_outputs}
+               "outputs": cmd_outputs, "tod": cmd_tod}
     return handler[args.cmd](args) or 0
 
 
