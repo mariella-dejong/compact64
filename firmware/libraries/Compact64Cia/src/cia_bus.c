@@ -152,6 +152,12 @@ typedef struct {
     uint32_t cnt_sp;  // k.sr_out when CNT and SP were last set
     cia_core_t k;     // the model's core
     cia_t cia_m;      // and the rest of it: a copy of cia_bus_run()'s
+    // The board's hooks (refresh()), last, as the loop seldom needs them:
+    // where they do not move what it needs all the time.
+    volatile bool board_changed;  // from core 0: cia_bus_board_changed()
+    uint32_t levels_in_pins;      // the port output levels that pins() depends on (board->refresh())
+    uint32_t timer_late;          // PB6 and PB7 among those, which outputs() takes
+    uint32_t (*pins_fn)(uint32_t, uint32_t, uint32_t);  // board->pins, or ->pins_levels with levels_in_pins
 } loop_t;
 
 static loop_t __scratch_x("cia") L;
@@ -221,6 +227,24 @@ static void __attribute__((noinline)) __not_in_flash_func(show_serial)(uint32_t 
 #define EDGE_OTHER 0x80000000u
 #define EDGE_OWN_CNT 0x40000000u
 
+// What follows from refresh().
+static void __not_in_flash_func(settle_board)(const cia_board_t *board) {
+    L.timer_late = 0xC000u & L.levels_in_pins;
+    L.pins_fn = L.levels_in_pins && board->pins_levels ? board->pins_levels : board->pins;
+}
+
+// The board's hooks give other results from now on: outputs() at once, and
+// pins() before the next read. L.last_in is never ~0 otherwise, as in_mask
+// leaves out the bus pins.
+static void __attribute__((noinline)) __not_in_flash_func(refresh)(const cia_board_t *board) {
+    if (board->refresh) {
+        L.levels_in_pins = board->refresh();
+    }
+    settle_board(board);
+    board->outputs(L.levels, 0xFFFFu);
+    L.last_in = ~0u;  // pins() again before the next read
+}
+
 // What core 0 asked for: the settings, a TOD edge or an image for debugging.
 // Rare, so a pass only looks at L.request. Returns the edges to look at from
 // now on.
@@ -247,6 +271,11 @@ static uint32_t __attribute__((noinline)) __not_in_flash_func(take_request)(cons
     if (L.tod_pin) {
         L.tod_seen = cia_bus_tod_edges;
     }
+    if (L.board_changed) {
+        refresh(board);
+        __dmb();
+        L.board_changed = false;
+    }
     return EDGES | EDGE_OTHER | (L.tod_pin ? CIA_S_TOD_BENCH : 0);
 }
 
@@ -257,6 +286,19 @@ void cia_bus_tod_edge(void) {
 }
 
 uint32_t cia_bus_tod_given(void) { return cia_bus_tod_edges; }
+
+void cia_bus_board_changed(void) {
+    __dmb();  // what changed, first
+    L.board_changed = true;
+    __dmb();
+    L.request = true;
+}
+
+bool cia_bus_board_pending(void) {
+    const bool pending = L.board_changed;
+    __dmb();
+    return pending;
+}
 
 bool cia_bus_image(uint32_t out[4]) {
     L.image_wanted = true;
@@ -325,7 +367,7 @@ static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia
     board->outputs(L.levels, 0xFFFFu);
     L.last_in = sio_hw->gpio_in & board->in_mask;
     L.last_in_hi = sio_hw->gpio_hi_in & board->in_mask_hi;
-    L.pins = board->pins(L.last_in, L.last_in_hi);
+    L.pins = L.pins_fn(L.last_in, L.last_in_hi, L.levels);
 }
 
 // One pass per cycle, the same for every cycle. It begins at the PHI2 rise
@@ -367,6 +409,10 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     L.cia_m = *cia_given;
 #define cia (&L.cia_m)
 #define k L.k
+    if (board.refresh) {
+        L.levels_in_pins = board.refresh();
+    }
+    settle_board(&board);
     reset(cia, &k, &board);
     uint32_t watch = take_request(cia, &board, k.counters, k.ctrl);
     uint32_t prev = EDGES;
@@ -423,7 +469,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
 #endif
 #define set_outputs()                                               \
     do {                                                            \
-        if (!(levels_chg & ~0xC000u)) {                             \
+        if (!(levels_chg & ~0xC000u) && !(levels_chg & L.timer_late)) { \
             *board.timer_togl = levels_chg >> board.timer_shift;    \
         } else {                                                    \
             board.outputs(L.levels, levels_chg);                    \
@@ -527,12 +573,18 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 levels_chg = levels ^ L.levels;
                 L.levels = levels;
                 chg = (chg & ~CIA_CORE_LEVELS) | CIA_CORE_PORTS;
+                if (levels_chg & L.levels_in_pins) {
+                    L.last_in = ~0u;  // pins() again before the next read
+                }
             }
             // The port lines, CNT or SP: at once if PHI2 has fallen, as in a
             // cycle with a write (the VIC-II bank and the serial bus are on
-            // them). Else at the end.
+            // them). Else at the end, and so for PB6 and PB7 as timer outputs
+            // that take outputs() (timer_late) in a pass without a write:
+            // there is no time for it before the image at every underflow.
             if (fell || !(pio->fstat & EMPTY_CYCLE)) {
-                if (levels_chg) {
+                if (levels_chg && !(__builtin_expect(L.timer_late != 0, 0) && !fell &&
+                                    !(levels_chg & ~L.timer_late))) {
                     set_outputs();
                     levels_chg = 0;
                 }
@@ -568,7 +620,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 if (in != L.last_in || in_hi != L.last_in_hi) {
                     L.last_in = in;
                     L.last_in_hi = in_hi;
-                    L.pins = board.pins(in, in_hi);
+                    L.pins = L.pins_fn(in, in_hi, L.levels);
                     chg |= CIA_CORE_PORTS;
                 }
             }

@@ -59,6 +59,7 @@ const ex_param_ref_t ex_param_refs[] = {
     W(release, K_C_RELEASE), W(readback, K_C_READBACK), W(cacc, K_B_CACC),
     P(cia_w_idle), P(cia_w_read), P(cia_w_write), P(cia_ports), P(cia_settle), P(cia_tod), P(cia_flag),
     P(cia_serial), P(cia_cnt), P(cia_model), P(cia_cpu), P(cia_cpu_pct), P(cia_rdy), P(cia_poll), P(cia_poll_serial), P(cia_poll_min), P(cia_unit),
+    P(cia_keys_lo), P(cia_keys_hi),
 };
 const unsigned ex_param_count = sizeof(ex_param_refs) / sizeof(ex_param_refs[0]);
 
@@ -110,6 +111,8 @@ void ex_params_default_pal(void) {
     ex_params.cia_poll = 50;
     ex_params.cia_poll_serial = 50;
     ex_params.cia_unit = 1;
+    ex_params.cia_keys_lo = 0;
+    ex_params.cia_keys_hi = 0;
 }
 
 // NTSC (8562, 1.023 MHz).

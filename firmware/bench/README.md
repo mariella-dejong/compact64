@@ -175,6 +175,8 @@ synchronizer.
 | `trace [cycles] [step] [phase] [seed]` | One batch with extra samples every `step` clocks (default 6; less stalls the DMA) from `phase` on, during its first `cycles` cycles; prints the run report and a `trace` line per sample |
 | `mark on\|off` | GPIO45 high during each batch, for a logic analyser; off by default |
 | `mode u1401\|cia` | Bus and checks for U1401 (the default) or a CIA controller, see [CIA mode](#cia-mode); `trace` and `cal` work in U1401 mode only |
+| `pulse <gpio> [ms]` | CIA mode: prints `armed`, waits up to `ms` (default 1000) for a low pulse on the pin, and prints its length (`pulse low_ns=`) |
+| `pull <hex>` | CIA mode: holds the port lines in the mask (bit n for GPIOn) low, `pull 0` lets go |
 
 `result` reports `moved` and `max_move_ns`: one list cannot change its pins
 more often than every three clocks (12 ns), so when two edges of different
@@ -392,6 +394,7 @@ the firmware is; a released line is checked after `cia_settle`.
 | `cia_serial` | 50 | Percent of batches in which the exerciser drives `CNT` and `SP` |
 | `cia_cnt` | 0 | Cycles between `CNT` edges in them, 0 for random |
 | `cia_model` | 0 | 0: 6526, 1: 8521; set the DUT to the same |
+| `cia_keys_lo`, `cia_keys_hi` | 0, 0 | CIA 1 with `cia_ports 1`: the keys pressed in the controller's matrix (its `keys` command), bit 8 * column + row; columns 0 to 3 in `_lo`, 4 to 7 in `_hi` |
 
 `half_ns`, `t_addr`, `t_pla`, `t_dv`, `t_dhold`, `t_setup`, `t_pre_start`,
 `t_pre_end`, `speed`, `cycles` and the sample mode work as in U1401 mode.
@@ -404,6 +407,8 @@ tools/bench/bench.py speeds --mode cia --ex <port> --dut <port> --speeds 25,40,6
 tools/bench/bench.py tod --mode cia --ex <port> --dut <port> --seconds 60
 tools/bench/bench.py shmoo --mode cia --ex <port> --dut <port> --speeds 40:100:20 --offsets 100:500:50
 tools/bench/bench.py outputs --mode cia --ex <port> --dut <port> --batches 400 --set cia_poll=0
+tools/bench/bench.py keys --mode cia --ex <port> --dut <port> --sets 100 --batches 20 --speeds 100,110
+tools/bench/bench.py restore --mode cia --ex <port> --dut <port>
 ```
 
 `speeds` runs the batches at each speed and prints the errors of each check
@@ -413,6 +418,32 @@ cycle had begun). `shmoo` takes its sample point from the
 rise of `PHI2` in CIA mode. `outputs` moves the sample point over the cycle
 after a change and prints how many changes the output pins do not show yet.
 `cal`, `trace` and `timings` are U1401 only.
+
+**CIA 1's keyboard matrix (#183):** the controller takes its keys from its
+serial link until the USB keyboard exists (#12): `keys <hex>`, 16 hex digits,
+bit 8 * column + row (column c on PA bit c, row r on PB bit r; RETURN is
+`0000000000000002`), takes effect at the end of the next cycle; `keys` alone
+prints them. `restore` pulls `~NMI` (GPIO27) low for 20 us, unless it is low
+already. `bench.py keys` gives the controller and the exerciser the same keys
+(single keys, keys in one column or row, three corners of a rectangle for
+ghosting, rows 6 and 7, which PB6 and PB7 also drive as timer outputs, and
+random sets up to all 64 keys), and runs the same batches for each set. The
+exerciser's own model of the matrix (`exerciser/matrix_ref.h`) goes key by
+key; the controller's uses tables (`cia_matrix.h`); `tools/cia/test/matrix.c`
+checks both against cases worked out by hand. Every read of PRA and PRB and
+every port line is checked, with the joystick lines pulled low as in any
+batch. `bench.py restore` times the `~NMI` pulse with the exerciser, 20
+presses, then holds `~NMI` low and checks that the controller does nothing.
+
+Measured at 300 MHz and 1.20 V, 100 key sets of 20 batches each: no errors at
+100 % PAL, and every read of PRA and PRB right at 110 % too (18,818 reads).
+At 110 %, 38 of the 43 sets with keys in rows 6 or 7 have errors in other
+registers or late pins, in the few programs that make PB6 or PB7 a timer
+output that toggles every few cycles: every toggle then changes the lines of
+the matrix, which the loop has to work out again. Without keys, both
+controllers stay without errors at 100 % and 110 % (1,000 programs each, on
+two seed ranges). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
+pull-up adds the rise).
 
 **Output timing:** measured with `outputs` (the command above) at 300 MHz,
 1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of
@@ -443,7 +474,9 @@ it; timer A latch 0 in serial output mode, where `CNT` would change in every
 cycle; the TOD edges from the controller's crystal in the bus loop, as a batch
 (under 1 ms) is much shorter than one period: `bench.py tod` checks only their
 rate, from the controller's own clock; `~IRQ`, `CNT` and `SP` as open-drain
-outputs at full speed, which needs pull-ups on the bench.
+outputs at full speed, which needs pull-ups on the bench; keys that change
+during a batch (they change only between batches); RESTORE during traffic
+(`bench.py restore` runs between batches).
 
 ## Simulation
 

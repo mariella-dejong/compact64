@@ -11,6 +11,7 @@
 
 #include "engine.h"
 #include "gen.h"
+#include "hardware/sync.h"
 #include "hardware/vreg.h"
 
 C64BUS_CORE_VOLTAGE()
@@ -28,7 +29,7 @@ static void print_params() {
 static bool set_param(const char *name, const char *value) {
     for (unsigned i = 0; i < ex_param_count; i++) {
         if (!strcmp(ex_param_refs[i].name, name)) {
-            *ex_param_refs[i].value = (int32_t)strtol(value, nullptr, 0);
+            *ex_param_refs[i].value = (int32_t)strtoll(value, nullptr, 0);  // 0xFFFFFFFF too
             return true;
         }
     }
@@ -106,6 +107,54 @@ static void calibrate(uint32_t out, uint32_t in, int32_t from, int32_t to, uint3
     Serial.println("end");
 }
 
+// CIA mode: the next low pulse on `gpio` (CIA 1's RESTORE on ~NMI, #183),
+// within timeout_ms: prints "armed" when it waits, then its length from the
+// cycle counter. It waits with interrupts off, so USB sends nothing then:
+// "armed" goes out first, and the pulse must come at least 10 ms after it.
+static void pulse(uint32_t gpio, uint32_t timeout_ms) {
+    volatile uint32_t *const demcr = (volatile uint32_t *)0xE000EDFCu;
+    volatile uint32_t *const dwt_ctrl = (volatile uint32_t *)0xE0001000u;
+    volatile uint32_t *const cyccnt = (volatile uint32_t *)0xE0001004u;
+    *demcr |= 1u << 24;  // TRCENA
+    *dwt_ctrl |= 1u;     // CYCCNTENA
+    if (!gpio_get(gpio)) {
+        Serial.println("error pin low");
+        return;
+    }
+    Serial.println("armed");
+    Serial.flush();
+    sleep_ms(10);  // for USB to send it
+    const uint32_t irqs = save_and_disable_interrupts();
+    const uint32_t t0 = time_us_32();
+    uint32_t fall = 0, rise = 0;
+    bool seen = false, ended = false;
+    while (time_us_32() - t0 < timeout_ms * 1000u) {
+        if (!gpio_get(gpio)) {
+            fall = *cyccnt;
+            seen = true;
+            break;
+        }
+    }
+    if (seen) {
+        const uint32_t t1 = time_us_32();
+        while (time_us_32() - t1 < 100000u) {
+            if (gpio_get(gpio)) {
+                rise = *cyccnt;
+                ended = true;
+                break;
+            }
+        }
+    }
+    restore_interrupts(irqs);
+    if (!seen) {
+        Serial.println("pulse none");
+    } else if (!ended) {
+        Serial.println("pulse stuck");
+    } else {
+        Serial.printf("pulse low_ns=%lu\n", (unsigned long)((uint64_t)(rise - fall) * 1000000000u / ex_sys_hz()));
+    }
+}
+
 static void handle_command(char *line) {
     char *argv[6] = {};
     int argc = 0;
@@ -158,13 +207,19 @@ static void handle_command(char *line) {
         const uint32_t phase = argc > 3 ? strtoul(argv[3], nullptr, 0) : 0;
         const uint32_t seed = argc > 4 ? strtoul(argv[4], nullptr, 0) : next_seed++;
         trace(cycles, step, phase, seed);
+    } else if (!strcmp(cmd, "pulse") && argc >= 2 && ex_engine_cia()) {
+        pulse(strtoul(argv[1], nullptr, 0), argc > 2 ? strtoul(argv[2], nullptr, 0) : 1000);
+    } else if (!strcmp(cmd, "pull") && argc == 2 && ex_engine_cia()) {
+        ex_set_pulls(strtoull(argv[1], nullptr, 16));  // port lines to hold low, by GPIO
+        Serial.println("ok");
     } else if (!strcmp(cmd, "cal") && argc >= 5 && !ex_engine_cia()) {
         calibrate(strtoul(argv[1], nullptr, 0), strtoul(argv[2], nullptr, 0), strtol(argv[3], nullptr, 0),
                   strtol(argv[4], nullptr, 0), argc > 5 ? strtoul(argv[5], nullptr, 0) : 64);
     } else {
         Serial.println("error commands: info get set <name> <value> pal ntsc fill [seed] "
                        "run [batches] [seed] trace [cycles] [step] [phase] [seed] cal <out> <in> <from> <to> [reps] "
-                       "mark on|off mode u1401|cia (trace and cal: u1401 only)");
+                       "mark on|off mode u1401|cia pulse <gpio> [ms] pull <hex> "
+                       "(trace and cal: u1401 only; pulse and pull: cia only)");
     }
 }
 

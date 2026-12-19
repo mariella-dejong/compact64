@@ -92,6 +92,8 @@ typedef struct {
     int32_t cia_poll_serial; // ... percent of those that use the serial port
     int32_t cia_poll_min; // ... added to its timer latches (0 to 61), up to 194
     int32_t cia_unit;     // 6510 traffic: the CIA's interrupt on ~IRQ (1) or ~NMI (2)
+    int32_t cia_keys_lo;  // CIA 1 with cia_ports: the keys pressed in the DUT's matrix (its `keys`),
+    int32_t cia_keys_hi;  //   bit 8 * column + row; columns 0 to 3 here, 4 to 7 in _hi
 } ex_params_t;
 
 typedef struct {

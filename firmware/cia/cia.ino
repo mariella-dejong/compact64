@@ -6,7 +6,9 @@
 // model and bus interface of the Compact64Cia library (#182).
 //
 // This first version is the bench build for #182: it starts at once and
-// reports over USB serial. On the board the controller has no USB serial
+// reports over USB serial. CIA 1 takes the keys of its matrix from there
+// too (`keys`), and RESTORE presses (`restore`), until the USB keyboard
+// (#12). On the board the controller has no USB serial
 // (U1501's USB port is the keyboard host); the link to the supervisor (I2C)
 // and the rule that every pin stays released until the rails are up come
 // later (#48).
@@ -152,8 +154,27 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "sync") && arg) {
         cia_bus_set_sync_bypass(!strcmp(arg, "bypass"));
         Serial.println("ok");
+#if CIA_UNIT == 1
+    } else if (!strcmp(cmd, "keys")) {
+        // The test source of the keyboard matrix until the USB keyboard
+        // (#12): 16 hex digits, bit 8 * column + row; without one, the keys
+        // as they are.
+        if (arg) {
+            if (!board_set_keys(strtoull(arg, nullptr, 16))) {
+                Serial.println("error the last keys wait for PHI2");
+                return;
+            }
+        }
+        Serial.printf("keys %016llx\n", (unsigned long long)board_keys());
+    } else if (!strcmp(cmd, "restore")) {
+        Serial.println(board_restore() ? "ok" : "error ~NMI low");
+#endif
     } else {
-        Serial.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp sync bypass|normal");
+        Serial.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp sync bypass|normal"
+#if CIA_UNIT == 1
+                       " keys [hex] restore"
+#endif
+        );
     }
 }
 

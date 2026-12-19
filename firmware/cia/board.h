@@ -25,6 +25,17 @@ extern const unsigned board_heartbeat_gpio;
 // Pins of the controller, all released. Before cia_bus_init().
 void board_init(void);
 
+#if CIA_UNIT == 1
+// Core 0, CIA 1: the pressed keys of the matrix, bit 8 * column + row
+// (cia_matrix.h), from the end of the next cycle on. False, and nothing
+// changes, while the last keys still wait for that cycle (no PHI2).
+bool board_set_keys(uint64_t keys);
+uint64_t board_keys(void);
+// Core 0, CIA 1: one press of RESTORE, a pulse on ~NMI. False if ~NMI was
+// low already, and then nothing happens.
+bool board_restore(void);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

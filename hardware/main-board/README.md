@@ -2172,12 +2172,26 @@ circuit:
   line low whenever the matching port bit is an output set to low, because
   the original port drove the connector pins directly. Shift Lock acts as a
   latched left Shift.
+
+  Since #183 the firmware does this with a matrix without diodes: a pressed
+  key joins its column (PA) and row (PB), and a line is low when an output,
+  a joystick, or a line joined to it by keys holds it low, so three keys of
+  a rectangle make the fourth read as pressed. A low wins against an output
+  set high, as a joystick in control port 2 does against the KERNAL's scan.
+  The controller also pulls a line low that the outputs and the keys
+  together hold low (a key between a low column and PB4 pulls `~LP` low,
+  for example), but not one that only a joystick holds low through the
+  keys: it could not tell its own low from the joystick's afterwards. Those
+  lines still read low. Until the USB keyboard (#12) the keys come over the
+  bench build's serial link.
 - **Light pen:** whenever port B bit 4 is low, from a key in the matrix or
   from an output, pull `~LP` low as well, so that the VIC-II's light pen
   latch reacts as on the original board.
 - **RESTORE (#92):** pull `~NMI` low for about 20 us (the length of the
   old one-shot pulse) and release it, once per key press, whatever the key's
   hold time, see [RESTORE](#restore).
+  The firmware has the pulse since #183 (20 us); the key itself comes with
+  the USB keyboard (#12).
 - **Time of day:** make the TOD reference from the crystal, 50 Hz on a PAL
   board and 60 Hz on an NTSC board, and divide it by 5 or 6 as selected by
   bit 7 of CRA, as the 6526 does with the mains signal (#157). The standard

@@ -35,6 +35,7 @@
 #include "gen_int.h"
 
 #include "cia_cpu.h"
+#include "matrix_ref.h"
 
 #include <string.h>
 
@@ -95,8 +96,18 @@ static uint32_t cnt_span, cnt_left;  // most cycles between CNT edges, and until
 static bool cnt_level, sp_level;
 
 static uint16_t port_pulled;         // bits whose line the exerciser holds low in this batch
-static uint16_t port_out;            // what the ports drive, as of the last cycle
+static uint16_t port_out;            // what the CIA pulls low (0), as of the last cycle
+static uint16_t port_lines;          // the levels on the lines in this cycle
+static uint16_t port_settled;        // lines whose level can be checked in this cycle
 static uint32_t port_released[16];   // cycle in which the bit's line was last released
+
+// CIA 1's keys, as the DUT has them (`keys`), with cia_ports.
+static uint64_t port_keys(void) {
+    if (p->cia_unit == 2) {
+        return 0;
+    }
+    return (uint64_t)(uint32_t)p->cia_keys_lo | ((uint64_t)(uint32_t)p->cia_keys_hi << 32);
+}
 
 // With cia_ports: which lines the exerciser pulls low in this batch, as a
 // joystick does: none in half of the batches, else a random quarter. Taken
@@ -126,9 +137,17 @@ static uint64_t ports_begin(uint32_t seed) {
 // The levels on the pins for the read in cycle c, from what the ports drive.
 // Returns the bits to check: not those of a line released less than
 // cia_settle ns ago, which the pull-ups may not have raised yet.
+//
+// CIA 1 with keys: the CIA pulls low what its outputs and the keys pull low
+// (a key joins a column to a row, matrix_ref.h), and reads what the outputs,
+// the keys and the exerciser's pulls (the joysticks) do. A line not yet
+// risen can make other bits read low through the keys: those are not
+// checked either.
 static uint16_t ports_step(uint32_t c) {
     const unsigned u = p->cia_unit == 2;
-    const uint16_t out = (uint16_t)(cia_pa_out(&model) | (cia_pb_out(&model) << 8));
+    const uint64_t keys = port_keys();
+    const uint16_t ports = (uint16_t)(cia_pa_out(&model) | (cia_pb_out(&model) << 8));
+    const uint16_t out = keys ? ex_matrix_lines(keys, ports) : ports;
     const uint16_t released = out & (uint16_t)~port_out;
     const float cycle_ns = 2.0f * (float)p->half_ns * ks / kd;
     uint16_t check = 0xFFFF;
@@ -144,21 +163,25 @@ static uint16_t ports_step(uint32_t c) {
             check &= (uint16_t)~(1u << i);
         }
     }
-    const uint16_t pins_now = (uint16_t)((out | port_input_only[u]) & ~port_pulled);
+    port_lines = (uint16_t)((out | port_input_only[u]) & ~port_pulled);
+    port_settled = check;
+    uint16_t pins_now = port_lines;
+    if (keys) {
+        pins_now = ex_matrix_lines(keys, ports & (uint16_t)~port_pulled);
+        check = (uint16_t)~(pins_now ^ ex_matrix_lines(keys, ports & (uint16_t)~port_pulled & check));
+    }
     model.pa_pins = (uint8_t)pins_now;
     model.pb_pins = (uint8_t)(pins_now >> 8);
     return check;
 }
 
-// The levels on the output pins in cycle c, after ports_step(); `check` is
-// what that returned.
-static void outputs_step(uint32_t c, uint16_t check, rec_t *r) {
+// The levels on the output pins in cycle c, after ports_step().
+static void outputs_step(uint32_t c, rec_t *r) {
     const unsigned u = p->cia_unit == 2;
-    const uint16_t pins_now = (uint16_t)(model.pa_pins | (model.pb_pins << 8));
     for (unsigned i = 0; i < 16; i++) {
-        if (port_gpio[u][i] && (check & ~port_input_only[u] & (1u << i))) {
+        if (port_gpio[u][i] && (port_settled & ~port_input_only[u] & (1u << i))) {
             r->mask_o |= OUT_BIT(port_gpio[u][i]);
-            r->exp_o |= (pins_now & (1u << i)) ? OUT_BIT(port_gpio[u][i]) : 0;
+            r->exp_o |= (port_lines & (1u << i)) ? OUT_BIT(port_gpio[u][i]) : 0;
         }
     }
     if (!u) {
@@ -336,7 +359,7 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c, bool in
 
     const uint16_t port_check = p->cia_ports ? ports_step(c) : 0;
     if (p->cia_ports) {
-        outputs_step(c, port_check, &r);
+        outputs_step(c, &r);
         if (!serial_driven) {
             r.mask_o |= OUT_SP;
             r.exp_o |= (cnt_level ? OUT_BIT(CIA_GPIO_CNT) : 0) | (sp_level ? OUT_BIT(CIA_GPIO_SP) : 0);
