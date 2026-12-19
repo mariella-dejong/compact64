@@ -11,6 +11,12 @@
 // and the rule that every pin stays released until the rails are up come
 // later (#48).
 //
+// Built for the WeAct board (BOARD=weact), it is set up for the bench: TOD
+// edges from the exerciser's pin, ~IRQ, CNT and SP push-pull, as the bench
+// has no pull-ups. Built for U1501 or U1601 (BOARD=rp2354b), it makes the
+// TOD reference from its crystal and leaves those three lines open drain, as
+// the board needs: ~IRQ is shared with the VIC-II and the expansion port.
+//
 // Core 0: serial commands, the TOD edges, heartbeat. Core 1: the bus loop.
 
 #include <Compact64Bus.h>
@@ -26,11 +32,31 @@ C64BUS_CORE_VOLTAGE()
 static cia_t __scratch_x("cia") cia;  // core 1's own bank: its instruction fetches do not get in the way
 static volatile bool core1_ready = false;
 static cia_model_t model = CIA_MODEL_6526;
-static unsigned tod_hz = 0;  // 0: from the bench pin (GPIO18)
-static repeating_timer_t tod_timer;
+#if defined(ARDUINO_WEACT_RP2350B)
+#define BENCH 1
+#else
+#define BENCH 0
+#endif
 
-static bool tod_edge(repeating_timer_t *) {
+// The TOD reference (#157): the mains frequency of the region, as on an
+// original board, 50 Hz for PAL and 60 Hz for NTSC; the chip divides it by
+// 5 or 6, as CRA bit 7 says. PAL until the supervisor gives the standard
+// (#156, over the link of #48). 0: edges from the bench pin (GPIO18).
+static unsigned tod_hz = BENCH ? 0 : 50;
+static repeating_timer_t tod_timer;
+static unsigned tod_phase;
+static volatile uint64_t tod_last_us;  // when the last edge was given (stats)
+
+// From the crystal, through the microsecond timer, so the edges do not
+// drift: each period counts from the time the last one was due. 60 Hz
+// takes 16,667, 16,667 and 16,666 us in turn, exactly 50 ms per three.
+static bool tod_edge(repeating_timer_t *t) {
     cia_bus_tod_edge();
+    tod_last_us = time_us_64();
+    if (tod_hz == 60) {
+        tod_phase = tod_phase == 2 ? 0 : tod_phase + 1;
+        t->delay_us = tod_phase == 2 ? -16666 : -16667;
+    }
     return true;
 }
 
@@ -46,14 +72,16 @@ static bool poll_bus(repeating_timer_t *) {
 static void start_tod(unsigned hz) {
     cancel_repeating_timer(&tod_timer);
     tod_hz = hz;
+    tod_phase = 0;
     cia_bus_tod_pin = hz == 0;
     if (hz) {
-        add_repeating_timer_us(-(int64_t)(1000000 / hz), tod_edge, nullptr, &tod_timer);
+        add_repeating_timer_us(hz == 60 ? -16667 : -20000, tod_edge, nullptr, &tod_timer);
     }
 }
 
 static void print_info() {
-    Serial.printf("info firmware=%s-bench sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s\n", board_name,
+    Serial.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s\n", board_name,
+                  BENCH ? "bench" : "board",
                   (unsigned long)rp2040.f_cpu(), (unsigned)vreg_get_voltage(), (unsigned long)qmi_hw->m[0].timing,
                   model == CIA_MODEL_6526 ? "6526" : "8521", tod_hz ? (tod_hz == 50 ? "50" : "60") : "pin",
                   tod_hz ? "hz" : "", cia_bus_irq_push_pull ? "pp" : "od",
@@ -62,10 +90,15 @@ static void print_info() {
 
 static void print_stats() {
     cia_bus_poll();
-    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu\n",
+    const uint32_t irqs = save_and_disable_interrupts();  // the count and its time together
+    const uint32_t tod_given = cia_bus_tod_given();
+    const uint64_t tod_last = tod_last_us;
+    restore_interrupts(irqs);
+    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu tod_edges=%lu tod_last_us=%llu\n",
                   (unsigned long)cia_bus_stats.cycles, (unsigned long)cia_bus_stats.resets,
                   (unsigned long)cia_bus_stats.overruns, (unsigned long)cia_bus_stats.missed,
-                  (unsigned long)cia_bus_stats.lagging);
+                  (unsigned long)cia_bus_stats.lagging, (unsigned long)tod_given,
+                  (unsigned long long)tod_last);
 }
 
 static void handle_command(char *line) {
@@ -156,8 +189,8 @@ void loop() {
 }
 
 void setup1() {
-    cia_bus_irq_push_pull = true;  // bench: no pull-up on ~IRQ
-    cia_bus_serial_push_pull = true;  // nor on CNT and SP
+    cia_bus_irq_push_pull = BENCH;  // the bench has no pull-up on ~IRQ
+    cia_bus_serial_push_pull = BENCH;  // nor on CNT and SP
     cia_init(&cia, model);
     board_init();
     cia_bus_init();

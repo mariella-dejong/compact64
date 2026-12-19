@@ -117,6 +117,8 @@ extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][7];
 
 // Core 0: a TOD pin edge (50 or 60 Hz).
 void cia_bus_tod_edge(void);
+// Core 0: the edges given with cia_bus_tod_edge() so far.
+uint32_t cia_bus_tod_given(void);
 
 // Bench settings (#182). tod_pin: TOD edges are the rising edges of GPIO18,
 // driven by the exerciser, instead of cia_bus_tod_edge(), so that the

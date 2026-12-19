@@ -256,6 +256,8 @@ void cia_bus_tod_edge(void) {
     L.request = true;
 }
 
+uint32_t cia_bus_tod_given(void) { return cia_bus_tod_edges; }
+
 bool cia_bus_image(uint32_t out[4]) {
     L.image_wanted = true;
     __dmb();

@@ -308,8 +308,11 @@ Both controllers work on the same cable. The second sampler reads GPIO16 to
 GPIO47 instead of GPIO32 to GPIO47, for `~IRQ` (GPIO22; CIA 2 drives `~NMI`
 there) and the port lines. The pull-up is too slow for `~IRQ` at full speed,
 so the bench build of the controller drives it push-pull. The same goes for
-`CNT` and `SP`; `serial od` switches those two to open drain, as on the board,
-which with the bench's pull-ups only works at low speed (`speed=20`).
+`CNT` and `SP`. The controller's commands `irq od` and `serial od` switch
+them to open drain, as on the board; with the bench's pull-ups, all traffic
+is clean that way up to `speed=40`. A build for the board itself
+(`BOARD=rp2354b`) starts with open drain and the TOD reference from its
+crystal.
 
 The exerciser starts in U1401 mode, in which it drives pins that the
 controllers drive too (GPIO46 on CIA 1, GPIO47 on CIA 2). So send it
@@ -398,6 +401,7 @@ the firmware is; a released line is checked after `cia_settle`.
 ```sh
 tools/bench/bench.py run --mode cia --ex <port> --dut <port> --batches 20 --set speed=40
 tools/bench/bench.py speeds --mode cia --ex <port> --dut <port> --speeds 25,40,60,100
+tools/bench/bench.py tod --mode cia --ex <port> --dut <port> --seconds 60
 tools/bench/bench.py shmoo --mode cia --ex <port> --dut <port> --speeds 40:100:20 --offsets 100:500:50
 tools/bench/bench.py outputs --mode cia --ex <port> --dut <port> --batches 400 --set cia_poll=0
 ```
@@ -432,11 +436,14 @@ cia_poll_serial=100 --set cia_serial=0`) on CIA 2, the other rows from
 `--set cia_poll=0`. The controller's own count of `CNT` does not depend on
 this delay.
 
-**Not covered** in CIA mode: code run from the CIA's registers and DMA
-from the expansion port (see above); the rise time of the open-drain lines
-with the board's pull-ups; an external device that pulls `CNT` low while the
-CIA drives it; timer A latch 0 in serial output mode, where `CNT` would change
-in every cycle; the controller's own TOD clock from its crystal; `~IRQ` as an open-drain output with the board's pull-up.
+**Not covered** in CIA mode: code run from the CIA's registers and DMA from
+the expansion port (see above); the rise time of the open-drain lines with the
+board's pull-ups; an external device that pulls `CNT` low while the CIA drives
+it; timer A latch 0 in serial output mode, where `CNT` would change in every
+cycle; the TOD edges from the controller's crystal in the bus loop, as a batch
+(under 1 ms) is much shorter than one period: `bench.py tod` checks only their
+rate, from the controller's own clock; `~IRQ`, `CNT` and `SP` as open-drain
+outputs at full speed, which needs pull-ups on the bench.
 
 ## Simulation
 
