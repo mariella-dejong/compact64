@@ -150,6 +150,8 @@ typedef struct {
     // when they change.
     uint32_t last_in, last_in_hi, pins, levels;
     uint32_t cnt_sp;  // k.sr_out when CNT and SP were last set
+    cia_core_t k;     // the model's core
+    cia_t cia_m;      // and the rest of it: a copy of cia_bus_run()'s
 } loop_t;
 
 static loop_t __scratch_x("cia") L;
@@ -339,15 +341,16 @@ static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia
 // about 304 clocks at 100 % PAL; a pass takes about 150 to 250, and about
 // 300 if it takes a write, as that waits half a cycle for its data.
 //
-// The model's core is in registers (k): nothing may take its address, or
-// the compiler keeps it in memory.
+// The model (k and cia) is in L, with the loop's other data, so that one
+// register addresses all of it. As a local, k took registers that the rest
+// of the loop then spilled.
 
 // In chg, with CIA_CORE_PORTS, CIA_CORE_TOD, CIA_CORE_LEVELS and
 // CIA_CORE_SERIAL.
 #define CHG_PC 0x20u      // ~PC goes low: port B was accessed
 #define CHG_PC_OFF 0x40u  // and goes high again in the cycle after
 
-void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash) {
+void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board_flash) {
     (void)save_and_disable_interrupts();
 #if CIA_BUS_TRACE
     DEMCR |= 1u << 24;  // TRCENA
@@ -357,12 +360,12 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash
     const cia_board_t board = *board_flash;
 
     memset(&L, 0, sizeof(L));
-    cia_core_t k;
-    {
-        cia_core_t k0;
-        reset(cia, &k0, &board);
-        k = k0;
-    }
+    // The model in L, as the loop's other data, so that one register
+    // addresses all of it.
+    L.cia_m = *cia_given;
+#define cia (&L.cia_m)
+#define k L.k
+    reset(cia, &k, &board);
     uint32_t watch = take_request(cia, &board, k.counters, k.ctrl);
     uint32_t prev = EDGES;
     pio->rxf_putget[SM_READ][0] = cia_core_ports_word(cia, L.pins & (L.levels | board.pins_only));
@@ -441,9 +444,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash
         prev = s;
         if (__builtin_expect(edges != 0, 0)) {
             if (!(s & CIA_S_RESET)) {
-                cia_core_t k0;
-                reset(cia, &k0, &board);
-                k = k0;
+                reset(cia, &k, &board);
                 while (pio->fstat & EMPTY_CYCLE) {
                 }
                 (void)pio->rxf[SM_CYCLE];
@@ -556,23 +557,25 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash
         behind = !(pio->fstat & EMPTY_RISE);
         if (behind) {
             next = pio->rxf[SM_RISE];
-            L.lagging++;
         }
         if (!behind || (next & (CIA_S_CS | CIA_S_RW)) == CIA_S_RW) {
-            // What PRA and PRB read.
-            const uint32_t in = sio_hw->gpio_in & board.in_mask;
-            const uint32_t in_hi = sio_hw->gpio_hi_in & board.in_mask_hi;
-            if (in != L.last_in || in_hi != L.last_in_hi) {
-                L.last_in = in;
-                L.last_in_hi = in_hi;
-                L.pins = board.pins(in, in_hi);
-                chg |= CIA_CORE_PORTS;
+            // What PRA and PRB read. Behind, only for a read of them.
+            if (!behind || cia_s_reg(next) <= CIA_PRB) {
+                const uint32_t in = sio_hw->gpio_in & board.in_mask;
+                const uint32_t in_hi = sio_hw->gpio_hi_in & board.in_mask_hi;
+                if (in != L.last_in || in_hi != L.last_in_hi) {
+                    L.last_in = in;
+                    L.last_in_hi = in_hi;
+                    L.pins = board.pins(in, in_hi);
+                    chg |= CIA_CORE_PORTS;
+                }
             }
 #if CIA_BUS_TRACE
             t_tod = DWT_CYCCNT;
 #endif
             if (!fell) {
-                while (pio->fstat & EMPTY_CYCLE) {
+                // Behind, PHI2 has fallen: the next rise is in.
+                while (!behind && (pio->fstat & EMPTY_CYCLE)) {
                 }
                 (void)pio->rxf[SM_CYCLE];
                 show_irq_now();
@@ -585,16 +588,14 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash
                 pio->rxf_putget[SM_READ][0] = cia_core_ports_word(cia, L.pins & (L.levels | board.pins_only));
                 pio->rxf_putget[SM_READ][2] = cia_core_tod_word(cia);
             }
-            // The ready flag for the read in the next cycle, unless PHI2 has
-            // fallen again already: that read is over, and a flag set now
-            // would stay for the one after, which would drive this image. If
-            // the fall comes between the look and the flag, the flag is
-            // taken back (in time: the next read starts half a cycle later).
-            if (pio->fstat & EMPTY_CYCLE) {
-                pio->irq_force = 1u << CIA_PIO_IRQ_READY;
-                if (!(pio->fstat & EMPTY_CYCLE)) {
-                    pio->irq = 1u << CIA_PIO_IRQ_READY;
-                }
+            // The ready flag for the read in the next cycle. If PHI2 has
+            // fallen again already, that read is over, and the flag would
+            // stay for the one after, which would drive this image: so it
+            // is taken back then (in time: the next read starts half a cycle
+            // later). Set first, as most passes are in time.
+            pio->irq_force = 1u << CIA_PIO_IRQ_READY;
+            if (!(pio->fstat & EMPTY_CYCLE)) {
+                pio->irq = 1u << CIA_PIO_IRQ_READY;
             }
         } else if (!fell) {
             (void)pio->rxf[SM_CYCLE];  // in before the next rise
@@ -638,6 +639,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia, const cia_board_t *board_flash
         tr_q[6] = DWT_CYCCNT;
 #endif
         L.passes++;
+        L.lagging += behind;
         if (__builtin_expect(L.request, 0)) {
             watch = take_request(cia, &board, k.counters, k.ctrl);
             prev |= EDGE_OTHER;  // a TOD edge
