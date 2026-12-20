@@ -446,7 +446,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     // pins. They run when the bus stands still (between the bench's
     // batches), and after `us` and 10 ms at the latest.
     const uint32_t irqs = save_and_disable_interrupts();
-    uint32_t passes_seen = ~0u;
+    uint32_t passes_seen = ~0u, t_moved = t0;
     bool fresh = true;  // look again: P.state or pins_fn may be new
     for (uint32_t n = 0;; n++) {
         if (fresh || (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS)) {
@@ -475,9 +475,15 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
             continue;
         }
         const uint32_t now = time_us_32();
+        // The bus stands still when core 1 has made no pass for
+        // CIA_BUS_IDLE_US. Sixteen looks take less than a cycle at low
+        // speeds, so no new pass in them does not mean that.
         const uint32_t passes = ((volatile loop_t *)&L)->passes;
-        const bool idle = passes == passes_seen;
-        passes_seen = passes;
+        if (passes != passes_seen) {
+            passes_seen = passes;
+            t_moved = now;
+        }
+        const bool idle = now - t_moved >= CIA_BUS_IDLE_US;
         if (tod_hz && (int32_t)(now - tod_due) >= 0) {
             cia_bus_tod_edge();
             tod_last = now;

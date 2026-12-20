@@ -338,6 +338,72 @@ static void gen_poll(cia_cpu_t *c) {
     put16(c, 0xFFFEu, POLL_HANDLER);
 }
 
+// A fast loader's receive loop (cia_drive.h): waits for the drive's DATA
+// high, pulls ATN, reads the four pairs at fixed cycles after that write,
+// shifts them together and stores the byte, then releases ATN; with
+// proto.ack it pulls CLK in the same write and reads it back. With
+// proto.nmi, timer A's NMIs interrupt it; the handler reads ICR.
+static void emit_pad(asm_t *s, unsigned n) {
+    if (n & 1u) {
+        s->c->mem[s->a++] = 0x24;  // BIT zp: 3 cycles
+        s->c->mem[s->a++] = 0x02;
+        n -= 3u;
+    }
+    for (; n; n -= 2u) {
+        s->c->mem[s->a++] = 0xEA;  // NOP
+    }
+}
+
+static void gen_drive(cia_cpu_t *c) {
+    const cia_drive_proto_t *pr = &c->cfg.proto;
+    const uint16_t pra = c->base;
+    asm_t s = {c, POLL_CODE};
+    emit_store(&s, 0x0, pr->base);
+    emit_store(&s, 0x2, 0x3F);
+    emit_store(&s, 0xD, 0x7F);
+    if (pr->nmi) {
+        emit_store(&s, 0x4, pr->nmi_latch);
+        emit_store(&s, 0x5, 0);
+        emit_store(&s, 0xD, 0x81);
+        emit_store(&s, 0xE, 0x11);
+    }
+    c->mem[s.a++] = 0xA2;  // LDX #0
+    c->mem[s.a++] = 0x00;
+    const uint32_t loop = s.a;
+    emit3(&s, 0x2C, pra);  // BIT $DD00
+    c->mem[s.a] = 0x10;  // BPL loop: DATA low, busy
+    c->mem[s.a + 1u] = (uint8_t)(loop - (s.a + 2u));
+    s.a += 2u;
+    emit_store(&s, 0x0, (uint8_t)(pr->base | 0x08u));  // ATN
+    emit_pad(&s, pr->first - 4u);
+    emit3(&s, 0xAD, pra);  // LDA $DD00
+    for (unsigned k = 1; k < 4; k++) {
+        c->mem[s.a++] = 0x4A;  // LSR
+        c->mem[s.a++] = 0x4A;
+        emit_pad(&s, pr->space - 8u);
+        emit3(&s, 0x4D, pra);  // EOR $DD00
+    }
+    // Bits 0 to 5 of each read are the outputs (DDRA $3F): take them out.
+    const uint8_t l = (uint8_t)((pr->base | 0x08u) & 0x3Fu);
+    c->mem[s.a++] = 0x49;  // EOR #
+    c->mem[s.a++] = (uint8_t)(l ^ (l >> 2) ^ (l >> 4));
+    emit3(&s, 0x9D, (uint16_t)DATA_LO);  // STA $C000,X
+    c->mem[s.a++] = 0xE8;  // INX
+    if (pr->ack) {
+        emit_store(&s, 0x0, (uint8_t)(pr->base | 0x10u));  // ATN released, CLK pulled
+        emit_pad(&s, pr->ack_wait - 4u);
+        emit3(&s, 0x2C, pra);  // BIT $DD00: CLK low (V clear)
+    }
+    emit_store(&s, 0x0, pr->base);
+    emit3(&s, 0x4C, (uint16_t)loop);  // JMP
+    s.a = POLL_HANDLER;
+    emit3(&s, 0x2C, (uint16_t)(pra | 0xDu));  // BIT $DD0D
+    c->mem[s.a++] = 0x40;  // RTI
+    put16(c, 0xFFFAu, POLL_HANDLER);
+    put16(c, 0xFFFCu, POLL_CODE);
+    put16(c, 0xFFFEu, POLL_HANDLER);
+}
+
 void cia_cpu_init(cia_cpu_t *c, const cia_cpu_cfg_t *cfg, uint32_t seed) {
     memset(c, 0, sizeof(*c));
     c->cfg = *cfg;
@@ -362,7 +428,9 @@ void cia_cpu_init(cia_cpu_t *c, const cia_cpu_cfg_t *cfg, uint32_t seed) {
     for (uint32_t v = 0xFFFAu; v < 0x10000u; v += 2) {
         put16(c, v, code_addr(c));
     }
-    if (cfg->poll) {
+    if (cfg->drive) {
+        gen_drive(c);
+    } else if (cfg->poll) {
         gen_poll(c);
     }
 
@@ -482,4 +550,8 @@ void cia_cpu_set_irq(cia_cpu_t *c, bool active) {
 
 const cia_cpu_stats_t *cia_cpu_stats(const cia_cpu_t *c) {
     return &c->st;
+}
+
+const uint8_t *cia_cpu_mem(const cia_cpu_t *c) {
+    return c->mem;
 }

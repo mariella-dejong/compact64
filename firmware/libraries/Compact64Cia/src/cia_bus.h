@@ -118,6 +118,9 @@ typedef struct {
 // every CIA_BUS_POLL_US while the bus stands still, and every 10 ms while it
 // runs. The loop itself spends no time on either.
 #define CIA_BUS_POLL_US 250
+// cia_bus_watch_ports(): the bus stands still after this long without a
+// pass of the loop: 10 cycles at the bench's slowest speed (20 %).
+#define CIA_BUS_IDLE_US 50
 extern volatile cia_bus_stats_t cia_bus_stats;
 void cia_bus_poll(void);
 void cia_bus_clear_stats(void);
