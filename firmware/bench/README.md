@@ -306,6 +306,21 @@ pins, and the controller sees its own `CNT`, which timer B can count. Every
 batch ends with a reset, so that the controller has let go before the
 exerciser drives the lines.
 
+**Port lines that change (#184):** with `cia_pins` above 0, the port lines
+on GPIO32 to GPIO39 (CIA 1: PA0, PA2, PA4 and PB0 to PB4; CIA 2: PB5 to
+PB7 and the serial bus inputs PA6 and PA7) do not keep their pulls for the
+whole batch. In `cia_pins` percent of the cycles the exerciser pulls one of
+them low or lets it go, `cia_pin_at` ns before `PHI2` rises, or at a random
+time in the cycle. The first wave list's state machine on PIO1 runs
+`wave16od` in CIA mode, which sets pin directions instead of levels, so the
+lines stay open drain. A read of PRA or PRB must show every change made
+`cia_pin_setup` ns or more before `PHI2` rises (300 ns, the 6526's port
+setup time T_PS); a line that changes after that, until the cycle ends, is
+not checked in that read. A released line counts as unknown for
+`cia_settle` ns, since the bench's pull-ups are slow, so in effect this
+tests pulls, as a joystick or a key makes them. `bench.py pins` runs the
+same batches at several times and speeds.
+
 Both controllers work on the same cable. The second sampler reads GPIO16 to
 GPIO47 instead of GPIO32 to GPIO47, for `~IRQ` (GPIO22; CIA 2 drives `~NMI`
 there) and the port lines. The pull-up is too slow for `~IRQ` at full speed,
@@ -395,6 +410,9 @@ the firmware is; a released line is checked after `cia_settle`.
 | `cia_cnt` | 0 | Cycles between `CNT` edges in them, 0 for random |
 | `cia_model` | 0 | 0: 6526, 1: 8521; set the DUT to the same |
 | `cia_keys_lo`, `cia_keys_hi` | 0, 0 | CIA 1 with `cia_ports 1`: the keys pressed in the controller's matrix (its `keys` command), bit 8 * column + row; columns 0 to 3 in `_lo`, 4 to 7 in `_hi` |
+| `cia_pins` | 0 | `cia_ports 1`: percent of cycles in which a port line on GPIO32 to GPIO39 is pulled low or let go; 0 keeps the pulls for the whole batch |
+| `cia_pin_at` | -1 | ... ns before `PHI2` rises at which it changes, -1 for a random time in the cycle |
+| `cia_pin_setup` | 300 | ... ns before `PHI2` rises from which a read of PRA or PRB must show a change (T_PS) |
 
 `half_ns`, `t_addr`, `t_pla`, `t_dv`, `t_dhold`, `t_setup`, `t_pre_start`,
 `t_pre_end`, `speed`, `cycles` and the sample mode work as in U1401 mode.
@@ -409,6 +427,7 @@ tools/bench/bench.py shmoo --mode cia --ex <port> --dut <port> --speeds 40:100:2
 tools/bench/bench.py outputs --mode cia --ex <port> --dut <port> --batches 400 --set cia_poll=0
 tools/bench/bench.py keys --mode cia --ex <port> --dut <port> --sets 100 --batches 20 --speeds 100,110
 tools/bench/bench.py restore --mode cia --ex <port> --dut <port>
+tools/bench/bench.py pins --mode cia --ex <port> --dut <port> --batches 500 --set cia_cpu_pct=100
 ```
 
 `speeds` runs the batches at each speed and prints the errors of each check
@@ -441,9 +460,35 @@ At 110 %, 38 of the 43 sets with keys in rows 6 or 7 have errors in other
 registers or late pins, in the few programs that make PB6 or PB7 a timer
 output that toggles every few cycles: every toggle then changes the lines of
 the matrix, which the loop has to work out again. Without keys, both
-controllers stay without errors at 100 % and 110 % (1,000 programs each, on
-two seed ranges). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
+controllers stayed without errors at 100 % and 110 % (1,000 programs each, on
+two seed ranges; for the firmware since #184, see the next paragraph). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
 pull-up adds the rise).
+
+**Port lines that change, measured (#184):** at 300 MHz and 1.20 V, with
+`bench.py pins --batches 500 --set cia_cpu_pct=100` (`cia_pins` 50, the
+same 500 batches at each step), errors in reads of PRA and PRB:
+
+| Speed | Change before the rise | CIA 1 | CIA 2 |
+| ----- | ---------------------- | ----: | ----: |
+| 100 % | 450, 400 or 350 ns | 1 of 2,909 | 0 of 2,282 |
+| 100 % | random | 0 of 2,909 | 2 of 2,272 |
+| 110 % | 450, 400 or 350 ns | 3 of 2,909 | 3 of 2,282 |
+| 110 % | random | 6 of 2,909 | 2 of 2,279 |
+
+Until #184 the controllers looked at the pins in the pass before the read,
+before `PHI2` fell, and CIA 2 had 230 such errors in the 2,282 reads at
+110 % and 400 ns. The few left are reads after a pass that ended after the
+next rise without being behind when it looked (`cia_bus.c`). The traffic
+with all of `cia_cpu_pct` in the CIA (100) is far from a real program's;
+at 110 % it also brings a few errors in other registers, as it did before.
+
+With the late look, CIA 2 stays without errors at 100 % and 110 % (1,000
+programs on each of the two seed ranges, also without TOD ticks and
+without the serial port). CIA 1 does too, except for one program at 110 %
+(8100741 on the first range, a read of DDRA that comes too late, every
+time). The key sets of `bench.py keys`: none with errors at 100 %, 28 of
+100 at 110 % (38 before), all in late PB6 and PB7 timer outputs; every
+read of PRA and PRB right (18,818).
 
 **Output timing:** measured with `outputs` (the command above) at 300 MHz,
 1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of

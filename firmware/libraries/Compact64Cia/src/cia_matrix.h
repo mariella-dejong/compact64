@@ -9,9 +9,12 @@
 // the ghosting: with three keys of a rectangle pressed, the fourth corner
 // reads as pressed too.
 //
-// A line set high by an output does not win against a low either: a
-// joystick that grounds a line of port A while the KERNAL drives it high
-// reads as low, which is how a joystick in control port 2 shows up as keys.
+// A line set high by an output does not win against a low either: a 6526
+// drives its port lines low, and holds them high only with pull-ups (its
+// datasheet: a read after a reset returns all highs "because of passive
+// pullups"). So a joystick that grounds a line of port A while the KERNAL
+// sets it high reads as low, which is how a joystick in control port 2
+// shows up as keys.
 // The controller can only pull its lines low (open drain, main board README,
 // "CIA 1, keyboard and joysticks"), so it has no other choice anyway.
 //

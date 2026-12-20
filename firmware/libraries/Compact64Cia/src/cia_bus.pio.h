@@ -30,9 +30,9 @@ static __pio_const uint16_t cia_read_program_instructions[] = {
     0x6042, //  3: out    y, 2
     0x606d, //  4: out    null, 13
     0x6021, //  5: out    x, 1
-    0x0032, //  6: jmp    !x, 18
+    0x1f32, //  6: jmp    !x, 18                 [31]
     0x6021, //  7: out    x, 1
-    0x0052, //  8: jmp    x--, 18
+    0x1f52, //  8: jmp    x--, 18                [31]
     0xa025, //  9: mov    x, status
     0x0035, // 10: jmp    !x, 21
     0x8090, // 11: mov    osr, rxfifo[y]

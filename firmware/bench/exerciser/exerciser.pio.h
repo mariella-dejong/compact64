@@ -82,6 +82,40 @@ static inline pio_sm_config wave16_program_get_default_config(uint offset) {
 }
 #endif
 
+// -------- //
+// wave16od //
+// -------- //
+
+#define wave16od_wrap_target 0
+#define wave16od_wrap 2
+#define wave16od_pio_version 1
+
+static __pio_const uint16_t wave16od_program_instructions[] = {
+            //     .wrap_target
+    0x6090, //  0: out    pindirs, 16
+    0x6030, //  1: out    x, 16
+    0x0042, //  2: jmp    x--, 2
+            //     .wrap
+};
+
+#if !PICO_NO_HARDWARE
+static __pio_const struct pio_program wave16od_program = {
+    .instructions = wave16od_program_instructions,
+    .length = 3,
+    .origin = -1,
+    .pio_version = wave16od_pio_version,
+#if PICO_PIO_VERSION > 0
+    .used_gpio_ranges = 0x0
+#endif
+};
+
+static inline pio_sm_config wave16od_program_get_default_config(uint offset) {
+    pio_sm_config c = pio_get_default_sm_config();
+    sm_config_set_wrap(&c, offset + wave16od_wrap_target, offset + wave16od_wrap);
+    return c;
+}
+#endif
+
 // ----- //
 // data8 //
 // ----- //

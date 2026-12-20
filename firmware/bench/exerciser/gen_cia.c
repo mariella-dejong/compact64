@@ -101,6 +101,22 @@ static uint16_t port_lines;          // the levels on the lines in this cycle
 static uint16_t port_settled;        // lines whose level can be checked in this cycle
 static uint32_t port_released[16];   // cycle in which the bit's line was last released
 
+// cia_pins: port lines on GPIO32 to GPIO39 that the exerciser pulls low and
+// releases during the batch (engine.c's ex_set_dyn()), one change at a time.
+// A read must see a change made cia_pin_setup ns (the 6526's port setup time,
+// T_PS, 300 ns) or more before PHI2 rises; a change after that and before PHI2
+// falls may or may not be seen, so those bits are not checked. A released
+// line rises on the pull-up alone, so its level is not known for cia_settle
+// ns after the release either.
+static uint16_t dyn_bits;            // port bits whose lines change in this batch
+static uint64_t dyn_gpios;           // ... their GPIOs
+static uint64_t dyn_first;           // ... those pulled low when the batch starts
+static uint16_t dyn_pulled;          // pulled low now (after the last change)
+static uint16_t dyn_before;          // ... before each bit's last change
+static uint32_t dyn_at[16];          // tick of each bit's last change
+static uint32_t dyn_from[16][2], dyn_to[16][2];  // when the level is not known: [1] last change, [0] the one before
+static uint32_t dyn_rng;             // for them alone, so that the program stays the same
+
 // CIA 1's keys, as the DUT has them (`keys`), with cia_ports.
 static uint64_t port_keys(void) {
     if (p->cia_unit == 2) {
@@ -131,7 +147,103 @@ static uint64_t ports_begin(uint32_t seed) {
     }
     port_out = 0xFFFF;
     pc_seen = false;
+
+    dyn_bits = 0;
+    dyn_gpios = dyn_first = 0;
+    dyn_rng = c64bench_hash32(seed ^ 0x44594E31u) | 1u;
+    if (p->cia_ports && p->cia_pins > 0) {
+        for (unsigned i = 0; i < 16; i++) {
+            const uint64_t g = 1ull << port_gpio[u][i];
+            if (port_gpio[u][i] && (g & EX_DYN_PINS)) {
+                dyn_bits |= (uint16_t)(1u << i);
+                dyn_gpios |= g;
+                if (port_pulled & (1u << i)) {
+                    dyn_first |= g;
+                }
+            }
+        }
+        pulls &= ~dyn_gpios;
+    }
+    dyn_pulled = dyn_before = port_pulled & dyn_bits;
+    port_pulled &= (uint16_t)~dyn_bits;
+    for (unsigned i = 0; i < 16; i++) {
+        dyn_at[i] = 0;
+        dyn_from[i][0] = dyn_from[i][1] = dyn_to[i][0] = dyn_to[i][1] = 0;
+    }
     return pulls;
+}
+
+// cia_pins: in cycle c (s0 to s2, PHI2 rises at s1), perhaps pulls one of
+// the lines low or releases it.
+static void dyn_step(uint32_t s0, uint32_t s1, uint32_t s2) {
+    if (!dyn_bits) {
+        return;
+    }
+    dyn_rng = c64bench_hash32(dyn_rng);
+    if ((int32_t)(dyn_rng % 100u) >= p->cia_pins) {
+        return;
+    }
+    // The line: the n-th of dyn_bits.
+    unsigned n = (dyn_rng >> 8) % (unsigned)__builtin_popcount(dyn_bits), i = 0;
+    for (;; i++) {
+        if ((dyn_bits & (1u << i)) && n-- == 0) {
+            break;
+        }
+    }
+    uint32_t t;
+    if (p->cia_pin_at >= 0) {
+        t = DL(s1, -p->cia_pin_at);
+        if ((int32_t)(t - s0) < 0) {
+            t = s0;
+        }
+    } else {
+        t = s0 + (c64bench_hash32(dyn_rng) % (s2 - s0));
+    }
+    const uint16_t bit = (uint16_t)(1u << i);
+    const unsigned u = p->cia_unit == 2;
+    const uint64_t g = 1ull << port_gpio[u][i];
+    const bool pull = !(dyn_pulled & bit);
+    w_set(t, g, pull ? g : 0);
+    dyn_before = (uint16_t)((dyn_before & ~bit) | (dyn_pulled & bit));
+    dyn_pulled ^= bit;
+    dyn_at[i] = t;
+    // Not known: around a pull, the exerciser pulls hard; from a release
+    // until the pull-up has raised the line, or until the next pull.
+    const uint32_t m = DL(0, 20);
+    if (pull && (int32_t)(dyn_to[i][1] - (t + m)) > 0) {
+        dyn_to[i][1] = t + m;
+    }
+    dyn_from[i][0] = dyn_from[i][1];
+    dyn_to[i][0] = dyn_to[i][1];
+    dyn_from[i][1] = t - m;
+    dyn_to[i][1] = pull ? t + m : DL(t, p->cia_settle);
+}
+
+// The lines the exerciser pulls low at tick t.
+static uint16_t dyn_at_tick(uint32_t t) {
+    uint16_t v = dyn_pulled;
+    for (uint16_t b = dyn_bits; b; b &= (uint16_t)(b - 1u)) {
+        const unsigned i = (unsigned)__builtin_ctz(b);
+        if ((int32_t)(t - dyn_at[i]) < 0) {
+            v = (uint16_t)((v & ~(1u << i)) | (dyn_before & (1u << i)));
+        }
+    }
+    return v;
+}
+
+// The lines whose level is not known at some time from t0 to t1.
+static uint16_t dyn_unknown(uint32_t t0, uint32_t t1) {
+    uint16_t v = 0;
+    for (uint16_t b = dyn_bits; b; b &= (uint16_t)(b - 1u)) {
+        const unsigned i = (unsigned)__builtin_ctz(b);
+        for (unsigned k = 0; k < 2; k++) {
+            if ((int32_t)(dyn_from[i][k] - t1) <= 0 && (int32_t)(dyn_to[i][k] - t0) >= 0 &&
+                dyn_from[i][k] != dyn_to[i][k]) {
+                v |= (uint16_t)(1u << i);
+            }
+        }
+    }
+    return v;
 }
 
 // The levels on the pins for the read in cycle c, from what the ports drive.
@@ -143,7 +255,11 @@ static uint64_t ports_begin(uint32_t seed) {
 // the keys and the exerciser's pulls (the joysticks) do. A line not yet
 // risen can make other bits read low through the keys: those are not
 // checked either.
-static uint16_t ports_step(uint32_t c) {
+//
+// cia_pins: reads see the lines as they were cia_pin_setup ns before PHI2
+// rises (s1) and do not check lines that changed from then until PHI2 falls
+// (s2); the output pins are checked as the lines are at the sample (t_s).
+static uint16_t ports_step(uint32_t c, uint32_t s1, uint32_t s2, uint32_t t_s) {
     const unsigned u = p->cia_unit == 2;
     const uint64_t keys = port_keys();
     const uint16_t ports = (uint16_t)(cia_pa_out(&model) | (cia_pb_out(&model) << 8));
@@ -163,12 +279,21 @@ static uint16_t ports_step(uint32_t c) {
             check &= (uint16_t)~(1u << i);
         }
     }
-    port_lines = (uint16_t)((out | port_input_only[u]) & ~port_pulled);
-    port_settled = check;
-    uint16_t pins_now = port_lines;
+    // The exerciser's pulls: at the read's setup point, and at the sample.
+    const uint32_t t_ps = DL(s1, -p->cia_pin_setup);
+    const uint16_t pulled = port_pulled | dyn_at_tick(t_ps);
+    const uint16_t unknown = dyn_unknown(t_ps, DL(s2, 20));
+    port_lines = (uint16_t)((out | port_input_only[u]) & ~(port_pulled | dyn_at_tick(t_s)));
+    port_settled = (uint16_t)(check & ~dyn_unknown(t_s, t_s));
+    uint16_t pins_now = (uint16_t)((out | port_input_only[u]) & ~pulled);
     if (keys) {
-        pins_now = ex_matrix_lines(keys, ports & (uint16_t)~port_pulled);
-        check = (uint16_t)~(pins_now ^ ex_matrix_lines(keys, ports & (uint16_t)~port_pulled & check));
+        // Bits that read the same at both extremes: the lines not yet
+        // risen and the changing ones still low, or all of them high.
+        pins_now = ex_matrix_lines(keys, ports & (uint16_t)~pulled);
+        check = (uint16_t)~(ex_matrix_lines(keys, ports & (uint16_t)~(pulled & ~unknown)) ^
+                            ex_matrix_lines(keys, ports & (uint16_t)~(pulled | unknown) & check));
+    } else {
+        check &= (uint16_t)~unknown;
     }
     model.pa_pins = (uint8_t)pins_now;
     model.pb_pins = (uint8_t)(pins_now >> 8);
@@ -236,6 +361,7 @@ static void serial_step(bool in_reset) {
 
 void ex_cia_go_idle(void) {
     ex_set_serial(false);
+    ex_set_dyn(0, 0);
     ex_set_pulls(0);
     ex_set_idle(cia_idle_pins());
 }
@@ -357,7 +483,11 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c, bool in
     r.exp_c = cia_irq(&model) ? 0 : 1;  // ~IRQ: low while active
     r.mask_c = 1;
 
-    const uint16_t port_check = p->cia_ports ? ports_step(c) : 0;
+    const uint32_t t_s = p->sample_mode ? DL(s1, p->sample_off) : SC(s2, -p->t_setup);
+    if (p->cia_ports) {
+        dyn_step(s0, s1, s2);
+    }
+    const uint16_t port_check = p->cia_ports ? ports_step(c, s1, s2, t_s) : 0;
     if (p->cia_ports) {
         outputs_step(c, &r);
         if (!serial_driven) {
@@ -401,7 +531,6 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c, bool in
         cia_cpu_set_irq(cpu, cia_irq(&model));
     }
 
-    const uint32_t t_s = p->sample_mode ? DL(s1, p->sample_off) : SC(s2, -p->t_setup);
     sample(t_s, &r);
 }
 
@@ -409,7 +538,7 @@ static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first, u
     *pulls = ports_begin(seed);
     serial_begin(seed);
     rng = c64bench_hash32(seed) | 1u;
-    *first = cia_idle_pins() & ~CM_RESET;
+    *first = (cia_idle_pins() & ~CM_RESET) | dyn_first;
     lists_begin(seed, *first);
     rng = c64bench_hash32(seed) | 1u;
     cia_init(&model, p->cia_model ? CIA_MODEL_8521 : CIA_MODEL_6526);
@@ -427,7 +556,8 @@ static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first, u
     const float half = (float)p->half_ns * ks;
     uint32_t c = 0, end = (uint32_t)p->cycles;  // then RESET_CYCLES with ~RESET low
     for (; c < end + RESET_CYCLES; c++) {
-        if (c < end && (full || l_w0.n + 32 > l_w0.cap || l_d.n + 16 > l_d.cap || s_n + 4 > EX_S_WORDS)) {
+        if (c < end && (full || l_w0.n + 32 > l_w0.cap || l_w1.n + 8 > l_w1.cap || l_d.n + 16 > l_d.cap ||
+                          s_n + 4 > EX_S_WORDS)) {
             end = c;
         }
         const uint32_t s0 = t0 + (uint32_t)lroundf((float)(2 * c) * half);
@@ -512,6 +642,7 @@ void ex_cia_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *st) {
             continue;
         }
         ex_set_pulls(pulls);
+        ex_set_dyn(dyn_gpios, first);
         ex_set_serial(serial_driven);
         ex_run(&l, first, &res);
         st->batches++;

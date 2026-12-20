@@ -29,7 +29,8 @@ enum { SM_W1 = 0, SM_S1 = 1 };            // on PIO1
 #define W1_PINS ((uint64_t)EX_W1_OUTPUTS << 32)          // see engine.h
 #define D_PINS  0x00000000000000FFull                    // GPIO0 to GPIO7
 
-static uint off_w24, off_d8, off_s0, off_w16, off_s1, off_s1_cia;
+static uint off_w24, off_d8, off_s0, off_w16, off_w16od, off_s1, off_s1_cia;
+static uint64_t dyn_mask;  // ex_set_dyn()
 static bool mark_on = false;
 static bool cia_mode = false;
 
@@ -111,6 +112,29 @@ void ex_set_pulls(uint64_t mask) {
     }
 }
 
+void ex_set_dyn(uint64_t mask, uint64_t first) {
+    if (!cia_mode) {
+        return;
+    }
+    mask &= EX_DYN_PINS;
+    // Directions first, then the pins to PIO1, so that none is pulled low
+    // for a moment by an old direction.
+    pio_sm_set_pins_with_mask64(P1, SM_W1, 0, EX_DYN_PINS);
+    pio_sm_set_pindirs_with_mask64(P1, SM_W1, first & mask, EX_DYN_PINS);
+    for (uint g = 32; g < 40; g++) {
+        const uint64_t bit = 1ull << g;
+        if ((mask ^ dyn_mask) & bit) {
+            if (mask & bit) {
+                gpio_set_dir(g, false);
+                pio_gpio_init(P1, g);
+            } else {
+                gpio_init(g);  // input, low when driven: ex_set_pulls()
+            }
+        }
+    }
+    dyn_mask = mask;
+}
+
 void ex_set_serial(bool drive) {
     if (cia_mode) {
         pio_sm_set_pindirs_with_mask64(P0, SM_W0, drive ? EX_SERIAL_PINS : 0, EX_SERIAL_PINS);
@@ -145,8 +169,21 @@ static void init_s1(bool cia) {
     }
 }
 
+// The first wave list's program: wave16, or wave16od in CIA mode.
+static void init_w1(bool cia) {
+    pio_sm_config c;
+    if (cia) {
+        c = wave16od_program_get_default_config(off_w16od);
+        init_sm(P1, SM_W1, off_w16od, &c, 32, 16, -1, 0);
+    } else {
+        c = wave16_program_get_default_config(off_w16);
+        init_sm(P1, SM_W1, off_w16, &c, 32, 16, -1, 0);
+    }
+}
+
 void ex_engine_set_cia(bool on) {
     stop_all();
+    ex_set_dyn(0, 0);
     const uint64_t w0_out = on ? W0_CIA : W0_PINS;
     const uint64_t w1_out = on ? 0 : W1_PINS;
     pio_sm_set_pindirs_with_mask64(P0, SM_W0, w0_out, W0_PINS);
@@ -164,6 +201,7 @@ void ex_engine_set_cia(bool on) {
         }
     }
     init_s1(on);
+    init_w1(on);
     P1->input_sync_bypass = on ? 0xFFFFFFFFu : 0x1FFu << (36 - 16);
     cia_mode = on;
 }
@@ -175,6 +213,7 @@ void ex_engine_init(void) {
     off_d8 = pio_add_program(P0, &data8_program);
     off_s0 = pio_add_program(P0, &sample16_program);
     off_w16 = pio_add_program(P1, &wave16_program);
+    off_w16od = pio_add_program(P1, &wave16od_program);
     off_s1 = pio_add_program(P1, &sample16_program);
     off_s1_cia = pio_add_program(P1, &sample32_program);
     pio_claim_sm_mask(P0, MASK_P0);
@@ -202,8 +241,7 @@ void ex_engine_init(void) {
     init_sm(P0, SM_D, off_d8, &c, 0, 8, -1, 0);
     c = sample16_program_get_default_config(off_s0);
     init_sm(P0, SM_S0, off_s0, &c, 0, 0, 0, 16);
-    c = wave16_program_get_default_config(off_w16);
-    init_sm(P1, SM_W1, off_w16, &c, 32, 16, -1, 0);
+    init_w1(false);
     init_s1(false);
 
     pio_sm_set_pindirs_with_mask64(P0, SM_W0, W0_PINS, W0_PINS);
@@ -245,7 +283,11 @@ static void reset_sm(PIO p, uint sm, uint off) {
 void ex_set_idle(uint64_t pins) {
     stop_all();
     pio_sm_set_pins_with_mask64(P0, SM_W0, pins, W0_PINS);
-    pio_sm_set_pins_with_mask64(P1, SM_W1, pins, W1_PINS);
+    if (cia_mode) {
+        pio_sm_set_pindirs_with_mask64(P1, SM_W1, pins & dyn_mask, EX_DYN_PINS);
+    } else {
+        pio_sm_set_pins_with_mask64(P1, SM_W1, pins, W1_PINS);
+    }
     pio_sm_set_pindirs_with_mask64(P0, SM_D, 0, D_PINS);
 }
 
@@ -277,7 +319,7 @@ void ex_run(const ex_lists_t *l, uint64_t first_pins, ex_run_result_t *r) {
     reset_sm(P0, SM_W0, off_w24);
     reset_sm(P0, SM_D, off_d8);
     reset_sm(P0, SM_S0, off_s0);
-    reset_sm(P1, SM_W1, off_w16);
+    reset_sm(P1, SM_W1, cia_mode ? off_w16od : off_w16);
     reset_sm(P1, SM_S1, cia_mode ? off_s1_cia : off_s1);
     P0->fdebug = 0xFFFFFFFFu;
     P1->fdebug = 0xFFFFFFFFu;

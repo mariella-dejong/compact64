@@ -26,6 +26,17 @@ hold:
     jmp x-- hold
 .wrap
 
+; CIA mode: the same list as wave16, but the bits are directions: 1 pulls
+; the pin low (its value is 0), 0 releases it to its pull-up. Only the pins
+; given to PIO1 follow them (the port lines of engine.c's ex_set_dyn()).
+.program wave16od
+.wrap_target
+    out pindirs, 16
+    out x, 16
+hold:
+    jmp x-- hold
+.wrap
+
 ; Data bus D0 to D7 (GPIO0 to GPIO7). Word: bits 0-7 values,
 ; bits 8-15 directions (1 = drive), bits 16-31 hold time minus 4.
 .program data8

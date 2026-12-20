@@ -21,6 +21,7 @@ controller's bench build. Both print `key=value` lines
   bench.py tod --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --seconds 60
   bench.py keys --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --sets 50 --batches 20
   bench.py restore --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1
+  bench.py pins --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 500 --set cia_cpu_pct=100
 
 Requires pyserial.
 """
@@ -397,6 +398,39 @@ def cmd_keys(args):
     return 0 if ok else 1
 
 
+def cmd_pins(args):
+    """Port lines that change in a batch (#184): the exerciser pulls a line
+    low or lets it go in `cia_pins` percent of the cycles, `cia_pin_at` ns
+    before PHI2 rises, and a read of PRA or PRB must show every change made
+    `cia_pin_setup` ns or more before the rise (the 6526's T_PS). Runs the
+    same batches at each speed and time; prints the errors of each check."""
+    if args.mode != "cia" or not args.dut:
+        sys.exit("bench.py pins: --mode cia with --dut only")
+    ex, dut = prepare(args)
+    ex.command(f"set cia_pins {args.percent}")
+    rows = []
+    for speed in [int(x) for x in args.speeds.split(",")]:
+        ex.command(f"set speed {speed}")
+        for at in [int(x) for x in args.times.split(",")]:
+            ex.command(f"set cia_pin_at {at}")
+            summary, checks, fails, stats = run_step(ex, dut, f"{args.batches} {args.seed_run}")
+            row = {"speed": speed, "at": at, "valid": int(valid(summary)),
+                   "errors": int(summary.get("errors", 0)), **dut_columns(args, stats)}
+            for name, (n, err) in checks.items():
+                row[f"{name}_n"] = n
+                row[f"{name}_err"] = err
+            rows.append(row)
+            port = checks.get("cia_port", (0, 0))
+            bad = {k: f"{v[1]}/{v[0]}" for k, v in checks.items() if v[1] and k != "cia_port"}
+            print(f"speed={speed:<4} at={'random' if at < 0 else at:<6} valid={row['valid']} "
+                  f"cia_port={port[1]}/{port[0]} {bad or ''}".rstrip(), flush=True)
+            for line in fails[:args.show]:
+                print("  " + line)
+    ex.command("set cia_pins 0")
+    write_csv(args.csv, rows)
+    return 0 if all(r["valid"] and not r["errors"] for r in rows) else 1
+
+
 def cmd_restore(args):
     """CIA 1's RESTORE (#92, #183): `restore` on the DUT pulls ~NMI (GPIO27)
     low once, which the exerciser times; it must be about 20 us, the length
@@ -743,6 +777,12 @@ def main():
     kp.add_argument("--speeds", default="100,110", help="comma-separated, percent")
     kp.add_argument("--sets", type=int, default=50, help="key sets")
     kp.add_argument("--seed-run", type=int, default=1, help="key sets and first batch seed")
+    pp = sub.add_parser("pins", parents=[common])
+    pp.add_argument("--speeds", default="100,110", help="comma-separated, percent")
+    pp.add_argument("--times", default="450,400,350,-1", help="comma-separated: ns before PHI2 rises, -1 random")
+    pp.add_argument("--percent", type=int, default=50, help="cia_pins: percent of cycles with a change")
+    pp.add_argument("--seed-run", type=int, default=1, help="first batch seed: every step plays the same traffic")
+    pp.add_argument("--show", type=int, default=3, help="failures to print per step")
     rp = sub.add_parser("restore", parents=[common])
     rp.add_argument("--presses", type=int, default=20)
     tp = sub.add_parser("trace", parents=[common])
@@ -755,7 +795,8 @@ def main():
     args = ap.parse_args()
     handler = {"info": cmd_info, "run": cmd_run, "sweep": cmd_sweep, "shmoo": cmd_shmoo, "cal": cmd_cal,
                "trace": cmd_trace, "timings": cmd_timings, "speeds": cmd_speeds,
-               "outputs": cmd_outputs, "tod": cmd_tod, "keys": cmd_keys, "restore": cmd_restore}
+               "outputs": cmd_outputs, "tod": cmd_tod, "keys": cmd_keys, "restore": cmd_restore,
+               "pins": cmd_pins}
     return handler[args.cmd](args) or 0
 
 

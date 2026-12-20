@@ -389,6 +389,25 @@ static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia
 // register addresses all of it. As a local, k took registers that the rest
 // of the loop then spilled.
 
+// A read of PRA or PRB must show a change on the port's pins made 300 ns
+// (the 6526's port setup time, T_PS) or more before PHI2 rises, and a pass
+// that looks before PHI2 falls, as the passes did, looks too early for that.
+// So the loop looks at the pins while it waits for the rise, and when they
+// have changed, puts the new image of PRA and PRB in the read driver's
+// entry. The read driver takes the entry 62 clocks (207 ns) after the rise
+// (cia_bus.pio), so a look that ends a little after the rise still counts;
+// a 6526 may take 320 ns (T_CO) to put its data out. A pass that is behind
+// looks for a read of PRA or PRB, after the rise. A pass that ends after
+// the next rise but was not behind when it looked does not look at all: a
+// read after it shows the pins of the last look, from about a cycle before.
+static void __attribute__((noinline)) __not_in_flash_func(late_pins)(uint32_t in, uint32_t in_hi,
+                                                                    uint32_t pins_only) {
+    L.last_in = in;
+    L.last_in_hi = in_hi;
+    L.pins = L.pins_fn(in, in_hi, L.levels);
+    pio0->rxf_putget[SM_READ][0] = cia_core_ports_word(&L.cia_m, L.pins & (L.levels | pins_only));
+}
+
 // In chg, with CIA_CORE_PORTS, CIA_CORE_TOD, CIA_CORE_LEVELS and
 // CIA_CORE_SERIAL.
 #define CHG_PC 0x20u      // ~PC goes low: port B was accessed
@@ -427,7 +446,19 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
 
     uint32_t chg = 0;  // what is still to be shown or set
     for (;;) {
+        // The rise between every two loads, so that the looks hardly delay it.
         while (pio->fstat & EMPTY_RISE) {
+            const uint32_t in = sio_hw->gpio_in & board.in_mask;
+            if (!(pio->fstat & EMPTY_RISE)) {
+                break;
+            }
+            const uint32_t in_hi = sio_hw->gpio_hi_in & board.in_mask_hi;
+            if (!(pio->fstat & EMPTY_RISE)) {
+                break;
+            }
+            if (__builtin_expect(in != L.last_in || in_hi != L.last_in_hi, 0)) {
+                late_pins(in, in_hi, board.pins_only);
+            }
         }
         uint32_t s = pio->rxf[SM_RISE];
     cycle:;
@@ -613,8 +644,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             next = pio->rxf[SM_RISE];
         }
         if (!behind || (next & (CIA_S_CS | CIA_S_RW)) == CIA_S_RW) {
-            // What PRA and PRB read. Behind, only for a read of them.
-            if (!behind || cia_s_reg(next) <= CIA_PRB) {
+            // What PRA and PRB read, behind and for a read of them: the next
+            // cycle has begun. Else the wait for the rise looks (late_pins()).
+            if (behind && cia_s_reg(next) <= CIA_PRB) {
                 const uint32_t in = sio_hw->gpio_in & board.in_mask;
                 const uint32_t in_hi = sio_hw->gpio_hi_in & board.in_mask_hi;
                 if (in != L.last_in || in_hi != L.last_in_hi) {
