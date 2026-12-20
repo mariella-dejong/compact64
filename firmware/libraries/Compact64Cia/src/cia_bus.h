@@ -108,14 +108,15 @@ typedef struct {
     uint32_t cycles;
     uint32_t resets;
     uint32_t overruns;  // checks that found cycle samples lost: the loop was too slow
-    uint32_t missed;    // polls (CIA_BUS_POLL_US) that found a read not driven: the loop was too late
+    uint32_t missed;    // polls that found a read not driven (one or more): the loop was too late
     uint32_t lagging;   // passes that ended after the next cycle had begun
 } cia_bus_stats_t;
 
 // Kept by core 0: cia_bus_poll() adds what core 1 counted since the last
 // call, and passes changed settings (cia_bus_irq_push_pull, cia_bus_tod_pin)
-// and lost samples on to the bus loop. Call it from a timer on core 0, every
-// CIA_BUS_POLL_US; the loop itself spends no time on either.
+// and lost samples on to the bus loop. cia_bus_watch_ports() calls it:
+// every CIA_BUS_POLL_US while the bus stands still, and every 10 ms while it
+// runs. The loop itself spends no time on either.
 #define CIA_BUS_POLL_US 250
 extern volatile cia_bus_stats_t cia_bus_stats;
 void cia_bus_poll(void);
@@ -138,6 +139,10 @@ bool cia_bus_board_pending(void);
 
 // Core 0: a TOD pin edge (50 or 60 Hz).
 void cia_bus_tod_edge(void);
+// Core 0: TOD edges from the crystal at hz (50 or 60; 0 for none), given by
+// cia_bus_watch_ports() (#157), and when it gave the last one (time_us_32()).
+void cia_bus_tod_rate(unsigned hz);
+uint32_t cia_bus_tod_last_us(void);
 // Core 0: the edges given with cia_bus_tod_edge() so far.
 uint32_t cia_bus_tod_given(void);
 
@@ -160,6 +165,15 @@ void cia_bus_set_sync_bypass(bool on);
 
 // The bus loop, on core 1, with interrupts off. Never returns.
 void cia_bus_run(cia_t *cia, const cia_board_t *board) __attribute__((noreturn));
+
+// Core 0, again and again once core 1 runs cia_bus_run(): watches the port
+// pins and puts what PRA and PRB read in the read driver's entry when they
+// change (#184); gives the TOD edges of cia_bus_tod_rate() and calls
+// cia_bus_poll(). Returns after `us` microseconds, or earlier when an
+// interrupt is pending and the bus stands still: interrupts wait while PHI2
+// runs, so that core 0 is not away when a port line changes. A read of PRA
+// or PRB shows the pins as they were at the last look.
+void cia_bus_watch_ports(const cia_board_t *board, uint32_t us);
 
 // Core 0: the registers at the end of a cycle, four to a word, register 4n
 // in bits 0 to 7 of word n. For debugging. False if PHI2 stands still.

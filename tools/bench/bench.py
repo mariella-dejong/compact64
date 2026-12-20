@@ -300,7 +300,7 @@ def cmd_tod(args):
             batch += 1
         b = stats()
         n = b["tod_edges"] - a["tod_edges"]
-        period = (b["tod_last_us"] - a["tod_last_us"]) / n if n else 0.0
+        period = ((b["tod_last_us"] - a["tod_last_us"]) & 0xFFFFFFFF) / n if n else 0.0  # 32-bit us
         good = n > 0 and abs(period - 1e6 / hz) < 0.05
         ok = ok and good
         print(f"tod {hz} Hz: {n} edges, period {period:.3f} us (exactly {1e6 / hz:.3f}); "

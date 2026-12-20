@@ -30,7 +30,7 @@
     out x, 1                ; R/~W
     jmp !x done [31]        ; a write
     out x, 1                ; ~CS
-    jmp x-- done [31]       ; not selected; a read waits 62 clocks in all (late_pins())
+    jmp x-- done [31]       ; not selected; a read waits 62 clocks in all, for core 0 (cia_bus_watch_ports())
 read:
     mov x, status           ; the image of this cycle is written
     jmp !x not_ready

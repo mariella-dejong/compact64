@@ -461,34 +461,29 @@ registers or late pins, in the few programs that make PB6 or PB7 a timer
 output that toggles every few cycles: every toggle then changes the lines of
 the matrix, which the loop has to work out again. Without keys, both
 controllers stayed without errors at 100 % and 110 % (1,000 programs each, on
-two seed ranges; for the firmware since #184, see the next paragraph). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
+two seed ranges; for the firmware since #184, see below). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
 pull-up adds the rise).
 
 **Port lines that change, measured (#184):** at 300 MHz and 1.20 V, with
 `bench.py pins --batches 500 --set cia_cpu_pct=100` (`cia_pins` 50, the
-same 500 batches at each step), errors in reads of PRA and PRB:
+same 500 batches at each step): no errors in the reads of PRA and PRB on
+either controller, at 100 % and 110 %, with the changes 450, 400 or 350 ns
+before the rise or at random times (2,909 reads per step on CIA 1, 2,282 on
+CIA 2). Until #184 the controllers looked at the pins in the pass before
+the read, before `PHI2` fell, and CIA 2 had 230 errors in those 2,282 reads
+at 110 % and 400 ns. Now core 0 watches the pins (`cia_bus_watch_ports()`)
+and the read driver takes the image 62 clocks after the rise. The traffic
+with all of `cia_cpu_pct` in the CIA (100) is far from a real program's; at
+110 % it also brings one error in another check (`cia_out` in batch 7482,
+also with the firmware before the watcher).
 
-| Speed | Change before the rise | CIA 1 | CIA 2 |
-| ----- | ---------------------- | ----: | ----: |
-| 100 % | 450, 400 or 350 ns | 1 of 2,909 | 0 of 2,282 |
-| 100 % | random | 0 of 2,909 | 2 of 2,272 |
-| 110 % | 450, 400 or 350 ns | 3 of 2,909 | 3 of 2,282 |
-| 110 % | random | 6 of 2,909 | 2 of 2,279 |
-
-Until #184 the controllers looked at the pins in the pass before the read,
-before `PHI2` fell, and CIA 2 had 230 such errors in the 2,282 reads at
-110 % and 400 ns. The few left are reads after a pass that ended after the
-next rise without being behind when it looked (`cia_bus.c`). The traffic
-with all of `cia_cpu_pct` in the CIA (100) is far from a real program's;
-at 110 % it also brings a few errors in other registers, as it did before.
-
-With the late look, CIA 2 stays without errors at 100 % and 110 % (1,000
-programs on each of the two seed ranges, also without TOD ticks and
-without the serial port). CIA 1 does too, except for one program at 110 %
-(8100741 on the first range, a read of DDRA that comes too late, every
-time). The key sets of `bench.py keys`: none with errors at 100 %, 28 of
-100 at 110 % (38 before), all in late PB6 and PB7 timer outputs; every
-read of PRA and PRB right (18,818).
+With the watcher, both controllers stay without errors at 100 % and 110 %
+(1,000 programs on each of the two seed ranges, also without TOD ticks and
+without the serial port), and CIA 2 at 120 % without the serial port too.
+The key sets of `bench.py keys`: none with errors at 100 %; at 110 %, 28 of
+100 (38 before) with late PB6 and PB7 timer outputs, every read of PRA and
+PRB right (18,818). TOD from the crystal, given by the watcher: 20,000.000
+us at 50 Hz and 16,666.667 us at 60 Hz over 60 s of traffic.
 
 **Output timing:** measured with `outputs` (the command above) at 300 MHz,
 1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of

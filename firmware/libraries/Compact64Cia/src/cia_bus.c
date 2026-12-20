@@ -14,6 +14,7 @@
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
 #include "hardware/structs/busctrl.h"
+#include "hardware/structs/nvic.h"
 #include "hardware/structs/sio.h"
 #include "hardware/structs/syscfg.h"
 #include "hardware/sync.h"
@@ -145,10 +146,9 @@ typedef struct {
     uint32_t irq_shown;               // CIA_CORE_IRQ while ~IRQ is low
     volatile uint32_t *irq_togl, *cnt_sp_togl;
     uint32_t tod_seen;     // TOD edges taken from cia_bus_tod_edges
-    // The pins pins() was last called with, what it returned, and the port
-    // output levels as last given to the board: the hooks are only called
-    // when they change.
-    uint32_t last_in, last_in_hi, pins, levels;
+    // The port output levels as last given to the board: outputs() is only
+    // called when they change.
+    uint32_t levels;
     uint32_t cnt_sp;  // k.sr_out when CNT and SP were last set
     cia_core_t k;     // the model's core
     cia_t cia_m;      // and the rest of it: a copy of cia_bus_run()'s
@@ -161,6 +161,38 @@ typedef struct {
 } loop_t;
 
 static loop_t __scratch_x("cia") L;
+
+// A read of PRA or PRB must show a change on the port's pins made 300 ns
+// (the 6526's port setup time, T_PS) or more before PHI2 rises (#184). A
+// pass on core 1 looked at the pins before PHI2 fell, too early, and had no
+// time to look again. So core 0 watches them (cia_bus_watch_ports()), and
+// puts a new image of PRA and PRB in the read driver's entry 0 (PRA, PRB,
+// DDRA, DDRB) each time they change, within about 130 clocks.
+//
+// The image also depends on DDRA, DDRB and the port output levels, which
+// core 1 changes. A pass that changes them writes the image itself, before
+// the ready flag (core 0 might be too late for a read in the next cycle),
+// from core 0's last look (P.pins). Then it posts them in P.state and rings:
+// a word in the SIO FIFO to core 0, which looks again with them. When the
+// FIFO is full, core 0 has words still to take, and reads P.state after
+// them.
+typedef struct {
+    volatile uint32_t state;  // from core 1: the levels in bits 0 to 15, DDRA and DDRB above
+    volatile uint32_t pins;   // from core 0: what pins() returned last (cia_bus_image())
+} ports_t;
+static ports_t __scratch_x("cia_ports") P;  // with L: core 1 uses it more often
+
+static inline void ring_core0(void) {
+    __dmb();  // P.state, L.pins_fn before the word
+    if (sio_hw->fifo_st & SIO_FIFO_ST_RDY_BITS) {
+        sio_hw->fifo_wr = 0;
+    }
+}
+
+static inline void post_ports(const cia_t *cia, uint32_t levels) {
+    P.state = cia_core_ports_word(cia, levels);
+    ring_core0();
+}
 
 // ~IRQ, CNT and SP are open drain: the output enable pulls them low. On the
 // bench they are push-pull (cia_bus_irq_push_pull, cia_bus_serial_push_pull),
@@ -234,15 +266,14 @@ static void __not_in_flash_func(settle_board)(const cia_board_t *board) {
 }
 
 // The board's hooks give other results from now on: outputs() at once, and
-// pins() before the next read. L.last_in is never ~0 otherwise, as in_mask
-// leaves out the bus pins.
+// pins() on core 0 (cia_bus_watch_ports()).
 static void __attribute__((noinline)) __not_in_flash_func(refresh)(const cia_board_t *board) {
     if (board->refresh) {
         L.levels_in_pins = board->refresh();
     }
     settle_board(board);
     board->outputs(L.levels, 0xFFFFu);
-    L.last_in = ~0u;  // pins() again before the next read
+    ring_core0();  // pins() again
 }
 
 // What core 0 asked for: the settings, a TOD edge or an image for debugging.
@@ -261,7 +292,7 @@ static uint32_t __attribute__((noinline)) __not_in_flash_func(take_request)(cons
         show_serial(L.cnt_sp, L.serial_drives);
     }
     if (L.image_wanted) {
-        image_copy[0] = cia_core_ports_word(cia, L.pins & (L.levels | board->pins_only));
+        image_copy[0] = cia_core_ports_word(cia, P.pins & (L.levels | board->pins_only));
         image_copy[1] = counters;
         image_copy[2] = cia_core_tod_word(cia);
         image_copy[3] = ctrl;
@@ -286,6 +317,22 @@ void cia_bus_tod_edge(void) {
 }
 
 uint32_t cia_bus_tod_given(void) { return cia_bus_tod_edges; }
+
+// The TOD reference from the crystal (#157), given by cia_bus_watch_ports():
+// edge k of each second at k * 1,000,000 / hz us, so that 60 Hz takes 16,666
+// or 16,667 us in turn and the edges do not drift.
+static uint32_t __scratch_y("cia_tod") tod_hz, tod_k, tod_base, tod_due, tod_last;
+
+void cia_bus_tod_rate(unsigned hz) {
+    const uint32_t irqs = save_and_disable_interrupts();
+    tod_hz = hz;
+    tod_k = 0;
+    tod_base = time_us_32();
+    tod_due = tod_base + (hz ? 1000000u / hz : 0);
+    restore_interrupts(irqs);
+}
+
+uint32_t cia_bus_tod_last_us(void) { return tod_last; }
 
 void cia_bus_board_changed(void) {
     __dmb();  // what changed, first
@@ -365,9 +412,6 @@ static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia
     show_serial(CIA_CORE_CNT | CIA_CORE_SP, false);
     L.levels = cia_core_levels(k);  // all released
     board->outputs(L.levels, 0xFFFFu);
-    L.last_in = sio_hw->gpio_in & board->in_mask;
-    L.last_in_hi = sio_hw->gpio_hi_in & board->in_mask_hi;
-    L.pins = L.pins_fn(L.last_in, L.last_in_hi, L.levels);
 }
 
 // One pass per cycle, the same for every cycle. It begins at the PHI2 rise
@@ -389,23 +433,73 @@ static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia
 // register addresses all of it. As a local, k took registers that the rest
 // of the loop then spilled.
 
-// A read of PRA or PRB must show a change on the port's pins made 300 ns
-// (the 6526's port setup time, T_PS) or more before PHI2 rises, and a pass
-// that looks before PHI2 falls, as the passes did, looks too early for that.
-// So the loop looks at the pins while it waits for the rise, and when they
-// have changed, puts the new image of PRA and PRB in the read driver's
-// entry. The read driver takes the entry 62 clocks (207 ns) after the rise
-// (cia_bus.pio), so a look that ends a little after the rise still counts;
-// a 6526 may take 320 ns (T_CO) to put its data out. A pass that is behind
-// looks for a read of PRA or PRB, after the rise. A pass that ends after
-// the next rise but was not behind when it looked does not look at all: a
-// read after it shows the pins of the last look, from about a cycle before.
-static void __attribute__((noinline)) __not_in_flash_func(late_pins)(uint32_t in, uint32_t in_hi,
-                                                                    uint32_t pins_only) {
-    L.last_in = in;
-    L.last_in_hi = in_hi;
-    L.pins = L.pins_fn(in, in_hi, L.levels);
-    pio0->rxf_putget[SM_READ][0] = cia_core_ports_word(&L.cia_m, L.pins & (L.levels | pins_only));
+// In SCRATCH_Y, with its data: core 0 then fetches nothing from flash, whose
+// misses took it away for up to 3.6 us, nor from the SRAM that core 1 uses.
+void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_ports(const cia_board_t *board,
+                                                                                    uint32_t us) {
+    static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, state, t_poll;
+    static uint32_t (*__scratch_y("cia_watch_data") pins_fn)(uint32_t, uint32_t, uint32_t);
+    const uint32_t in_mask = board->in_mask, in_mask_hi = board->in_mask_hi, pins_only = board->pins_only;
+    const uint32_t t0 = time_us_32();
+    // Interrupts, and cia_bus_poll(), wait while PHI2 runs: they would take
+    // core 0 away for microseconds, and a read in that time would see old
+    // pins. They run when the bus stands still (between the bench's
+    // batches), and after `us` and 10 ms at the latest.
+    const uint32_t irqs = save_and_disable_interrupts();
+    uint32_t passes_seen = ~0u;
+    bool fresh = true;  // look again: P.state or pins_fn may be new
+    for (uint32_t n = 0;; n++) {
+        if (fresh || (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS)) {
+            while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS) {
+                (void)sio_hw->fifo_rd;
+            }
+            __dmb();
+            state = P.state;
+            pins_fn = L.pins_fn;
+            fresh = true;
+        }
+        const uint32_t in = sio_hw->gpio_in & in_mask;
+        const uint32_t in_hi = sio_hw->gpio_hi_in & in_mask_hi;
+        if (fresh || in != last_in || in_hi != last_in_hi) {
+            fresh = false;
+            last_in = in;
+            last_in_hi = in_hi;
+            if (pins_fn) {
+                const uint32_t levels = state & 0xFFFFu;
+                const uint32_t pins = pins_fn(in, in_hi, levels);
+                pio0->rxf_putget[SM_READ][0] = (pins & (levels | pins_only)) | (state & 0xFFFF0000u);
+                P.pins = pins;
+            }
+        }
+        if (n & 15u) {
+            continue;
+        }
+        const uint32_t now = time_us_32();
+        const uint32_t passes = ((volatile loop_t *)&L)->passes;
+        const bool idle = passes == passes_seen;
+        passes_seen = passes;
+        if (tod_hz && (int32_t)(now - tod_due) >= 0) {
+            cia_bus_tod_edge();
+            tod_last = now;
+            if ((int32_t)(now - tod_due) > 5000) {  // core 0 was away (start-up): no burst
+                tod_base = now;
+                tod_k = 0;
+            } else if (++tod_k == tod_hz) {
+                tod_k = 0;
+                tod_base += 1000000u;
+            }
+            tod_due = tod_base + (tod_k + 1u) * 1000000u / tod_hz;
+        }
+        if ((idle && now - t_poll >= CIA_BUS_POLL_US) || now - t_poll >= 10000u) {
+            t_poll = now;
+            cia_bus_poll();
+        }
+        if ((idle && ((nvic_hw->ispr[0] & nvic_hw->iser[0]) || (nvic_hw->ispr[1] & nvic_hw->iser[1]))) ||
+            now - t0 >= us) {
+            restore_interrupts(irqs);
+            return;
+        }
+    }
 }
 
 // In chg, with CIA_CORE_PORTS, CIA_CORE_TOD, CIA_CORE_LEVELS and
@@ -435,7 +529,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     reset(cia, &k, &board);
     uint32_t watch = take_request(cia, &board, k.counters, k.ctrl);
     uint32_t prev = EDGES;
-    pio->rxf_putget[SM_READ][0] = cia_core_ports_word(cia, L.pins & (L.levels | board.pins_only));
+    post_ports(cia, L.levels);
     pio->rxf_putget[SM_READ][1] = k.counters;
     pio->rxf_putget[SM_READ][2] = cia_core_tod_word(cia);
     pio->rxf_putget[SM_READ][3] = k.ctrl;
@@ -446,19 +540,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
 
     uint32_t chg = 0;  // what is still to be shown or set
     for (;;) {
-        // The rise between every two loads, so that the looks hardly delay it.
         while (pio->fstat & EMPTY_RISE) {
-            const uint32_t in = sio_hw->gpio_in & board.in_mask;
-            if (!(pio->fstat & EMPTY_RISE)) {
-                break;
-            }
-            const uint32_t in_hi = sio_hw->gpio_hi_in & board.in_mask_hi;
-            if (!(pio->fstat & EMPTY_RISE)) {
-                break;
-            }
-            if (__builtin_expect(in != L.last_in || in_hi != L.last_in_hi, 0)) {
-                late_pins(in, in_hi, board.pins_only);
-            }
         }
         uint32_t s = pio->rxf[SM_RISE];
     cycle:;
@@ -604,9 +686,6 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 levels_chg = levels ^ L.levels;
                 L.levels = levels;
                 chg = (chg & ~CIA_CORE_LEVELS) | CIA_CORE_PORTS;
-                if (levels_chg & L.levels_in_pins) {
-                    L.last_in = ~0u;  // pins() again before the next read
-                }
             }
             // The port lines, CNT or SP: at once if PHI2 has fallen, as in a
             // cycle with a write (the VIC-II bank and the serial bus are on
@@ -644,18 +723,6 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             next = pio->rxf[SM_RISE];
         }
         if (!behind || (next & (CIA_S_CS | CIA_S_RW)) == CIA_S_RW) {
-            // What PRA and PRB read, behind and for a read of them: the next
-            // cycle has begun. Else the wait for the rise looks (late_pins()).
-            if (behind && cia_s_reg(next) <= CIA_PRB) {
-                const uint32_t in = sio_hw->gpio_in & board.in_mask;
-                const uint32_t in_hi = sio_hw->gpio_hi_in & board.in_mask_hi;
-                if (in != L.last_in || in_hi != L.last_in_hi) {
-                    L.last_in = in;
-                    L.last_in_hi = in_hi;
-                    L.pins = L.pins_fn(in, in_hi, L.levels);
-                    chg |= CIA_CORE_PORTS;
-                }
-            }
 #if CIA_BUS_TRACE
             t_tod = DWT_CYCCNT;
 #endif
@@ -670,8 +737,16 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             pio->rxf_putget[SM_READ][1] = k.counters;
             pio->rxf_putget[SM_READ][3] = k.ctrl;
             if (chg & (CIA_CORE_PORTS | CIA_CORE_TOD)) {
+                if (chg & CIA_CORE_PORTS) {
+                    // The image with core 0's last look, before the ready
+                    // flag, as core 0 may be too late for the next read;
+                    // then core 0 looks again with the new levels and DDRs.
+                    const uint32_t state = cia_core_ports_word(cia, L.levels);
+                    pio->rxf_putget[SM_READ][0] = cia_core_ports_word(cia, P.pins & (L.levels | board.pins_only));
+                    P.state = state;
+                    ring_core0();
+                }
                 chg &= ~(CIA_CORE_PORTS | CIA_CORE_TOD);
-                pio->rxf_putget[SM_READ][0] = cia_core_ports_word(cia, L.pins & (L.levels | board.pins_only));
                 pio->rxf_putget[SM_READ][2] = cia_core_tod_word(cia);
             }
             // The ready flag for the read in the next cycle. If PHI2 has

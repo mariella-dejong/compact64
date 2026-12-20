@@ -2175,7 +2175,11 @@ circuit:
 - **Port timing:** a read of $DC00 or $DC01 shows every change on the port
   lines made 300 ns or more before `PHI2` rises, the 6526's port setup time
   (T_PS), so look at the pins late in the cycle before, not when it begins
-  (#184). The same holds for CIA 2.
+  (#184). The same holds for CIA 2. The firmware has core 0 watch the pins
+  for this, with its interrupts held while `PHI2` runs: whatever else core 0
+  serves, such as the USB keyboard (#12) or the link to the supervisor
+  (#48), must leave it away for well under 300 ns at a time, or be served
+  another way.
 
   Since #183 the firmware does this with a matrix without diodes: a pressed
   key joins its column (PA) and row (PB), and a line is low when an output,

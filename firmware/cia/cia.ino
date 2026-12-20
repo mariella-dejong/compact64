@@ -45,40 +45,13 @@ static cia_model_t model = CIA_MODEL_6526;
 // 5 or 6, as CRA bit 7 says. PAL until the supervisor gives the standard
 // (#156, over the link of #48). 0: edges from the bench pin (GPIO18).
 static unsigned tod_hz = BENCH ? 0 : 50;
-static repeating_timer_t tod_timer;
-static unsigned tod_phase;
-static volatile uint64_t tod_last_us;  // when the last edge was given (stats)
-
-// From the crystal, through the microsecond timer, so the edges do not
-// drift: each period counts from the time the last one was due. 60 Hz
-// takes 16,667, 16,667 and 16,666 us in turn, exactly 50 ms per three.
-static bool tod_edge(repeating_timer_t *t) {
-    cia_bus_tod_edge();
-    tod_last_us = time_us_64();
-    if (tod_hz == 60) {
-        tod_phase = tod_phase == 2 ? 0 : tod_phase + 1;
-        t->delay_us = tod_phase == 2 ? -16666 : -16667;
-    }
-    return true;
-}
-
-static repeating_timer_t poll_timer;
-
-static bool poll_bus(repeating_timer_t *) {
-    if (core1_ready) {
-        cia_bus_poll();
-    }
-    return true;
-}
+// From the crystal, through the microsecond timer: cia_bus_watch_ports()
+// gives the edges (cia_bus_tod_rate()).
 
 static void start_tod(unsigned hz) {
-    cancel_repeating_timer(&tod_timer);
     tod_hz = hz;
-    tod_phase = 0;
     cia_bus_tod_pin = hz == 0;
-    if (hz) {
-        add_repeating_timer_us(hz == 60 ? -16667 : -20000, tod_edge, nullptr, &tod_timer);
-    }
+    cia_bus_tod_rate(hz);
 }
 
 static void print_info() {
@@ -94,13 +67,13 @@ static void print_stats() {
     cia_bus_poll();
     const uint32_t irqs = save_and_disable_interrupts();  // the count and its time together
     const uint32_t tod_given = cia_bus_tod_given();
-    const uint64_t tod_last = tod_last_us;
+    const uint32_t tod_last = cia_bus_tod_last_us();
     restore_interrupts(irqs);
-    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu tod_edges=%lu tod_last_us=%llu\n",
+    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu tod_edges=%lu tod_last_us=%lu\n",
                   (unsigned long)cia_bus_stats.cycles, (unsigned long)cia_bus_stats.resets,
                   (unsigned long)cia_bus_stats.overruns, (unsigned long)cia_bus_stats.missed,
                   (unsigned long)cia_bus_stats.lagging, (unsigned long)tod_given,
-                  (unsigned long long)tod_last);
+                  (unsigned long)tod_last);
 }
 
 static void handle_command(char *line) {
@@ -183,7 +156,6 @@ void setup() {
     gpio_init(board_heartbeat_gpio);
     gpio_set_dir(board_heartbeat_gpio, GPIO_OUT);
     start_tod(tod_hz);
-    add_repeating_timer_us(-CIA_BUS_POLL_US, poll_bus, nullptr, &poll_timer);
 }
 
 void loop() {
@@ -191,6 +163,9 @@ void loop() {
     static size_t len = 0;
     static uint32_t last_beat = 0;
 
+    if (core1_ready) {
+        cia_bus_watch_ports(&board, 100000);
+    }
     while (Serial.available()) {
         const int c = Serial.read();
         if (c == '\n' || c == '\r') {
