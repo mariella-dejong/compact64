@@ -10,6 +10,7 @@ make -C tools/cia/test unit     # unit tests only
 make -C tools/cia/test lorenz   # Lorenz test suite only
 make -C tools/cia/test core     # the bus loop's model against the reference
 make -C tools/cia/test busrules # the bus rules of the bench's 6510 traffic
+make -C tools/cia/test matrix   # CIA 1's keyboard matrix
 ```
 
 | Test | What it checks |
@@ -18,6 +19,7 @@ make -C tools/cia/test busrules # the bus rules of the bench's 6510 traffic
 | `test/unit.c` | What the suite does not cover: reset state, ports, `~PC`, `~FLAG`, time of day with alarm and latches, the serial port. |
 | `test/core.c` | The model as the controllers' bus loop runs it (`cia_core.h`) against the reference model (`cia6526.c`): 20 million cycles of random accesses and inputs, aimed at busy timers, interrupts, TOD alarms and the serial port, go through both. After every cycle all registers and outputs must be the same. |
 | `test/busrules.c` | The rules the controllers' bus loop may rely on, measured on the bench exerciser's 6510 traffic (`firmware/bench/exerciser/cia_cpu.c`): a CIA read comes at least 4 cycles after a CIA write, no write falls in a cycle in which the VIC-II has the bus, and every non-JAM opcode, interrupts and RDY stalls occur. |
+| `test/matrix.c` | CIA 1's keyboard matrix (#183): the controller's tables (`cia_matrix.h`) against cases worked out by hand (the KERNAL's scan, a reversed scan, ghosting, joysticks through keys) and against the exerciser's own model (`firmware/bench/exerciser/matrix_ref.h`) on random keys and lines. |
 
 `lorenz` takes options before the program files: `-v` prints each test's
 screen output, `-k` answers the test's "press a key" after an error so that

@@ -65,13 +65,17 @@ Check them before using software or hardware that depends on them.
   their TOD input (pin 19). It is derived from the 9 V AC of the power brick
   and buffered by gate A of U27, so the clocks follow the mains frequency.
 - **Compact 64:** there is no 9 V AC (#37). Both CIAs are replaced by
-  microcontrollers (#25, #68) that make the 50 Hz or 60 Hz reference from
-  their own crystal, as selected by bit 7 of CRA (see
+  microcontrollers (#25, #68) that make the reference from their own
+  crystal instead: 50 Hz on a PAL board and 60 Hz on an NTSC board, as the
+  mains of those regions (#157). As on the 6526, bit 7 of CRA then divides
+  it by 5 or 6 (see
   [CIA 1, keyboard and joysticks](#cia-1-keyboard-and-joysticks) and
   [CIA 2, serial port and user port](#cia-2-serial-port-and-user-port)).
   U27 is gone as well (#83).
 - **Not affected:** software that uses the time-of-day clocks, the TOD
-  alarms or the CIA timers, provided the firmware implements them.
+  alarms or the CIA timers, provided the firmware implements them. A
+  program that sets bit 7 of CRA wrong gets the same slow or fast clock as
+  on an original C64 of that region.
 - **Affected:** only software that expects the TOD clocks to follow the
   mains frequency exactly. The crystal reference is more stable than the
   mains, so a TOD clock can drift a little differently from an original C64.
@@ -2168,14 +2172,30 @@ circuit:
   line low whenever the matching port bit is an output set to low, because
   the original port drove the connector pins directly. Shift Lock acts as a
   latched left Shift.
+
+  Since #183 the firmware does this with a matrix without diodes: a pressed
+  key joins its column (PA) and row (PB), and a line is low when an output,
+  a joystick, or a line joined to it by keys holds it low, so three keys of
+  a rectangle make the fourth read as pressed. A low wins against an output
+  set high, as a joystick in control port 2 does against the KERNAL's scan.
+  The controller also pulls a line low that the outputs and the keys
+  together hold low (a key between a low column and PB4 pulls `~LP` low,
+  for example), but not one that only a joystick holds low through the
+  keys: it could not tell its own low from the joystick's afterwards. Those
+  lines still read low. Until the USB keyboard (#12) the keys come over the
+  bench build's serial link.
 - **Light pen:** whenever port B bit 4 is low, from a key in the matrix or
   from an output, pull `~LP` low as well, so that the VIC-II's light pen
   latch reacts as on the original board.
 - **RESTORE (#92):** pull `~NMI` low for about 20 us (the length of the
   old one-shot pulse) and release it, once per key press, whatever the key's
   hold time, see [RESTORE](#restore).
-- **Time of day:** count 50 Hz or 60 Hz from the crystal, as selected by bit
-  7 of CRA.
+  The firmware has the pulse since #183 (20 us); the key itself comes with
+  the USB keyboard (#12).
+- **Time of day:** make the TOD reference from the crystal, 50 Hz on a PAL
+  board and 60 Hz on an NTSC board, and divide it by 5 or 6 as selected by
+  bit 7 of CRA, as the 6526 does with the mains signal (#157). The standard
+  comes from the supervisor (#156); until that link exists, PAL.
 - **Pins:** turn off the internal pull-downs of the bus pins (RP2350
   erratum E9). The bus pins are in the PIO window from GPIO0 and the
   joystick lines in the window from GPIO16, so they need separate PIO
@@ -2417,8 +2437,10 @@ circuit, in addition to the bus and 6526 model requirements of CIA 1 (see
   outputs when bit 1 of CRA or CRB is set. Pull `~PC` low for one cycle
   after each read or write of port B. A falling edge on `~FLAG` sets bit 4
   of the interrupt control register.
-- **Time of day:** count 50 Hz or 60 Hz from the crystal, as selected by bit
-  7 of CRA.
+- **Time of day:** make the TOD reference from the crystal, 50 Hz on a PAL
+  board and 60 Hz on an NTSC board, and divide it by 5 or 6 as selected by
+  bit 7 of CRA, as the 6526 does with the mains signal (#157). The standard
+  comes from the supervisor (#156); until that link exists, PAL.
 - **Pins:** turn off the internal pull-downs of the bus pins (RP2350
   erratum E9). The bus pins are in the PIO window from GPIO0; port B and the
   serial bus pins are in the window from GPIO16.

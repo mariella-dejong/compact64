@@ -86,7 +86,8 @@ static void __not_in_flash_func(outputs)(uint32_t levels, uint32_t changed) {
     }
 }
 
-static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi) {
+static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi, uint32_t levels) {
+    (void)levels;
     // PA3 to PA5 only drive U1602, so they read as the port drives them.
     return ((in >> CIA2_GPIO_VA14N) & 0x3u) | ((in >> (CIA2_GPIO_PA2 - 2)) & 0x4u) | 0x38u |
            (((in_hi >> (CIA2_GPIO_CLK_IN - 32)) & 1u) << 6) | (((in_hi >> (CIA2_GPIO_DATA_IN - 32)) & 1u) << 7) |
@@ -96,7 +97,15 @@ static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi) {
 // PA6 and PA7 read CLK and DATA, whatever the port drives.
 // PB6 and PB7 on GPIO33 and GPIO34.
 _Static_assert(CIA2_GPIO_PB0 + 6 == 33, "PB6 on GPIO33");
-const cia_board_t board = {pins,          outputs, IN_MASK, IN_HI_MASK, 0xC0u, 1u << CIA2_GPIO_PC,
-                           &sio_hw->gpio_hi_oe_togl, 14 - (33 - 32)};
+const cia_board_t board = {.pins = pins,
+                           .pins_levels = 0,
+                           .outputs = outputs,
+                           .refresh = 0,
+                           .in_mask = IN_MASK,
+                           .in_mask_hi = IN_HI_MASK,
+                           .pins_only = 0xC0u,
+                           .pc_mask = 1u << CIA2_GPIO_PC,
+                           .timer_togl = &sio_hw->gpio_hi_oe_togl,
+                           .timer_shift = 14 - (33 - 32)};
 
 #endif

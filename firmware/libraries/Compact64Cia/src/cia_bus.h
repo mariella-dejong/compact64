@@ -62,14 +62,27 @@ typedef struct {
     // The levels on the port's pins, PA0 to PA7 in bits 0 to 7, PB0 to PB7
     // in bits 8 to 15; 1 for one without a pin, which then reads as the port
     // drives it. in, in_hi: GPIO0 to GPIO31 and GPIO32 to GPIO47, masked with
-    // in_mask and in_mask_hi. Called only when those change, so the result
-    // must depend on nothing else.
-    uint32_t (*pins)(uint32_t in, uint32_t in_hi);
+    // in_mask and in_mask_hi. levels: as for outputs(). Called when in or
+    // in_hi change, after refresh(), and when one of the levels that
+    // refresh() named changes: the result must depend on nothing else.
+    uint32_t (*pins)(uint32_t in, uint32_t in_hi, uint32_t levels);
+    // Or 0: what the loop calls instead of pins() while refresh() names
+    // levels, so that pins() itself can leave them out.
+    uint32_t (*pins_levels)(uint32_t in, uint32_t in_hi, uint32_t levels);
     // Sets the controller's output pins (ports, extra lines; not ~PC, see
-    // pc_mask) from the port output levels, and from nothing else:
-    // cia_pa_out() | cia_pb_out() << 8. changed: the levels that changed (after a reset, all).
-    // Called after the ready flag, only when they did.
+    // pc_mask) from the port output levels, and from nothing else until the
+    // next refresh(): cia_pa_out() | cia_pb_out() << 8. changed: the levels
+    // that changed (after a reset or refresh(), all). Called only when they
+    // did, once PHI2 has fallen: in the pass of a write at once, else after
+    // the ready flag if that comes first.
     void (*outputs)(uint32_t levels, uint32_t changed);
+    // Or 0. Core 1, between passes: takes up what core 0 changed for pins()
+    // and outputs() (cia_bus_board_changed()), and returns the port output
+    // levels (bits as for pins()) that pins_levels() depends on from now on,
+    // 0 for none; outputs() then also takes those of PB6 and PB7 among them
+    // (see timer_togl), after the ready flag. The loop calls pins() and
+    // outputs() again after it. Also called once at the start.
+    uint32_t (*refresh)(void);
     // The input pins that pins() looks at.
     uint32_t in_mask, in_mask_hi;
     // The port bits (as for pins()) that read their pin even where the port
@@ -85,7 +98,8 @@ typedef struct {
     // levels): the loop writes the changed bits, shifted right by
     // timer_shift, to timer_togl, a toggle register (SIO's gpio_hi_oe_togl
     // for open-drain pins on GPIO32 up, for example), instead of calling
-    // outputs(). For a board without them on pins: a word that nothing reads.
+    // outputs(); not those that refresh() named, which outputs() takes. For
+    // a board without them on pins: a word that nothing reads.
     volatile uint32_t *timer_togl;
     uint32_t timer_shift;
 } cia_board_t;
@@ -115,8 +129,17 @@ void cia_bus_clear_stats(void);
 #define CIA_BUS_TRACE_N 600
 extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][7];
 
+// Core 0: the board's pins() or outputs() give other results from now on
+// (CIA 1: the keys of its matrix changed): refresh() takes it up at the end
+// of the next cycle (pass). Until then cia_bus_board_pending() is true, and
+// the board must not change what refresh() will take.
+void cia_bus_board_changed(void);
+bool cia_bus_board_pending(void);
+
 // Core 0: a TOD pin edge (50 or 60 Hz).
 void cia_bus_tod_edge(void);
+// Core 0: the edges given with cia_bus_tod_edge() so far.
+uint32_t cia_bus_tod_given(void);
 
 // Bench settings (#182). tod_pin: TOD edges are the rising edges of GPIO18,
 // driven by the exerciser, instead of cia_bus_tod_edge(), so that the

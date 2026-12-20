@@ -18,6 +18,9 @@ controller's bench build. Both print `key=value` lines
   bench.py timings --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 2 --csv timings.csv
   bench.py speeds --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --speeds 25,40,60,100
   bench.py outputs --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 200
+  bench.py tod --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --seconds 60
+  bench.py keys --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --sets 50 --batches 20
+  bench.py restore --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1
 
 Requires pyserial.
 """
@@ -25,6 +28,7 @@ Requires pyserial.
 import argparse
 import bisect
 import csv
+import random
 import sys
 import time
 
@@ -267,6 +271,175 @@ def cmd_outputs(args):
             print(f"{t:>6} " + " ".join(cells) + ("" if row["valid"] else "  invalid run"), flush=True)
     write_csv(args.csv, rows)
     return 0 if ok else 1
+
+
+def cmd_tod(args):
+    """A CIA controller's TOD reference from its crystal (#157): for each
+    rate, the mean period between the edges by the controller's own clock
+    (`stats`), which must be exactly 1/50 or 1/60 s, while the exerciser runs
+    traffic. Its model knows nothing of these edges, so this command does not
+    count errors: a batch is too short (under 1 ms) to see one anyway."""
+    if args.mode != "cia" or not args.dut:
+        sys.exit("bench.py tod: --mode cia with --dut only")
+    ex, dut = prepare(args)
+    ex.command("set cia_tod 0")
+
+    def stats():
+        f = fields(dut.command("stats", until=("stats",))[-1])
+        return {k: int(f[k]) for k in ("tod_edges", "tod_last_us", "cycles")}
+
+    ok = True
+    for hz in [int(x) for x in args.hz.split(",")]:
+        dut.command(f"tod {hz}")
+        time.sleep(0.2)
+        a = stats()
+        t_end, batch = time.time() + args.seconds, args.seed_run
+        while time.time() < t_end:
+            ex.command(f"run 1 {batch}")
+            batch += 1
+        b = stats()
+        n = b["tod_edges"] - a["tod_edges"]
+        period = (b["tod_last_us"] - a["tod_last_us"]) / n if n else 0.0
+        good = n > 0 and abs(period - 1e6 / hz) < 0.05
+        ok = ok and good
+        print(f"tod {hz} Hz: {n} edges, period {period:.3f} us (exactly {1e6 / hz:.3f}); "
+              f"{batch - args.seed_run} batches, "
+              f"{b['cycles'] - a['cycles']} cycles{'' if good else '  FAIL'}", flush=True)
+    dut.command("tod pin")
+    return 0 if ok else 1
+
+
+def key_sets(n, seed):
+    """Key sets for CIA 1's matrix (bit 8 * column + row): single keys, keys
+    in one column or row, the three corners of a rectangle (ghosting), rows 6
+    and 7 (PB6 and PB7 are timer outputs too), and random sets, from sparse
+    to all keys."""
+    rng = random.Random(seed)
+
+    def key(c, r):
+        return 1 << (8 * c + r)
+
+    fixed = [key(0, 1),                                  # RETURN
+             key(7, 7) | key(1, 7),                      # RUN/STOP, left Shift
+             key(0, 0) | key(0, 1) | key(1, 0),          # ghost at (1, 1)
+             sum(key(c, 6) | key(c, 7) for c in range(8)),
+             (1 << 64) - 1]
+    sets = fixed[:n]
+    while len(sets) < n:
+        kind = rng.randrange(5)
+        if kind == 0:
+            k = key(rng.randrange(8), rng.randrange(8))
+        elif kind == 1:
+            c = rng.randrange(8)
+            k = sum(key(c, r) for r in rng.sample(range(8), rng.randint(2, 4)))
+        elif kind == 2:
+            r = rng.randrange(8)
+            k = sum(key(c, r) for c in rng.sample(range(8), rng.randint(2, 4)))
+        elif kind == 3:
+            c1, c2 = rng.sample(range(8), 2)
+            r1, r2 = rng.sample(range(8), 2)
+            k = key(c1, r1) | key(c1, r2) | key(c2, r1)
+        else:
+            k = rng.getrandbits(64)
+            for _ in range(rng.randrange(4)):
+                k &= rng.getrandbits(64)
+        sets.append(k)
+    return sets
+
+
+def set_keys(ex, dut, keys):
+    """Gives CIA 1 and the exerciser's model the same keys. The DUT takes
+    them at its next cycle; if it still waits for one with the last keys, a
+    batch gives it that."""
+    try:
+        dut.command(f"keys {keys:016x}", until=("keys",))
+    except RuntimeError as e:
+        if "wait for PHI2" not in str(e):
+            raise
+        ex.command("run 1 1")
+        dut.command(f"keys {keys:016x}", until=("keys",))
+    ex.command(f"set cia_keys_lo {keys & 0xFFFFFFFF:#x}")
+    ex.command(f"set cia_keys_hi {keys >> 32:#x}")
+
+
+def cmd_keys(args):
+    """CIA 1's keyboard matrix (#183): sets keys on the DUT (`keys`) and in
+    the exerciser's model, then runs traffic with the joystick lines pulled
+    low in some batches, and checks every read of PRA and PRB and every
+    port pin, as `run` does. Each key set gets the same batch seeds."""
+    if args.mode != "cia" or not args.dut:
+        sys.exit("bench.py keys: --mode cia with --dut only")
+    ex, dut = prepare(args)
+    if fields(dut.command("info", until=("info",))[-1]).get("firmware") != "cia1-bench":
+        sys.exit("bench.py keys: the DUT must run the CIA 1 bench build")
+    ok, total = True, {}
+    for speed in [int(x) for x in args.speeds.split(",")]:
+        ex.command(f"set speed {speed}")
+        bad = 0
+        for i, k in enumerate(key_sets(args.sets, args.seed_run)):
+            set_keys(ex, dut, k)
+            summary, checks, fails, stats = run_step(ex, dut, f"{args.batches} {args.seed_run}")
+            errors = int(summary.get("errors", 0))
+            for name, (n, err) in checks.items():
+                tn, te = total.get(name, (0, 0))
+                total[name] = (tn + n, te + err)
+            if errors or not valid(summary):
+                bad += 1
+                ok = False
+                print(f"speed {speed} % keys {k:016x}: {errors} errors"
+                      f"{'' if valid(summary) else ', invalid run'}", flush=True)
+                for line in fails[:3]:
+                    print("  " + line)
+        print(f"speed {speed} %: {bad} of {args.sets} key sets with errors, {args.batches} batches each",
+              flush=True)
+    set_keys(ex, dut, 0)
+    print("checks " + " ".join(f"{name}={err}/{n}" for name, (n, err) in sorted(total.items())))
+    return 0 if ok else 1
+
+
+def cmd_restore(args):
+    """CIA 1's RESTORE (#92, #183): `restore` on the DUT pulls ~NMI (GPIO27)
+    low once, which the exerciser times; it must be about 20 us, the length
+    of the original one-shot's pulse. Then with ~NMI held low by the
+    exerciser, as by another source: the DUT must refuse."""
+    if args.mode != "cia" or not args.dut:
+        sys.exit("bench.py restore: --mode cia with --dut only")
+    ex, dut = prepare(args)
+    nmi = 27
+    lengths = []
+    for _ in range(args.presses):
+        ex.command(f"pulse {nmi} 1000", until=("armed",))
+        time.sleep(0.05)  # the exerciser waits 10 ms before it looks
+        dut.command("restore")
+        line = _read_until(ex, "pulse")
+        f = fields(line)
+        if "low_ns" not in f:
+            print(f"restore: {line}")
+            return 1
+        lengths.append(int(f["low_ns"]))
+    good = all(18000 <= x <= 22000 for x in lengths)
+    print(f"restore: {len(lengths)} presses, ~NMI low {min(lengths)} to {max(lengths)} ns"
+          f"{'' if good else '  FAIL (18 to 22 us)'}")
+    ex.command(f"pull {1 << nmi:x}")
+    try:
+        dut.command("restore")
+        refused = False
+    except RuntimeError:
+        refused = True
+    ex.command("pull 0")
+    print(f"restore with ~NMI held low: {'refused' if refused else 'pulsed  FAIL'}")
+    return 0 if good and refused else 1
+
+
+def _read_until(port, word):
+    """Reads lines from `port` up to one that starts with `word`."""
+    while True:
+        raw = port.s.readline()
+        if not raw:
+            raise TimeoutError(f"no {word!r} line")
+        text = raw.decode(errors="replace").strip()
+        if text.split(" ", 1)[0] == word or text.startswith("error"):
+            return text
 
 
 def cmd_cal(args):
@@ -562,6 +735,16 @@ def main():
     op.add_argument("--speeds", default="100", help="comma-separated, percent")
     op.add_argument("--times", default="200:900:50", help="from:to:step, ns after PHI2 falls")
     op.add_argument("--seed-run", type=int, default=1, help="first batch seed: every step plays the same traffic")
+    td = sub.add_parser("tod", parents=[common])
+    td.add_argument("--hz", default="50,60", help="comma-separated: 50, 60")
+    td.add_argument("--seconds", type=float, default=60, help="per rate")
+    td.add_argument("--seed-run", type=int, default=1, help="first batch seed")
+    kp = sub.add_parser("keys", parents=[common])
+    kp.add_argument("--speeds", default="100,110", help="comma-separated, percent")
+    kp.add_argument("--sets", type=int, default=50, help="key sets")
+    kp.add_argument("--seed-run", type=int, default=1, help="key sets and first batch seed")
+    rp = sub.add_parser("restore", parents=[common])
+    rp.add_argument("--presses", type=int, default=20)
     tp = sub.add_parser("trace", parents=[common])
     tp.add_argument("--cycles", type=int, default=4, help="cycles to trace")
     tp.add_argument("--step", type=int, default=6, help="exerciser clocks between samples in one pass (6 or more)")
@@ -572,7 +755,7 @@ def main():
     args = ap.parse_args()
     handler = {"info": cmd_info, "run": cmd_run, "sweep": cmd_sweep, "shmoo": cmd_shmoo, "cal": cmd_cal,
                "trace": cmd_trace, "timings": cmd_timings, "speeds": cmd_speeds,
-               "outputs": cmd_outputs}
+               "outputs": cmd_outputs, "tod": cmd_tod, "keys": cmd_keys, "restore": cmd_restore}
     return handler[args.cmd](args) or 0
 
 
