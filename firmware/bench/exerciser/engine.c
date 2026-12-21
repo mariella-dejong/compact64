@@ -30,7 +30,7 @@ enum { SM_W1 = 0, SM_S1 = 1 };            // on PIO1
 #define D_PINS  0x00000000000000FFull                    // GPIO0 to GPIO7
 
 static uint off_w24, off_d8, off_s0, off_w16, off_w16od, off_s1, off_s1_cia;
-static uint64_t dyn_mask;  // ex_set_dyn()
+static uint64_t dyn_mask, dyn_pp;  // ex_set_dyn()
 static bool mark_on = false;
 static bool cia_mode = false;
 
@@ -112,15 +112,16 @@ void ex_set_pulls(uint64_t mask) {
     }
 }
 
-void ex_set_dyn(uint64_t mask, uint64_t first) {
+void ex_set_dyn(uint64_t mask, uint64_t first, uint64_t pp) {
     if (!cia_mode) {
         return;
     }
     mask &= EX_DYN_PINS;
-    // Directions first, then the pins to PIO1, so that none is pulled low
-    // for a moment by an old direction.
-    pio_sm_set_pins_with_mask64(P1, SM_W1, 0, EX_DYN_PINS);
-    pio_sm_set_pindirs_with_mask64(P1, SM_W1, first & mask, EX_DYN_PINS);
+    pp &= mask;
+    // Levels and directions first, then the pins to PIO1, so that none is
+    // pulled low for a moment by an old state.
+    pio_sm_set_pins_with_mask64(P1, SM_W1, pp & ~first, EX_DYN_PINS);
+    pio_sm_set_pindirs_with_mask64(P1, SM_W1, (first & mask) | pp, EX_DYN_PINS);
     for (uint g = 32; g < 40; g++) {
         const uint64_t bit = 1ull << g;
         if ((mask ^ dyn_mask) & bit) {
@@ -133,6 +134,7 @@ void ex_set_dyn(uint64_t mask, uint64_t first) {
         }
     }
     dyn_mask = mask;
+    dyn_pp = pp;
 }
 
 void ex_set_serial(bool drive) {
@@ -174,7 +176,7 @@ static void init_w1(bool cia) {
     pio_sm_config c;
     if (cia) {
         c = wave16od_program_get_default_config(off_w16od);
-        init_sm(P1, SM_W1, off_w16od, &c, 32, 16, -1, 0);
+        init_sm(P1, SM_W1, off_w16od, &c, 32, 8, -1, 0);
     } else {
         c = wave16_program_get_default_config(off_w16);
         init_sm(P1, SM_W1, off_w16, &c, 32, 16, -1, 0);
@@ -183,7 +185,7 @@ static void init_w1(bool cia) {
 
 void ex_engine_set_cia(bool on) {
     stop_all();
-    ex_set_dyn(0, 0);
+    ex_set_dyn(0, 0, 0);
     const uint64_t w0_out = on ? W0_CIA : W0_PINS;
     const uint64_t w1_out = on ? 0 : W1_PINS;
     pio_sm_set_pindirs_with_mask64(P0, SM_W0, w0_out, W0_PINS);
@@ -284,7 +286,8 @@ void ex_set_idle(uint64_t pins) {
     stop_all();
     pio_sm_set_pins_with_mask64(P0, SM_W0, pins, W0_PINS);
     if (cia_mode) {
-        pio_sm_set_pindirs_with_mask64(P1, SM_W1, pins & dyn_mask, EX_DYN_PINS);
+        pio_sm_set_pins_with_mask64(P1, SM_W1, dyn_pp & ~pins, EX_DYN_PINS);
+        pio_sm_set_pindirs_with_mask64(P1, SM_W1, (pins & dyn_mask) | dyn_pp, EX_DYN_PINS);
     } else {
         pio_sm_set_pins_with_mask64(P1, SM_W1, pins, W1_PINS);
     }

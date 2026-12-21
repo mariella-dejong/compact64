@@ -30,6 +30,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "cia_drive.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -42,6 +44,8 @@ typedef struct {
     bool poll;            // a polling program: short timers, loops that read the CIA
     bool serial;          // ... that uses the serial port
     uint8_t poll_min;     // added to its timer latches (0 to 61): up to 194
+    bool drive;           // CIA 2: a fast loader's receive loop against cia_drive.h's drive, by `proto`
+    cia_drive_proto_t proto;
 } cia_cpu_cfg_t;
 
 // One bus cycle.
@@ -85,6 +89,8 @@ void cia_cpu_read_data(cia_cpu_t *c, uint8_t value);
 // The CIA's interrupt output as the core sees it in the next cycle.
 void cia_cpu_set_irq(cia_cpu_t *c, bool active);
 const cia_cpu_stats_t *cia_cpu_stats(const cia_cpu_t *c);
+// Its 64 KB of memory.
+const uint8_t *cia_cpu_mem(const cia_cpu_t *c);
 
 #ifdef __cplusplus
 }

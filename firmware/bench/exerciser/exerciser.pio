@@ -26,12 +26,15 @@ hold:
     jmp x-- hold
 .wrap
 
-; CIA mode: the same list as wave16, but the bits are directions: 1 pulls
-; the pin low (its value is 0), 0 releases it to its pull-up. Only the pins
-; given to PIO1 follow them (the port lines of engine.c's ex_set_dyn()).
+; CIA mode: GPIO32 to GPIO39 only. Word: bits 0-7 values, bits 8-15
+; directions (1 = drive), bits 16-31 hold time minus 4. Open-drain lines
+; have the value 0 and are driven to pull low; push-pull lines are always
+; driven. Only the pins given to PIO1 follow them (the port lines of
+; engine.c's ex_set_dyn()).
 .program wave16od
 .wrap_target
-    out pindirs, 16
+    out pins, 8
+    out pindirs, 8
     out x, 16
 hold:
     jmp x-- hold

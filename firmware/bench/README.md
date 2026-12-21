@@ -312,14 +312,45 @@ PB7 and the serial bus inputs PA6 and PA7) do not keep their pulls for the
 whole batch. In `cia_pins` percent of the cycles the exerciser pulls one of
 them low or lets it go, `cia_pin_at` ns before `PHI2` rises, or at a random
 time in the cycle. The first wave list's state machine on PIO1 runs
-`wave16od` in CIA mode, which sets pin directions instead of levels, so the
-lines stay open drain. A read of PRA or PRB must show every change made
+`wave16od` in CIA mode, which sets levels and directions of GPIO32 to
+GPIO39, so the lines stay open drain (and the drive's lines below can be
+push-pull). A read of PRA or PRB must show every change made
 `cia_pin_setup` ns or more before `PHI2` rises (300 ns, the 6526's port
 setup time T_PS); a line that changes after that, until the cycle ends, is
 not checked in that read. A released line counts as unknown for
 `cia_settle` ns, since the bench's pull-ups are slow, so in effect this
 tests pulls, as a joystick or a key makes them. `bench.py pins` runs the
 same batches at several times and speeds.
+
+**A drive on the serial bus (#184):** in `cia_drive` percent of the batches
+(CIA 2 with `cia_ports 1` and 6510 traffic), the program is a fast loader's
+receive loop, and the exerciser plays a disk drive on CLK and DATA
+([`exerciser/cia_drive.h`](exerciser/cia_drive.h)). The drive pulls DATA
+low while it is busy and lets go when it has a byte. The C64 waits for DATA
+high (`BIT $DD00` / `BPL`), pulls ATN, and reads `$DD00` four times at fixed
+cycles after that write, shifting the pairs together with `LSR` and `EOR`.
+The drive sees ATN in its own wait loop, 0 to 6 of its cycles late, and puts
+the byte on CLK and DATA two bits at a time, then pulls DATA again until ATN
+is released. Its clock is its own 1 MHz against the C64's 0.985 MHz, so its
+edges drift through the C64's cycles. Each batch picks the drive's loop, its
+delays and the spacing of the reads; in a quarter of them the reads are
+moved by up to half a pair, near the edges, in a quarter timer A's `~NMI`
+interrupts the loop, and in half the C64 also pulls CLK after each byte and
+reads it back.
+
+CLK and DATA also follow the C64's own pulls, as the bus does: CIA 2's
+outputs pull the bus through U1602 and its inputs PA6 and PA7 read it, so a
+write to `$DD00` reaches them `cia_bus_ns` after the end of its cycle
+(1000 ns: T_PD at most 960 ns, plus U1602). The C64's pulls after a reset,
+with PA3 to PA5 inputs held high, hold CLK and DATA low until the program
+sets DDRA. These two lines are inputs of the DUT alone, so the exerciser
+drives them push-pull, as fast as the bus's 1 kOhm pull-ups; a read must
+show every change made `cia_pin_setup` ns before `PHI2` rises, as above.
+The host test `tools/cia/test/drive.c` runs the drive and the receive loop
+against the 6526 model with the same timing: without NMIs, RDY stalls and
+moved reads, every byte arrives, at 100 % and 110 % PAL and on NTSC, so the
+reads fall where a working fast loader's would. `bench.py drive` runs the
+batches at several speeds.
 
 Both controllers work on the same cable. The second sampler reads GPIO16 to
 GPIO47 instead of GPIO32 to GPIO47, for `~IRQ` (GPIO22; CIA 2 drives `~NMI`
@@ -413,6 +444,8 @@ the firmware is; a released line is checked after `cia_settle`.
 | `cia_pins` | 0 | `cia_ports 1`: percent of cycles in which a port line on GPIO32 to GPIO39 is pulled low or let go; 0 keeps the pulls for the whole batch |
 | `cia_pin_at` | -1 | ... ns before `PHI2` rises at which it changes, -1 for a random time in the cycle |
 | `cia_pin_setup` | 300 | ... ns before `PHI2` rises from which a read of PRA or PRB must show a change (T_PS) |
+| `cia_drive` | 0 | CIA 2, 6510 traffic, `cia_ports 1`: percent of batches with a fast loader and a drive on the serial bus (see above) |
+| `cia_bus_ns` | 1000 | ... ns from the end of a cycle in which CIA 2 changes its serial outputs to the change on CLK and DATA in |
 
 `half_ns`, `t_addr`, `t_pla`, `t_dv`, `t_dhold`, `t_setup`, `t_pre_start`,
 `t_pre_end`, `speed`, `cycles` and the sample mode work as in U1401 mode.
@@ -428,6 +461,7 @@ tools/bench/bench.py outputs --mode cia --ex <port> --dut <port> --batches 400 -
 tools/bench/bench.py keys --mode cia --ex <port> --dut <port> --sets 100 --batches 20 --speeds 100,110
 tools/bench/bench.py restore --mode cia --ex <port> --dut <port>
 tools/bench/bench.py pins --mode cia --ex <port> --dut <port> --batches 500 --set cia_cpu_pct=100
+tools/bench/bench.py drive --mode cia --ex <port> --dut <port> --batches 1000 --speeds 40,60,100,110
 ```
 
 `speeds` runs the batches at each speed and prints the errors of each check
@@ -485,6 +519,19 @@ The key sets of `bench.py keys`: none with errors at 100 %; at 110 %, 28 of
 PRB right (18,818). TOD from the crystal, given by the watcher: 20,000.000
 us at 50 Hz and 16,666.667 us at 60 Hz over 60 s of traffic.
 
+**The drive, measured (#184):** at 300 MHz and 1.20 V, `bench.py drive
+--batches 1000` on CIA 2 (about 31,400 reads of `$DD00` per speed): no
+errors at 40, 100, 110 and 120 % PAL and at 100 and 110 % NTSC, with the
+batches from seed 9300000; none at 40, 60, 80, 100 and 110 % PAL from seed
+1. The first run found errors at 40 % (4) and 60 % (3), none from 80 % up:
+reads that missed a change of DATA made 970 ns before the rise. Core 0's
+watcher took the bus for standing still when core 1 had made no pass in 16
+of its own looks, which take less than a cycle at low speeds, and then let
+the USB interrupts run while `PHI2` ran. It now waits for 50 us without a
+pass (`CIA_BUS_IDLE_US`). The check does find late reads: with
+`cia_pin_setup` at -300 (a change up to 300 ns after the rise must be
+seen), 88 of 9,436 reads were wrong at 100 %.
+
 **Output timing:** measured with `outputs` (the command above) at 300 MHz,
 1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of
 the write:
@@ -516,7 +563,11 @@ cycle; the TOD edges from the controller's crystal in the bus loop, as a batch
 rate, from the controller's own clock; `~IRQ`, `CNT` and `SP` as open-drain
 outputs at full speed, which needs pull-ups on the bench; keys that change
 during a batch (they change only between batches); RESTORE during traffic
-(`bench.py restore` runs between batches).
+(`bench.py restore` runs between batches); on the serial bus, the KERNAL's
+own protocol and other kinds of fast loader than the one of `cia_drive`,
+and the drive's automatic answer to ATN (its loader is assumed to have
+switched it off); CLK and DATA rising slower than the bus's pull-ups
+allow.
 
 ## Simulation
 

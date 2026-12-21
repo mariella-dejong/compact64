@@ -98,6 +98,9 @@ typedef struct {
                           //   low or released (0: the pulls stay for the whole batch)
     int32_t cia_pin_at;   // ... ns before PHI2 rises at which it changes (0 to half a cycle), -1 for random
     int32_t cia_pin_setup; // ... ns before PHI2 rises from which a read must see a change (6526 T_PS: 300)
+    int32_t cia_drive;    // CIA 2, 6510 traffic, cia_ports: percent of batches with a fast loader and a drive
+                          //   on the serial bus (cia_drive.h); CLK and DATA in then follow the bus
+    int32_t cia_bus_ns;   // ... ns from the end of a cycle to the C64's change on the bus (6526 T_PD and U1602)
 } ex_params_t;
 
 typedef struct {

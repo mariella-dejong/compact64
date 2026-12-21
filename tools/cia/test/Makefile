@@ -8,6 +8,7 @@
 #   make core     only the check of the bus loop's model (core.c)
 #   make busrules only the bus rules of 6510 traffic (busrules.c)
 #   make matrix   only CIA 1's keyboard matrix (matrix.c)
+#   make drive    only the bench's fast loader (drive.c)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
@@ -20,7 +21,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix
+all: unit lorenz core busrules matrix drive
 
 unit: build/unit
 	./build/unit
@@ -43,8 +44,8 @@ build/core: core.c $(CIA)/cia_core.c $(CIA)/cia_core.h $(CIA)/cia6526.c $(CIA)/c
 busrules: build/busrules
 	./build/busrules
 
-build/busrules: busrules.c $(EX)/cia_cpu.c $(EX)/cia_cpu.h $(CHIPS)/m6502.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
-	$(CC) $(CPPFLAGS) -I$(EX) -I$(CHIPS) $(CFLAGS) -Wno-unused-parameter -o $@ busrules.c $(EX)/cia_cpu.c $(CIA)/cia6526.c
+build/busrules: busrules.c $(EX)/cia_cpu.c $(EX)/cia_cpu.h $(EX)/cia_drive.h $(CHIPS)/m6502.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
+	$(CC) $(CPPFLAGS) -I$(EX) -I$(CHIPS) $(CFLAGS) -Wno-unused-parameter -o $@ busrules.c $(EX)/cia_cpu.c $(EX)/cia_drive.c $(CIA)/cia6526.c -lm
 
 matrix: build/matrix
 	./build/matrix
@@ -52,10 +53,16 @@ matrix: build/matrix
 build/matrix: matrix.c $(CIA)/cia_matrix.c $(CIA)/cia_matrix.h $(EX)/matrix_ref.h | build
 	$(CC) $(CPPFLAGS) -I$(EX) $(CFLAGS) -o $@ matrix.c $(CIA)/cia_matrix.c
 
+drive: build/drive
+	./build/drive
+
+build/drive: drive.c $(EX)/cia_drive.c $(EX)/cia_drive.h $(EX)/cia_cpu.c $(EX)/cia_cpu.h $(CHIPS)/m6502.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
+	$(CC) $(CPPFLAGS) -I$(EX) -I$(CHIPS) $(CFLAGS) -Wno-unused-parameter -o $@ drive.c $(EX)/cia_drive.c $(EX)/cia_cpu.c $(CIA)/cia6526.c -lm
+
 build:
 	mkdir -p build
 
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix clean
+.PHONY: all unit lorenz core busrules matrix drive clean

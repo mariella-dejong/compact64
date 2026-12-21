@@ -22,6 +22,7 @@ controller's bench build. Both print `key=value` lines
   bench.py keys --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --sets 50 --batches 20
   bench.py restore --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1
   bench.py pins --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 500 --set cia_cpu_pct=100
+  bench.py drive --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 1000 --speeds 40,60,100,110
 
 Requires pyserial.
 """
@@ -396,6 +397,39 @@ def cmd_keys(args):
     set_keys(ex, dut, 0)
     print("checks " + " ".join(f"{name}={err}/{n}" for name, (n, err) in sorted(total.items())))
     return 0 if ok else 1
+
+
+def cmd_drive(args):
+    """A fast loader and a disk drive on CIA 2's serial bus (#184): in every
+    batch the C64 receives bytes two bits at a time on CLK and DATA, which
+    the drive sets at its own 1 MHz, and CLK and DATA follow the C64's own
+    pulls on the bus too (exerciser/cia_drive.h). Runs the same batches at
+    each speed; prints the errors of each check."""
+    if args.mode != "cia" or not args.dut:
+        sys.exit("bench.py drive: --mode cia with --dut only")
+    ex, dut = prepare(args)
+    firmware = fields(dut.command("info", until=("info",))[-1]).get("firmware", "")
+    if firmware != "cia2-bench":
+        sys.exit(f"bench.py drive: needs CIA 2's bench build on the DUT, not {firmware or 'unknown firmware'}")
+    ex.command(f"set cia_drive {args.percent}")
+    rows = []
+    for speed in [int(x) for x in args.speeds.split(",")]:
+        ex.command(f"set speed {speed}")
+        summary, checks, fails, stats = run_step(ex, dut, f"{args.batches} {args.seed_run}")
+        row = {"speed": speed, "valid": int(valid(summary)), "errors": int(summary.get("errors", 0)),
+               **dut_columns(args, stats)}
+        for name, (n, err) in checks.items():
+            row[f"{name}_n"] = n
+            row[f"{name}_err"] = err
+        rows.append(row)
+        port = checks.get("cia_port", (0, 0))
+        bad = {k: f"{v[1]}/{v[0]}" for k, v in checks.items() if v[1] and k != "cia_port"}
+        print(f"speed={speed:<4} valid={row['valid']} cia_port={port[1]}/{port[0]} {bad or ''}".rstrip(), flush=True)
+        for line in fails[:args.show]:
+            print("  " + line)
+    ex.command("set cia_drive 0")
+    write_csv(args.csv, rows)
+    return 0 if all(r["valid"] and not r["errors"] for r in rows) else 1
 
 
 def cmd_pins(args):
@@ -783,6 +817,11 @@ def main():
     pp.add_argument("--percent", type=int, default=50, help="cia_pins: percent of cycles with a change")
     pp.add_argument("--seed-run", type=int, default=1, help="first batch seed: every step plays the same traffic")
     pp.add_argument("--show", type=int, default=3, help="failures to print per step")
+    dp = sub.add_parser("drive", parents=[common])
+    dp.add_argument("--speeds", default="60,100,110", help="comma-separated, percent")
+    dp.add_argument("--percent", type=int, default=100, help="cia_drive: percent of batches with the drive")
+    dp.add_argument("--seed-run", type=int, default=1, help="first batch seed: every step plays the same traffic")
+    dp.add_argument("--show", type=int, default=3, help="failures to print per step")
     rp = sub.add_parser("restore", parents=[common])
     rp.add_argument("--presses", type=int, default=20)
     tp = sub.add_parser("trace", parents=[common])
@@ -796,7 +835,7 @@ def main():
     handler = {"info": cmd_info, "run": cmd_run, "sweep": cmd_sweep, "shmoo": cmd_shmoo, "cal": cmd_cal,
                "trace": cmd_trace, "timings": cmd_timings, "speeds": cmd_speeds,
                "outputs": cmd_outputs, "tod": cmd_tod, "keys": cmd_keys, "restore": cmd_restore,
-               "pins": cmd_pins}
+               "pins": cmd_pins, "drive": cmd_drive}
     return handler[args.cmd](args) or 0
 
 

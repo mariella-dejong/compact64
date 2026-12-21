@@ -62,6 +62,7 @@ extern uint32_t dstate;
 extern uint32_t d_end;
 extern float ks, kd;  // ticks per ns: cycle times (scaled), chip delays
 extern uint32_t rng;
+extern uint64_t w1_pp;  // CIA mode: dynamic port lines driven push-pull (gen.c, w1_word())
 
 // Random numbers (xorshift32).
 static inline uint32_t rnd(void) {

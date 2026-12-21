@@ -87,21 +87,22 @@ static inline pio_sm_config wave16_program_get_default_config(uint offset) {
 // -------- //
 
 #define wave16od_wrap_target 0
-#define wave16od_wrap 2
+#define wave16od_wrap 3
 #define wave16od_pio_version 1
 
 static __pio_const uint16_t wave16od_program_instructions[] = {
             //     .wrap_target
-    0x6090, //  0: out    pindirs, 16
-    0x6030, //  1: out    x, 16
-    0x0042, //  2: jmp    x--, 2
+    0x6008, //  0: out    pins, 8
+    0x6088, //  1: out    pindirs, 8
+    0x6030, //  2: out    x, 16
+    0x0043, //  3: jmp    x--, 3
             //     .wrap
 };
 
 #if !PICO_NO_HARDWARE
 static __pio_const struct pio_program wave16od_program = {
     .instructions = wave16od_program_instructions,
-    .length = 3,
+    .length = 4,
     .origin = -1,
     .pio_version = wave16od_pio_version,
 #if PICO_PIO_VERSION > 0
