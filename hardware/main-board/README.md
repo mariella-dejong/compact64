@@ -2186,8 +2186,8 @@ circuit:
   a joystick, or a line joined to it by keys holds it low, so three keys of
   a rectangle make the fourth read as pressed. A low wins against an output
   set high, as a joystick in control port 2 does against the KERNAL's scan:
-  a 6526 drives its port lines low and holds them high only with pull-ups
-  (its datasheet's "passive pullups").
+  a 6526 holds its port lines high only with weak pull-ups (about 5k
+  passive, and active ones that source 1 mA typical at 2.4 V).
   The controller also pulls a line low that the outputs and the keys
   together hold low (a key between a low column and PB4 pulls `~LP` low,
   for example), but not one that only a joystick holds low through the
