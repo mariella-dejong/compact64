@@ -167,11 +167,11 @@ Check them before using software or hardware that depends on them.
     7406 up to 40 mA. Every device on the bus adds its own pull-up of about
     1k (5 mA). The C64 and three such devices stay within the rating; more
     devices with 1k pull-ups may pull the low level up too far.
-  - The user port lines have 4.7k pull-ups to +5V, a 100 Ohm series
-    resistor and a TVS diode instead of the 6526's internal pull-ups. A line
-    still idles at 5 V. An output that is set high is released to the
+  - The user port lines have 3.3k pull-ups to +5V, a 100 Ohm series
+    resistor and a TVS diode instead of the 6526's internal pull-ups (#215).
+    A line still idles at 5 V. An output that is set high is released to the
     pull-up instead of being driven, so its rising edge is a little slower
-    (about 0.5 us with 100 pF of cable).
+    (2.0 V after about 170 ns with 100 pF of cable).
 - **Not affected:** the VIC-II bank selection after reset (bank 0, also
   before the firmware runs), the serial bus pinout, the user port pinout
   except pins 10 and 11 (see above), and `CNT` and `SP` of CIA 1 on the user
@@ -1943,7 +1943,8 @@ These parts of the original circuit stay on the `CPU, Cassette and Expansion Por
 - **Pull-ups:** RP4 (3k3) pulled up `~IRQ` on the original board; R1533
   (3k3) on this sheet takes its place since #107, with the same value. RP3,
   which pulled up `CASS_RD`, `CNT1` and `SP1`, went with CIA 2 (#68); R1534,
-  R1532 and R1531 (4.7k) on this sheet take its place.
+  R1532 and R1531 on this sheet take its place, with the same value (3.3k)
+  since #215.
 
 ### Circuit
 
@@ -2085,10 +2086,10 @@ open drain against pull-ups to +5V, as on the 6526:
 | Signal | Pull-up | Why |
 | ------ | ------- | --- |
 | `~IRQ` | R1533 (3k3) | Shared with the VIC-II and the expansion port; the only pull-up since RP4 is gone (#107) |
-| `CASS_RD` | R1534 (4.7k) | Cassette read and serial bus SRQ, driven from outside |
-| `CNT1`, `SP1` | R1532, R1531 (4.7k) | User port lines, also driven from outside |
+| `CASS_RD` | R1534 (3.3k) | Cassette read and serial bus SRQ, driven from outside; 3.3k as RP3 on the original board (#215) |
+| `CNT1`, `SP1` | R1532, R1531 (3.3k) | User port lines, also driven from outside; 3.3k as RP3 on the original board (#215) |
 | `CIA1_PA6`, `CIA1_PA7` | R1704, R1705 (10k) on the SID sheet | U1702 (4066) needs at least 3.5 V to switch on |
-| `~NMI` | R1627 (4.7k) on the CIA 2 sheet | Shared with CIA 2 and the expansion port |
+| `~NMI` | R1627 (3.3k) on the CIA 2 sheet | Shared with CIA 2 and the expansion port |
 | Joystick lines and `~LP` | R1511 to R1520 (10k) | Switches and devices pull them to ground |
 
 The firmware must never drive these lines high: a pressed switch or another
@@ -2104,7 +2105,7 @@ keyboard, and U1501 drives `~NMI` directly from GPIO27 (#91). The one-shot
 and gates #89 and #83 had already freed.
 
 - **Open drain:** `~NMI` is wired-OR with CIA 2 (U1601) and the expansion
-  port, with R1627 (4.7k, on the CIA 2 sheet) as its pull-up to +5V.
+  port, with R1627 (3.3k, on the CIA 2 sheet) as its pull-up to +5V.
   GPIO27 follows the same rule as `~IRQ`: pull low or release, never drive
   high.
 - **Pulse:** the 6510 triggers NMI on the falling edge only. The firmware
@@ -2218,7 +2219,7 @@ user port.
 | CR100 to CR103 | Clamp diodes on CLK and DATA | U1607 (TVS array) |
 | CN2 | User port | J1602 |
 | C96 | 0.1 uF on +5V beside the user port | C1621 |
-| RP3 | 3k3 pull-ups on `~FLAG2`, `~NMI`, `CASS_RD`, `CNT1`, `SP1`, `CNT2` and `SP2` | R1628, R1627, R1534, R1532, R1531, R1623 and R1624 (4.7k) |
+| RP3 | 3k3 pull-ups on `~FLAG2`, `~NMI`, `CASS_RD`, `CNT1`, `SP1`, `CNT2` and `SP2` | R1628, R1627, R1534, R1532, R1531, R1623 and R1624 (3.3k, the same value since #215) |
 
 These parts of the original circuit stay on the `CPU, Cassette and Expansion Port` sheet:
 
@@ -2344,7 +2345,7 @@ J1602 is the user port edge connector with the original pinout, on the
 footprint `compact64:C64_User_Port_Edge_2x12_P3.96mm` (#146). Pins 1, 12,
 A and N are ground, pin 2 is +5V with C1621, and pins 10 and 11 are not
 connected (#37). Every signal line has a TVS diode at the connector, then a
-100 Ohm series resistor, then a 4.7k pull-up to +5V at the GPIO. The TVS
+100 Ohm series resistor, then a 3.3k pull-up to +5V at the GPIO. The TVS
 arrays are TPD4E05U06DQAR (four channels each):
 
 | Pin | Signal | TVS | Series | Pull-up | Goes to |
@@ -2373,10 +2374,10 @@ other outputs are open drain against pull-ups to +5V:
 
 | Signal | Pull-up | Why |
 | ------ | ------- | --- |
-| `~NMI` | R1627 (4.7k) | Shared with RESTORE (U1501 GPIO27) and the expansion port |
+| `~NMI` | R1627 (3.3k) | Shared with RESTORE (U1501 GPIO27) and the expansion port |
 | `~VA14`, `~VA15` | R1629, R1630 (1.5k) | Select VIC-II bank 0 until the firmware runs, as a 6526 does after reset; low enough for a fast rising edge (#214) |
 | ATN, CLK, DATA | R1608, R1609, R1607 (1k) | Serial bus, driven through U1602 |
-| User port lines | R1615 to R1626, R1628 (4.7k) | Devices on the user port drive them too |
+| User port lines | R1615 to R1626, R1628 (3.3k) | Devices on the user port drive them too |
 
 The firmware must never drive these lines high. `~VA14` and `~VA15` only go
 to inputs (the CPLD and U1401), but are open drain as well, so that they
@@ -2404,6 +2405,26 @@ or `$DD02`, as on the original board:
 
 The board capacitance is an estimate; check the rising edges on the first
 board.
+
+The other pull-ups to +5V in the table, on `~NMI` and the user port lines,
+are 3.3k (#215):
+
+- **`CNT2`, `SP2`, `~FLAG2`, `~NMI`:** RP3 pulled these up with 3.3k on the
+  original board, so the values are the same. `CNT` and `SP` are open drain
+  on a 6526 too, so their rising edges are as before.
+- **PA2, PB0 to PB7, `~PC2`:** the original board had no resistors here. The
+  6526's ports have passive pull-ups of 3.1k minimum and 5.0k typical, and
+  their outputs also have active pull-ups that source 1 mA typical at 2.4 V.
+  U1601 only releases a line that is set high, so the resistor does all the
+  work: 3.3k sources 0.79 mA at 2.4 V (4.7k: 0.55 mA), and a released line
+  reaches 2.0 V after about 170 ns with 100 pF of cable (4.7k: 240 ns).
+- **Sink current:** a device that pulls a line low sinks 1.5 mA, less than
+  with a 6526 at its lowest pull-up of 3.1k (1.6 mA). Lower values are not
+  advisable, because a user port device might then have to sink more than a
+  6526 ever asked of it.
+- **Current in U1601:** each low line sinks 1.5 mA. With all 13 open-drain
+  lines at 3.3k low that is 20 mA, plus 7 mA for `~VA14` and `~VA15`, far
+  below the RP2350's limit of 100 mA for all GPIOs together.
 
 ### Programming and start-up
 
@@ -2820,16 +2841,16 @@ by Bwack, with help from Der Alte Bastler).
   | `CASS_WRT` | GPIO27 | R1341, 1k | Read: record what the C64 writes (optional) |
 
   - **Direct GPIOs instead of buffers:** unlike the serial bus, these lines
-    have a single pull-up each (R1534 4.7k on `CASS_RD`, R206 3.3k on
-    `CASS_SENSE`), so pulling them low takes only 1 to 1.5 mA, well within
+    have a single pull-up each (R1534 3.3k on `CASS_RD`, R206 3.3k on
+    `CASS_SENSE`), so pulling one low takes only about 1.5 mA, well within
     an RP2350 pin.
   - **Series resistors:** 220 Ohm on the outputs keeps the low level at
-    about 0.22 V (`CASS_RD`) and 0.31 V (`CASS_SENSE`), well below the
-    0.8 V that CIA 1's `~FLAG` and the 6510's P4 need. With 1k, the lows
-    would have been 0.88 V and 1.16 V. 220 Ohm also limits the current to
-    about 15 mA if the firmware ever drove a pin high while a real
-    Datasette pulls the line low. The firmware must only pull these pins
-    low or release them, never drive them high.
+    about 0.31 V on both lines, well below the 0.8 V that CIA 1's `~FLAG`
+    and the 6510's P4 need. With 1k, the lows would have been 1.16 V.
+    220 Ohm also limits the current to about 15 mA if the firmware ever
+    drove a pin high while a real Datasette pulls the line low. The
+    firmware must only pull these pins low or release them, never drive
+    them high.
   - **Motor:** P5 is read through R1340. R1104 and R1105 were changed for
     this, see [Cassette motor supply](#cassette-motor-supply).
   - **Fail-safe:** in reset the GPIOs are inputs; R1534 and R206 keep the
@@ -3095,6 +3116,7 @@ Add an entry here for every change to the design files, newest first.
 
 | Date       | Description                                                   |
 | ---------- | ------------------------------------------------------------- |
+| 2026-12-21 | Changed the pull-ups R1615 to R1628 on the `CIA2, Serial Port and User Port` sheet (PB0 to PB7, `CNT2`, `SP2`, `~PC2`, `PA2`, `~NMI`, `~FLAG2`) and R1531, R1532 and R1534 on the `CIA1, Keyboard and Joysticks` sheet (`SP1`, `CNT1`, `CASS_RD`) from 4.7k (C25900) to 3.3k (C25890), the value of RP3 on the original board, so that the port lines come closer to a 6526 driving high and a device pulling one low sinks no more than with a 6526 (#215). The PCB is not updated |
 | 2026-12-21 | Changed the VIC-II bank pull-ups R1629 and R1630 on the `CIA2, Serial Port and User Port` sheet from 4.7k (C25900) to 1.5k (C25867), so that `~VA14` and `~VA15` rise fast enough for U1401 to take a bank switch in the cycle after the write (#214) |
 | 2026-11-25 | Moved U1401's `VA4`, `VA5` and `GR/~W` (#178): `VA4` from GPIO31 (pin 39) to GPIO30 (pin 38), `VA5` from GPIO32 (pin 40) to GPIO31 (pin 39), and `GR/~W` from GPIO30 (pin 38) to GPIO32 (pin 40), so that the firmware's PIO reads `~COLORAM`, `R/~W`, `VA4` and `VA5` together on GPIO28 to GPIO31. The PCB is not updated |
 | 2026-11-04 | Added bring-up override headers (#172), each a 1x2 pin header (`Connector:Conn_01x02_Pin`, `PinHeader_1x02_P2.54mm_Vertical`), DNP and excluded from the BOM and the position files: J1307 (`POWER_ON` to `+3V3` through R1346, 1k) and J1308 (`EN_PLA` to `+3V3` through R1347, 1k) and J1309 (`~RESET` to GND) on the `Supervisor and SD card slot` sheet, and J1402, J1505 and J1604 (`RUN` of U1401, U1501 and U1601 to `+3V3`, on the controller side of R1404, R1502 and R1602). R1346 and R1347 are fitted (C11702). The PCB is not updated |
