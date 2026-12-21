@@ -54,6 +54,10 @@ bool ex_mark_enabled(void) {
     return false;
 }
 
+bool ex_engine_cia(void) {
+    return false;
+}
+
 void ex_set_idle(uint64_t pins) {
     (void)pins;
 }

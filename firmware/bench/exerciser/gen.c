@@ -59,7 +59,7 @@ const ex_param_ref_t ex_param_refs[] = {
     W(release, K_C_RELEASE), W(readback, K_C_READBACK), W(cacc, K_B_CACC),
     P(cia_w_idle), P(cia_w_read), P(cia_w_write), P(cia_ports), P(cia_settle), P(cia_tod), P(cia_flag),
     P(cia_serial), P(cia_cnt), P(cia_model), P(cia_cpu), P(cia_cpu_pct), P(cia_rdy), P(cia_poll), P(cia_poll_serial), P(cia_poll_min), P(cia_unit),
-    P(cia_keys_lo), P(cia_keys_hi),
+    P(cia_keys_lo), P(cia_keys_hi), P(cia_pins), P(cia_pin_at), P(cia_pin_setup), P(cia_drive), P(cia_bus_ns),
 };
 const unsigned ex_param_count = sizeof(ex_param_refs) / sizeof(ex_param_refs[0]);
 
@@ -113,6 +113,11 @@ void ex_params_default_pal(void) {
     ex_params.cia_unit = 1;
     ex_params.cia_keys_lo = 0;
     ex_params.cia_keys_hi = 0;
+    ex_params.cia_pins = 0;
+    ex_params.cia_pin_at = -1;
+    ex_params.cia_pin_setup = 300;
+    ex_params.cia_drive = 0;
+    ex_params.cia_bus_ns = 1000;
 }
 
 // NTSC (8562, 1.023 MHz).
@@ -274,6 +279,21 @@ static bool trace_fits(unsigned i, uint32_t tick) {
 }
 
 // Applies every event before `limit`.
+// The first wave list's word for the pins. CIA mode (wave16od): GPIO32 to
+// GPIO39 only, their levels in bits 0 to 7 and directions in bits 8 to 15.
+// A set bit in `v` pulls the line low: open drain (level 0, driven while
+// pulled), or, on the lines of w1_pp, push-pull (always driven).
+uint64_t w1_pp;
+
+static uint32_t w1_word(uint64_t v) {
+    if (!ex_engine_cia()) {
+        return (uint32_t)(v >> 32);
+    }
+    const uint32_t low = (uint32_t)(v >> 32) & 0xFFu;
+    const uint32_t pp = (uint32_t)(w1_pp >> 32) & 0xFFu;
+    return (pp & ~low) | ((low | pp) << 8);
+}
+
 void q_flush(uint32_t limit) {
     unsigned i = 0;
     for (; i < qn && (int32_t)(q[i].tick - limit) < 0; i++) {
@@ -282,7 +302,7 @@ void q_flush(uint32_t limit) {
         case EV_W:
             pins = (pins & ~e->mask) | (e->val & e->mask);
             lst_change(&l_w0, e->tick, (uint32_t)(pins >> 8));
-            lst_change(&l_w1, e->tick, (uint32_t)(pins >> 32));
+            lst_change(&l_w1, e->tick, w1_word(pins));
             break;
         case EV_D:
             dstate = (dstate & ~(uint32_t)e->mask) | ((uint32_t)e->val & (uint32_t)e->mask);
@@ -626,8 +646,10 @@ void lists_begin(uint32_t seed, uint64_t first) {
     ks = kd * 100.0f / (float)(p->speed > 0 ? p->speed : 100);
     l_w0 = (lst_t){.buf = ex_w0, .cap = EX_W0_WORDS, .state = (uint32_t)(first >> 8) & 0xFFFFFFu,
                    .mask = 0xFFFFFFu, .min = 3, .max = 255 + 3, .bias = 3, .shift = 24};
-    l_w1 = (lst_t){.buf = ex_w1, .cap = EX_W1_WORDS, .state = (uint32_t)(first >> 32) & 0xFFFFu,
-                   .mask = 0xFFFFu, .min = 3, .max = 65535 + 3, .bias = 3, .shift = 16};
+    // wave16 takes 3 clocks besides its hold, wave16od 4.
+    const uint32_t w1_min = ex_engine_cia() ? 4u : 3u;
+    l_w1 = (lst_t){.buf = ex_w1, .cap = EX_W1_WORDS, .state = w1_word(first) & 0xFFFFu,
+                   .mask = 0xFFFFu, .min = w1_min, .max = 65535 + w1_min, .bias = w1_min, .shift = 16};
     l_d = (lst_t){.buf = ex_d, .cap = EX_D_WORDS, .state = 0,
                   .mask = 0xFFFFu, .min = 4, .max = 65535 + 4, .bias = 4, .shift = 16};
 }

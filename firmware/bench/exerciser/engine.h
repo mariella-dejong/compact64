@@ -9,6 +9,8 @@
 //                        SM2 sample16 reads GPIO0 to GPIO15
 //   PIO1 (GPIO base 16)  SM0 wave16   GPIO32 to GPIO47: GR/~W, ~VA14, ~VA15, AEC, PHI2, ~CAS,
 //                                     and MARK when enabled
+//                            (wave16od in CIA mode: pulls the port lines of
+//                            ex_set_dyn() low)
 //                        SM1 sample16 reads GPIO32 to GPIO47: COLORD, sense wires, DUT trigger
 //                            (sample32 in CIA mode: GPIO16 to GPIO47)
 
@@ -69,6 +71,13 @@ bool ex_engine_cia(void);
 // and GPIO39 with CIA 2, which drives them high too. Nothing in U1401 mode.
 #define EX_PORT_PINS 0x000000FFF8038000ull
 void ex_set_pulls(uint64_t mask);
+// CIA mode: the port lines on GPIO32 to GPIO39 in `mask` follow the second
+// wave list during a run (1 pulls the line low), starting from `first`'s
+// bits; the others go back to ex_set_pulls(). Open drain, except the lines
+// in `pp`, which the exerciser drives high too: only lines the DUT never
+// drives. Leave out ex_set_pulls()'s lines, and lines the DUT drives.
+#define EX_DYN_PINS 0x000000FF00000000ull
+void ex_set_dyn(uint64_t mask, uint64_t first, uint64_t pp);
 // CIA mode: drives CNT and SP (GPIO12, GPIO13) as the lists say, or leaves
 // them to the CIA. Only between runs, and only drive them after a run that
 // ended with ~RESET low, so that the CIA has let go of them.

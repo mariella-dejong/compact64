@@ -2173,12 +2173,22 @@ circuit:
   line low whenever the matching port bit is an output set to low, because
   the original port drove the connector pins directly. Shift Lock acts as a
   latched left Shift.
+- **Port timing:** a read of $DC00 or $DC01 shows every change on the port
+  lines made 300 ns or more before `PHI2` rises, the 6526's port setup time
+  (T_PS), so look at the pins late in the cycle before, not when it begins
+  (#184). The same holds for CIA 2. The firmware has core 0 watch the pins
+  for this, with its interrupts held while `PHI2` runs: whatever else core 0
+  serves, such as the USB keyboard (#12) or the link to the supervisor
+  (#48), must leave it away for well under 300 ns at a time, or be served
+  another way.
 
   Since #183 the firmware does this with a matrix without diodes: a pressed
   key joins its column (PA) and row (PB), and a line is low when an output,
   a joystick, or a line joined to it by keys holds it low, so three keys of
   a rectangle make the fourth read as pressed. A low wins against an output
-  set high, as a joystick in control port 2 does against the KERNAL's scan.
+  set high, as a joystick in control port 2 does against the KERNAL's scan:
+  a 6526 holds its port lines high only with weak pull-ups (about 5k
+  passive, and active ones that source 1 mA typical at 2.4 V).
   The controller also pulls a line low that the outputs and the keys
   together hold low (a key between a low column and PB4 pulls `~LP` low,
   for example), but not one that only a joystick holds low through the
