@@ -5,6 +5,371 @@
 	(uuid "c519386b-f02f-4508-8df1-106a66c4d067")
 	(paper "A3")
 	(lib_symbols
+		(symbol "74xx_IEEE:7406"
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "U"
+				(at 3.81 7.62 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "7406"
+				(at 6.35 -8.89 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "7406_0_0"
+				(polyline
+					(pts
+						(xy -3.81 1.27) (xy -3.81 -1.27) (xy -2.54 0) (xy -3.81 1.27) (xy -3.81 1.27)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+				(polyline
+					(pts
+						(xy 3.048 1.016) (xy 4.064 2.032) (xy 2.54 3.556) (xy 1.016 2.032) (xy 2.032 1.016) (xy 1.016 1.016)
+						(xy 4.064 1.016) (xy 4.064 1.016)
+					)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+			)
+			(symbol "7406_0_1"
+				(rectangle
+					(start -6.35 6.35)
+					(end 6.35 -6.35)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+				(pin power_in line
+					(at 0 -10.16 90)
+					(length 3.81)
+					(name "GND"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "7"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin power_in line
+					(at 0 10.16 270)
+					(length 3.81)
+					(name "VCC"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "14"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(symbol "7406_1_1"
+				(pin input line
+					(at -12.7 0 0)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin open_collector inverted
+					(at 12.7 0 180)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(symbol "7406_2_1"
+				(pin input line
+					(at -12.7 0 0)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin open_collector inverted
+					(at 12.7 0 180)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "4"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(symbol "7406_3_1"
+				(pin input line
+					(at -12.7 0 0)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "5"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin open_collector inverted
+					(at 12.7 0 180)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "6"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(symbol "7406_4_1"
+				(pin open_collector inverted
+					(at 12.7 0 180)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "8"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin input line
+					(at -12.7 0 0)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "9"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(symbol "7406_5_1"
+				(pin open_collector inverted
+					(at 12.7 0 180)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "10"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin input line
+					(at -12.7 0 0)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "11"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(symbol "7406_6_1"
+				(pin open_collector inverted
+					(at 12.7 0 180)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "12"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin input line
+					(at -12.7 0 0)
+					(length 6.35)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "13"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
 		(symbol "Connector:Conn_01x02_Pin"
 			(pin_names
 				(offset 1.016)
@@ -398,371 +763,6 @@
 						)
 					)
 					(number "3"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
-		(symbol "74xx_IEEE:7406"
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "U"
-				(at 3.81 7.62 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "7406"
-				(at 6.35 -8.89 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "7406_0_0"
-				(polyline
-					(pts
-						(xy -3.81 1.27) (xy -3.81 -1.27) (xy -2.54 0) (xy -3.81 1.27) (xy -3.81 1.27)
-					)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-				(polyline
-					(pts
-						(xy 3.048 1.016) (xy 4.064 2.032) (xy 2.54 3.556) (xy 1.016 2.032) (xy 2.032 1.016) (xy 1.016 1.016)
-						(xy 4.064 1.016) (xy 4.064 1.016)
-					)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-			)
-			(symbol "7406_0_1"
-				(rectangle
-					(start -6.35 6.35)
-					(end 6.35 -6.35)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-				(pin power_in line
-					(at 0 -10.16 90)
-					(length 3.81)
-					(name "GND"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "7"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin power_in line
-					(at 0 10.16 270)
-					(length 3.81)
-					(name "VCC"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "14"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(symbol "7406_1_1"
-				(pin input line
-					(at -12.7 0 0)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin open_collector inverted
-					(at 12.7 0 180)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(symbol "7406_2_1"
-				(pin input line
-					(at -12.7 0 0)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "3"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin open_collector inverted
-					(at 12.7 0 180)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "4"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(symbol "7406_3_1"
-				(pin input line
-					(at -12.7 0 0)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "5"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin open_collector inverted
-					(at 12.7 0 180)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "6"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(symbol "7406_4_1"
-				(pin open_collector inverted
-					(at 12.7 0 180)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "8"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin input line
-					(at -12.7 0 0)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "9"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(symbol "7406_5_1"
-				(pin open_collector inverted
-					(at 12.7 0 180)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "10"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin input line
-					(at -12.7 0 0)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "11"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(symbol "7406_6_1"
-				(pin open_collector inverted
-					(at 12.7 0 180)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "12"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin input line
-					(at -12.7 0 0)
-					(length 6.35)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "13"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -5977,6 +5977,17 @@
 		)
 		(uuid "1dec23f2-ff86-4f92-9e40-95ed41c255f4")
 	)
+	(text "Override (DNP): U1601 runs"
+		(exclude_from_sim no)
+		(at 62.23 144.78 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "252c9500-dec0-49ba-96a1-9468af56c4e2")
+	)
 	(text "USER PORT (24-PIN MALE EDGE)"
 		(exclude_from_sim no)
 		(at 270.51 148.59 90)
@@ -5999,6 +6010,17 @@
 			(justify left bottom)
 		)
 		(uuid "32b5bac8-2ea2-40c7-b749-ba12e0e60ccf")
+	)
+	(text "SWD U1601 (DNP)"
+		(exclude_from_sim no)
+		(at 82.55 182.88 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "d41359d1-c3d6-4a57-be66-94412c53cfc7")
 	)
 	(junction
 		(at 200.66 54.61)
@@ -7377,6 +7399,16 @@
 			(type default)
 		)
 		(uuid "3284ad9c-2fe9-4978-9ef5-b268a20808e8")
+	)
+	(wire
+		(pts
+			(xy 90.17 172.72) (xy 95.25 172.72)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "3294fbaa-b196-4a86-b6e3-7feba32e6f6d")
 	)
 	(wire
 		(pts
@@ -8850,6 +8882,16 @@
 	)
 	(wire
 		(pts
+			(xy 69.85 137.16) (xy 74.93 137.16)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "a3c974b3-1f0d-4c44-b072-a73d0694251c")
+	)
+	(wire
+		(pts
 			(xy 333.375 133.35) (xy 333.375 140.97)
 		)
 		(stroke
@@ -9968,6 +10010,16 @@
 		)
 		(uuid "05bd221d-cdd7-46f7-889f-98dbeaab7743")
 	)
+	(label "SWCLK"
+		(at 90.17 170.18 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "06559053-1895-4f26-b5ea-7696f718ee3e")
+	)
 	(label "PB3"
 		(at 300.355 110.49 0)
 		(effects
@@ -10148,6 +10200,16 @@
 		)
 		(uuid "4381b806-817c-4b95-85aa-3a764668ba4b")
 	)
+	(label "U1601_RUN"
+		(at 69.85 134.62 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "48f67591-d451-4954-901c-72194d419d2f")
+	)
 	(label "PB4"
 		(at 186.055 172.72 0)
 		(effects
@@ -10287,6 +10349,16 @@
 			(justify left bottom)
 		)
 		(uuid "764360c1-8894-4b5e-b36d-76201d3a025b")
+	)
+	(label "SWDAT"
+		(at 90.17 175.26 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "792f71a2-83f0-48e2-9bb5-6e244ee80ff2")
 	)
 	(label "A3"
 		(at 185.42 121.92 0)
@@ -10527,6 +10599,16 @@
 			(justify left bottom)
 		)
 		(uuid "a19a043e-71de-41b3-a5df-a56057b7b29a")
+	)
+	(label "U1601_RUN"
+		(at 88.9 147.32 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "a2dd9956-fa35-4e6f-8772-cc22b0b75017")
 	)
 	(label "UC_PB3"
 		(at 281.94 110.49 0)
@@ -12003,7 +12085,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "1.5k"
 			(at 255.397 130.937 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -12047,7 +12129,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25867"
 			(at 252.73 129.54 0)
 			(hide yes)
 			(show_name no)
@@ -12276,7 +12358,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 327.406 123.063 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -12320,7 +12402,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 329.565 125.73 0)
 			(hide yes)
 			(show_name no)
@@ -15396,7 +15478,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 327.406 138.303 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -15440,7 +15522,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 329.565 140.97 0)
 			(hide yes)
 			(show_name no)
@@ -15579,7 +15661,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 239.522 116.967 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -15623,7 +15705,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 236.855 115.57 0)
 			(hide yes)
 			(show_name no)
@@ -16624,7 +16706,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 327.406 154.813 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -16668,7 +16750,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 329.565 157.48 0)
 			(hide yes)
 			(show_name no)
@@ -17172,7 +17254,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 327.406 130.683 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -17216,7 +17298,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 329.565 133.35 0)
 			(hide yes)
 			(show_name no)
@@ -17922,6 +18004,85 @@
 	)
 	(symbol
 		(lib_id "power:GND")
+		(at 95.25 172.72 90)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "80b926c6-11fb-44a9-9aa6-94068cb01d4a")
+		(property "Reference" "#PWR01808"
+			(at 95.25 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 98.55 172.72 90)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" ""
+			(at 95.25 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 95.25 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 95.25 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "cf8ae33a-ba14-411a-b9a3-3d28eb1ee286")
+		)
+		(instances
+			(project "compact64"
+				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
+					(reference "#PWR01808")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
 		(at 294.005 227.965 0)
 		(unit 1)
 		(body_style 1)
@@ -17994,6 +18155,91 @@
 			(project "compact64"
 				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
 					(reference "#PWR01623")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Connector:Conn_01x03_Pin")
+		(at 85.09 172.72 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files no)
+		(dnp yes)
+		(fields_autoplaced yes)
+		(uuid "829e7004-23ca-431b-b246-93f4b7c80bcb")
+		(property "Reference" "J1603"
+			(at 86.36 167.64 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "SWD U1601"
+			(at 86.36 177.8 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+			(at 85.09 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 85.09 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "SWD header of U1601 (DNP): SWCLK, GND, SWDIO, on the SWD lines from the supervisor"
+			(at 85.09 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "392a2beb-47aa-4a8e-bf71-857d7de068f0")
+		)
+		(pin "2"
+			(uuid "8ba65f0c-fdff-4035-ae1d-e87bde7efd5f")
+		)
+		(pin "3"
+			(uuid "73031fb6-6286-40c8-a550-f58284e515d5")
+		)
+		(instances
+			(project "compact64"
+				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
+					(reference "J1603")
 					(unit 1)
 				)
 			)
@@ -18608,7 +18854,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 219.202 117.602 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -18652,7 +18898,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 216.535 116.205 0)
 			(hide yes)
 			(show_name no)
@@ -18790,7 +19036,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 225.425 116.84 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -18834,7 +19080,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 233.045 115.57 0)
 			(hide yes)
 			(show_name no)
@@ -18855,6 +19101,88 @@
 			(project "compact64"
 				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
 					(reference "R1625")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Connector:Conn_01x02_Pin")
+		(at 64.77 134.62 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom no)
+		(on_board yes)
+		(in_pos_files no)
+		(dnp yes)
+		(fields_autoplaced yes)
+		(uuid "967955b6-103a-4ab7-afd4-8aa748d8ee1e")
+		(property "Reference" "J1604"
+			(at 63.5 132.08 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Value" "U1601 RUN"
+			(at 63.5 139.7 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
+			(at 64.77 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" "~"
+			(at 64.77 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Bring-up override (DNP): a jumper pulls RUN of U1601 high, so that it runs without supervisor firmware; R1602 limits the current"
+			(at 64.77 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "e2c19c4a-6bcb-4a03-8a15-d5725c1646e7")
+		)
+		(pin "2"
+			(uuid "1835712e-5c8f-46ff-ad57-93816a7b0000")
+		)
+		(instances
+			(project "compact64"
+				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
+					(reference "J1604")
 					(unit 1)
 				)
 			)
@@ -18972,7 +19300,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "1.5k"
 			(at 241.3 130.81 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -19016,7 +19344,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25867"
 			(at 248.92 129.54 0)
 			(hide yes)
 			(show_name no)
@@ -19496,7 +19824,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 327.406 163.068 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -19540,7 +19868,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 329.565 165.735 0)
 			(hide yes)
 			(show_name no)
@@ -20740,7 +21068,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 206.502 149.987 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -20784,7 +21112,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 203.835 148.59 0)
 			(hide yes)
 			(show_name no)
@@ -21345,7 +21673,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 327.406 115.443 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -21389,7 +21717,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 329.565 118.11 0)
 			(hide yes)
 			(show_name no)
@@ -21804,7 +22132,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 327.406 146.558 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -21848,7 +22176,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 329.565 149.225 0)
 			(hide yes)
 			(show_name no)
@@ -22342,6 +22670,85 @@
 			(project "compact64"
 				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
 					(reference "#FLG01602")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:+3V3")
+		(at 74.93 137.16 270)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "d4488eef-6a94-4dd4-b8ff-444d136b52c2")
+		(property "Reference" "#PWR01814"
+			(at 74.93 137.16 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "+3V3"
+			(at 77.93 137.16 90)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" ""
+			(at 74.93 137.16 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 74.93 137.16 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 74.93 137.16 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "cd3d970c-8a72-46fe-94e9-09c8fe802cd7")
+		)
+		(instances
+			(project "compact64"
+				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
+					(reference "#PWR01814")
 					(unit 1)
 				)
 			)
@@ -22875,7 +23282,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 196.977 147.447 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -22919,7 +23326,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 194.31 146.05 0)
 			(hide yes)
 			(show_name no)
@@ -23135,7 +23542,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 327.406 171.323 90)
 			(show_name no)
 			(do_not_autoplace no)
@@ -23179,7 +23586,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 329.565 173.99 0)
 			(hide yes)
 			(show_name no)
@@ -23924,7 +24331,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 205.105 117.475 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -23968,7 +24375,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 212.725 116.205 0)
 			(hide yes)
 			(show_name no)
@@ -24072,372 +24479,5 @@
 				)
 			)
 		)
-	)
-	(symbol
-		(lib_id "Connector:Conn_01x03_Pin")
-		(at 85.09 172.72 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom no)
-		(on_board yes)
-		(in_pos_files no)
-		(dnp yes)
-		(fields_autoplaced yes)
-		(uuid "829e7004-23ca-431b-b246-93f4b7c80bcb")
-		(property "Reference" "J1603"
-			(at 86.36 167.64 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "SWD U1601"
-			(at 86.36 177.8 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
-			(at 85.09 172.72 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Datasheet" "~"
-			(at 85.09 172.72 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Description" "SWD header of U1601 (DNP): SWCLK, GND, SWDIO, on the SWD lines from the supervisor"
-			(at 85.09 172.72 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(pin "1"
-			(uuid "392a2beb-47aa-4a8e-bf71-857d7de068f0")
-		)
-		(pin "2"
-			(uuid "8ba65f0c-fdff-4035-ae1d-e87bde7efd5f")
-		)
-		(pin "3"
-			(uuid "73031fb6-6286-40c8-a550-f58284e515d5")
-		)
-		(instances
-			(project "compact64"
-				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
-					(reference "J1603")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(label "SWCLK"
-		(at 90.17 170.18 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "06559053-1895-4f26-b5ea-7696f718ee3e")
-	)
-	(wire
-		(pts
-			(xy 90.17 172.72) (xy 95.25 172.72)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "3294fbaa-b196-4a86-b6e3-7feba32e6f6d")
-	)
-	(wire
-		(pts
-			(xy 69.85 137.16) (xy 74.93 137.16)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "a3c974b3-1f0d-4c44-b072-a73d0694251c")
-	)
-	(symbol
-		(lib_id "power:GND")
-		(at 95.25 172.72 90)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "80b926c6-11fb-44a9-9aa6-94068cb01d4a")
-		(property "Reference" "#PWR01808"
-			(at 95.25 172.72 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Value" "GND"
-			(at 98.55 172.72 90)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Footprint" ""
-			(at 95.25 172.72 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Datasheet" ""
-			(at 95.25 172.72 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Description" ""
-			(at 95.25 172.72 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(pin "1"
-			(uuid "cf8ae33a-ba14-411a-b9a3-3d28eb1ee286")
-		)
-		(instances
-			(project "compact64"
-				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
-					(reference "#PWR01808")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Connector:Conn_01x02_Pin")
-		(at 64.77 134.62 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom no)
-		(on_board yes)
-		(in_pos_files no)
-		(dnp yes)
-		(fields_autoplaced yes)
-		(uuid "967955b6-103a-4ab7-afd4-8aa748d8ee1e")
-		(property "Reference" "J1604"
-			(at 63.5 132.08 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Value" "U1601 RUN"
-			(at 63.5 139.7 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"
-			(at 64.77 134.62 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Datasheet" "~"
-			(at 64.77 134.62 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Description" "Bring-up override (DNP): a jumper pulls RUN of U1601 high, so that it runs without supervisor firmware; R1602 limits the current"
-			(at 64.77 134.62 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(pin "1"
-			(uuid "e2c19c4a-6bcb-4a03-8a15-d5725c1646e7")
-		)
-		(pin "2"
-			(uuid "1835712e-5c8f-46ff-ad57-93816a7b0000")
-		)
-		(instances
-			(project "compact64"
-				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
-					(reference "J1604")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:+3V3")
-		(at 74.93 137.16 270)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "d4488eef-6a94-4dd4-b8ff-444d136b52c2")
-		(property "Reference" "#PWR01814"
-			(at 74.93 137.16 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Value" "+3V3"
-			(at 77.93 137.16 90)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" ""
-			(at 74.93 137.16 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Datasheet" ""
-			(at 74.93 137.16 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(property "Description" ""
-			(at 74.93 137.16 0)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(hide yes)
-			)
-		)
-		(pin "1"
-			(uuid "cd3d970c-8a72-46fe-94e9-09c8fe802cd7")
-		)
-		(instances
-			(project "compact64"
-				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/f383b81a-d266-4e63-afb3-fac087a0b3bb"
-					(reference "#PWR01814")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(label "SWDAT"
-		(at 90.17 175.26 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "792f71a2-83f0-48e2-9bb5-6e244ee80ff2")
-	)
-	(label "U1601_RUN"
-		(at 88.9 147.32 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "a2dd9956-fa35-4e6f-8772-cc22b0b75017")
-	)
-	(label "U1601_RUN"
-		(at 69.85 134.62 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "48f67591-d451-4954-901c-72194d419d2f")
-	)
-	(text "SWD U1601 (DNP)"
-		(exclude_from_sim no)
-		(at 82.55 182.88 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "d41359d1-c3d6-4a57-be66-94412c53cfc7")
-	)
-	(text "Override (DNP): U1601 runs"
-		(exclude_from_sim no)
-		(at 62.23 144.78 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "252c9500-dec0-49ba-96a1-9468af56c4e2")
 	)
 )
