@@ -2374,14 +2374,36 @@ other outputs are open drain against pull-ups to +5V:
 | Signal | Pull-up | Why |
 | ------ | ------- | --- |
 | `~NMI` | R1627 (4.7k) | Shared with RESTORE (U1501 GPIO27) and the expansion port |
-| `~VA14`, `~VA15` | R1629, R1630 (4.7k) | Select VIC-II bank 0 until the firmware runs, as a 6526 does after reset |
+| `~VA14`, `~VA15` | R1629, R1630 (1.5k) | Select VIC-II bank 0 until the firmware runs, as a 6526 does after reset; low enough for a fast rising edge (#214) |
 | ATN, CLK, DATA | R1608, R1609, R1607 (1k) | Serial bus, driven through U1602 |
 | User port lines | R1615 to R1626, R1628 (4.7k) | Devices on the user port drive them too |
 
 The firmware must never drive these lines high. `~VA14` and `~VA15` only go
 to inputs (the CPLD and U1401), but are open drain as well, so that they
-do not drive 3.3 V against the 5 V pull-ups. Their rising edge takes about
-0.1 us, short compared with a bus cycle of about 1 us.
+do not drive 3.3 V against the 5 V pull-ups.
+
+Their pull-ups are 1.5k instead of 4.7k (#214), because a bank switch has
+to reach the VIC-II's fetch in the cycle right after the write to `$DD00`
+or `$DD02`, as on the original board:
+
+- **Controller:** U1601 sets or releases the lines 50 ns after `PHI2`
+  falls (measured on the bench, #184).
+- **RAM and ROM controller:** U1401 needs the new bank 160 ns after the
+  fall at 100 % PAL and 140 ns after it at 110 % (measured on the bench,
+  #184), so about 90 ns are left for a rising edge.
+- **Rising edge:** a released line reaches 2.0 V, the input high level of
+  U1401 and the CPLD, after 0.51 × R × C: about 30 ns with 1.5k and an
+  estimated 40 pF, and under 80 ns even with 100 pF. With 4.7k it took
+  about 95 ns with 40 pF.
+- **Current:** a line held low sinks 3.3 mA (3.5 mA at 5.25 V), within the
+  RP2350's default drive strength of 4 mA, for which it guarantees at most
+  0.5 V.
+- **Original board:** the lines had no resistors; the 6526 pulled them up
+  itself, with passive pull-ups of about 5k and active ones that source
+  1 mA typical at 2.4 V.
+
+The board capacitance is an estimate; check the rising edges on the first
+board.
 
 ### Programming and start-up
 
@@ -3073,6 +3095,7 @@ Add an entry here for every change to the design files, newest first.
 
 | Date       | Description                                                   |
 | ---------- | ------------------------------------------------------------- |
+| 2026-12-21 | Changed the VIC-II bank pull-ups R1629 and R1630 on the `CIA2, Serial Port and User Port` sheet from 4.7k (C25900) to 1.5k (C25867), so that `~VA14` and `~VA15` rise fast enough for U1401 to take a bank switch in the cycle after the write (#214) |
 | 2026-11-25 | Moved U1401's `VA4`, `VA5` and `GR/~W` (#178): `VA4` from GPIO31 (pin 39) to GPIO30 (pin 38), `VA5` from GPIO32 (pin 40) to GPIO31 (pin 39), and `GR/~W` from GPIO30 (pin 38) to GPIO32 (pin 40), so that the firmware's PIO reads `~COLORAM`, `R/~W`, `VA4` and `VA5` together on GPIO28 to GPIO31. The PCB is not updated |
 | 2026-11-04 | Added bring-up override headers (#172), each a 1x2 pin header (`Connector:Conn_01x02_Pin`, `PinHeader_1x02_P2.54mm_Vertical`), DNP and excluded from the BOM and the position files: J1307 (`POWER_ON` to `+3V3` through R1346, 1k) and J1308 (`EN_PLA` to `+3V3` through R1347, 1k) and J1309 (`~RESET` to GND) on the `Supervisor and SD card slot` sheet, and J1402, J1505 and J1604 (`RUN` of U1401, U1501 and U1601 to `+3V3`, on the controller side of R1404, R1502 and R1602). R1346 and R1347 are fitted (C11702). The PCB is not updated |
 | 2026-11-04 | Added SWD headers for the four RP2354Bs (#169): J1305 on the supervisor's SWCLK and SWDIO (pins 33 and 34, no longer marked not connected), and J1401, J1504 and J1603 on the `SWCLK` and `SWDAT` lines of U1401, U1501 and U1601, each a 1x3 pin header (`Connector:Conn_01x03_Pin`, `PinHeader_1x03_P2.54mm_Vertical`) with SWCLK, GND and SWDIO, DNP and excluded from the BOM and the position files. The PCB is not updated |
