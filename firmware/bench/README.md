@@ -549,6 +549,38 @@ pass (`CIA_BUS_IDLE_US`). The check does find late reads: with
 `cia_pin_setup` at -300 (a change up to 300 ns after the rise must be
 seen), 88 of 9,436 reads were wrong at 100 %.
 
+**Core 0 stays on the pins (#184):** until this change the watcher returned
+every 100 ms while `PHI2` ran, so that `loop()` could answer the serial port
+and blink the heartbeat, and it called `cia_bus_poll()` from flash every
+10 ms. On the bench, `PHI2` stops between batches, so neither ever happened
+there; on a board, `PHI2` never stops. Each return let the USB and timer
+interrupts run and took core 0 away from the pins. Measured with a build
+made with `DEFS=CIA_BUS_AWAY=1` (the stat `away`: the most clocks between
+two looks at the pins), at 100 % on CIA 2, 150 batches of `bench.py pins`:
+
+| Setting (`watch run_us poll_us`) | `away` | Late reads |
+| -------------------------------- | -----: | ---------: |
+| `watch 100 1000000`: return every 100 us while `PHI2` runs | 969 | 3 of 2,647 |
+| `watch 1000000 1000000`: the bench default | 67 | 0 of 2,647 |
+
+Now the watcher returns while `PHI2` runs only when `run_us` is not 0: 1 s
+on the bench, so that the serial commands are still answered, and never on
+a board. `cia_bus_poll()` and `cia_bus_tod_edge()` run from SCRATCH_Y, the
+poll every second while `PHI2` runs (`cia_bus_poll_run_us`), and the watcher
+blinks the heartbeat (`cia_board_t.heartbeat_hi`). Results at 300 MHz and
+1.20 V:
+
+- CIA 1 and CIA 2: no programs with errors at 100 % and 110 % (1,000
+  programs on each of the two seed ranges); `drive` on CIA 2 without errors
+  at 40, 100, 110 and 120 %; `speeds` without errors.
+- CIA 1: `pins` without late reads at 40, 100 and 110 % (2,891 reads per
+  step); `keys` at 100 % without errors; RESTORE 20.2 to 21.7 us.
+- CIA 2, `pins` at 110 %: six rounds of 500 batches (about 58,500 reads)
+  with each build, flashed in turns: 2 late reads with this change, 1 with
+  the firmware before it. Changes 320 to 340 ns before the rise: none late
+  with either.
+- TOD from the crystal: 19,999.999 us at 50 Hz and 16,666.666 us at 60 Hz.
+
 **Output timing:** measured with `outputs` (the command above) at 300 MHz,
 1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of
 the write:
