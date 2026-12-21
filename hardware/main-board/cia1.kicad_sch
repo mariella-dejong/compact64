@@ -15133,7 +15133,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 212.217 146.177 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -15177,7 +15177,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 209.55 144.78 0)
 			(hide yes)
 			(show_name no)
@@ -15772,7 +15772,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 208.915 120.65 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -15816,7 +15816,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 216.535 119.38 0)
 			(hide yes)
 			(show_name no)
@@ -18605,7 +18605,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7k"
+		(property "Value" "3.3k"
 			(at 222.377 118.237 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -18649,7 +18649,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25900"
+		(property "LCSC Part #" "C25890"
 			(at 219.71 116.84 0)
 			(hide yes)
 			(show_name no)
