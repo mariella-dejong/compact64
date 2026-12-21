@@ -1649,8 +1649,8 @@ the PLA (about 20 to 35 ns) plus a 74LS139 stage for the I/O chip selects.
 The chip selects therefore arrive earlier; the bus timing of the 6510 and the
 VIC-II still sets the window. On the original board `~CASRAM` follows `~CAS`
 by the PLA's delay, and U1401 times its RAM accesses from `~CASRAM`. The HDL
-(#93) keeps that delay within the original range, or the U1401 firmware must
-not depend on it.
+(#93) keeps that delay within the original range, 20 to 35 ns; how depends on
+the chip (#219). See [`~CASRAM` delay](cpld/README.md#casram-delay).
 
 ### Parts
 
@@ -1666,9 +1666,12 @@ not depend on it.
 
 - **Logic (#93):** the HDL implements the 906114-01's equations from skoe's
   "The C64 PLA Dissected", plus U15, U27, the `~AEC` inverter and
-  `AEC_~{OE}` (`AEC` passed through), with the output enables on GTS1. It is built with Xilinx ISE 14.7, the only tool
-  for the XC9500XL. The source and the programming file go into the
-  repository, so that nobody needs ISE to build the board.
+  `AEC_~{OE}` (`AEC` passed through), with one output enable for all
+  outputs. It is in [`cpld/`](cpld/README.md), plain Verilog with an
+  exhaustive test against the PLA's fuse table. The XC9572XL is being
+  replaced (#219); the pin constraints, the build and the programming file
+  follow for the new chip. The programming file goes into the repository,
+  so that nobody needs the vendor tools to build the board.
 - **Supervisor (#86):** at start-up, reads the IDCODE and the USERCODE over
   JTAG and programs the CPLD only when the design is missing or out of date.
   The XC9500XL keeps its design in on-chip flash (about 10,000 program
@@ -3126,6 +3129,7 @@ Add an entry here for every change to the design files, newest first.
 
 | Date       | Description                                                   |
 | ---------- | ------------------------------------------------------------- |
+| 2026-12-21 | Added the logic of U301 in `cpld/` (#93): Verilog for the 906114-01 PLA equations, U15, U27, the `~AEC` inverter, `AEC_~{OE}` and the heartbeat LED, with a `~CASRAM` delay structure and tests. No change to the schematic or the PCB |
 | 2026-12-21 | Changed the pull-ups R1615 to R1628 on the `CIA2, Serial Port and User Port` sheet (PB0 to PB7, `CNT2`, `SP2`, `~PC2`, `PA2`, `~NMI`, `~FLAG2`) and R1531, R1532 and R1534 on the `CIA1, Keyboard and Joysticks` sheet (`SP1`, `CNT1`, `CASS_RD`) from 4.7k (C25900) to 3.3k (C25890), the value of RP3 on the original board, so that the port lines come closer to a 6526 driving high and a device pulling one low sinks no more than with a 6526 (#215). The PCB is not updated |
 | 2026-12-21 | Changed the VIC-II bank pull-ups R1629 and R1630 on the `CIA2, Serial Port and User Port` sheet from 4.7k (C25900) to 1.5k (C25867), so that `~VA14` and `~VA15` rise fast enough for U1401 to take a bank switch in the cycle after the write (#214) |
 | 2026-11-25 | Moved U1401's `VA4`, `VA5` and `GR/~W` (#178): `VA4` from GPIO31 (pin 39) to GPIO30 (pin 38), `VA5` from GPIO32 (pin 40) to GPIO31 (pin 39), and `GR/~W` from GPIO30 (pin 38) to GPIO32 (pin 40), so that the firmware's PIO reads `~COLORAM`, `R/~W`, `VA4` and `VA5` together on GPIO28 to GPIO31. The PCB is not updated |
