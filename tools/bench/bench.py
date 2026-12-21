@@ -523,7 +523,7 @@ SHMOO_CHECKS = {"u1401": "ram_read,ram_readback,vic_ram,cacc_ram",
 
 
 # Checks of `outputs`: port lines, CIA 2's serial bus outputs, ~PC, CNT and SP.
-OUTPUT_CHECKS = ("cia_out", "cia_serial", "cia_pc", "cia_sp")
+OUTPUT_CHECKS = ("cia_out", "cia_serial", "cia_pc", "cia_sp", "cia_bank")
 
 # Trace columns: name, GPIO, active low. Exerciser outputs come from `out`,
 # the DUT's pins from the samples (rx0: GPIO0 to 15, rx1: GPIO32 to 47).

@@ -59,16 +59,18 @@ In the Arduino IDE, link or copy `libraries/Compact64Bus` and
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 
-The PIO programs are in `u1401/bus.pio`, `bench/exerciser/exerciser.pio` and
-`libraries/Compact64Cia/src/cia_bus.pio`; the Arduino tools do not assemble
-them, so the generated `.pio.h` files are in the repository. After changing a
-program, run the `pioasm` that comes with the core:
+The PIO programs are in `u1401/bus.pio`, `bench/exerciser/exerciser.pio`,
+`libraries/Compact64Cia/src/cia_bus.pio` and `cia/cia_bank.pio`; the Arduino
+tools do not assemble them, so the generated `.pio.h` files are in the
+repository. After changing a program, run the `pioasm` that comes with the
+core:
 
 ```sh
 pioasm=$(echo ~/.arduino15/packages/rp2040/tools/pqt-pioasm/*/pioasm)
 $pioasm -v 1 -o c-sdk firmware/u1401/bus.pio firmware/u1401/bus.pio.h
 $pioasm -v 1 -o c-sdk firmware/bench/exerciser/exerciser.pio firmware/bench/exerciser/exerciser.pio.h
 $pioasm -v 1 -o c-sdk firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/libraries/Compact64Cia/src/cia_bus.pio.h
+$pioasm -v 1 -o c-sdk firmware/cia/cia_bank.pio firmware/cia/cia_bank.pio.h
 ```
 
 ## Continuous integration

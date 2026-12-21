@@ -102,6 +102,13 @@ typedef struct {
     // a board without them on pins: a word that nothing reads.
     volatile uint32_t *timer_togl;
     uint32_t timer_shift;
+    // Or 0: takes PRA and DDRA after a write to either changed bits 0 or 1,
+    // and after a reset: in the next cycle's wait for the fall of PHI2, or
+    // at the end of that cycle's pass if it has no time to wait, so before
+    // a 6510's next write to either (3 cycles later at the earliest). CIA 2
+    // keeps the table of its VIC-II bank state machine with it, which sets
+    // the bank lines itself when PHI2 falls (board_cia2.c).
+    void (*port_a)(uint32_t pra, uint32_t ddra);
 } cia_board_t;
 
 typedef struct {

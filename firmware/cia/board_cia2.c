@@ -10,9 +10,13 @@
 
 #if CIA_UNIT == 2
 
+#include "hardware/dma.h"
 #include "hardware/gpio.h"
+#include "hardware/pio.h"
 #include "hardware/structs/sio.h"
 #include "pico.h"
+
+#include "cia_bank.pio.h"
 
 // The hooks run in the bus loop on every cycle that needs them: as fast as
 // the library (the sketch is built with -Os).
@@ -21,12 +25,76 @@
 const char board_name[] = "cia2";
 const unsigned board_heartbeat_gpio = 47;
 
-// Open-drain lines in GPIO0 to GPIO31 and GPIO32 to GPIO47.
-#define LO_PA ((1u << CIA2_GPIO_PA2) | (1u << CIA2_GPIO_VA14N) | (1u << CIA2_GPIO_VA15N))
+// Open-drain lines in GPIO0 to GPIO31 and GPIO32 to GPIO47. The VIC-II bank
+// (PA0, PA1) is the bank state machine's (below).
+#define LO_PA (1u << CIA2_GPIO_PA2)
 #define LO_PB (0x1Fu << CIA2_GPIO_PB0)
 #define HI_PORTS 0x7u  // PB5 to PB7 on GPIO32 to GPIO34
 #define HI_BUS_OUT ((1u << (CIA2_GPIO_ATN_OUT - 32)) | (1u << (CIA2_GPIO_CLK_OUT - 32)) | \
                     (1u << (CIA2_GPIO_DATA_OUT - 32)))
+
+// The VIC-II bank: a state machine on PIO1 sets ~VA14 and ~VA15 when PHI2
+// falls at the end of a write to PRA or DDRA (cia_bank.pio), from the table
+// that port_a() keeps. outputs() only sets them after a reset.
+#define BANK_PIO pio1
+#define BANK_SM 0u
+_Static_assert(CIA2_GPIO_VA15N == CIA2_GPIO_VA14N + 1, "~VA14, ~VA15 next to each other");
+
+// The state machine's four words for each value of PRA and DDRA bits 0 and 1
+// (index PRA + 4 * DDRA). Word n: the bank lines to pull low after a write
+// of n (D1, D0) to PRA (bits 0, 1) or to DDRA (bits 2, 3). A DMA channel
+// copies them, so that the bus loop only gives two addresses: writing them
+// itself took it long enough to make CNT and SP late at 110 %.
+static uint32_t bank_words[16][4] __attribute__((aligned(16)));
+static volatile uint32_t *bank_dma_write, *bank_dma_trigger;
+
+static void bank_init(void) {
+    pio_claim_sm_mask(BANK_PIO, 1u << BANK_SM);
+    const uint off = pio_add_program(BANK_PIO, &cia_bank_program);
+    pio_sm_config c = cia_bank_program_get_default_config(off);
+    sm_config_set_in_pin_base(&c, 0);
+    sm_config_set_in_pin_count(&c, 27);
+    sm_config_set_jmp_pin(&c, CIA_GPIO_PHI2);
+    sm_config_set_out_pins(&c, CIA2_GPIO_VA14N, 2);
+    sm_config_set_set_pins(&c, CIA2_GPIO_VA14N, 2);
+    sm_config_set_out_shift(&c, true, false, 32);
+    sm_config_set_clkdiv_int_frac8(&c, 1, 0);
+    pio_sm_init(BANK_PIO, BANK_SM, off, &c);
+    pio_sm_set_pins_with_mask(BANK_PIO, BANK_SM, 0, 3u << CIA2_GPIO_VA14N);  // open drain: low when driven
+    pio_sm_set_pindirs_with_mask(BANK_PIO, BANK_SM, 0, 3u << CIA2_GPIO_VA14N);
+    for (uint32_t i = 0; i < 16; i++) {
+        const uint32_t pra = i & 3u, ddra = i >> 2;
+        for (uint32_t n = 0; n < 4; n++) {
+            bank_words[i][n] = (ddra & ~n & 3u) | ((n & ~pra & 3u) << 2);
+        }
+    }
+    for (unsigned n = 0; n < 4; n++) {
+        BANK_PIO->rxf_putget[BANK_SM][n] = bank_words[0][n];  // after a reset: PRA and DDRA 0
+    }
+    const uint ch = (uint)dma_claim_unused_channel(true);
+    dma_channel_config d = dma_channel_get_default_config(ch);
+    channel_config_set_transfer_data_size(&d, DMA_SIZE_32);
+    channel_config_set_read_increment(&d, true);
+    channel_config_set_write_increment(&d, true);
+    dma_channel_configure(ch, &d, &BANK_PIO->rxf_putget[BANK_SM][0], bank_words[0], 4, false);
+    bank_dma_write = &dma_hw->ch[ch].write_addr;
+    bank_dma_trigger = &dma_hw->ch[ch].al3_read_addr_trig;
+    pio_gpio_init(BANK_PIO, CIA2_GPIO_VA14N);
+    pio_gpio_init(BANK_PIO, CIA2_GPIO_VA15N);
+    gpio_disable_pulls(CIA2_GPIO_VA14N);
+    gpio_disable_pulls(CIA2_GPIO_VA15N);
+    pio_sm_set_enabled(BANK_PIO, BANK_SM, true);
+}
+
+// The state machine's words for these PRA and DDRA: the DMA channel starts
+// again at entry 0 (its count reloads with 4). And the lines as they are now:
+// the same as the state machine set them, unless a write came before the
+// words for it, which a 6510 cannot do (the exerciser's random accesses can).
+static void __not_in_flash_func(port_a)(uint32_t pra, uint32_t ddra) {
+    *bank_dma_write = (uint32_t)&BANK_PIO->rxf_putget[BANK_SM][0];
+    *bank_dma_trigger = (uint32_t)bank_words[(pra & 3u) | ((ddra & 3u) << 2)];
+    BANK_PIO->sm[BANK_SM].instr = pio_encode_set(pio_pindirs, ddra & ~pra & 3u);
+}
 
 void board_init(void) {
     // The serial bus driver's inputs first, low: the bus released (erratum
@@ -37,9 +105,8 @@ void board_init(void) {
         gpio_put(outs[i], false);
         gpio_set_dir(outs[i], GPIO_OUT);
     }
-    const unsigned ins[] = {CIA2_GPIO_PC, CIA2_GPIO_PA2, CIA2_GPIO_VA14N, CIA2_GPIO_VA15N,
-                            CIA2_GPIO_DATA_IN, CIA2_GPIO_CLK_IN};
-    for (unsigned i = 0; i < 6; i++) {
+    const unsigned ins[] = {CIA2_GPIO_PC, CIA2_GPIO_PA2, CIA2_GPIO_DATA_IN, CIA2_GPIO_CLK_IN};
+    for (unsigned i = 0; i < 4; i++) {
         gpio_init(ins[i]);
         gpio_disable_pulls(ins[i]);
         gpio_put(ins[i], false);  // open drain: the output enable pulls low
@@ -49,6 +116,7 @@ void board_init(void) {
         gpio_disable_pulls(g);
         gpio_put(g, false);
     }
+    bank_init();
 }
 
 #define IN_MASK ((1u << CIA2_GPIO_VA14N) | (1u << CIA2_GPIO_VA15N) | (1u << CIA2_GPIO_PA2) | \
@@ -71,8 +139,13 @@ static void __not_in_flash_func(outputs)(uint32_t levels, uint32_t changed) {
         sio_hw->gpio_hi_oe_clr = HI_PORTS & ~hi;
         sio_hw->gpio_hi_oe_set = hi;
     }
+    if (changed == 0xFFFFu) {
+        // After a reset (or at the start): the bank as the levels say. The
+        // state machine sets it after every write.
+        pio_sm_exec(BANK_PIO, BANK_SM, pio_encode_set(pio_pindirs, npa & 0x3u));
+    }
     if (changed & 0xFFu) {
-        const uint32_t lo = ((npa & 0x3u) << CIA2_GPIO_VA14N) | ((npa & 0x4u) << (CIA2_GPIO_PA2 - 2));
+        const uint32_t lo = (npa & 0x4u) << (CIA2_GPIO_PA2 - 2);
         sio_hw->gpio_oe_clr = LO_PA & ~lo;
         sio_hw->gpio_oe_set = lo;
         // Serial bus through U1602 (inverting): a high PA3 to PA5 pulls ATN,
@@ -106,6 +179,7 @@ const cia_board_t board = {.pins = pins,
                            .pins_only = 0xC0u,
                            .pc_mask = 1u << CIA2_GPIO_PC,
                            .timer_togl = &sio_hw->gpio_hi_oe_togl,
-                           .timer_shift = 14 - (33 - 32)};
+                           .timer_shift = 14 - (33 - 32),
+                           .port_a = port_a};
 
 #endif

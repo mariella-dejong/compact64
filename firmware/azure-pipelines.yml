@@ -100,7 +100,7 @@ stages:
               test -x "${PIOASM}"
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
-                         firmware/libraries/Compact64Cia/src/cia_bus.pio; do
+                         firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2

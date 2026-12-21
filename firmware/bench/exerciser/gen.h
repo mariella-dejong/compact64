@@ -43,9 +43,10 @@ enum {
     CK_RAM_R, CK_RAM_RB, CK_BASIC, CK_KERNAL, CK_CHAR, CK_COL_R, CK_COL_RB,
     CK_VIC_RAM, CK_VIC_CHAR, CK_CACC_RAM, CK_CACC_COL, CK_RELEASE,
     // CIA mode (gen_cia.c): reads by register group, ~IRQ every cycle, and the
-    // output pins: port lines, CIA 2's serial bus outputs, ~PC, CNT and SP.
+    // output pins: port lines, CIA 2's serial bus outputs, ~PC, CNT and SP,
+    // and CIA 2's VIC-II bank (~VA14, ~VA15: PA0, PA1, not in cia_out).
     CK_CIA_PORT, CK_CIA_REG, CK_CIA_TIMER, CK_CIA_TOD, CK_CIA_ICR, CK_CIA_IRQ,
-    CK_CIA_OUT, CK_CIA_SERIAL, CK_CIA_PC, CK_CIA_SP,
+    CK_CIA_OUT, CK_CIA_SERIAL, CK_CIA_PC, CK_CIA_SP, CK_CIA_BANK,
     CK_COUNT
 };
 extern const char *const ex_check_names[CK_COUNT];
@@ -73,6 +74,8 @@ typedef struct {
     int32_t speed;        // percent of the real cycle rate
     int32_t cycles;       // cycles per batch
     int32_t bank;         // VIC-II bank 0 to 3, or 4 for a random bank per batch
+    int32_t bank_switch;  // percent of cycles in which the bank changes, as after a write to CIA 2's $DD00
+    int32_t bank_at;      // ... ns after PHI2 falls (the cycle starts) at which ~VA14 and ~VA15 change
     int32_t weight[K_COUNT];
     // CIA mode (gen_cia.c).
     int32_t cia_w_idle;   // weights: cycle without an access to the CIA,

@@ -1,0 +1,49 @@
+; SPDX-License-Identifier: Apache-2.0
+; SPDX-FileCopyrightText: 2026 Compact 64 contributors
+;
+; CIA 2's VIC-II bank (board_cia2.c, #184). PIO1, GPIO base 0.
+;
+; Generated header: pioasm -v 1 -o c-sdk cia_bank.pio cia_bank.pio.h (the
+; Arduino tools do not run pioasm; see firmware/README.md).
+
+; ~VA14 (PA0, GPIO16) and ~VA15 (PA1, GPIO17) change when PHI2 falls at the
+; end of a write to PRA or DDRA, as a 6526's port does, so that the VIC-II's
+; fetch in the next phi1 is from the new bank: U1401 needs the bank about
+; 160 ns after the fall, and the bus loop on core 1 sets the port lines
+; hundreds of ns later. The access is known at the rise, as for cia_rise
+; (cia_bus.pio), so that little is left to do after the fall: D1 and D0 of
+; the write pick the entry of the RX FIFO, used as four registers, with the
+; pin directions (1 pulls the line low) after the write: bits 0 and 1 for a
+; write to PRA (DDRA and not D), bits 2 and 3 for one to DDRA (D and not
+; PRA). The CPU keeps them up to date after every write to either and after
+; a reset. IN base GPIO0, IN_COUNT 27; jmp_pin PHI2 (GPIO24); OUT and SET
+; base GPIO16, 2 pins; OUT shifts right.
+.program cia_bank
+.fifo txget
+.wrap_target
+top:
+    wait 1 gpio 24
+    mov osr, pins           ; the access
+    out null, 8             ; D0 to D7: not valid yet
+    out x, 1                ; A0
+    jmp x-- skip
+    out y, 1                ; A1: PRA (0) or DDRA (1)
+    out x, 2                ; A3, A2
+    jmp x-- skip
+    out null, 13            ; GPIO12 to GPIO24
+    out x, 2                ; R/~W, ~CS: a write, and the CIA selected
+    jmp x-- skip
+    mov x, y
+hold:
+    mov osr, pins           ; until PHI2 falls: the last sample with it high
+    jmp pin hold
+    out y, 2                ; D1, D0: the entry
+    mov osr, rxfifo[y]
+    jmp !x put
+    out null, 2             ; DDRA
+put:
+    out pindirs, 2
+.wrap
+skip:
+    wait 0 gpio 24
+    jmp top

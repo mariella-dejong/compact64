@@ -161,6 +161,20 @@ synchronizer.
    firmware runs the core at 1.20 V; `info` shows the setting as `vreg`
    (11 is 1.10 V, 13 is 1.20 V).
 
+9. **VIC-II bank switches (#184):**
+
+   ```sh
+   tools/bench/bench.py sweep bank_at 100 220 10 --ex <port> --dut <port> \
+       --batches 100 --set bank_switch=20
+   ```
+
+   In a fifth of the cycles the bank changes `bank_at` ns after `PHI2`
+   falls, as CIA 2 changes it after a write to `$DD00` or `$DD02` in the
+   cycle before, and the VIC-II reads in that cycle must come from the new
+   bank (about 10,000 switches per step). Measured at 300 MHz: no errors up
+   to 160 ns at 100 % PAL and up to 140 ns at 110 % (the VIC-II address
+   comes sooner); 7 at 170 ns and 100 %, then more and more.
+
 ## Exerciser commands
 
 | Command | Does |
@@ -209,6 +223,8 @@ README timing notes, to be replaced by measurements on the prototype (#158).
 | `speed` | 100 | Percent of the real cycle rate |
 | `cycles` | 512 | Cycles per batch |
 | `bank` | 4 | VIC-II bank 0 to 3; 4 picks one per batch |
+| `bank_switch` | 0 | Percent of cycles in which the bank changes, as after a write to CIA 2's `$DD00`: the VIC-II reads of that cycle are from the new bank |
+| `bank_at` | 100 | ... ns after `PHI2` falls at which `~VA14` and `~VA15` change |
 | `w_*` | | Weights of the half-cycle kinds (`gen.h`) |
 | `cia_*` | | CIA mode only, see [CIA mode](#cia-mode) |
 
@@ -413,10 +429,11 @@ previous cycle, so a change has about 0.9 us at 100 % PAL:
 
 | Check | Pins |
 | ----- | ---- |
-| `cia_out` | the port lines, with CIA 2's VIC-II bank (`~VA14`, `~VA15`) and PB6 and PB7 as timer outputs |
+| `cia_out` | the port lines, with PB6 and PB7 as timer outputs |
 | `cia_serial` | CIA 2's serial bus outputs (GPIO36, GPIO38, GPIO39) |
 | `cia_pc` | CIA 2's `~PC` |
 | `cia_sp` | `CNT` and `SP`, in batches in which the exerciser does not drive them |
+| `cia_bank` | CIA 2's VIC-II bank, `~VA14` and `~VA15` (PA0 and PA1) |
 
 For these, `n` counts the cycles after a change that can be seen, and `err`
 every wrong sample. The lines are open drain, except the serial bus outputs,
@@ -541,6 +558,7 @@ the write:
 | CIA 1 port lines | 169 | 350 | 450 |
 | CIA 2 serial bus outputs | 65 | 400 | 450 |
 | CIA 2 port lines | 189 | 400 | 600 |
+| CIA 2 VIC-II bank (`~VA14`, `~VA15`) | 69 | 50 | 50 |
 | CIA 2 `~PC` | 484 | 250 | 400 |
 | `CNT` and `SP` | 11018 | 350 | 800 |
 
@@ -550,9 +568,42 @@ everything else sooner. The datasheet of the 1 MHz 6526 allows at most
 960 ns (T_PD, output delay from `PHI2`).
 
 The `CNT` and `SP` row is from serial programs (`--set cia_poll=100 --set
-cia_poll_serial=100 --set cia_serial=0`) on CIA 2, the other rows from
+cia_poll_serial=100 --set cia_serial=0`) on CIA 2, the VIC-II bank row from
+500 batches with the defaults (also at 110 %), the other rows from
 `--set cia_poll=0`. The controller's own count of `CNT` does not depend on
-this delay.
+this delay. At 80 ns and 100 %, and only there, every group shows a few more
+late changes than at 70 and 90 ns, also `CNT` and `SP`, which nothing here
+changed: the exerciser's sample point, not the controller.
+
+**The VIC-II bank (#184):** on the original board the VIC-II's fetch in the
+first half of the cycle after a write to `$DD00` or `$DD02` is already from
+the new bank (VICE, `c64gluelogic.c`, discrete glue logic as on the 250407
+board; the custom glue IC of later boards has quirks that this board does
+not need). The bus loop sets the port lines 400 to 600 ns after `PHI2`
+falls, too late for that fetch: U1401 needs the bank within about 160 ns
+(see step 9 of [Running](#running)). So a state machine on PIO1 sets
+`~VA14` and `~VA15` itself (`firmware/cia/cia_bank.pio`). At the rise it
+looks whether the access is a write to PRA or DDRA; when `PHI2` falls, D1
+and D0 of the write pick one of four words: the lines to pull low after the
+write. The bank lines then follow 50 ns after the fall, at 100 % and 110 %.
+These are falling edges. On the board the 4.7k pull-ups to +5V add about
+0.1 us to a rising edge (main board README), which makes about 150 ns,
+against U1401's 160 ns at 100 % and 140 ns at 110 %: too little margin for
+a released line.
+
+The four words depend on PRA and DDRA, so the CPU changes them after a
+write to either (`cia_board_t.port_a`): a DMA channel copies them from a
+table of all 16 cases, and the CPU also sets the lines once more. It does
+so in the next cycle's wait for the fall of `PHI2`, or at the end of that
+cycle's pass if it has no time to wait: done at the end of the write's own
+pass, it made `CNT` and `SP` late at 110 % in one program of 1,000. A 6510
+writes to `$DD00` or `$DD02` again 3 cycles later at the earliest. The
+random accesses of `cia_cpu 0` can come sooner; the lines are then wrong
+for a cycle. `lagging` (out of 102,400 cycles) went from about 300 to 480
+at 100 % and from 600 to 770 at 110 %, without errors; at 115 % to 130 %
+both builds have about the same errors (0, 0, 6 and 929 against 0, 1, 6
+and 928 before). CIA 1's loop does not test for it (`CIA_CORE_PORT_A` is 0
+in a build for CIA 1) and is the same as before.
 
 **Not covered** in CIA mode: code run from the CIA's registers and DMA from
 the expansion port (see above); the rise time of the open-drain lines with the
@@ -567,7 +618,8 @@ during a batch (they change only between batches); RESTORE during traffic
 own protocol and other kinds of fast loader than the one of `cia_drive`,
 and the drive's automatic answer to ATN (its loader is assumed to have
 switched it off); CLK and DATA rising slower than the bus's pull-ups
-allow.
+allow; CIA 2 and U1401 together: the bank lines are timed on each of them
+alone, the rising edges of `~VA14` and `~VA15` not at all.
 
 ## Simulation
 
