@@ -158,6 +158,7 @@ typedef struct {
     uint32_t levels_in_pins;      // the port output levels that pins() depends on (board->refresh())
     uint32_t timer_late;          // PB6 and PB7 among those, which outputs() takes
     uint32_t (*pins_fn)(uint32_t, uint32_t, uint32_t);  // board->pins, or ->pins_levels with levels_in_pins
+    uint32_t port_a_given;  // PRA and DDRA bits 0 and 1 as last given to board->port_a, or ~0
 } loop_t;
 
 static loop_t __scratch_x("cia") L;
@@ -412,6 +413,17 @@ static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia
     show_serial(CIA_CORE_CNT | CIA_CORE_SP, false);
     L.levels = cia_core_levels(k);  // all released
     board->outputs(L.levels, 0xFFFFu);
+    L.port_a_given = ~0u;
+}
+
+// After a write to PRA or DDRA, or a reset: board->port_a, if bits 0 and 1
+// of either changed (CIA 2's VIC-II bank; the board takes no more).
+static void __attribute__((noinline)) __not_in_flash_func(port_a)(const cia_t *cia, const cia_board_t *board) {
+    const uint32_t given = (cia->pra & 3u) | ((cia->ddra & 3u) << 2);
+    if (given != L.port_a_given) {
+        L.port_a_given = given;
+        board->port_a(cia->pra, cia->ddra);
+    }
 }
 
 // One pass per cycle, the same for every cycle. It begins at the PHI2 rise
@@ -512,6 +524,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
 // CIA_CORE_SERIAL.
 #define CHG_PC 0x20u      // ~PC goes low: port B was accessed
 #define CHG_PC_OFF 0x40u  // and goes high again in the cycle after
+#define CHG_PORT_A_LATE 0x400u  // board->port_a waited a pass for time to spare
 
 void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board_flash) {
     (void)save_and_disable_interrupts();
@@ -544,7 +557,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     resync();
     pio->fdebug = STALL;
 
-    uint32_t chg = 0;  // what is still to be shown or set
+    uint32_t chg = CIA_CORE_PORT_A;  // what is still to be shown or set
     for (;;) {
         while (pio->fstat & EMPTY_RISE) {
         }
@@ -615,7 +628,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 while (pio->fstat & EMPTY_CYCLE) {
                 }
                 (void)pio->rxf[SM_CYCLE];
-                chg = CIA_CORE_PORTS | CIA_CORE_TOD;
+                chg = CIA_CORE_PORTS | CIA_CORE_TOD | CIA_CORE_PORT_A;
                 // The model's inputs are high after a reset; ~RESET stays
                 // high in prev, so that each cycle of it comes here, and
                 // the first one after it too.
@@ -733,6 +746,16 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             t_tod = DWT_CYCCNT;
 #endif
             if (!fell) {
+                // CIA 2's VIC-II bank table after a write to PRA or DDRA, in
+                // the wait for the fall, if PHI2 has not fallen yet. The
+                // next write to either comes 3 cycles later at the earliest,
+                // after 2 cycles without a write.
+                if (__builtin_expect(chg & CIA_CORE_PORT_A, 0) && !behind && (pio->fstat & EMPTY_CYCLE)) {
+                    chg &= ~(CIA_CORE_PORT_A | CHG_PORT_A_LATE);
+                    if (board.port_a) {
+                        port_a(cia, &board);
+                    }
+                }
                 // Behind, PHI2 has fallen: the next rise is in.
                 while (!behind && (pio->fstat & EMPTY_CYCLE)) {
                 }
@@ -786,11 +809,11 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
 #endif
 
         // Off the critical path: PB6 and PB7 as timer outputs, ~PC, CNT and
-        // SP, the counters.
+        // SP, CIA 2's VIC-II bank (board->port_a), the counters.
         if (levels_chg) {
             set_outputs();
         }
-        if (chg & (CHG_PC | CHG_PC_OFF | CIA_CORE_SERIAL)) {
+        if (chg & (CHG_PC | CHG_PC_OFF | CIA_CORE_SERIAL | CIA_CORE_PORT_A)) {
             if (chg & CIA_CORE_SERIAL) {
                 show_serial_now();
             }
@@ -800,6 +823,19 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             } else if (chg & CHG_PC_OFF) {
                 sio_hw->gpio_oe_clr = board.pc_mask;
                 chg &= ~CHG_PC_OFF;
+            }
+            // The bank table, if the next pass had no time to spare for it
+            // in its wait for the fall (above): here, one cycle after the
+            // write.
+            if (chg & CIA_CORE_PORT_A) {
+                if (chg & CHG_PORT_A_LATE) {
+                    chg &= ~(CIA_CORE_PORT_A | CHG_PORT_A_LATE);
+                    if (board.port_a) {
+                        port_a(cia, &board);
+                    }
+                } else {
+                    chg |= CHG_PORT_A_LATE;
+                }
             }
         }
 #if CIA_BUS_TRACE

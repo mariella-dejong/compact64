@@ -91,6 +91,7 @@ static const uint16_t port_input_only[2] = {0, 0x00C0};
 #define OUT_PC OUT_BIT(CIA2_GPIO_PC)
 #define OUT_SP (OUT_BIT(CIA_GPIO_CNT) | OUT_BIT(CIA_GPIO_SP))
 #define OUT_SERIAL (OUT_BIT(CIA2_GPIO_ATN_OUT) | OUT_BIT(CIA2_GPIO_CLK_OUT) | OUT_BIT(CIA2_GPIO_DATA_OUT))
+#define OUT_BANK (OUT_BIT(CIA2_GPIO_VA14N) | OUT_BIT(CIA2_GPIO_VA15N))
 
 static uint32_t pc_cycle;     // last cycle with an access to PRB
 static bool pc_seen;          // there was one in this batch
@@ -671,10 +672,11 @@ static uint32_t build_cia_batch(uint32_t seed, ex_lists_t *l, uint64_t *first, u
 static bool check_outputs(uint32_t i, uint32_t got, ex_stats_t *st, uint8_t *check) {
     const rec_t *r = &recs[i];
     const uint32_t serial = p->cia_unit == 2 ? OUT_SERIAL : 0;
-    const uint32_t groups[] = {~(serial | OUT_PC | OUT_SP), serial, OUT_PC, OUT_SP};
+    const uint32_t bank = p->cia_unit == 2 ? OUT_BANK : 0;
+    const uint32_t groups[] = {~(serial | OUT_PC | OUT_SP | bank), serial, OUT_PC, OUT_SP, bank};
     const uint32_t changed = i ? recs[i - 1].mask_o & r->mask_o & (recs[i - 1].exp_o ^ r->exp_o) : 0;
     const uint32_t wrong = (got ^ r->exp_o) & r->mask_o;
-    for (unsigned g = 0; g < 4; g++) {
+    for (unsigned g = 0; g < 5; g++) {
         st->n[CK_CIA_OUT + g] += (changed & groups[g]) != 0;
         if (wrong & groups[g]) {
             st->err[CK_CIA_OUT + g]++;

@@ -43,7 +43,7 @@ const char *const ex_check_names[CK_COUNT] = {
     "ram_read", "ram_readback", "basic", "kernal", "char", "color_read", "color_readback",
     "vic_ram", "vic_char", "cacc_ram", "cacc_color", "release",
     "cia_port", "cia_reg", "cia_timer", "cia_tod", "cia_icr", "cia_irq",
-    "cia_out", "cia_serial", "cia_pc", "cia_sp",
+    "cia_out", "cia_serial", "cia_pc", "cia_sp", "cia_bank",
 };
 
 #define P(name) {#name, &ex_params.name}
@@ -52,7 +52,7 @@ const ex_param_ref_t ex_param_refs[] = {
     P(half_ns), P(t_cas), P(t_addr), P(t_vaddr), P(t_dv), P(t_setup),
     P(t_cas_rise), P(d_casram), P(t_col), P(t_pla), P(t_dhold),
     P(t_pre_start), P(t_pre_end), P(t_rel_drive), P(t_rel_sample),
-    P(sample_mode), P(sample_off), P(speed), P(cycles), P(bank),
+    P(sample_mode), P(sample_off), P(speed), P(cycles), P(bank), P(bank_switch), P(bank_at),
     W(v_refresh, K_V_REFRESH), W(v_ram, K_V_RAM), W(v_char, K_V_CHAR),
     W(ram_r, K_C_RAM_R), W(ram_w, K_C_RAM_W), W(basic, K_C_BASIC), W(kernal, K_C_KERNAL),
     W(char, K_C_CHAR), W(col_r, K_C_COL_R), W(col_w, K_C_COL_W), W(idle, K_C_IDLE),
@@ -88,6 +88,8 @@ void ex_params_default_pal(void) {
     ex_params.speed = 100;
     ex_params.cycles = 512;
     ex_params.bank = 4;
+    ex_params.bank_switch = 0;
+    ex_params.bank_at = 100;
     const int32_t w[K_COUNT] = {
         [K_V_REFRESH] = 1, [K_V_RAM] = 6, [K_V_CHAR] = 2,
         [K_C_RAM_R] = 4, [K_C_RAM_W] = 3, [K_C_BASIC] = 1, [K_C_KERNAL] = 2, [K_C_CHAR] = 1,
@@ -377,6 +379,7 @@ void sample(uint32_t t, const rec_t *r) {
 
 float ks, kd;  // ticks per ns: cycle times (scaled), chip delays
 static uint32_t bank;
+static uint32_t bank_rng;  // bank_switch: its own, so that the traffic stays the same
 
 static uint32_t sample_tick(uint32_t end, uint32_t fall) {
     return p->sample_mode ? DL(fall, p->sample_off) : SC(end, -p->t_setup);
@@ -702,6 +705,7 @@ static const int cpu_kinds[] = {K_C_RAM_R, K_C_RAM_W, K_C_BASIC, K_C_KERNAL, K_C
 static uint32_t build_batch(uint32_t seed, ex_lists_t *l, uint64_t *first) {
     rng = c64bench_hash32(seed) | 1u;
     bank = p->bank >= 0 && p->bank < 4 ? (uint32_t)p->bank : (rnd() & 3u);
+    bank_rng = c64bench_hash32(seed ^ 0x42414E4Bu) | 1u;
     *first = idle_pins();
     lists_begin(seed, *first);
 
@@ -719,6 +723,17 @@ static uint32_t build_batch(uint32_t seed, ex_lists_t *l, uint64_t *first) {
         const uint32_t s2 = t0 + (uint32_t)lroundf((float)(2 * c + 2) * half);
         const int kv = pick(vic_kinds, sizeof(vic_kinds) / sizeof(vic_kinds[0]));
         const int kc = pick(cpu_kinds, sizeof(cpu_kinds) / sizeof(cpu_kinds[0]));
+        if (p->bank_switch > 0 && c > 0) {
+            // A bank switch, as CIA 2 makes it after a write in the cycle
+            // before: ~VA14 and ~VA15 change bank_at ns after PHI2 falls,
+            // and this cycle's VIC-II reads are from the new bank.
+            bank_rng = c64bench_hash32(bank_rng);
+            if ((int32_t)(bank_rng % 100u) < p->bank_switch) {
+                bank = (bank + 1u + (bank_rng >> 8) % 3u) & 3u;
+                w_set(DL(s0, p->bank_at), M_VA14N | M_VA15N,
+                      ((bank & 1u) ? 0 : M_VA14N) | ((bank & 2u) ? 0 : M_VA15N));
+            }
+        }
         gen_vic_half(s0, s1, kv, false, c);
         if (kc == K_B_CACC) {
             gen_vic_half(s1, s2, K_B_CACC, true, c);  // AEC stays low, PHI2 high

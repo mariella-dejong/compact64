@@ -89,6 +89,15 @@ typedef struct {
 #define CIA_CORE_LEVELS 0x10u
 #define CIA_CORE_SERIAL 0x80u
 #define CIA_CORE_SERIAL_DIR 0x100u  // and the direction has changed
+// PRA or DDRA was written: CIA 2's VIC-II bank (cia_board_t.port_a). 0 in a
+// build for CIA 1 (CIA_UNIT 1, as build.sh gives it), so that its bus loop
+// does not test for it: even that makes it slower (#184). Without CIA_UNIT,
+// as for the sketch (firmware/cia/board.h), CIA 2.
+#if defined(CIA_UNIT) && CIA_UNIT == 1
+#define CIA_CORE_PORT_A 0u
+#else
+#define CIA_CORE_PORT_A 0x200u
+#endif
 
 // cia_core.c
 void cia_core_init(cia_core_t *k, const cia_t *cia);  // after cia_reset()
@@ -285,7 +294,7 @@ CIA_INLINE unsigned cia_core_write_late(cia_core_t *k, cia_t *cia, const cia_cor
     case CIA_PRA:
         cia->pra = (uint8_t)d;
         cia_core_ports(k, cia);
-        return CIA_CORE_PORTS | CIA_CORE_LEVELS;
+        return CIA_CORE_PORTS | CIA_CORE_LEVELS | CIA_CORE_PORT_A;
     case CIA_PRB:
         cia->prb = (uint8_t)d;
         cia_core_ports(k, cia);
@@ -293,7 +302,7 @@ CIA_INLINE unsigned cia_core_write_late(cia_core_t *k, cia_t *cia, const cia_cor
     case CIA_DDRA:
         cia->ddra = (uint8_t)d;
         cia_core_ports(k, cia);
-        return CIA_CORE_PORTS | CIA_CORE_LEVELS;
+        return CIA_CORE_PORTS | CIA_CORE_LEVELS | CIA_CORE_PORT_A;
     case CIA_DDRB:
         cia->ddrb = (uint8_t)d;
         cia_core_ports(k, cia);
