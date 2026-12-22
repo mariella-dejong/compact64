@@ -3643,6 +3643,12 @@
 		(uuid "35769097-4a39-4fc5-997f-d99346b1ff0f")
 	)
 	(junction
+		(at 200.66 153.67)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "4213d1d8-16b6-4b05-9ffc-b73ad21be8f7")
+	)
+	(junction
 		(at 247.65 25.4)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -3677,12 +3683,6 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "6c6b7f39-3aaf-40b7-b557-9c37cb5396ef")
-	)
-	(junction
-		(at 194.31 153.67)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "729b6466-af6b-4609-8eeb-0523bf328e70")
 	)
 	(junction
 		(at 47.625 109.22)
@@ -4090,16 +4090,6 @@
 	)
 	(wire
 		(pts
-			(xy 194.31 153.67) (xy 194.31 152.4)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "16eb1ffe-f20d-4a43-98d1-7e4a65541128")
-	)
-	(wire
-		(pts
 			(xy 203.2 118.745) (xy 218.44 118.745)
 		)
 		(stroke
@@ -4480,7 +4470,7 @@
 	)
 	(wire
 		(pts
-			(xy 214.63 153.67) (xy 194.31 153.67)
+			(xy 190.5 153.67) (xy 200.66 153.67)
 		)
 		(stroke
 			(width 0)
@@ -4840,6 +4830,16 @@
 	)
 	(wire
 		(pts
+			(xy 200.66 153.67) (xy 214.63 153.67)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "acd29f86-31ed-457c-84c5-85fcd6047507")
+	)
+	(wire
+		(pts
 			(xy 274.32 22.86) (xy 274.32 24.13)
 		)
 		(stroke
@@ -4987,16 +4987,6 @@
 			(type default)
 		)
 		(uuid "d736925e-b5a5-400b-82d0-150c9c61e452")
-	)
-	(wire
-		(pts
-			(xy 190.5 153.67) (xy 194.31 153.67)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "db613d69-b785-4356-98e7-b7dc31afc3b2")
 	)
 	(wire
 		(pts
@@ -8325,82 +8315,6 @@
 	)
 	(symbol
 		(lib_id "power:+3V3")
-		(at 194.31 144.78 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "64b00119-9b15-43c2-992e-375c13483be2")
-		(property "Reference" "#PWR01351"
-			(at 194.31 148.59 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "+3V3"
-			(at 193.929 140.335 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 194.31 144.78 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 194.31 144.78 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" ""
-			(at 194.31 144.78 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "9aee6bf8-5e49-4e03-99aa-b05acc448571")
-		)
-		(instances
-			(project "compact64"
-				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/4b52abbb-3e27-44dc-ae12-3c6856102545"
-					(reference "#PWR01351")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "power:+3V3")
 		(at 65.405 106.68 0)
 		(unit 1)
 		(body_style 1)
@@ -11187,7 +11101,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 194.31 148.59 180)
+		(at 200.66 157.48 180)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -11195,32 +11109,31 @@
 		(on_board yes)
 		(in_pos_files yes)
 		(dnp no)
-		(fields_autoplaced yes)
-		(uuid "c8045404-f36a-479c-aca6-05b54de5ce9e")
+		(uuid "c974773e-be77-43fb-ac0d-a80d3be2e299")
 		(property "Reference" "R307"
-			(at 196.85 147.3199 0)
+			(at 207.518 156.21 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 			)
 		)
-		(property "Value" "10k"
-			(at 196.85 149.8599 0)
+		(property "Value" "4.7k"
+			(at 206.756 158.75 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0402_1005Metric"
-			(at 196.088 148.59 90)
+			(at 202.438 157.48 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -11231,7 +11144,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 194.31 148.59 0)
+			(at 200.66 157.48 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -11242,7 +11155,7 @@
 			)
 		)
 		(property "Description" "Resistor"
-			(at 194.31 148.59 0)
+			(at 200.66 157.48 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -11252,8 +11165,8 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C25744"
-			(at 194.31 148.59 90)
+		(property "LCSC Part #" "C25900"
+			(at 200.66 157.48 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -11262,12 +11175,12 @@
 					(size 1.27 1.27)
 				)
 			)
-		)
-		(pin "2"
-			(uuid "0ec1d1e3-8cc2-4d10-afd7-ae56aea18814")
 		)
 		(pin "1"
-			(uuid "77b719b6-5949-4c41-ac4d-f225d23c2740")
+			(uuid "da65939d-00de-4392-a72c-3ada534b419d")
+		)
+		(pin "2"
+			(uuid "e36f06d3-4c62-40d3-b98b-91b95a104635")
 		)
 		(instances
 			(project "compact64"
@@ -11507,6 +11420,85 @@
 			(project "compact64"
 				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/4b52abbb-3e27-44dc-ae12-3c6856102545"
 					(reference "#PWR01025")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "power:GND")
+		(at 200.66 161.29 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(uuid "cf0b8ac9-b337-41d3-8068-4155d8331f90")
+		(property "Reference" "#PWR01037"
+			(at 200.66 167.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "GND"
+			(at 200.66 166.37 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 200.66 161.29 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 200.66 161.29 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Power symbol creates a global label with name \"Earth\""
+			(at 200.66 161.29 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "47f41336-150a-403e-b3a6-fe26403eb015")
+		)
+		(instances
+			(project "compact64"
+				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57/4b52abbb-3e27-44dc-ae12-3c6856102545"
+					(reference "#PWR01037")
 					(unit 1)
 				)
 			)
