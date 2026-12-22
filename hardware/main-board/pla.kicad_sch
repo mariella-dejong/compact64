@@ -5518,7 +5518,7 @@
 				(justify right)
 			)
 		)
-		(property "Value" "74LS244"
+		(property "Value" "74LVC244A"
 			(at 38.0431 104.14 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5529,7 +5529,7 @@
 				(justify right)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Package_SO:TSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.15x3.35mm"
 			(at 34.925 121.92 0)
 			(hide yes)
 			(show_name no)
@@ -5552,6 +5552,17 @@
 			)
 		)
 		(property "Description" "Octal Buffer and Line Driver With 3-State Output, active-low enables, non-inverting outputs"
+			(at 34.925 121.92 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C6079"
 			(at 34.925 121.92 0)
 			(hide yes)
 			(show_name no)
@@ -6468,7 +6479,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "74LS244"
+		(property "Value" "74LVC244A"
 			(at 108.1883 105.41 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6479,7 +6490,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Package_SO:TSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.15x3.35mm"
 			(at 106.045 123.19 0)
 			(hide yes)
 			(show_name no)
@@ -6502,6 +6513,17 @@
 			)
 		)
 		(property "Description" "Octal Buffer and Line Driver With 3-State Output, active-low enables, non-inverting outputs"
+			(at 106.045 123.19 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C6079"
 			(at 106.045 123.19 0)
 			(hide yes)
 			(show_name no)
@@ -7080,7 +7102,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "74LS244"
+		(property "Value" "74LVC244A"
 			(at 138.6683 133.35 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7091,7 +7113,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Package_SO:TSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.15x3.35mm"
 			(at 136.525 151.13 0)
 			(hide yes)
 			(show_name no)
@@ -7114,6 +7136,17 @@
 			)
 		)
 		(property "Description" "Octal Buffer and Line Driver With 3-State Output, active-low enables, non-inverting outputs"
+			(at 136.525 151.13 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C6079"
 			(at 136.525 151.13 0)
 			(hide yes)
 			(show_name no)
@@ -9987,7 +10020,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "74LS244"
+		(property "Value" "74LVC244A"
 			(at 202.8033 71.755 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9998,7 +10031,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" ""
+		(property "Footprint" "Package_SO:TSSOP-20-1EP_4.4x6.5mm_P0.65mm_EP2.15x3.35mm"
 			(at 200.66 89.535 0)
 			(hide yes)
 			(show_name no)
@@ -10021,6 +10054,17 @@
 			)
 		)
 		(property "Description" "Octal Buffer and Line Driver With 3-State Output, active-low enables, non-inverting outputs"
+			(at 200.66 89.535 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC Part #" "C6079"
 			(at 200.66 89.535 0)
 			(hide yes)
 			(show_name no)
