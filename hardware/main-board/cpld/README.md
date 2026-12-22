@@ -25,8 +25,7 @@ the chip-specific parts are in `ice40/`.
 | `ice40/casram_delay_ice40.v` | The `~CASRAM` delay element for the iCE40 |
 | `ice40/build.sh` | Builds `u301.bin` and `timing.txt` |
 | `ice40/timing.py` | Pin-to-pin timing of the routed design |
-| `ice40/u301.bin` | The configuration file that the supervisor loads (#86) |
-| `ice40/timing.txt` | Timing of `u301.bin` |
+| `ice40/timing.txt` | Timing of `u301.bin`, the configuration file that the supervisor loads (#86); `u301.bin` itself is built, not committed |
 
 ## Logic
 
@@ -146,10 +145,10 @@ two minutes and stops with an error at the first failure.
   `HEARTBEAT = 0` it stays low.
 - **Yosys:** synthesises the design to generic gates (`synth`, `check
   -assert`) as a syntax and sanity check.
-- **iCE40 build:** runs `ice40/build.sh` and checks that it reproduces the
-  committed `ice40/u301.bin`. With other tool versions the file may differ;
-  the script then warns.
-- **The configuration file:** reads the committed `ice40/u301.bin` back into
+- **iCE40 build:** runs `ice40/build.sh` and checks that its timing report
+  matches the committed `ice40/timing.txt`. With other tool versions it may
+  differ; the script then warns (with `STRICT_BUILD=1`, it fails).
+- **The configuration file:** reads the `u301.bin` of that build back into
   Verilog (`iceunpack`, `icebox_vlog`) and runs the same 2^21 sweep and the
   `PLA_ENABLE` low check on it. This checks the file that goes to the
   board, after synthesis, placement and routing, including the delay chain.
@@ -157,7 +156,7 @@ two minutes and stops with an error at the first failure.
 Result on 2026-12-22: 1298 of 1298 memory map cells, 2,097,152 of 2,097,152
 vectors for the HDL and for `u301.bin`, 65,536 vectors with `PLA_ENABLE`
 low for both, the five `~CASRAM` timing cases and the heartbeat test pass.
-Yosys reports no problems. The build reproduces `u301.bin`. A separate run
+Yosys reports no problems. The build reproduces `timing.txt`. A separate run
 checked the heartbeat of `u301.bin` over 2^21 edges of `~CAS`. The test
 does find errors: changed equations (for example `BA` left out of the I/O
 select, `~CIA2` on the wrong address, the Ultimax condition left out of
@@ -273,34 +272,40 @@ logic cells.
 
 ## Configuration file
 
-`ice40/u301.bin` is the file the supervisor loads into U301 over SPI at
-every power-up (#86); the iCE40 keeps its configuration in SRAM. It is in
-the repository, so that nobody needs the tools to build the board. Rebuild
-it after every change to `u301.v`, `ice40/casram_delay_ice40.v` or
-`ice40/u301.pcf`:
+`u301.bin` is the file the supervisor loads into U301 over SPI at every
+power-up (#86); the iCE40 keeps its configuration in SRAM. It is not in the
+repository: the pipeline builds it, tests it and publishes it.
 
-```sh
-OSS_CAD_SUITE=/path/to/oss-cad-suite hardware/main-board/cpld/ice40/build.sh
-```
+The build is reproducible. With the same sources, the same OSS CAD Suite
+release and the same nextpnr seed, every build gives the same `u301.bin`
+byte for byte, so the same placement and the same `~CASRAM` delay. The
+pipeline pins the release, `2026-12-21`, with its SHA-256.
 
-Then run `test/run.sh`, check `ice40/timing.txt`, and commit both files. The
-supervisor firmware (#86) embeds `u301.bin`, for example as a C array
-generated in its build, so that each firmware carries the matching design.
+- **Pipeline:** the `cpld` job in
+  [`firmware/azure-pipelines.yml`](../../../firmware/azure-pipelines.yml)
+  runs on every pull request that changes `cpld/` or `firmware/`. It runs
+  `test/run.sh` with `STRICT_BUILD=1`, which builds `u301.bin`, checks it
+  exhaustively, and fails if the timing report differs from the committed
+  `ice40/timing.txt`. It publishes the tested file as the artifact
+  `u301-configuration` (`u301-<build>.bin`, with `timing.txt`,
+  `BUILD_INFO.txt` and `SHA256SUMS`). The supervisor firmware (#86) will
+  take `u301.bin` from that job and embed it, for example as a C array.
+- **`timing.txt` stays in the repository:** it is text, so a pull request
+  shows how a change moves the delays, and as the pipeline compares it, a
+  change to the sources or the tools without a new `timing.txt` fails.
+- **After a change** to `u301.v`, `ice40/casram_delay_ice40.v` or
+  `ice40/u301.pcf`, build with the pinned release, check the delays and
+  commit `ice40/timing.txt`:
 
-The file is committed rather than built in the pipeline, because the
-`~CASRAM` delay depends on where the tools place the delay chain: the
-committed file is the one that was tested and timed, and that the prototype
-is measured with (#158). Its size, 32 KB, does not call for Git LFS.
+  ```sh
+  OSS_CAD_SUITE=/path/to/oss-cad-suite-2026-12-21 hardware/main-board/cpld/ice40/build.sh
+  ```
 
-The firmware pipeline ([`firmware/azure-pipelines.yml`](../../../firmware/azure-pipelines.yml))
-runs `test/run.sh` with `STRICT_BUILD=1` on every pull request that changes
-`cpld/`. It uses the OSS CAD Suite release `2026-12-21`, the one that built
-the committed file (see the last line of `ice40/timing.txt`), and fails if
-the build does not reproduce `u301.bin` and `timing.txt` byte for byte, so
-a change to the sources without a rebuild, or a rebuild with other tools,
-does not get merged. To move to newer tools, change the release and its
-checksum in the pipeline, rebuild with that release and commit both files
-in the same pull request.
+  `build.sh` writes `u301.bin` next to `timing.txt`; git ignores it.
+- **Newer tools:** change the release and its checksum in the pipeline and
+  commit the `timing.txt` of that release in the same pull request.
+- **The prototype** is measured with a specific build (#158): note the
+  build number of the `u301-configuration` artifact it was loaded with.
 
 ## Design identification
 

@@ -5,8 +5,8 @@
 # Runs the U301 tests (#93): the reference model's own check, the
 # exhaustive simulation of u301.v against it, the ~CASRAM timing structure,
 # the heartbeat test, a Yosys synthesis check, the iCE40 build, and the same
-# exhaustive simulation of the committed ice40/u301.bin, read back into
-# Verilog. Exits with an error if anything fails.
+# exhaustive simulation of the u301.bin it built, read back into Verilog.
+# Exits with an error if anything fails.
 #
 # Needs Icarus Verilog (iverilog, vvp), Yosys, nextpnr-ice40, the IceStorm
 # tools and Python 3, for example from
@@ -14,9 +14,10 @@
 # the PATH. Takes about two minutes. Runs from any directory.
 #
 # With STRICT_BUILD=1 (as in the pipeline, firmware/azure-pipelines.yml) a
-# build that differs from the committed ice40/u301.bin or ice40/timing.txt
-# is an error; otherwise it is a warning, because other tool versions may
-# place the design differently.
+# build whose timing report differs from the committed ice40/timing.txt is
+# an error; otherwise it is a warning, because other tool versions may
+# place the design differently. With BUILD_OUT set, the tested u301.bin and
+# its timing.txt are copied to that directory.
 
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -68,30 +69,30 @@ grep -E '^ +[0-9]+ +(cells|\$_)' "$work/stat.txt" | awk '!seen[$0]++'
 
 echo "== iCE40 build (ice40/build.sh)"
 OUT="$work/build" "$src/ice40/build.sh" > /dev/null
-build_differs=0
-for f in u301.bin timing.txt; do
-    if cmp -s "$work/build/$f" "$src/ice40/$f"; then
-        echo "the build reproduces ice40/$f"
-    else
-        build_differs=1
-        echo "the build differs from ice40/$f (sources changed, or other" \
-             "tool versions; see ice40/timing.txt)"
-        [[ $f == timing.txt ]] && diff -u "$src/ice40/$f" "$work/build/$f" || true
-    fi
-done
-if [[ $build_differs -eq 1 ]]; then
+if cmp -s "$work/build/timing.txt" "$src/ice40/timing.txt"; then
+    echo "the build reproduces ice40/timing.txt"
+else
+    echo "the timing of the build differs from ice40/timing.txt (sources" \
+         "changed, or other tool versions; see its last line):"
+    diff -u "$src/ice40/timing.txt" "$work/build/timing.txt" || true
     if [[ ${STRICT_BUILD:-0} == 1 ]]; then
-        echo "ERROR: rebuild with ice40/build.sh and commit u301.bin and" \
-             "timing.txt" >&2
+        echo "ERROR: rebuild with ice40/build.sh, check timing.txt and" \
+             "commit it" >&2
         exit 1
     fi
-    echo "WARNING: the committed configuration file does not match the sources"
+    echo "WARNING: ice40/timing.txt does not match the sources"
 fi
 grep 'At the board' "$work/build/timing.txt"
 
-echo "== ice40/u301.bin read back (iceunpack, icebox_vlog), all 2^21 input combinations"
-iceunpack "$src/ice40/u301.bin" "$work/u301.asc"
+echo "== u301.bin of this build read back (iceunpack, icebox_vlog), all 2^21 input combinations"
+iceunpack "$work/build/u301.bin" "$work/u301.asc"
 icebox_vlog -p "$src/ice40/u301.pcf" -d vq100 -n u301 -s "$work/u301.asc" |
     python3 "$here/nonansi.py" > "$work/u301_bin.v"
 iv -o "$work/tbb.vvp" "$work/u301_bin.v" "$here/tb_u301.v"
 sweep "$work/tbb.vvp" "u301.bin"
+
+if [[ -n "${BUILD_OUT:-}" ]]; then
+    mkdir -p "$BUILD_OUT"
+    cp "$work/build/u301.bin" "$work/build/timing.txt" "$BUILD_OUT/"
+    echo "copied the tested u301.bin and timing.txt to $BUILD_OUT"
+fi
