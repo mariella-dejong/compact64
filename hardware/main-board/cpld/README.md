@@ -287,6 +287,21 @@ Then run `test/run.sh`, check `ice40/timing.txt`, and commit both files. The
 supervisor firmware (#86) embeds `u301.bin`, for example as a C array
 generated in its build, so that each firmware carries the matching design.
 
+The file is committed rather than built in the pipeline, because the
+`~CASRAM` delay depends on where the tools place the delay chain: the
+committed file is the one that was tested and timed, and that the prototype
+is measured with (#158). Its size, 32 KB, does not call for Git LFS.
+
+The firmware pipeline ([`firmware/azure-pipelines.yml`](../../../firmware/azure-pipelines.yml))
+runs `test/run.sh` with `STRICT_BUILD=1` on every pull request that changes
+`cpld/`. It uses the OSS CAD Suite release `2026-12-21`, the one that built
+the committed file (see the last line of `ice40/timing.txt`), and fails if
+the build does not reproduce `u301.bin` and `timing.txt` byte for byte, so
+a change to the sources without a rebuild, or a rebuild with other tools,
+does not get merged. To move to newer tools, change the release and its
+checksum in the pipeline, rebuild with that release and commit both files
+in the same pull request.
+
 ## Design identification
 
 The iCE40 has no USERCODE. Because it loses its configuration at every

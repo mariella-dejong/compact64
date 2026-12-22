@@ -12,6 +12,11 @@
 # tools and Python 3, for example from
 # the OSS CAD Suite. Set OSS_CAD_SUITE to its directory if they are not on
 # the PATH. Takes about two minutes. Runs from any directory.
+#
+# With STRICT_BUILD=1 (as in the pipeline, firmware/azure-pipelines.yml) a
+# build that differs from the committed ice40/u301.bin or ice40/timing.txt
+# is an error; otherwise it is a warning, because other tool versions may
+# place the design differently.
 
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -63,11 +68,24 @@ grep -E '^ +[0-9]+ +(cells|\$_)' "$work/stat.txt" | awk '!seen[$0]++'
 
 echo "== iCE40 build (ice40/build.sh)"
 OUT="$work/build" "$src/ice40/build.sh" > /dev/null
-if cmp -s "$work/build/u301.bin" "$src/ice40/u301.bin"; then
-    echo "the build reproduces ice40/u301.bin"
-else
-    echo "WARNING: the build differs from ice40/u301.bin (sources changed," \
-         "or other tool versions; see ice40/timing.txt)"
+build_differs=0
+for f in u301.bin timing.txt; do
+    if cmp -s "$work/build/$f" "$src/ice40/$f"; then
+        echo "the build reproduces ice40/$f"
+    else
+        build_differs=1
+        echo "the build differs from ice40/$f (sources changed, or other" \
+             "tool versions; see ice40/timing.txt)"
+        [[ $f == timing.txt ]] && diff -u "$src/ice40/$f" "$work/build/$f" || true
+    fi
+done
+if [[ $build_differs -eq 1 ]]; then
+    if [[ ${STRICT_BUILD:-0} == 1 ]]; then
+        echo "ERROR: rebuild with ice40/build.sh and commit u301.bin and" \
+             "timing.txt" >&2
+        exit 1
+    fi
+    echo "WARNING: the committed configuration file does not match the sources"
 fi
 grep 'At the board' "$work/build/timing.txt"
 

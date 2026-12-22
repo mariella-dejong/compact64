@@ -88,6 +88,15 @@ agents, with arduino-pico 6.3.2. It:
   `u1401-weact-300mhz-20261125.1.uf2`), a `BUILD_INFO.txt` with the commit,
   and `SHA256SUMS`.
 
+A second job, which also runs on changes to `hardware/main-board/cpld/`,
+checks U301's design (#93): it runs the tests in
+`hardware/main-board/cpld/test/run.sh` and fails if the build does not
+reproduce the committed configuration file `u301.bin` and its timing
+report byte for byte, see
+[Configuration file](../hardware/main-board/cpld/README.md#configuration-file).
+It downloads the pinned OSS CAD Suite release once per agent (about 690 MB,
+checked against its SHA-256) and keeps it in the agent's tools directory.
+
 ### Setting it up in Azure DevOps
 
 1. **New pipeline:** GitHub, repository `mariella-dejong/compact64` (service

@@ -6,6 +6,10 @@
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
 #
+# A second job checks U301's design in hardware/main-board/cpld (#93): the
+# tests, and that the build reproduces the committed u301.bin, which the
+# supervisor firmware embeds, byte for byte.
+#
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
 #
@@ -16,7 +20,8 @@
 # enforce that. The condition on the stage below only catches a setting that
 # was turned on by mistake.
 #
-# Requires agents on pool `linux-x64` with `arduino-cli` on PATH.
+# Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
+# `python3` on PATH.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -29,6 +34,8 @@ trigger:
       - firmware/**
       # The exerciser compiles m6502.h from here (build.sh).
       - tools/cia/third_party/chips/**
+      # U301's design and its configuration file (the cpld job).
+      - hardware/main-board/cpld/**
 
 pr:
   branches:
@@ -39,6 +46,8 @@ pr:
       - firmware/**
       # The exerciser compiles m6502.h from here (build.sh).
       - tools/cia/third_party/chips/**
+      # U301's design and its configuration file (the cpld job).
+      - hardware/main-board/cpld/**
 
 pool:
   name: linux-x64
@@ -53,6 +62,13 @@ variables:
     value: '6.3.2'
   - name: OUT_DIR
     value: '$(Build.ArtifactStagingDirectory)/compact64-firmware'
+  # The OSS CAD Suite release that built hardware/main-board/cpld/ice40/u301.bin
+  # (last line of timing.txt there). Changing it changes the build: rebuild
+  # u301.bin and timing.txt with the new release in the same pull request.
+  - name: OSS_CAD_SUITE_RELEASE
+    value: '2026-12-21'
+  - name: OSS_CAD_SUITE_SHA256
+    value: '1b4061d7cb9ee4ead1d36df36a153a7f4dbbd34a7ae9bc460a7009bb51c0bdb2'
 
 stages:
   - stage: Firmware
@@ -205,3 +221,44 @@ stages:
               echo "Removed $(OUT_DIR) and firmware/build"
             displayName: Clean up build folders
             condition: always()
+
+      - job: cpld
+        displayName: Check U301's design and configuration file
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+              DATE="${OSS_CAD_SUITE_RELEASE//-/}"
+              DEST="$(Agent.ToolsDirectory)/oss-cad-suite/${DATE}"
+              if [ -x "${DEST}/bin/nextpnr-ice40" ]; then
+                echo "OSS CAD Suite ${OSS_CAD_SUITE_RELEASE} already installed in ${DEST}"
+              else
+                TMP="$(Agent.TempDirectory)/oss-cad-suite-${DATE}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}/x"
+                TGZ="${TMP}/oss-cad-suite-linux-x64-${DATE}.tgz"
+                echo "Downloading OSS CAD Suite ${OSS_CAD_SUITE_RELEASE}"
+                curl -fsSL --retry 3 -o "${TGZ}" \
+                  "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/${OSS_CAD_SUITE_RELEASE}/oss-cad-suite-linux-x64-${DATE}.tgz"
+                echo "${OSS_CAD_SUITE_SHA256}  ${TGZ}" | sha256sum -c -
+                tar -xzf "${TGZ}" -C "${TMP}/x"
+                test -x "${TMP}/x/oss-cad-suite/bin/nextpnr-ice40"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/x/oss-cad-suite" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              echo "##vso[task.setvariable variable=OSS_CAD_SUITE]${DEST}"
+            displayName: Install OSS CAD Suite $(OSS_CAD_SUITE_RELEASE)
+
+          - bash: |
+              set -euo pipefail
+              STRICT_BUILD=1 hardware/main-board/cpld/test/run.sh
+            displayName: Test U301's design and check u301.bin
+            env:
+              OSS_CAD_SUITE: $(OSS_CAD_SUITE)
