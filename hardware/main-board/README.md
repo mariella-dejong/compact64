@@ -43,8 +43,8 @@ power-on reset timer is gone: the supervisor now resets the system at
 start-up (#89), see [Soft reset](#soft-reset).
 
 The PLA (U17), the 74LS139 (U15), the 7408 (U27) and the `~AEC` inverter of
-the original board are replaced by a CPLD on the `PLA Replacement` sheet
-(#83), see [PLA replacement](#pla-replacement).
+the original board are replaced by an iCE40 FPGA (U301) with level shifters
+on the `PLA Replacement` sheet (#83, #219), see [PLA replacement](#pla-replacement).
 
 The supervisor has a micro SD card slot (#95), from which it will load disk
 and tape images (#13), see [SD card slot](#sd-card-slot).
@@ -120,7 +120,7 @@ Check them before using software or hardware that depends on them.
     power-up pattern. The same goes for other details of DRAM behaviour,
     such as what ends up in RAM when the 6510 writes to $00 or $01.
 - **Not affected:** bank switching, cartridges and the VIC-II bank
-  selection. The CPLD that replaces the PLA (U301) decodes them as before.
+  selection. The FPGA that replaces the PLA (U301) decodes them as before.
 
 ### CIA 1 is emulated by a microcontroller, and the keyboard is USB
 
@@ -267,19 +267,19 @@ Check them before using software or hardware that depends on them.
   exactly. The colour
   carrier is as accurate as the 25 MHz crystal (10 ppm).
 
-### The PLA is a CPLD
+### The PLA is an FPGA
 
 - **Original C64:** a 906114-01 PLA (U17) decodes the memory map, a 74LS139
   (U15) the I/O area, and a 7408 (U27) and a 7406 gate (U8) make `RDY`,
   `CAEC`, `~COLORAM` and `~AEC`.
-- **Compact 64:** one XC9572XL CPLD (U301) does all of this (#83), with logic
-  written from the PLA's documented equations (#93), see
-  [PLA replacement](#pla-replacement). The supervisor checks its design at
-  start-up and programs it when needed (#86).
+- **Compact 64:** one iCE40HX1K FPGA (U301) with 74LVC244A level shifters
+  does all of this (#83, #219), with logic written from the PLA's documented
+  equations (#93), see [PLA replacement](#pla-replacement). The supervisor
+  loads its design over SPI after power-up (#86).
 - **Affected:**
   - The board does not start without the supervisor firmware, which also
-    enables the CPLD's outputs.
-  - The chip selects come out about 10 ns after the inputs change, earlier
+    loads U301 and enables its outputs.
+  - The chip selects come out about 15 ns after the inputs change, earlier
     than from the PLA and the 74LS139. Cartridges that are sensitive to PLA
     timing need testing on the prototype.
   - The chip selects on the expansion port (`~ROML`, `~ROMH`, `~I/O1`,
@@ -660,7 +660,8 @@ switches the 12 V input of all other rails, see [Input switch](#input-switch).
 
 #### Backup from `+5V` (#110)
 
-The RP2354s (supervisor, RAM and ROM, CIA 1, CIA 2), the CPLD, the address
+The RP2354s (supervisor, RAM and ROM, CIA 1, CIA 2), U301 and its level
+shifters, the address
 multiplexers U505 and U506 and the address latch U508 run from `+3V3`, and
 many of their pins sit on 5 V nets: the C64 bus, `~RESET`, `~IRQ`, `~NMI`,
 the serial bus and the user port. Their 5 V tolerance only
@@ -947,7 +948,7 @@ issues:
 | Program the clock synthesizer and enable its outputs | #76 | #76, #48 |
 | Reset the C64 without switching the rails off (soft reset) | #70 | #88 |
 | Reset button in the case | #109 | #88 |
-| Check and program the CPLD that replaces the PLA, and enable its outputs | #83 | #86, #48 |
+| Load the FPGA that replaces the PLA, and enable its outputs | #83, #219 | #86, #48 |
 | Load programs, disk images and tape images from a micro SD card (#13) | #95 | #96, #97 |
 
 ### Circuit
@@ -1033,18 +1034,20 @@ headers are excluded from the BOM and the position files.
 | GPIO26 | 27 | `CASS_MOTOR` through R1340 (1k) | Input | 6510 port bit P5: low means motor on |
 | GPIO27 | 28 | `CASS_WRT` through R1341 (1k) | Input | 6510 port bit P3, the cassette write signal, for recording |
 | GPIO13 | 12 | `VBUS_DET` | Input | USB host connected |
+| GPIO14 | 13 | `PLA_ENABLE` | Output | High enables U301's outputs; low or not driven keeps them off (R1348, 4.7k to ground), see [PLA replacement](#pla-replacement) |
 | GPIO15 | 14 | `RESET_REQ`, through R1344 (1k) to the reset button on J1304 | Input | High while the reset button is pressed; R1342 (4.7k) pulls it down, see [Reset button](#reset-button) |
-| GPIO16 | 16 | `TDO` | Input | JTAG data from the CPLD (U301) |
-| GPIO17 | 17 | `TDI` | Output | JTAG data to the CPLD |
-| GPIO18 | 18 | `TCK` | Output | JTAG clock of the CPLD |
-| GPIO19 | 19 | `TMS` | Output | JTAG mode select of the CPLD, R302 (10k) pull-up on the `PLA Replacement` sheet |
-| GPIO20 | 20 | `EN_PLA` (sheet pin `EN_OUTPUT` on the `PLA Replacement` sheet) | Output | High enables the CPLD's outputs; low or not driven keeps them in high impedance (R301, 4.7k to ground), see [PLA replacement](#pla-replacement) |
+| GPIO16 | 16 | `RUN` | Output | High lets the CIA 1 controller run; low or not driven holds it in reset |
+| GPIO17 | 17 | `RUN` | Output | High lets the RAM and ROM controller run; low or not driven holds it in reset |
+| GPIO18 | 18 | `SWCLK` | Output | SWD clock of the RAM and ROM controller |
+| GPIO19 | 19 | `SWDAT` | Bidirectional | SWD data of the RAM and ROM controller |
+| GPIO20 | 20 | `PLA_RESET` | Output | `CRESET_B` of U301: low holds it in reset, rising starts the configuration; R307 (4.7k) pulls it down on the `PLA Replacement` sheet |
 | GPIO21 | 21 | `RDY_LED` through R1323 (150 Ohm) | Output | Ready LED (white) on the LED module; R1329 (4.7k) pulls the pin down |
 | GPIO22 | 22 | `ERR_LED` through R1326 (220 Ohm) | Output | Error LED (amber) on the LED module; R1328 (4.7k) pulls the pin down |
 | GPIO23 | 23 | `ACT_LED` through R1324 (150 Ohm) | Output | Activity LED (green) on the LED module; R1327 (4.7k) pulls the pin down |
 | GPIO28 | 36 | `SWCLK` | Output | SWD clock of the CIA 2 controller |
 | GPIO29 | 37 | `SWDAT` | Bidirectional | SWD data of the CIA 2 controller |
 | GPIO30 | 38 | `RUN` | Output | High lets the CIA 2 controller run; low or not driven holds it in reset |
+| GPIO31 | 39 | `PLA_CDONE` | Input | `CDONE` of U301: high once its design is loaded; R306 (10k) pull-up on the `PLA Replacement` sheet |
 | GPIO32 | 40 | Heartbeat LED D1301 through R1345 (220 Ohm) | Output | Debug LED, fitted on bring-up boards only, see [Heartbeat LEDs](#heartbeat-leds) |
 | GPIO33 | 42 | `SD_DET` | Input | Card detect switch of the SD card slot (J1302), R1322 (10k) pull-up |
 | GPIO34 | 43 | `SCLK`, through R1316 (33 Ohm) `SD_CLK` | Output | SD card clock (SPI0 SCK) |
@@ -1057,10 +1060,10 @@ headers are excluded from the BOM and the position files.
 | GPIO41 | 52 | `SCL` | Output | I2C0 clock to U1401, U1501, U1601 and Y1202 |
 | GPIO42 | 53 | `SWCLK` | Output | SWD clock of the CIA 1 controller |
 | GPIO43 | 54 | `SWDAT` | Bidirectional | SWD data of the CIA 1 controller |
-| GPIO44 | 55 | `RUN` | Output | High lets the CIA 1 controller run; low or not driven holds it in reset |
-| GPIO45 | 56 | `RUN` | Output | High lets the RAM and ROM controller run; low or not driven holds it in reset |
-| GPIO46 | 57 | `SWCLK` | Output | SWD clock of the RAM and ROM controller |
-| GPIO47 | 58 | `SWDAT` | Bidirectional | SWD data of the RAM and ROM controller |
+| GPIO44 | 55 | `PLA_SDO` | Input | SPI1 RX, from `SPI_SO` of U301; not used for configuration |
+| GPIO45 | 56 | `PLA_SS` | Output | SPI1 CSn, to `SPI_SS` of U301; low when `CRESET_B` rises selects slave SPI mode |
+| GPIO46 | 57 | `PLA_SCK` | Output | SPI1 SCK, to `SPI_SCK` of U301 |
+| GPIO47 | 58 | `PLA_SDI` | Output | SPI1 TX, configuration data to `SPI_SI` of U301 |
 
 - **I2C:** R1306 and R1312 (4.7k) pull `SDA` and `SCL` up to `+3V3`.
 - **I2C header (#171):** J1306, an unfitted (DNP) 1x4 pin header (2.54 mm)
@@ -1077,9 +1080,9 @@ headers are excluded from the BOM and the position files.
   with the output disabled and the internal pull-down on. All three `RUN`
   lines therefore stay low and the three controllers stay in reset, see
   [Programming and start-up](#programming-and-start-up). GPIO0 is low as
-  well, so Q1301 stays off and the C64 is not held in reset, and GPIO20 is
-  low, so the CPLD's outputs stay off. R302 holds TMS high, so the CPLD's
-  JTAG logic stays idle. The 10k pull-ups of the SD card lines override the
+  well, so Q1301 stays off and the C64 is not held in reset. GPIO20 and
+  GPIO14 are low (R307 and R1348 make sure of it), so U301 stays in reset
+  and its outputs stay off. The 10k pull-ups of the SD card lines override the
   internal pull-downs, so `SD_DAT3` (chip select) is high and the card is
   not selected. R1327 to R1329 hold GPIO21 to GPIO23 low, so the ready,
   activity and error LEDs stay off; only the power LED is on. GPIO3 to
@@ -1089,7 +1092,7 @@ headers are excluded from the BOM and the position files.
   (RP2350 erratum E9, see [Serial port](#serial-port)). R1342 holds GPIO15
   low, so the reset button reads as released.
 - **Back-feeding:** these pins only connect to the RAM and ROM controller,
-  the CIA 1 and CIA 2 controllers, the clock synthesizer, the CPLD, the SD
+  the CIA 1 and CIA 2 controllers, the clock synthesizer, U301, the SD
   card and the LED module, which are all on `+3V3`, to the inputs of the
   chip and rail checks (GPIO3 to GPIO7), which the firmware must never drive,
   to the serial bus: GPIO8 to GPIO10 read it through 100 Ohm and GPIO11
@@ -1193,7 +1196,7 @@ reset through Q1301, the same way as its other resets, see
   contact bounce, and the last, short pieces can reset some chips and not
   others. The supervisor debounces the button and then holds `~RESET` low
   for a fixed time, so every press gives one clean reset in the right order
-  with the CPLD and the other controllers (#88, #48).
+  with U301 and the controllers (#88, #48).
 - **Protection:** the button sits in the case on a cable. R1344 (1k) is in
   series with GPIO15, so a discharge into the cable reaches the pin only
   through 1k. R1343 limits the current to about 15 mA if the cable shorts
@@ -1231,7 +1234,7 @@ connector J203 (CN10 on the original board) is gone: its LED was lit from
 | --- | ------ | --------- | ------- |
 | PWR | Red | `+3V3` through R1325 (220 Ohm) | The board has power and the supervisor is supplied. Works without firmware. |
 | RDY | White | GPIO21 through R1323 (150 Ohm) | The checks passed, the rails are on and the C64 runs |
-| ACT | Green | GPIO23 through R1324 (150 Ohm) | Supervisor activity: SD card, the emulated disk drive and Datasette, loading programs into RAM, transfers to the other controllers, programming the CPLD. Real drives and tapes do not light it. |
+| ACT | Green | GPIO23 through R1324 (150 Ohm) | Supervisor activity: SD card, the emulated disk drive and Datasette, loading programs into RAM, transfers to the other controllers, loading U301. Real drives and tapes do not light it. |
 | ERR | Amber | GPIO22 through R1326 (220 Ohm) | Error or failed start-up |
 
 The patterns of RDY, ACT and ERR (steady, blinking, codes) are defined by
@@ -1288,9 +1291,9 @@ the firmware (#55).
 
 Each controller has its own LED on the main board (#131), so that a bring-up
 board shows at a glance which firmware runs and which has crashed, also
-without the LED module. The firmware blinks them (#132); the CPLD can blink
-its LED from a divided `PHI2`, which shows that it is programmed and that
-the clock runs.
+without the LED module. The firmware blinks them (#132); U301 blinks its
+LED from a divided `~CAS`, which shows that it is configured and that the
+VIC-II runs.
 
 | Controller | Pin | Resistor | LED |
 | ---------- | --- | -------- | --- |
@@ -1298,7 +1301,7 @@ the clock runs.
 | RAM and ROM controller (U1401) | GPIO45 (pin 56) | R1409 | D1401 |
 | CIA 1 controller (U1501) | GPIO45 (pin 56) | R1535 | D1502 |
 | CIA 2 controller (U1601) | GPIO47 (pin 58) | R1648 | D1603 |
-| CPLD (U301) | I/O pin 57 | R305 | D301 |
+| PLA replacement (U301) | Pin 100 (`IOT_95`) | R305 | D301 |
 
 - **Circuit:** the pin drives the LED's anode through 220 Ohm, active high,
   with the cathode on ground. With a red LED (about 1.9 V) that gives about
@@ -1326,7 +1329,7 @@ series resistors are fitted.
 | Header | Sheet | Jumper connects | Series resistor |
 | ------ | ----- | --------------- | --------------- |
 | J1307 (rails on) | Supervisor | `POWER_ON` (`PREFLIGHT_OK` on this sheet) to `+3V3` | R1346, 1k (C11702): GPIO2 drives `POWER_ON` directly, so firmware driving it low costs at most 3.3 mA |
-| J1308 (CPLD outputs on) | Supervisor | `EN_PLA` to `+3V3` | R1347, 1k (C11702): GPIO20 drives `EN_PLA` directly |
+| J1308 (PLA outputs on) | Supervisor | `PLA_ENABLE` to `+3V3` | R1347, 1k (C11702): GPIO14 drives `PLA_ENABLE` directly; with R1348 (4.7k) the jumper gives about 2.7 V |
 | J1309 (hold C64 reset) | Supervisor | `~RESET` to GND | None: `~RESET` is open drain, and R201 (1k to `+5V`) limits the current to 5 mA |
 | J1402 (U1401 runs) | RAM and ROM replacement | `RUN` of U1401, the controller side of R1404, to `+3V3` | None: R1404 (1k) limits the current to 3.3 mA if the supervisor drives `RUN` low |
 | J1505 (U1501 runs) | CIA1, Keyboard and Joysticks | `RUN` of U1501, the controller side of R1502, to `+3V3` | None: R1502 (1k), as above |
@@ -1335,7 +1338,8 @@ series resistors are fitted.
 - **Rails without a power-on reset:** the power-on reset comes from the
   supervisor (#89). With the rails forced on and no supervisor firmware,
   close J1309 first, and open it once the rails and clocks run.
-- **CPLD outputs:** close J1308 only with a programmed CPLD.
+- **PLA outputs:** J1308 only has an effect once U301 is configured, which
+  needs the supervisor firmware.
 - **Clocks:** the clock synthesizer stays off until it is programmed over
   I2C. Without supervisor firmware, an external master can do it through the
   I2C header (#171).
@@ -1351,7 +1355,7 @@ The firmware is in #50.
 
 Detecting the chips before power-up is not practical:
 - **Signal pins:** almost every pin is shared with the controllers, the
-  CPLD and pull-ups, and an unpowered NMOS chip only adds a few pF and
+  level shifters of U301 and pull-ups, and an unpowered NMOS chip only adds a few pF and
   protection diodes that conduct for negative voltages. Measuring through
   that would need test currents into unpowered chips.
 - **Supply pins:** the decoupling capacitors hide the chip's own
@@ -1368,7 +1372,7 @@ Powering up with any of the three chips missing is harmless:
   12 V on VDD, and a 6581 in the 8580 socket gets 9 V instead of 12 V. They
   do not work properly, but are not damaged.
 
-The supervisor therefore powers up into a safe state (`~RESET` low, CPLD
+The supervisor therefore powers up into a safe state (`~RESET` low, U301's
 outputs off) and then checks the rails and the clocks. The real risk is a
 chip inserted the wrong way round or offset by a pin, which shorts its rail.
 The rail checks let the supervisor switch the rails off within
@@ -1498,9 +1502,13 @@ Datasheets:
 ## PLA replacement
 
 The `PLA Replacement` sheet (`pla.kicad_sch`, page 3, parts in the 300
-range) holds a CPLD (U301, XC9572XL) that takes over the address decoding
-and the bus logic of the original board (#83). Users no longer have to find
-a 906114-01 PLA or buy a replacement PLA.
+range) holds a Lattice iCE40HX1K FPGA (U301) with four 74LVC244A level
+shifters (U303 to U306), which take over the address decoding and the bus
+logic of the original board (#83). Users no longer have to find a 906114-01
+PLA or buy a replacement PLA. U301 was an XC9572XL CPLD until #219: AMD
+discontinued the XC9500XL family in January 2024 (XCN23009), and only the
+discontinued Xilinx ISE 14.7 could build a design for it. The iCE40 is
+built with open-source tools (Yosys, nextpnr, IceStorm).
 
 | Removed | Function | Now |
 | ------- | -------- | --- |
@@ -1508,53 +1516,86 @@ a 906114-01 PLA or buy a replacement PLA.
 | U15 (74LS139) | I/O decoding into `~VIC`, `~SID`, `~COLOR`, `~CIA1`, `~CIA2`, `~I/O1` and `~I/O2` | U301 |
 | U27 (7408) | `RDY`, `CAEC` and `~COLORAM`; gate A was unused | U301 |
 | U8 gate B (7406) with R31 (1k) | `~AEC`, the inverted `AEC` | U301, with R303 (4.7k) |
-| C31, C33, C46 | Decoupling of these chips | C301 to C304 at U301 |
+| C31, C33, C46 | Decoupling of these chips | Decoupling of U301 to U306 |
 | RP4 units F and H | 3k3 pull-ups on `~GAME` and `~EXROM` | R202, R203 (3k3) on the `CPU, Cassette and Expansion Port` sheet |
 
-The reference numbers R301 and R302 were used before for the pull-ups on
-`CIA1_PA6` and `CIA1_PA7`, which are now R1704 and R1705 on the SID sheet.
+The reference numbers R301 and R302 were used for the pull-ups on
+`CIA1_PA6` and `CIA1_PA7` (now R1704 and R1705 on the SID sheet), and later
+for the XC9572XL's output enable and JTAG pull-ups; they are free now.
 
 ### Circuit
 
-- **CPLD:** U301, an XC9572XL-10VQG64C (72 macrocells, 52 user I/O, about
-  10 ns from pin to pin) on `+3V3`. Its I/O is 5 V tolerant, so the 5 V bus
-  signals connect directly.
-- **Supplies:** VCCINT (pins 3, 37) and VCCIO (pins 26, 55) are on `+3V3`,
-  with one 100 nF capacitor per pin (C301 to C304). The symbol shows pins 37
-  and 55 as hidden pins on top of pins 3 and 26; on the PCB each of the four
-  pins needs its own capacitor close by.
-- **Output enable:** GTS1 (pin 5) is on `EN_OUTPUT`, which the supervisor
-  drives from GPIO20 (`EN_PLA` on the `Supervisor and SD card slot` sheet).
-  R301 (4.7k) pulls it to ground. The design ties the output enable of every
-  output to GTS1, active high: low puts all outputs in high impedance, high
-  enables them.
-  - In reset and with blank firmware, the supervisor's GPIO20 is an input
-    with its internal pull-down, and R301 keeps the outputs off. R301 is
-    below the 8.2 kOhm that RP2350 erratum E9 calls for.
-  - The CPLD's bus-hold (about 50 kOhm) cannot override R301; the divider
-    leaves GTS1 at about 0.3 V.
-  - GTS2 (pin 2) is not used.
-- **`~AEC`:** U301 now drives `~AEC` push-pull, so R303 (4.7k, formerly R31
-  with 1k for the open-collector gate) only holds it high while the outputs
-  are off. U505 and U506 then stay disabled. R303 goes to `+3V3` (#133):
+- **FPGA:** U301, an iCE40HX1K-VQ100 (1,280 logic cells, 72 user I/O,
+  VQFP-100) on `+3V3` and `+1.2V`. Its I/O is not 5 V tolerant (absolute
+  maximum 3.6 V), so every signal from the 5 V side goes through a level
+  shifter, see [Levels](#levels).
+- **Level shifters:** U303 to U306 are Nexperia 74LVC244A on `+3V3`, with
+  their direction fixed:
+  - U303, U304 and U306 take the 21 inputs from the 5 V side to U301. Their
+    `~OE` pins are on GND, so they are always on: they only drive U301,
+    which is always powered. U306's three unused inputs (pins 2, 4 and 6)
+    are on GND.
+  - U305 takes 8 outputs from U301 to the 6510, the VIC-II, the SID and the
+    expansion port. Both its `~OE` pins come from U301 pin 99, and R308
+    (10k) pulls them up to `+3V3`, so U305 is off until U301 is configured
+    and enables it.
+  - The outputs to 3.3 V chips (U1401, the CIA controllers, U505, U506 and
+    U508) come from U301 directly.
+- **Supplies:**
+  - VCC (core, pins 11, 35, 61 and 77): `+1.2V` from U302, a TLV75512PDRV
+    LDO fed from `+3V3`, with its enable on `+3V3`. C305 and C306 (1 uF)
+    are its input and output capacitors. C302 and C314 to C316 (100 nF) sit
+    at the four VCC pins, one each, on the four sides of the package.
+  - VCCIO_0 to VCCIO_3 (pins 88, 92; 58, 67; 31, 38; 6, 14, 22), VCC_SPI
+    (pin 50) and VPP_2V5 (pin 75): `+3V3`. VPP_2V5 allows 1.71 V to 3.46 V
+    when the FPGA is configured over SPI by another device.
+  - VPP_FAST (pin 76) is left unconnected, as the datasheet requires.
+  - Ten 100 nF capacitors on `+3V3`: one per I/O bank, one each at VCC_SPI
+    and VPP_2V5, and one per level shifter.
+  - Power-up order: the datasheet recommends VCC first, then VCC_SPI, then
+    VPP_2V5. Here the 3.3 V supplies come up first, because U302 runs from
+    them. The supervisor only configures U301 after all supplies are up, and
+    common iCE40 boards use the same arrangement, so this is accepted.
+- **Configuration:** the iCE40 keeps its design in SRAM. The supervisor
+  loads it over SPI (slave SPI mode) after every power-up of `+3V3` (#86),
+  on its SPI1 pins:
+
+  | U301 | Function | Supervisor | Notes |
+  | ---- | -------- | ---------- | ----- |
+  | 44 | `CRESET_B` (`PLA_RESET`) | GPIO20 | R307 (4.7k) to GND holds U301 in reset until the supervisor releases it |
+  | 43 | `CDONE` (`PLA_CDONE`) | GPIO31 | R306 (10k) to `+3V3`; high once the design is loaded |
+  | 49 | `SPI_SS` (`PLA_SS`) | GPIO45 (SPI1 CSn) | Must be low when `CRESET_B` rises, which selects slave SPI mode |
+  | 48 | `SPI_SCK` (`PLA_SCK`) | GPIO46 (SPI1 SCK) | Up to 25 MHz |
+  | 46 | `SPI_SI` (`PLA_SDI`) | GPIO47 (SPI1 TX) | Configuration data into U301 |
+  | 45 | `SPI_SO` (`PLA_SDO`) | GPIO44 (SPI1 RX) | Not used for configuration; free for the design after it |
+
+  - The HX1K's configuration is about 32 KB, so loading takes about 12 ms
+    at 25 MHz, including the 800 us wait after `CRESET_B` rises.
+  - R307 pulls `CRESET_B` down, so U301 stays unconfigured while the
+    supervisor is in reset or has no firmware. R307 is below the 8.2 kOhm
+    that RP2350 erratum E9 calls for.
+- **Output enable:** `PLA_ENABLE` from supervisor GPIO14 to U301 pin 90
+  (`GBIN0`), with R1348 (4.7k) to GND on the `Supervisor and SD card slot`
+  sheet. High enables the outputs. While it is low, the design drives U305's
+  `~OE` high (U305 off) and every direct output high, which is the idle
+  level of all of them (all chip selects are active low, and `GR/~W` high
+  means read). The heartbeat keeps running. J1308 can force it high during
+  bring-up, see [Bring-up override headers](#bring-up-override-headers).
+- **`~AEC`:** U301 drives `~AEC` push-pull, so R303 (4.7k, formerly R31
+  with 1k for the open-collector gate) only holds it high while U301 is not
+  configured. U505 and U506 then stay disabled. R303 goes to `+3V3` (#133):
   U505 and U506 run from `+3V3` and are powered while `+5V` is off, so a
   pull-up to `+5V` would let `~AEC` read low then and turn them on.
-- **`AEC_~{OE}`:** U301 passes `AEC` through on pin 46 to the output enable
+- **`AEC_~{OE}`:** U301 passes `AEC` through on pin 1 to the output enable
   of the address latch U508 (#135). R304 (4.7k) pulls it up to `+3V3`, so
-  U508 stays off while the CPLD's outputs are off. U508 runs from `+3V3` and
-  is powered while `+5V` is off. With its output enable on `AEC` directly,
-  the unpowered VIC-II would hold `AEC` low and turn U508 on, and a pull-up
-  on `AEC` itself would feed current into the VIC-II. The CPLD adds about
-  10 ns to the enable, see [VIC-II](#vic-ii).
-- **JTAG:** TDI (pin 28), TMS (pin 29), TCK (pin 30) and TDO (pin 53) go to
-  the supervisor's GPIO17, GPIO19, GPIO18 and GPIO16, so that it can check
-  and program the CPLD (#86). R302 (10k) pulls TMS up to `+3V3`, which keeps
-  the CPLD's JTAG logic idle while the supervisor does not drive it. There is
-  no JTAG header.
-- **Global pins:** the design is combinational, so the global clock and
-  set/reset functions are not used. `~CAS` is on GCK2 in case a later design
-  wants to latch on it; `R/~W` and `VA4` are on GCK1 and GCK3, and `A15` on
-  GSR, as ordinary inputs.
+  U508 stays off while U301 is not configured. U508 runs from `+3V3` and is
+  powered while `+5V` is off. With its output enable on `AEC` directly, the
+  unpowered VIC-II would hold `AEC` low and turn U508 on, and a pull-up on
+  `AEC` itself would feed current into the VIC-II. The path through U306
+  and U301 adds about 12 ns to the enable, see [VIC-II](#vic-ii).
+- **Global buffers:** `~CAS` is on pin 62 (`GBIN3`), because it clocks the
+  heartbeat counter and drives the `~CASRAM` delay. `PLA_ENABLE` is on pin
+  90 (`GBIN0`), because it drives every output.
 - **Pull-ups:** on the `CPU, Cassette and Expansion Port` sheet, R202 and
   R203 pull up `~EXROM` and `~GAME`, R205 `~DMA` and R210 to R213 A12 to A15
   (all 3k3; they replace the resistor array RP4, #107). R1533 (3k3) on the
@@ -1562,127 +1603,135 @@ The reference numbers R301 and R302 were used before for the pull-ups on
 
 ### Pins
 
-| Pin | Net | Direction | Original function |
-| --- | --- | --------- | ----------------- |
-| 7, 58, 59, 60 | `A8` to `A11` | In | U15 address inputs |
-| 61 to 64 | `A12` to `A15` | In | PLA I8, I7, I6, I5 |
-| 8 | `~VA14` | In | PLA I4 |
-| 9, 10 | `~EXROM`, `~GAME` | In | PLA I12, I13 |
-| 11, 12, 13 | `~HIRAM`, `~LORAM`, `~CHAREN` | In | PLA I2, I1, I3 |
-| 15 | `R/~W` | In | PLA I11 |
-| 16 | `~CAS` | In | PLA I0 |
-| 17, 18 | `VA4`, `VA5` | In | PLA I15, I14 (A12 and A13 in VIC-II cycles) |
-| 19 | `BA` | In | PLA I9, U27 |
-| 20 | `AEC` | In | U8 gate B and U27; the PLA's `~AEC` input (I10) is now inverted inside the CPLD |
-| 23 | `~DMA` | In | U27 |
-| 5 | `EN_OUTPUT` | In | Output enable (GTS1) from the supervisor |
-| 27 | `~CASRAM` | Out | PLA F0, to U1401 |
-| 31, 32, 33 | `~BASIC`, `~KERNAL`, `~CHAROM` | Out | PLA F1 to F3, to U1401 |
-| 34 | `GR/~W` | Out | PLA F4, to U1401 |
-| 24, 25 | `~ROML`, `~ROMH` | Out | PLA F6, F7, to the expansion port |
-| 22 | `~VIC` | Out | U15 1Y0, to U504 |
-| 35 | `~SID` | Out | U15 1Y1, to U1701 |
-| 36 | `~COLORAM` | Out | U27: `~COLOR` AND `AEC`, to U1401 |
-| 38, 39 | `~CIA1`, `~CIA2` | Out | U15 2Y0, 2Y1, to U1501 and U1601 |
-| 40, 42 | `~I/O1`, `~I/O2` | Out | U15 2Y2, 2Y3, to expansion port pins 7 and 10 |
-| 43 | `~AEC` | Out | U8 gate B, to U505 and U506 |
-| 44 | `CAEC` | Out | U27: `AEC` AND `~DMA`, to the 6510's AEC |
-| 45 | `RDY` | Out | U27: `BA` AND `~DMA`, to the 6510's RDY |
-| 46 | `AEC_~{OE}` | Out | None (#135): `AEC` passed through, to U508's `~OE` |
-| 28, 29, 30, 53 | `TDI`, `TMS`, `TCK`, `TDO` | JTAG | To the supervisor |
+| U301 pin | Through | Net | Direction | Original function |
+| -------- | ------- | --- | --------- | ----------------- |
+| 65, 66, 68, 69 | U304 | `A8` to `A11` | In | U15 address inputs |
+| 71 to 74 | U304 | `A12` to `A15` | In | PLA I8, I7, I6, I5 |
+| 21 | U306 | `~VA14` | In | PLA I4 |
+| 51, 52 | U303 | `~EXROM`, `~GAME` | In | PLA I12, I13 |
+| 53, 54, 56 | U303 | `~HIRAM`, `~LORAM`, `~CHAREN` | In | PLA I2, I1, I3 |
+| 57 | U303 | `R/~W` | In | PLA I11 |
+| 62 (`GBIN3`) | U303 | `~CAS` | In | PLA I0 |
+| 19, 20 | U306 | `VA4`, `VA5` | In | PLA I15, I14 (A12 and A13 in VIC-II cycles) |
+| 59 | U303 | `BA` | In | PLA I9, U27 |
+| 24 | U306 | `AEC` | In | U8 gate B and U27; the PLA's `~AEC` input (I10) is now inverted inside U301 |
+| 25 | U306 | `~DMA` | In | U27 |
+| 90 (`GBIN0`) | | `PLA_ENABLE` | In | Output enable from the supervisor |
+| 82 | | `~CASRAM` | Out | PLA F0, to U1401 |
+| 81, 80, 79 | | `~BASIC`, `~KERNAL`, `~CHAROM` | Out | PLA F1 to F3, to U1401 |
+| 7 | | `GR/~W` | Out | PLA F4, to U1401 |
+| 34, 33 | U305 | `~ROML`, `~ROMH` | Out | PLA F6, F7, to the expansion port |
+| 36 | U305 | `~VIC` | Out | U15 1Y0, to U504 |
+| 28 | U305 | `~SID` | Out | U15 1Y1, to U1701 |
+| 3 | | `~COLORAM` | Out | U27: `~COLOR` AND `AEC`, to U1401 |
+| 85, 83 | | `~CIA1`, `~CIA2` | Out | U15 2Y0, 2Y1, to U1501 and U1601 |
+| 30, 29 | U305 | `~I/O1`, `~I/O2` | Out | U15 2Y2, 2Y3, to expansion port pins 7 and 10 |
+| 2 | | `~AEC` | Out | U8 gate B, to U505 and U506 |
+| 27 | U305 | `CAEC` | Out | U27: `AEC` AND `~DMA`, to the 6510's AEC |
+| 26 | U305 | `RDY` | Out | U27: `BA` AND `~DMA`, to the 6510's RDY |
+| 1 | | `AEC_~{OE}` | Out | None (#135): `AEC` passed through, to U508's `~OE` |
+| 99 | | U305 `~OE` | Out | None: low enables U305; R308 (10k) to `+3V3` |
+| 100 | | Heartbeat LED | Out | None: D301 through R305 |
+| 43 to 46, 48, 49 | | Configuration | | To the supervisor, see above |
 
 - **Internal signals:** `~I/O` (PLA F5), `~COLOR` and `~CIAS` (U15 1Y2 and
-  1Y3) no longer leave the CPLD.
-- **Heartbeat LED:** pin 57 drives D301 through R305 (220 Ohm), see
-  [Heartbeat LEDs](#heartbeat-leds). The design (#93) can blink it from a
-  divided `PHI2`; it is not on GTS1, so it also lights while `EN_PLA` is low.
-- **JTAG header (#170):** J301, an unfitted (DNP) 1x6 pin header (2.54 mm)
-  in parallel with the supervisor's JTAG lines, excluded from the BOM and
-  the position files. Its pin order is VREF (`+3V3`), GND, TCK, TDO, TDI,
-  TMS, the order of the flying leads of common Xilinx JTAG cables.
-  - **Use:** an external JTAG cable can program and test U301 before the
-    supervisor firmware for it (#86) exists.
-  - **Supervisor:** hold it in reset (SW1302), or run firmware that leaves
-    GPIO16 to GPIO19 as inputs, while a cable is connected.
-  - **TMS:** R302 keeps it high while nothing drives it.
-- **Free pins:** 1, 2, 4, 6, 47 to 52 and 56 (11 user I/O). The CPLD's
-  bus-hold keeps them at a defined level, so they are not connected.
+  1Y3) no longer leave U301.
+- **Heartbeat LED:** pin 100 drives D301 through R305 (220 Ohm), see
+  [Heartbeat LEDs](#heartbeat-leds). The design (#93) blinks it from a
+  divided `~CAS`, which shows that U301 is configured and that the VIC-II
+  runs; it also blinks while `PLA_ENABLE` is low.
+- **U306's unused channels:** U301 pins 15, 16 and 18 read a constant low.
+- **Free pins:** every other user I/O is unconnected. The iCE40 blocks
+  unused I/O, and before configuration all user I/O float with weak
+  pull-ups.
+- **No debug header:** the XC9572XL's JTAG header J301 (#170) is gone.
+  Without supervisor firmware, U301 cannot be configured.
 
 ### Levels
 
-- **Inputs:** 5 V tolerant, also while the outputs are off.
-- **Outputs:** 3.3 V LVTTL, at least 2.4 V high under load and close to
-  3.3 V at the light loads on the board. That is above the 2.0 V input high
-  level of the NMOS and TTL chips, and of the multiplexers U505 and U506.
-  The PLA and the 74LS139 only guaranteed about 2.7 V themselves, so
+- **Inputs:** U303, U304 and U306 read 2.0 V as high and accept up to
+  5.5 V on their inputs (5 V tolerant, Nexperia datasheet). Their 3.3 V
+  outputs suit U301's LVCMOS33 inputs.
+- **Outputs to 3.3 V chips:** LVCMOS33 from U301, into the RP2354Bs and the
+  74LVC parts.
+- **Outputs to 5 V chips:** through U305, 3.3 V highs, close to 3.3 V at
+  the light loads on the board. That is above the 2.0 V input high level of the NMOS and TTL
+  chips. The PLA and the 74LS139 only guaranteed about 2.7 V themselves, so
   cartridges already had to accept TTL levels on `~ROML`, `~ROMH`, `~I/O1`
-  and `~I/O2`.
+  and `~I/O2`. U305's outputs tolerate 5 V while they are off, so a
+  cartridge or an NMOS input with its own pull-up cannot push current into
+  U301.
 
 ### Power and back-feeding
 
-U301 is on `+3V3`, which is always on, so it is powered while the C64 chips
-are not. This lets the supervisor check and program it before the rails come
-up (#86).
+U301 and the level shifters are on `+3V3`, which is always on, so they are
+powered while the C64 chips are not.
 
-- **Outputs:** off (high impedance) while `EN_OUTPUT` is low. The supervisor
-  only raises it once `+5V` is up, and lowers it again before the rails go
-  off.
-- **Weak pull-ups:** the XC9500XL datasheet (DS054, table 5) gives every
-  user pin a weak pull-up of about 50 kOhm to 3.3 V while the CPLD is blank,
-  during programming and early in its power-up, and a bus-hold of the same
-  strength in normal operation. Neither depends on GTS. With `+5V` off, a
-  pin on a 5 V net can therefore feed up to about 66 uA into an unpowered
-  chip. About 30 pins are on 5 V nets, so that is about 2 mA in total at
-  worst, small enough for the rest of the `+5V` rail to absorb. This is
-  accepted.
-- **Blank or programming:** all outputs float high through these pull-ups.
-  All chip selects are active low and `GR/~W` high means read, so nothing is
-  selected, and `~AEC` and `AEC_~{OE}` high keep U505, U506 and U508 off. The supervisor programs the CPLD only with the rails off or with
-  `~RESET` held low (#86).
-- **Power-up:** VCCINT and VCCIO come up together with `+3V3`. Below 1 V on
-  VCCINT the pins are undefined and may drive briefly, but `+5V` is off then.
+- **While `+5V` is off:** the supervisor keeps `PLA_ENABLE` low, or U301 is
+  not configured. Either way U305 is off, so nothing drives the 6510, the
+  VIC-II, the SID or the expansion port. `~AEC` and `AEC_~{OE}` are high, so
+  U505, U506 and U508 are off. The direct outputs only reach 3.3 V chips,
+  which are powered too.
+- **Before configuration** (supervisor in reset, no firmware, or
+  `CRESET_B` low): U301's user I/O float with weak pull-ups. R303, R304 and
+  R308 hold `~AEC`, `AEC_~{OE}` and U305's `~OE` high. The other direct
+  outputs float high through the weak pull-ups, which is their idle level.
+- **Inputs while `+5V` is off:** nets that only an unpowered chip drives,
+  such as `~CAS` and `BA`, float at the level shifters' inputs. This can
+  cost a little current in U303 and makes U301's inputs toggle, which does
+  not matter while `PLA_ENABLE` is low. The XC9572XL's bus-hold used to hold
+  them. This is accepted.
+- **Start-up order (#48, #88):** configure U301 once `+3V3` is up, raise
+  `PLA_ENABLE` once `+5V` is up and before `~RESET` is released, and lower
+  it before the rails go off. Without U301's outputs the 6510 gets no `RDY`
+  or `CAEC` and no chip is selected.
 
 ### Timing
 
-The CPLD decodes in one pass of about 10 ns, where the original board took
-the PLA (about 20 to 35 ns) plus a 74LS139 stage for the I/O chip selects.
-The chip selects therefore arrive earlier; the bus timing of the 6510 and the
-VIC-II still sets the window. On the original board `~CASRAM` follows `~CAS`
-by the PLA's delay, and U1401 times its RAM accesses from `~CASRAM`. The HDL
-(#93) keeps that delay within the original range, 20 to 35 ns; how depends on
-the chip (#219). See [`~CASRAM` delay](cpld/README.md#casram-delay).
+The original board took the PLA (about 20 to 35 ns) plus a 74LS139 stage
+for the I/O chip selects. Now an input goes through a level shifter
+(typically about 3 ns), U301 (about 9 ns from pin to pin, to be confirmed
+by the timing report of the design, #93) and, for the 5 V side, U305
+(about 3 ns). The chip selects therefore arrive earlier; the bus timing of
+the 6510 and the VIC-II still sets the window. On the original board
+`~CASRAM` follows `~CAS` by the PLA's delay, and U1401 times its RAM
+accesses from `~CASRAM`. The design (#93) delays `~CASRAM` by 20 to 35 ns
+after `~CAS`, inside U301.
 
 ### Parts
 
 | Ref | Part | LCSC | Package |
 | --- | ---- | ---- | ------- |
-| U301 | XC9572XL-10VQG64C | C90569 | TQFP-64 (VQ64) |
-| C301 to C304 | 100 nF | C1525 | 0402 |
-| R301, R303, R304 | 4.7k | C25900 | 0402 |
-| R302 | 10k | C25744 | 0402 |
+| U301 | Lattice ICE40HX1K-VQ100 | C1519043 | VQFP-100 (14 x 14 mm, footprint `Package_QFP:TQFP-100_14x14mm_P0.5mm`) |
+| U302 | TI TLV75512PDRV (1.2 V LDO) | C2866903 | WSON-6 (2 x 2 mm) |
+| U303 to U306 | Nexperia 74LVC244APW,118 | C6079 | TSSOP-20 |
+| C301 to C304, C307 to C316 | 100 nF | C1525 | 0402 |
+| C305, C306 | 1 uF | C52923 | 0402 |
+| R303, R304, R307 | 4.7k | C25900 | 0402 |
+| R306, R308 | 10k | C25744 | 0402 |
+| R305 | 220 Ohm | C25091 | 0402 |
+| R1348 (`Supervisor and SD card slot` sheet) | 4.7k | C25900 | 0402 |
 | R202, R203 (`CPU, Cassette and Expansion Port` sheet) | 3k3 | C25890 | 0402 |
+
+U301 uses the symbol `compact64:ICE40HX1K-VQ100` (#221).
 
 ### Logic and firmware
 
-- **Logic (#93):** the HDL implements the 906114-01's equations from skoe's
-  "The C64 PLA Dissected", plus U15, U27, the `~AEC` inverter and
-  `AEC_~{OE}` (`AEC` passed through), with one output enable for all
-  outputs. It is in [`cpld/`](cpld/README.md), plain Verilog with an
-  exhaustive test against the PLA's fuse table. The XC9572XL is being
-  replaced (#219); the pin constraints, the build and the programming file
-  follow for the new chip. The programming file goes into the repository,
-  so that nobody needs the vendor tools to build the board.
-- **Supervisor (#86):** at start-up, reads the IDCODE and the USERCODE over
-  JTAG and programs the CPLD only when the design is missing or out of date.
-  The XC9500XL keeps its design in on-chip flash (about 10,000 program
-  cycles), so it is not programmed on every start-up.
-- **Start-up order (#48, #88):** raise `EN_OUTPUT` once `+5V` is up and
-  before `~RESET` is released; lower it before the rails go off. Without the
-  CPLD's outputs the 6510 gets no `RDY` or `CAEC` and no chip is selected.
+- **Logic (#93):** the design implements the 906114-01's equations from
+  skoe's "The C64 PLA Dissected", plus U15, U27, the `~AEC` inverter and
+  `AEC_~{OE}` (`AEC` passed through), see [`cpld/`](cpld/README.md): plain
+  Verilog with an exhaustive test against the PLA's fuse table, the iCE40
+  pin constraints, and the configuration file `cpld/ice40/u301.bin`. It is
+  built with the open-source iCE40 tools (Yosys, nextpnr, IceStorm), so
+  nobody needs vendor tools to build the board.
+- **Supervisor (#86):** loads the configuration over SPI after every
+  power-up of `+3V3` and checks `CDONE`. The iCE40 has no USERCODE; how the
+  supervisor identifies the loaded design is part of #86.
 
 Datasheets:
-[XC9500XL family (DS054)](https://docs.amd.com/v/u/en-US/ds054),
-[XC9572XL (DS057)](https://docs.amd.com/v/u/en-US/ds057).
+[iCE40 LP/HX family (FPGA-DS-02029)](https://www.latticesemi.com/view_document?document_id=49312),
+[74LVC244A (Nexperia, LCSC C6079)](https://www.lcsc.com/product-detail/C6079.html),
+[TLV755P (TI)](https://www.ti.com/lit/ds/symlink/tlv755p.pdf).
 
 ## RAM and ROM replacement
 
@@ -1707,16 +1756,16 @@ arrays RP1 and RP2 between the multiplexed address bus and the DRAMs, the
 
 The address decoding stays as it was:
 
-- The CPLD that replaces the PLA (U301, see
+- The FPGA that replaces the PLA (U301, see
   [PLA replacement](#pla-replacement)) decodes every access with the PLA's
   logic, so bank switching through the 6510's port at $01, cartridges
   (`~GAME`, `~EXROM`) and the VIC-II bank selected by CIA 2 work as before.
-  The controller only answers the chip selects the CPLD gives it, and does
+  The controller only answers the chip selects U301 gives it, and does
   not need to track any of these.
 - The address multiplexers (now U505 and U506) and the latch (now U508)
   stay; they moved to the VIC-II sheet in #74. The multiplexer for the bank
   bits (U14, later U502) is gone (#137). The VIC-II's register select, the
-  CPLD's decoding of VIC-II cycles and the low address byte in VIC-II cycles
+  decoding of VIC-II cycles in U301 and the low address byte in VIC-II cycles
   all depend on them.
 - The colour data switch (U16, later U503, a 4066) is gone (#81). It
   connected the colour data lines to D0 to D3 in 6510 cycles; U1401 now
@@ -1746,15 +1795,15 @@ following Raspberry Pi's RP2350 reference design:
 | ---- | --- | --- | -------- |
 | GPIO0 to GPIO7 | 77 to 80, 1 to 4 | `D0` to `D7` | Data bus |
 | GPIO8 to GPIO23 | 6 to 9, 11 to 14, 16 to 23 | `A0` to `A15` | Address bus |
-| GPIO24 | 25 | `~CASRAM` | RAM select from the CPLD (U301), includes `~CAS` |
-| GPIO25 | 26 | `~BASIC` | BASIC ROM select from the CPLD |
-| GPIO26 | 27 | `~KERNAL` | KERNAL ROM select from the CPLD |
-| GPIO27 | 28 | `~CHAROM` | Character ROM select from the CPLD |
-| GPIO28 | 36 | `~COLORAM` | Colour RAM select from the CPLD |
+| GPIO24 | 25 | `~CASRAM` | RAM select from U301, includes `~CAS` |
+| GPIO25 | 26 | `~BASIC` | BASIC ROM select from U301 |
+| GPIO26 | 27 | `~KERNAL` | KERNAL ROM select from U301 |
+| GPIO27 | 28 | `~CHAROM` | Character ROM select from U301 |
+| GPIO28 | 36 | `~COLORAM` | Colour RAM select from U301 |
 | GPIO29 | 37 | `R/~W` | 6510 read/write |
 | GPIO30 | 38 | `VA4` | Multiplexed address: A4, then A12 |
 | GPIO31 | 39 | `VA5` | Multiplexed address: A5, then A13 |
-| GPIO32 | 40 | `GR/~W` (sheet pin `COLORR/~W`) | Colour RAM write strobe from the CPLD |
+| GPIO32 | 40 | `GR/~W` (sheet pin `COLORR/~W`) | Colour RAM write strobe from U301 |
 | GPIO33 | 42 | `~VA14` | VIC-II bank, inverted A14 (CIA 2 PA0) |
 | GPIO34 | 43 | `~VA15` | VIC-II bank, inverted A15 (CIA 2 PA1) |
 | GPIO35 | 44 | `AEC` | High: 6510 cycle; low: VIC-II cycle |
@@ -1808,7 +1857,7 @@ R213 (3k3, formerly RP4).
 | Character ROM | A0 to A11 | `~CHAROM` | 6510 at $D000 to $DFFF, VIC-II at $1000 to $1FFF in banks 0 and 2 |
 | Colour RAM | A0 to A9 | `~COLORAM` | Written with `GR/~W`; data on D0 to D3 for the 6510, on `COLORD0` to `COLORD3` for the VIC-II |
 
-The PLA logic in the CPLD does not select RAM during the VIC-II's refresh
+The PLA logic in U301 does not select RAM during the VIC-II's refresh
 cycles, so they need no handling.
 
 ### ROM images
@@ -1872,7 +1921,7 @@ These timing requirements are for the firmware:
 - Time everything from the edges of `~CASRAM`, `~CAS` and `PHI2`, not from
   fixed delays after `PHI0`: the `~RAS` and `~CAS` timing of the 856x differs
   slightly from the NMOS chips', and the delay from `~CAS` to `~CASRAM` is set
-  by the CPLD (#93).
+  by U301 (#93).
 - In VIC-II cycles, take the column address (`VA0` to `VA7`) late enough
   after `~CASRAM` falls. The original PAL board slowed `CAS` at the DRAMs
   with C203 (82 pF on `~CAS`) and C204 (on `~CASRAM`, behind R42), probably
@@ -1930,8 +1979,7 @@ see [CIA 2, serial port and user port](#cia-2-serial-port-and-user-port).
 
 These parts of the original circuit stay on the `CPU, Cassette and Expansion Port` sheet:
 
-- **Chip select:** `~CIA1` for $DC00 to $DCFF now comes from the CPLD
-  (U301) on the `PLA Replacement` sheet, which replaced U15 (74LS139) (#83).
+- **Chip select:** `~CIA1` for $DC00 to $DCFF now comes from U301 on the `PLA Replacement` sheet, which replaced U15 (74LS139) (#83).
 - **Paddles:** a 4066 still switches the POT lines of control port 1 or 2
   to the SID. It moved to the SID sheet as U1702 (#73), see
   [SID and audio output](#sid-and-audio-output). The controller drives its
@@ -1979,7 +2027,7 @@ following Raspberry Pi's RP2350 reference design:
 | GPIO23 | 23 | `CASS_RD` (sheet pin `~FLAG`) | ~FLAG | Cassette read and serial bus SRQ |
 | GPIO24 | 25 | `PHI2` | PH2 | 6510 clock |
 | GPIO25 | 26 | `R/~W` | R/~W | 6510 read/write |
-| GPIO26 | 27 | `~CIA1` (sheet pin `~SELECT`) | ~CS | Chip select from the CPLD (U301) |
+| GPIO26 | 27 | `~CIA1` (sheet pin `~SELECT`) | ~CS | Chip select from U301 |
 | GPIO27 | 28 | `~NMI` | | RESTORE, open drain to the 6510's NMI |
 | GPIO28 | 36 | `CIA1_PA6` | PA6 | Paddle select for control port 1 (U1702) |
 | GPIO29 | 37 | `CIA1_PA7` | PA7 | Paddle select for control port 2 (U1702) |
@@ -2236,10 +2284,9 @@ user port.
 
 These parts of the original circuit stay on the `CPU, Cassette and Expansion Port` sheet:
 
-- **Chip select:** `~CIA2` for $DD00 to $DDFF now comes from the CPLD
-  (U301) on the `PLA Replacement` sheet, which replaced U15 (74LS139) (#83).
-- **VIC-II bank:** U1401 takes `~VA14` and `~VA15`, and the CPLD (U301)
-  takes `~VA14` in place of the PLA. U502, which put the bank bits on `VA6`
+- **Chip select:** `~CIA2` for $DD00 to $DDFF now comes from U301 on the `PLA Replacement` sheet, which replaced U15 (74LS139) (#83).
+- **VIC-II bank:** U1401 takes `~VA14` and `~VA15`, and U301 (through the
+  level shifter U306) takes `~VA14` in place of the PLA. U502, which put the bank bits on `VA6`
   and `VA7` for the DRAM, is gone (#137).
 - **U8:** the 7406 is gone (#91). Gates A, E and F went with CIA 2, gate D
   with the old power-on reset (#89), gate B with the `AEC` inverter (#83)
@@ -2270,7 +2317,7 @@ firmware in the internal flash, and no buttons or USB.
 | GPIO23 | 23 | `~FLAG` | ~FLAG | User port pin B |
 | GPIO24 | 25 | `PHI2` | PH2 | 6510 clock |
 | GPIO25 | 26 | `R/~W` | R/~W | 6510 read/write |
-| GPIO26 | 27 | `~CIA2` (sheet pin `~SELECT`) | ~CS | Chip select from the CPLD (U301) |
+| GPIO26 | 27 | `~CIA2` (sheet pin `~SELECT`) | ~CS | Chip select from U301 |
 | GPIO27 | 28 | `PB0` | PB0 | User port pin C |
 | GPIO28 to GPIO32 | 36 to 40 | `PB1` to `PB5` | PB1 to PB5 | User port pins D, E, F, H and J |
 | GPIO33, GPIO34 | 42, 43 | `PB6`, `PB7` | PB6, PB7 | User port pins K and L |
@@ -2393,7 +2440,7 @@ other outputs are open drain against pull-ups to +5V:
 | User port lines | R1615 to R1626, R1628 (3.3k) | Devices on the user port drive them too |
 
 The firmware must never drive these lines high. `~VA14` and `~VA15` only go
-to inputs (the CPLD and U1401), but are open drain as well, so that they
+to inputs (U1401, and U301's level shifter U306), but are open drain as well, so that they
 do not drive 3.3 V against the 5 V pull-ups.
 
 Their pull-ups are 1.5k instead of 4.7k (#214), because a bank switch has
@@ -2406,7 +2453,7 @@ or `$DD02`, as on the original board:
   fall at 100 % PAL and 140 ns after it at 110 % (measured on the bench,
   #184), so about 90 ns are left for a rising edge.
 - **Rising edge:** a released line reaches 2.0 V, the input high level of
-  U1401 and the CPLD, after 0.51 × R × C: about 30 ns with 1.5k and an
+  U1401 and of the level shifter U306, after 0.51 × R × C: about 30 ns with 1.5k and an
   estimated 40 pF, and under 80 ns even with 100 pF. With 4.7k it took
   about 95 ns with 40 pF.
 - **Current:** a line held low sinks 3.3 mA (3.5 mA at 5.25 V), within the
@@ -2523,12 +2570,11 @@ it was the 8562 until then.
 | FB22, C60, C101 | VCC (pin 40) filter | FB505, C509, C511 |
 | C36 | 20 pF load on the dot clock | C518 |
 | C29, C30, C32, C44, C45 | Decoupling of U13, U14, U16, U25, U26 | C515, C507 (removed with U502), C508 (removed with U503), C516, C517 |
-| C203 | 82 pF on `~CAS`, PAL only, not fitted on NTSC | dropped; the CPLD's `~CASRAM` delay and U1401's sampling point take its place on PAL (#152) |
+| C203 | 82 pF on `~CAS`, PAL only, not fitted on NTSC | dropped; U301's `~CASRAM` delay and U1401's sampling point take its place on PAL (#152) |
 
 These parts of the original circuit stay on the `CPU, Cassette and Expansion Port` sheet:
 
-- **`~AEC`, chip select and bus arbitration:** these moved to the CPLD
-  (U301) on the `PLA Replacement` sheet (#83). It inverts `AEC` for the
+- **`~AEC`, chip select and bus arbitration:** these moved to U301 on the `PLA Replacement` sheet (#83). It inverts `AEC` for the
   multiplexers on this sheet (before: gate B of U8 with R31), decodes `~VIC`
   for $D000 to $D3FF (before: U15, 74LS139), and combines `AEC`, `BA` and
   `~DMA` for the 6510 (before: U27, 7408).
@@ -2552,7 +2598,7 @@ These parts of the original circuit stay on the `CPU, Cassette and Expansion Por
     accessed. `~CAS` selects the low or high address byte.
   - U508 (74LVC373A) latches `VA0` to `VA7` when `~RAS` falls and drives it
     onto A0 to A7 in VIC-II cycles, for character ROM and colour RAM
-    fetches. Its `~OE` is on `AEC_~{OE}`, which the CPLD (U301) passes
+    fetches. Its `~OE` is on `AEC_~{OE}`, which U301 passes
     through from `AEC`.
   - The VIC-II's A6 and A7 (pins 30 and 31) are not multiplexed and connect
     to `VA6` and `VA7` directly (#137). Like pins 24 to 29, they are off
@@ -2563,7 +2609,7 @@ These parts of the original circuit stay on the `CPU, Cassette and Expansion Por
     already latched A6 and A7 when `~RAS` fell, and U1401 takes A14 and A15
     from `~VA14` and `~VA15`.
   - `~RAS` only connects U504 and U508, and `VA0` to `VA3`, `VA6` and `VA7`
-    stay on this sheet. `VA4` and `VA5` go to U1401 and the CPLD (U301).
+    stay on this sheet. `VA4` and `VA5` go to U1401 and, through U306, to U301.
 - **Colour data:** D8 to D11 (pins 38 to 35) come straight from U1401
   (`COLORD0` to `COLORD3`, bus `COLORD[0..3]`), which drives them in VIC-II
   cycles. The 4066 U503 that connected them to D0 to D3 in 6510 cycles is
@@ -2615,7 +2661,7 @@ U505 and U506 use the KiCad symbol `74xx:74LS257` and U508 uses
     VIC-II (on `CAN+5V`) drives `VA0` to `VA7` with 5 V levels.
   - **Levels:** the inputs (A0 to A15, `~CAS`, `~AEC`) read 2.0 V as high
     and accept up to 5.5 V. The outputs drive 3.3 V highs (at least 2.4 V at
-    12 mA) into the VIC-II, U508, U1401 and the CPLD, which all read
+    12 mA) into the VIC-II, U508, U1401 and the level shifter U306, which all read
     2.0 V as high.
   - **Timing:** at most 4.6 ns from I to Y and 6.4 ns from S to Y (3.0 V to
     3.6 V), against about 30 ns for the 74HCT257. They are only on in 6510
@@ -2624,7 +2670,7 @@ U505 and U506 use the KiCad symbol `74xx:74LS257` and U508 uses
     traces short in the layout.
   - **Power:** `+3V3` is up before `+5V` and stays up after it (#110), so
     U505 and U506 are powered while the C64 chips are not. R303 holds
-    `~AEC` high on `+3V3` while the CPLD does not drive it, so their outputs
+    `~AEC` high on `+3V3` while U301 does not drive it, so their outputs
     stay off, see [PLA replacement](#pla-replacement).
   - U502 (74F258) is gone (#137). It was the only 258 with TTL inputs that
     JLCPCB stocked, in small numbers, and its bank multiplexing only served
@@ -2641,13 +2687,16 @@ U505 and U506 use the KiCad symbol `74xx:74LS257` and U508 uses
       TTL levels. The 3.3 V highs of the 74LVC373A are at least as high.
     - **Timing:** set-up 2.0 ns and hold 1.5 ns to the falling `~RAS`, D or
       LE to Q at most 7.2 ns (3.0 V to 3.6 V), all shorter than for the
-      74LS373. The output enable goes through the CPLD (about 10 ns) and
-      then takes at most 7.7 ns to enable and 6.1 ns to disable, so U508
-      still drives and releases A0 to A7 sooner than the 74LS373 did.
+      74LS373. The output enable goes through the level shifter U306
+      (typically about 3 ns) and U301 (about 9 ns, to be confirmed by the
+      timing report of #93), and then takes at most 7.7 ns to enable and
+      6.1 ns to disable. That is about 20 ns to enable and 18 ns to disable,
+      which should still be within the 74LS373's own enable and disable
+      times; check it against the timing report and on the prototype.
     - **Power:** `AEC` comes from the VIC-II, which is unpowered while
-      `+5V` is off and would hold `AEC` low, enabling U508. The CPLD passes
+      `+5V` is off and would hold `AEC` low, enabling U508. U301 passes
       `AEC` through as `AEC_~{OE}` instead, and R304 holds it high on
-      `+3V3` while the CPLD does not drive it, see
+      `+3V3` while U301 does not drive it, see
       [PLA replacement](#pla-replacement).
 - **Ferrite beads:** the original beads are about 50 Ohm at 100 MHz. The
   120 Ohm beads are the nearest basic part. They are lower than the 600 Ohm
@@ -2690,9 +2739,9 @@ to SMD.
 | U28, C47 | Paddle switch 4066 and its decoupling capacitor | U1702 (CD4066B), C1715 |
 | R301, R302 | Pull-ups on `CIA1_PA6`, `CIA1_PA7` | R1704, R1705 |
 
-The CPLD (U301) on the `PLA Replacement` sheet decodes `~SID` for $D400 to
-$D7FF, as U15 (74LS139) did before (#83); it reaches U1701 through the
-`~SELECT` sheet pin.
+U301 on the `PLA Replacement` sheet decodes `~SID` for $D400 to $D7FF, as
+U15 (74LS139) did before (#83); it reaches U1701 through the level shifter
+U305 and the `~SELECT` sheet pin.
 
 ### Circuit
 
@@ -2823,7 +2872,7 @@ by Bwack, with help from Der Alte Bastler).
 | Group | Parts |
 | ----- | ----- |
 | CPU | U201 (8500, or a 6510, in a DIP-40 socket), FB205 in `PHI2`, R207 to R209 (pull-ups on the port bits `~LORAM`, `~HIRAM`, `~CHAREN`), R204 (pull-up on `R/~W`), R215 (`PHI2` tap for the supervisor's chip check, #49) |
-| Bus pull-ups | R202 and R203 (`~EXROM`, `~GAME`), R205 (`~DMA`), R210 to R213 (A15 to A12). `~IRQ` is pulled up by R1533 on the CIA 1 sheet. `RDY`, `CAEC`, `~AEC` and all chip selects come from the CPLD (U301, #83), see [PLA replacement](#pla-replacement) |
+| Bus pull-ups | R202 and R203 (`~EXROM`, `~GAME`), R205 (`~DMA`), R210 to R213 (A15 to A12). `~IRQ` is pulled up by R1533 on the CIA 1 sheet. `RDY`, `CAEC`, `~AEC` and all chip selects come from U301 (#83, #219), see [PLA replacement](#pla-replacement) |
 | Reset | R201 (1k pull-up on `~RESET`). The supervisor makes the power-on reset and the soft reset through Q1301 (#70, #89) |
 | Cassette port | J202 (edge connector) with FB202 in its +5V (`CASS_5V`, with C202), FB203 in the motor supply (`CASS_POWER`), FB204 in `CASS_WRT`, and R206 (pull-up on `CASS_SENSE`). ESD protection at the connector (#72): U202 (TPD4E05U06DQA) on `CASS_SENSE`, `CASS_WRT'` and `CASS_RD`, D201 (H5VL10BH) on `CASS_5V` |
 | Expansion port | J201 with FB201 in `~RESET` |
@@ -2833,8 +2882,8 @@ by Bwack, with help from Der Alte Bastler).
   hierarchical labels and sheet pins only.
 - **Expansion port:** J201 gets `~RESET` through FB201 (pin C), the dot
   clock `DOT_CLK` from the `System Clocks` sheet through the `DOT_CLOCK_IN`
-  sheet pin (pin 6), and `~ROML`, `~ROMH`, `~I/O1` and `~I/O2` from the CPLD
-  (U301). The slot is a WingTAT ER44BGFBK (C5173343), a right-angle 2 x 22
+  sheet pin (pin 6), and `~ROML`, `~ROMH`, `~I/O1` and `~I/O2` from U301,
+  through the level shifter U305. The slot is a WingTAT ER44BGFBK (C5173343), a right-angle 2 x 22
   card-edge slot that takes C64 cartridges, on the footprint
   `compact64:EdgeSlot_WingTAT_ER44BGFBK_2x22_P2.54mm_Horizontal` (#148). Its
   front face marks the board edge; the board must end there, as at the
@@ -2879,7 +2928,7 @@ by Bwack, with help from Der Alte Bastler).
 - **Sockets:** note B on the sheet lists the chips that are fitted in
   sockets: U201 (8500, or a 6510), and U504 and U1701 on their own sheets.
 - **Removed so far:** #83 replaced U17, U15, U27 and gate B of U8 with a
-  CPLD, and #91 removed U20 and the rest of U8 (RESTORE now comes from
+  CPLD, now an FPGA (#219), and #91 removed U20 and the rest of U8 (RESTORE now comes from
   U1501). The 6510 (U201) is the only chip left on the sheet.
 - **Symbols:** the passives use KiCad's standard symbols, and the 6510 uses
   `compact64:6510` from the project library (#139). The expansion port and
@@ -3129,7 +3178,8 @@ Add an entry here for every change to the design files, newest first.
 
 | Date       | Description                                                   |
 | ---------- | ------------------------------------------------------------- |
-| 2026-12-21 | Added the logic of U301 in `cpld/` (#93): Verilog for the 906114-01 PLA equations, U15, U27, the `~AEC` inverter, `AEC_~{OE}` and the heartbeat LED, with a `~CASRAM` delay structure and tests. No change to the schematic or the PCB |
+| 2026-12-22 | Added the design of U301 in `cpld/` (#93): Verilog for the 906114-01 PLA equations, U15, U27, the `~AEC` inverter, `AEC_~{OE}`, `PLA_ENABLE`, U305's output enable and the heartbeat LED, a `~CASRAM` delay of 15 logic cells, exhaustive tests, the iCE40 pin constraints, the build script, the timing report and the configuration file `u301.bin`. No change to the schematic or the PCB |
+| 2026-12-22 | Replaced the CPLD U301 on the `PLA Replacement` sheet with an FPGA (#219), because AMD discontinued the XC9500XL family: XC9572XL-10VQG64C (C90569) became a Lattice ICE40HX1K-VQ100 (C1519043, symbol `compact64:ICE40HX1K-VQ100`, footprint `Package_QFP:TQFP-100_14x14mm_P0.5mm`). Added U302 (TLV75512PDRV, C2866903) for `+1.2V` with C305 and C306 (1 uF, C52923), the level shifters U303 to U306 (Nexperia 74LVC244APW,118, C6079, TSSOP-20), C307 to C316 (100 nF, C1525), R306 (10k, `CDONE` pull-up), R307 (4.7k, `CRESET_B` pull-down) and R308 (10k, pull-up on U305's `~OE`). Removed J301 (JTAG header), R301 and R302. On the `Supervisor and SD card slot` sheet: the JTAG lines became the SPI configuration lines `PLA_SDO`, `PLA_SS`, `PLA_SCK` and `PLA_SDI` on GPIO44 to GPIO47 (SPI1), `PLA_RESET` on GPIO20, `PLA_CDONE` on GPIO31 and `PLA_ENABLE` (formerly `EN_PLA`) on GPIO14 with R1348 (4.7k, C25900) to GND; the `RUN` lines of U1501 and U1401 and U1401's SWD lines moved from GPIO44 to GPIO47 to GPIO16 to GPIO19 |
 | 2026-12-21 | Changed the pull-ups R1615 to R1628 on the `CIA2, Serial Port and User Port` sheet (PB0 to PB7, `CNT2`, `SP2`, `~PC2`, `PA2`, `~NMI`, `~FLAG2`) and R1531, R1532 and R1534 on the `CIA1, Keyboard and Joysticks` sheet (`SP1`, `CNT1`, `CASS_RD`) from 4.7k (C25900) to 3.3k (C25890), the value of RP3 on the original board, so that the port lines come closer to a 6526 driving high and a device pulling one low sinks no more than with a 6526 (#215). The PCB is not updated |
 | 2026-12-21 | Changed the VIC-II bank pull-ups R1629 and R1630 on the `CIA2, Serial Port and User Port` sheet from 4.7k (C25900) to 1.5k (C25867), so that `~VA14` and `~VA15` rise fast enough for U1401 to take a bank switch in the cycle after the write (#214) |
 | 2026-11-25 | Moved U1401's `VA4`, `VA5` and `GR/~W` (#178): `VA4` from GPIO31 (pin 39) to GPIO30 (pin 38), `VA5` from GPIO32 (pin 40) to GPIO31 (pin 39), and `GR/~W` from GPIO30 (pin 38) to GPIO32 (pin 40), so that the firmware's PIO reads `~COLORAM`, `R/~W`, `VA4` and `VA5` together on GPIO28 to GPIO31. The PCB is not updated |
