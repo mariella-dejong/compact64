@@ -14,12 +14,14 @@
 // memory area and cartridge mode here; test/ref_u301.py checks the result
 // against the paper's fuse table (section 2.6) for all inputs.
 //
-// Plain Verilog-2001 without vendor attributes: the target chip is chosen
-// in #219. The only chip-specific part is the ~CASRAM delay element in
-// casram_delay.v. Pins, tests and timing: README.md.
+// Plain Verilog-2001 without vendor attributes. The chip is an iCE40HX1K
+// (#219); the only chip-specific part is the ~CASRAM delay element,
+// casram_delay.v here and ice40/casram_delay_ice40.v for the chip. Pins,
+// build, tests and timing: README.md.
 //
-// All outputs except the heartbeat LED are tri-stated by EN_OUTPUT: low =
-// high impedance. The supervisor raises it once +5V is up.
+// PLA_ENABLE low (the supervisor's default) drives every output high, which
+// selects nothing, and turns off the buffer U305 (n_buf_oe high). The
+// heartbeat keeps running. The supervisor raises PLA_ENABLE once +5V is up.
 
 module u301 #(
     // Heartbeat LED: 1 = blink from ~CAS, 0 = off.
@@ -51,8 +53,8 @@ module u301 #(
     input  wire a10,
     input  wire a11,
     input  wire n_dma,      // ~DMA
-    // Output enable from the supervisor (EN_PLA, GPIO20)
-    input  wire en_output,
+    // Output enable from the supervisor (PLA_ENABLE, GPIO14): high = on
+    input  wire pla_enable,
     // PLA outputs
     output wire n_casram,   // ~CASRAM  (F0)
     output wire n_basic,    // ~BASIC   (F1)
@@ -74,7 +76,10 @@ module u301 #(
     output wire caec,       // AEC AND ~DMA
     output wire rdy,        // BA AND ~DMA
     output wire aec_n_oe,   // AEC, to U508's ~OE (#135)
-    // Heartbeat LED D301, not tri-stated
+    // ~OE of U305, the buffer for ~VIC, ~SID, ~ROML, ~ROMH, ~I/O1, ~I/O2,
+    // CAEC and RDY: low = on
+    output wire n_buf_oe,
+    // Heartbeat LED D301, high = on, not switched by PLA_ENABLE
     output wire heartbeat
 );
 
@@ -198,26 +203,29 @@ module u301 #(
     wire n_aec_i   = ~aec;
 
     // ------------------------------------------------------------------
-    // Outputs, all enabled by EN_OUTPUT (high = on)
+    // Outputs: all high while PLA_ENABLE is low
 
-    assign n_casram  = en_output ? casram_i       : 1'bz;
-    assign n_basic   = en_output ? ~sel_basic     : 1'bz;
-    assign n_kernal  = en_output ? ~sel_kernal    : 1'bz;
-    assign n_charom  = en_output ? ~sel_charom    : 1'bz;
-    assign gr_w      = en_output ? grw_i          : 1'bz;
-    assign n_roml    = en_output ? ~sel_roml      : 1'bz;
-    assign n_romh    = en_output ? ~sel_romh      : 1'bz;
-    assign n_vic     = en_output ? vic_i          : 1'bz;
-    assign n_sid     = en_output ? sid_i          : 1'bz;
-    assign n_cia1    = en_output ? cia1_i         : 1'bz;
-    assign n_cia2    = en_output ? cia2_i         : 1'bz;
-    assign n_io1     = en_output ? io1_i          : 1'bz;
-    assign n_io2     = en_output ? io2_i          : 1'bz;
-    assign n_coloram = en_output ? coloram_i      : 1'bz;
-    assign n_aec     = en_output ? n_aec_i        : 1'bz;
-    assign caec      = en_output ? caec_i         : 1'bz;
-    assign rdy       = en_output ? rdy_i          : 1'bz;
-    assign aec_n_oe  = en_output ? aec            : 1'bz;
+    wire off = ~pla_enable;
+
+    assign n_buf_oe  = off;
+    assign n_casram  = off | casram_i;
+    assign n_basic   = off | ~sel_basic;
+    assign n_kernal  = off | ~sel_kernal;
+    assign n_charom  = off | ~sel_charom;
+    assign gr_w      = off | grw_i;
+    assign n_roml    = off | ~sel_roml;
+    assign n_romh    = off | ~sel_romh;
+    assign n_vic     = off | vic_i;
+    assign n_sid     = off | sid_i;
+    assign n_cia1    = off | cia1_i;
+    assign n_cia2    = off | cia2_i;
+    assign n_io1     = off | io1_i;
+    assign n_io2     = off | io2_i;
+    assign n_coloram = off | coloram_i;
+    assign n_aec     = off | n_aec_i;
+    assign caec      = off | caec_i;
+    assign rdy       = off | rdy_i;
+    assign aec_n_oe  = off | aec;
 
     // ------------------------------------------------------------------
     // Heartbeat (#131): a counter on ~CAS shows that U301 is

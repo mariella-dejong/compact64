@@ -2,15 +2,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Compact 64 contributors
 #
-# Runs the U301 tests (#93) without ISE: the reference model's own check,
-# the exhaustive simulation of u301.v against it, the ~CASRAM timing
-# structure, the heartbeat test, and a
-# Yosys synthesis pass whose netlist goes through the same sweep. Exits
-# with an error if anything fails.
+# Runs the U301 tests (#93): the reference model's own check, the
+# exhaustive simulation of u301.v against it, the ~CASRAM timing structure,
+# the heartbeat test, a Yosys synthesis check, the iCE40 build, and the same
+# exhaustive simulation of the committed ice40/u301.bin, read back into
+# Verilog. Exits with an error if anything fails.
 #
-# Needs Icarus Verilog (iverilog, vvp), Yosys and Python 3, for example from
+# Needs Icarus Verilog (iverilog, vvp), Yosys, nextpnr-ice40, the IceStorm
+# tools and Python 3, for example from
 # the OSS CAD Suite. Set OSS_CAD_SUITE to its directory if they are not on
-# the PATH. Takes about two minutes. Run from anywhere.
+# the PATH. Takes about two minutes. Runs from any directory.
 
 set -euo pipefail
 export PYTHONDONTWRITEBYTECODE=1
@@ -54,15 +55,25 @@ echo "== heartbeat"
 iv -o "$work/hb.vvp" "${rtl[@]}" "$here/tb_heartbeat.v"
 vvp -n "$work/hb.vvp" | grep -v '\$finish'
 
-echo "== Yosys synthesis (a syntax and sanity check, not a fit)"
+echo "== Yosys synthesis to generic gates (a syntax and sanity check)"
 yosys -q -l "$work/yosys.log" -p "read_verilog ${rtl[*]}; \
-    hierarchy -check -top u301; proc; tribuf; synth -top u301; \
-    check -assert; tee -o $work/stat.txt stat; \
-    write_verilog -noattr $work/u301_yosys.v" 2>&1 |
-    { grep -v 'limited support for tri-state' || true; }
+    hierarchy -check -top u301; proc; synth -top u301; \
+    check -assert; tee -o $work/stat.txt stat" 2>&1
 grep -E '^ +[0-9]+ +(cells|\$_)' "$work/stat.txt" | awk '!seen[$0]++'
 
-echo "== Yosys netlist, all 2^21 input combinations"
-iv -o "$work/tbs.vvp" "$work/u301_yosys.v" "$(yosys-config --datdir)/simcells.v" \
-    "$here/tb_u301.v"
-sweep "$work/tbs.vvp" "Yosys netlist"
+echo "== iCE40 build (ice40/build.sh)"
+OUT="$work/build" "$src/ice40/build.sh" > /dev/null
+if cmp -s "$work/build/u301.bin" "$src/ice40/u301.bin"; then
+    echo "the build reproduces ice40/u301.bin"
+else
+    echo "WARNING: the build differs from ice40/u301.bin (sources changed," \
+         "or other tool versions; see ice40/timing.txt)"
+fi
+grep 'At the board' "$work/build/timing.txt"
+
+echo "== ice40/u301.bin read back (iceunpack, icebox_vlog), all 2^21 input combinations"
+iceunpack "$src/ice40/u301.bin" "$work/u301.asc"
+icebox_vlog -p "$src/ice40/u301.pcf" -d vq100 -n u301 -s "$work/u301.asc" |
+    python3 "$here/nonansi.py" > "$work/u301_bin.v"
+iv -o "$work/tbb.vvp" "$work/u301_bin.v" "$here/tb_u301.v"
+sweep "$work/tbb.vvp" "u301.bin"

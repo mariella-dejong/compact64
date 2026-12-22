@@ -118,12 +118,12 @@ VECTOR_BITS = [
 OUTPUT_ORDER = [
     "n_casram", "n_basic", "n_kernal", "n_charom", "gr_w", "n_roml",
     "n_romh", "n_vic", "n_sid", "n_cia1", "n_cia2", "n_io1", "n_io2",
-    "n_coloram", "n_aec", "caec", "rdy", "aec_n_oe",
+    "n_coloram", "n_aec", "caec", "rdy", "aec_n_oe", "n_buf_oe",
 ]
 
 
 def u301(v):
-    """Expected U301 outputs for the 21-bit test vector v (outputs on)."""
+    """Expected U301 outputs for the 21-bit test vector v, PLA_ENABLE high."""
     s = {name: (v >> k) & 1 for k, name in enumerate(VECTOR_BITS)}
     # PLA input word: the pins map 1:1 to I0 to I15, except that the PLA's
     # I10 is ~AEC, which the CPLD makes from AEC.
@@ -153,6 +153,7 @@ def u301(v):
         "caec": s["aec"] & s["n_dma"],          # U27
         "rdy": s["ba"] & s["n_dma"],            # U27
         "aec_n_oe": s["aec"],                   # #135
+        "n_buf_oe": 0,                          # U305 on (#219)
     }
 
 

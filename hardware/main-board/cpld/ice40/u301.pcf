@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: CERN-OHL-S-2.0
+# SPDX-FileCopyrightText: 2026 Compact 64 contributors
+#
+# Pins of U301, iCE40HX1K-VQ100, on the `PLA Replacement` sheet (#219).
+# All banks at 3.3 V (LVCMOS33). Inputs come through the 74LVC244A buffers
+# U303, U304 and U306. Pins 15, 16 and 18 are U306 outputs whose inputs are
+# tied to ground: not used. Pins 43 to 49 are the configuration pins
+# (CDONE, CRESET_B, SPI) to the supervisor: not used by the design.
+
+# Inputs through U303
+set_io n_exrom    51
+set_io n_game     52
+set_io n_hiram    53
+set_io n_loram    54
+set_io n_charen   56
+set_io r_w        57
+set_io ba         59
+set_io n_cas      62    # GBIN3
+
+# Inputs through U304
+set_io a8         65
+set_io a9         66
+set_io a10        68
+set_io a11        69
+set_io a12        71
+set_io a13        72
+set_io a14        73
+set_io a15        74
+
+# Inputs through U306
+set_io va4        19
+set_io va5        20
+set_io n_va14     21
+set_io aec        24
+set_io n_dma      25
+
+# Output enable from the supervisor's GPIO14, 4.7k pull-down
+set_io pla_enable 90    # GBIN0
+
+# Direct outputs, to 3.3 V chips
+set_io aec_n_oe   1     # AEC_~{OE}, U508
+set_io n_aec      2     # ~AEC, U505 and U506
+set_io n_coloram  3     # U1401
+set_io gr_w       7     # GR/~W, U1401
+set_io n_charom   79    # U1401
+set_io n_kernal   80    # U1401
+set_io n_basic    81    # U1401
+set_io n_casram   82    # U1401
+set_io n_cia2     83    # ~SELECT of U1601
+set_io n_cia1     85    # ~SELECT of U1501
+set_io heartbeat  100   # D301 through R305, high = on
+
+# Outputs through U305
+set_io n_vic      36
+set_io n_roml     34
+set_io n_romh     33
+set_io n_io1      30
+set_io n_io2      29
+set_io n_sid      28
+set_io caec       27
+set_io rdy        26
+set_io n_buf_oe   99    # both ~OE of U305, 10k pull-up R308

@@ -17,11 +17,11 @@ module tb_heartbeat;
         .n_va14(1'b1), .a15(1'b0), .a14(1'b0), .a13(1'b0), .a12(1'b0),
         .ba(1'b1), .aec(1'b1), .r_w(1'b1), .n_exrom(1'b1), .n_game(1'b1),
         .va5(1'b0), .va4(1'b0), .a8(1'b0), .a9(1'b0), .a10(1'b0), .a11(1'b0),
-        .n_dma(1'b1), .en_output(en),
+        .n_dma(1'b1), .pla_enable(en),
         .n_casram(), .n_basic(), .n_kernal(), .n_charom(), .gr_w(),
         .n_roml(), .n_romh(), .n_vic(), .n_sid(), .n_cia1(), .n_cia2(),
         .n_io1(), .n_io2(), .n_coloram(), .n_aec(), .caec(), .rdy(),
-        .aec_n_oe(), .heartbeat(hb)
+        .aec_n_oe(), .n_buf_oe(), .heartbeat(hb)
     );
 
     u301 #(.HEARTBEAT(0)) dut_off (
@@ -29,11 +29,11 @@ module tb_heartbeat;
         .n_va14(1'b1), .a15(1'b0), .a14(1'b0), .a13(1'b0), .a12(1'b0),
         .ba(1'b1), .aec(1'b1), .r_w(1'b1), .n_exrom(1'b1), .n_game(1'b1),
         .va5(1'b0), .va4(1'b0), .a8(1'b0), .a9(1'b0), .a10(1'b0), .a11(1'b0),
-        .n_dma(1'b1), .en_output(en),
+        .n_dma(1'b1), .pla_enable(en),
         .n_casram(), .n_basic(), .n_kernal(), .n_charom(), .gr_w(),
         .n_roml(), .n_romh(), .n_vic(), .n_sid(), .n_cia1(), .n_cia2(),
         .n_io1(), .n_io2(), .n_coloram(), .n_aec(), .caec(), .rdy(),
-        .aec_n_oe(), .heartbeat(hb_off)
+        .aec_n_oe(), .n_buf_oe(), .heartbeat(hb_off)
     );
 
     integer k, errors;
