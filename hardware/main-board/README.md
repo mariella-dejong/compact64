@@ -279,8 +279,8 @@ Check them before using software or hardware that depends on them.
 - **Affected:**
   - The board does not start without the supervisor firmware, which also
     loads U301 and enables its outputs.
-  - The chip selects come out about 15 ns after the inputs change, earlier
-    than from the PLA and the 74LS139. Cartridges that are sensitive to PLA
+  - The chip selects come out about 10 to 26 ns after the inputs change,
+    earlier than from the PLA and the 74LS139. Cartridges that are sensitive to PLA
     timing need testing on the prototype.
   - The chip selects on the expansion port (`~ROML`, `~ROMH`, `~I/O1`,
     `~I/O2`) are 3.3 V signals, at TTL levels like the original ones.
@@ -1592,7 +1592,7 @@ for the XC9572XL's output enable and JTAG pull-ups; they are free now.
   powered while `+5V` is off. With its output enable on `AEC` directly, the
   unpowered VIC-II would hold `AEC` low and turn U508 on, and a pull-up on
   `AEC` itself would feed current into the VIC-II. The path through U306
-  and U301 adds about 12 ns to the enable, see [VIC-II](#vic-ii).
+  and U301 adds 8.4 to 14.7 ns to the enable, see [VIC-II](#vic-ii).
 - **Global buffers:** `~CAS` is on pin 62 (`GBIN3`), because it clocks the
   heartbeat counter and drives the `~CASRAM` delay. `PLA_ENABLE` is on pin
   90 (`GBIN0`), because it drives every output.
@@ -1675,7 +1675,10 @@ powered while the C64 chips are not.
 - **Before configuration** (supervisor in reset, no firmware, or
   `CRESET_B` low): U301's user I/O float with weak pull-ups. R303, R304 and
   R308 hold `~AEC`, `AEC_~{OE}` and U305's `~OE` high. The other direct
-  outputs float high through the weak pull-ups, which is their idle level.
+  outputs float high through the weak pull-ups (11 to 128 uA), which is
+  their idle level. The RP2354Bs' default input pull-downs can pull those
+  lines low, so the supervisor configures U301 before it lets U1401, U1501
+  and U1601 run (#86).
 - **Inputs while `+5V` is off:** nets that only an unpowered chip drives,
   such as `~CAS` and `BA`, float at the level shifters' inputs. This can
   cost a little current in U303 and makes U301's inputs toggle, which does
@@ -1690,13 +1693,28 @@ powered while the C64 chips are not.
 
 The original board took the PLA (about 20 to 35 ns) plus a 74LS139 stage
 for the I/O chip selects. Now an input goes through a level shifter
-(typically about 3 ns), U301 (about 9 ns from pin to pin, to be confirmed
-by the timing report of the design, #93) and, for the 5 V side, U305
-(about 3 ns). The chip selects therefore arrive earlier; the bus timing of
-the 6510 and the VIC-II still sets the window. On the original board
-`~CASRAM` follows `~CAS` by the PLA's delay, and U1401 times its RAM
-accesses from `~CASRAM`. The design (#93) delays `~CASRAM` by 20 to 35 ns
-after `~CAS`, inside U301.
+(1.5 to 6 ns), U301 and, for the 5 V side, U305. The timing model of the
+open-source tools gives, from pin to pin of U301 and at the board (#93,
+`hardware/main-board/cpld/ice40/timing.txt`):
+
+| Path | U301 | Board |
+| ---- | ---- | ----- |
+| `~CAS` to `~CASRAM` (delay chain of 15 logic cells) | 19.7 to 26.3 ns | 21.2 to 32.3 ns |
+| Address to `~I/O1`, `~I/O2` (slowest chip selects) | up to 14.0 ns | up to about 26 ns, through U305 |
+| Address to `~CIA1`, `~CIA2`, `~COLORAM`, `~CHAROM` | up to 13.3 ns | up to about 19 ns |
+| `AEC` to `AEC_~{OE}` | 6.9 to 8.7 ns | 8.4 to 14.7 ns |
+| `BA` to `RDY` | 6.6 to 8.2 ns | 9.6 to 20.2 ns |
+
+- The chip selects arrive earlier than on the original board; the bus
+  timing of the 6510 and the VIC-II still sets the window.
+- On the original board `~CASRAM` follows `~CAS` by the PLA's delay, and
+  U1401 times its RAM accesses from `~CASRAM`. The design keeps that delay
+  within the original 20 to 35 ns.
+- The model is Lattice's worst case, and real parts may be faster, so the
+  `~CASRAM` delay has to be measured on the prototype (#158); the length of
+  the delay chain is a build setting.
+- `GR/~W` is not delayed and rises about 15 ns earlier than on the original
+  board; check it with U1401's colour RAM writes.
 
 ### Parts
 
@@ -2686,11 +2704,11 @@ U505 and U506 use the KiCad symbol `74xx:74LS257` and U508 uses
     - **Timing:** set-up 2.0 ns and hold 1.5 ns to the falling `~RAS`, D or
       LE to Q at most 7.2 ns (3.0 V to 3.6 V), all shorter than for the
       74LS373. The output enable goes through the level shifter U306
-      (typically about 3 ns) and U301 (about 9 ns, to be confirmed by the
-      timing report of #93), and then takes at most 7.7 ns to enable and
-      6.1 ns to disable. That is about 20 ns to enable and 18 ns to disable,
-      which should still be within the 74LS373's own enable and disable
-      times; check it against the timing report and on the prototype.
+      and U301 (8.4 to 14.7 ns together, from the timing model of #93), and
+      then takes at most 7.7 ns to enable and 6.1 ns to disable. That is at
+      most about 22 ns to enable and 21 ns to disable, which should still
+      be within the 74LS373's own enable and disable times; check it on the
+      prototype.
     - **Power:** `AEC` comes from the VIC-II, which is unpowered while
       `+5V` is off and would hold `AEC` low, enabling U508. U301 passes
       `AEC` through as `AEC_~{OE}` instead, and R304 holds it high on
