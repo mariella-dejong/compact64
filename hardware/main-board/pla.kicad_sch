@@ -3775,10 +3775,6 @@
 		(uuid "fbe3dcb6-09e5-4b38-9262-c2b4b9564621")
 	)
 	(no_connect
-		(at 149.86 130.81)
-		(uuid "033385af-10a4-4adb-a9fd-2d9cc27b5775")
-	)
-	(no_connect
 		(at 28.575 53.975)
 		(uuid "227b231d-cad6-4d60-aac4-e092738f0cf6")
 	)
@@ -3793,6 +3789,10 @@
 	(no_connect
 		(at 28.575 69.215)
 		(uuid "46aa232c-bc8e-48ce-8830-08bc6dbe44cf")
+	)
+	(no_connect
+		(at 149.86 128.27)
+		(uuid "4e020bb0-5548-4b36-a6b7-e1e471362546")
 	)
 	(no_connect
 		(at 28.575 64.135)
@@ -4094,6 +4094,16 @@
 	)
 	(wire
 		(pts
+			(xy 146.685 128.27) (xy 118.745 128.27)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "24591ab6-eff8-4d97-b4ae-58a6af15f474")
+	)
+	(wire
+		(pts
 			(xy 149.225 138.43) (xy 149.86 138.43)
 		)
 		(stroke
@@ -4301,6 +4311,16 @@
 			(type default)
 		)
 		(uuid "5a6228a2-6153-4ebf-898d-7b85a64df874")
+	)
+	(wire
+		(pts
+			(xy 149.86 130.81) (xy 146.685 130.81)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "5e724eac-070a-406a-a2ac-44297bcd15ca")
 	)
 	(wire
 		(pts
@@ -4684,6 +4704,16 @@
 	)
 	(wire
 		(pts
+			(xy 146.685 130.81) (xy 146.685 128.27)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "ab607ee9-14c4-4b5f-b4a9-39ea0efa0def")
+	)
+	(wire
+		(pts
 			(xy 149.225 148.59) (xy 149.86 148.59)
 		)
 		(stroke
@@ -4881,16 +4911,6 @@
 			(type default)
 		)
 		(uuid "e7f5328d-1a19-46c7-80d9-f48611d4ecc5")
-	)
-	(wire
-		(pts
-			(xy 118.745 128.27) (xy 149.86 128.27)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "ef59ab11-1ce4-4f17-965a-bd09e98e931f")
 	)
 	(wire
 		(pts
@@ -5152,6 +5172,17 @@
 		)
 		(uuid "46b5ba3e-58af-4b80-a461-7388a627be8f")
 	)
+	(hierarchical_label "~{CAS}"
+		(shape input)
+		(at 93.345 128.27 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "4df0f287-c8f9-4e44-949f-b7174599b3d6")
+	)
 	(hierarchical_label "~{ROMH}"
 		(shape output)
 		(at 22.225 129.54 180)
@@ -5218,7 +5249,7 @@
 		)
 		(uuid "6fbc053c-c798-4a60-bf9f-8ffcc18b6185")
 	)
-	(hierarchical_label "~{CAS}"
+	(hierarchical_label "BA"
 		(shape input)
 		(at 93.345 125.73 180)
 		(effects
@@ -5227,7 +5258,7 @@
 			)
 			(justify right)
 		)
-		(uuid "7aa54ee4-4a1a-469e-9fa1-5dac9e3c0ab1")
+		(uuid "78ce6358-85a6-4d5f-9427-afd18c573f19")
 	)
 	(hierarchical_label "~{CHAROM}"
 		(shape output)
@@ -5404,17 +5435,6 @@
 			(justify right)
 		)
 		(uuid "eb9008ad-a888-4174-9f13-bd85c012641b")
-	)
-	(hierarchical_label "BA"
-		(shape input)
-		(at 93.345 128.27 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "efeca16b-763e-41ac-9ba4-c369846b3326")
 	)
 	(hierarchical_label "CAEC"
 		(shape output)
