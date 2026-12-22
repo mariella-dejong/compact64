@@ -812,6 +812,16 @@
 	)
 	(wire
 		(pts
+			(xy 139.065 177.165) (xy 150.495 177.165)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "01cdfe05-7613-4a9b-8875-7dcf7b295891")
+	)
+	(wire
+		(pts
 			(xy 287.02 260.35) (xy 260.985 260.35)
 		)
 		(stroke
@@ -862,7 +872,7 @@
 	)
 	(wire
 		(pts
-			(xy 158.75 178.435) (xy 158.75 172.72)
+			(xy 158.75 179.07) (xy 158.75 172.72)
 		)
 		(stroke
 			(width 0)
@@ -1272,7 +1282,17 @@
 	)
 	(wire
 		(pts
-			(xy 139.065 180.34) (xy 211.455 180.34)
+			(xy 90.17 273.05) (xy 90.17 281.94)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "228c459d-2375-40a8-a1ce-89f12964ae0f")
+	)
+	(wire
+		(pts
+			(xy 139.065 180.975) (xy 211.455 180.975)
 		)
 		(stroke
 			(width 0)
@@ -2872,6 +2892,16 @@
 	)
 	(wire
 		(pts
+			(xy 74.93 281.94) (xy 90.17 281.94)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "97c5fb1a-3208-44fe-a885-dc1dff0fe491")
+	)
+	(wire
+		(pts
 			(xy 139.065 155.575) (xy 139.7 155.575)
 		)
 		(stroke
@@ -2909,6 +2939,16 @@
 			(type default)
 		)
 		(uuid "9bb7ae73-37cf-40c9-91f1-b4b58903a2fc")
+	)
+	(wire
+		(pts
+			(xy 95.885 165.1) (xy 95.885 243.205)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "9c16b6b1-1495-496e-98ed-427e5f6b96a8")
 	)
 	(wire
 		(pts
@@ -3532,7 +3572,7 @@
 	)
 	(wire
 		(pts
-			(xy 211.455 180.34) (xy 211.455 201.295)
+			(xy 211.455 180.975) (xy 211.455 201.295)
 		)
 		(stroke
 			(width 0)
@@ -3609,6 +3649,16 @@
 			(type default)
 		)
 		(uuid "caaabb2f-b929-4484-81d5-98b489a9c0a5")
+	)
+	(wire
+		(pts
+			(xy 102.87 165.1) (xy 95.885 165.1)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "cb085999-6ec1-41f0-a5c9-f04b5a5debd0")
 	)
 	(wire
 		(pts
@@ -3762,7 +3812,7 @@
 	)
 	(wire
 		(pts
-			(xy 139.065 178.435) (xy 158.75 178.435)
+			(xy 139.065 179.07) (xy 158.75 179.07)
 		)
 		(stroke
 			(width 0)
@@ -4320,7 +4370,17 @@
 		)
 		(uuid "ffcd4b43-9fc9-410a-b628-a88ccd78e162")
 	)
-	(label "TCK"
+	(label "PLA_CDONE"
+		(at 74.93 281.94 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "12b97c50-d55f-4a3c-9d07-8bed7469f364")
+	)
+	(label "PLA_SDI"
 		(at 37.465 268.605 0)
 		(effects
 			(font
@@ -4330,7 +4390,7 @@
 		)
 		(uuid "149d9a19-b3c7-4ff5-a439-4e5b8b1a739e")
 	)
-	(label "TDO"
+	(label "PLA_SDO"
 		(at 136.525 136.525 270)
 		(effects
 			(font
@@ -4340,7 +4400,7 @@
 		)
 		(uuid "14fd6e9a-c6e0-4285-b375-c489bb9f2662")
 	)
-	(label "EN_PLA"
+	(label "PLA_RESET"
 		(at 150.495 175.26 180)
 		(effects
 			(font
@@ -4360,7 +4420,7 @@
 		)
 		(uuid "2f0c75b8-dde4-4f4b-9ce7-1630b2889168")
 	)
-	(label "TMS"
+	(label "PLA_SCK"
 		(at 132.715 136.525 270)
 		(effects
 			(font
@@ -4380,7 +4440,7 @@
 		)
 		(uuid "69d88967-471d-45b5-91ad-e432c66cf603")
 	)
-	(label "TDI"
+	(label "PLA_SDI"
 		(at 134.62 136.525 270)
 		(effects
 			(font
@@ -4390,7 +4450,7 @@
 		)
 		(uuid "72923e7a-b9ee-4dc1-b40d-79a7105a2ab1")
 	)
-	(label "TMS"
+	(label "PLA_SDO"
 		(at 37.465 271.145 0)
 		(effects
 			(font
@@ -4400,7 +4460,7 @@
 		)
 		(uuid "931c4c45-a8fa-4f92-94e6-e6d651f74096")
 	)
-	(label "TCK"
+	(label "PLA_SS"
 		(at 130.81 136.525 270)
 		(effects
 			(font
@@ -4410,7 +4470,7 @@
 		)
 		(uuid "9770944c-579e-498a-8863-59d7c1971e06")
 	)
-	(label "TDO"
+	(label "PLA_SCK"
 		(at 37.465 276.225 0)
 		(effects
 			(font
@@ -4420,7 +4480,7 @@
 		)
 		(uuid "aeee3c84-1291-4fe5-8ff5-d447216a6641")
 	)
-	(label "EN_PLA"
+	(label "PLA_RESET"
 		(at 85.725 277.495 180)
 		(effects
 			(font
@@ -4430,7 +4490,7 @@
 		)
 		(uuid "c27eef54-4c27-4221-85ef-edb92da70eb9")
 	)
-	(label "TDI"
+	(label "PLA_SS"
 		(at 37.465 273.685 0)
 		(effects
 			(font
@@ -4439,6 +4499,16 @@
 			(justify left bottom)
 		)
 		(uuid "c85b385d-e66f-40bc-9425-1d9684bbb538")
+	)
+	(label "PLA_CDONE"
+		(at 150.495 177.165 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "d10ec7a4-7d7d-4f69-83ae-8f6e49a156e4")
 	)
 	(symbol
 		(lib_id "Mechanical:MountingHole")
@@ -6441,7 +6511,7 @@
 				(justify right)
 			)
 		)
-		(pin "EN_OUTPUT" input
+		(pin "CRESET" input
 			(at 70.485 273.05 270)
 			(uuid "66dd5dd1-4c09-4e3c-b2b0-db36694ad814")
 			(effects
@@ -6481,7 +6551,7 @@
 				(justify right)
 			)
 		)
-		(pin "TCK" input
+		(pin "SDI" input
 			(at 51.435 268.605 180)
 			(uuid "773aacf5-2fc9-47f6-8f4f-1f3235add98c")
 			(effects
@@ -6491,7 +6561,7 @@
 				(justify left)
 			)
 		)
-		(pin "TDI" input
+		(pin "SS" input
 			(at 59.69 273.05 270)
 			(uuid "b7d63d62-344a-4069-a5f4-939266967ea2")
 			(effects
@@ -6501,7 +6571,7 @@
 				(justify left)
 			)
 		)
-		(pin "TDO" output
+		(pin "SCK" output
 			(at 62.23 273.05 270)
 			(uuid "5a0f11f5-41ef-4f3a-93eb-f3e719100de9")
 			(effects
@@ -6511,7 +6581,7 @@
 				(justify left)
 			)
 		)
-		(pin "TMS" bidirectional
+		(pin "SDO" output
 			(at 51.435 271.145 180)
 			(uuid "2e1d4c82-223c-4862-8758-c6dbe4d8a83b")
 			(effects
@@ -6769,6 +6839,26 @@
 					(size 1.27 1.27)
 				)
 				(justify left)
+			)
+		)
+		(pin "CDONE" output
+			(at 90.17 273.05 270)
+			(uuid "f50566e8-83d7-4ff2-8233-2ebc32a9c0b9")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "PLA_ENABLE" input
+			(at 95.885 243.205 90)
+			(uuid "aaa474a2-0855-4c99-91b0-6f4576187681")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
 			)
 		)
 		(instances
@@ -7093,7 +7183,7 @@
 				(justify right)
 			)
 		)
-		(pin "GPIO45" tri_state
+		(pin "GPIO17" tri_state
 			(at 102.87 147.955 180)
 			(uuid "9d76e866-cb7e-434c-b3de-bae81ab4062f")
 			(effects
@@ -7103,7 +7193,7 @@
 				(justify left)
 			)
 		)
-		(pin "GPIO46" tri_state
+		(pin "GPIO18" tri_state
 			(at 102.87 150.495 180)
 			(uuid "d398f0db-5fd4-4675-bb3d-eabcf2d701c0")
 			(effects
@@ -7113,7 +7203,7 @@
 				(justify left)
 			)
 		)
-		(pin "GPIO47" tri_state
+		(pin "GPIO19" tri_state
 			(at 102.87 153.035 180)
 			(uuid "6206e9ae-201e-44e5-8895-c2c52cbbbb29")
 			(effects
@@ -7163,7 +7253,7 @@
 				(justify right)
 			)
 		)
-		(pin "GPIO44" bidirectional
+		(pin "GPIO16" bidirectional
 			(at 118.11 146.05 90)
 			(uuid "822f9548-eea6-4020-bb0a-ac4ed0e90375")
 			(effects
@@ -7213,7 +7303,7 @@
 				(justify left)
 			)
 		)
-		(pin "EN_PLA" output
+		(pin "PLA_RESET" output
 			(at 139.065 175.26 0)
 			(uuid "78cee2c1-e4e2-49ba-946c-e588473d3627")
 			(effects
@@ -7223,7 +7313,7 @@
 				(justify right)
 			)
 		)
-		(pin "TCK" output
+		(pin "PLA_SS" output
 			(at 130.81 146.05 90)
 			(uuid "afbad304-2b3c-4f84-abbc-95929f6b2ae0")
 			(effects
@@ -7233,7 +7323,7 @@
 				(justify right)
 			)
 		)
-		(pin "TDI" output
+		(pin "MOSI1" output
 			(at 134.62 146.05 90)
 			(uuid "a32638ec-aa25-4219-b9be-5b88c650ace1")
 			(effects
@@ -7243,7 +7333,7 @@
 				(justify right)
 			)
 		)
-		(pin "TDO" input
+		(pin "MISO1" input
 			(at 136.525 146.05 90)
 			(uuid "1aac6230-31a1-4d97-b335-849688fdf1c4")
 			(effects
@@ -7253,7 +7343,7 @@
 				(justify right)
 			)
 		)
-		(pin "TMS" bidirectional
+		(pin "SCK1" output
 			(at 132.715 146.05 90)
 			(uuid "dac849db-7e56-454f-8467-870783cfefb2")
 			(effects
@@ -7264,7 +7354,7 @@
 			)
 		)
 		(pin "PGOOD" input
-			(at 139.065 178.435 0)
+			(at 139.065 179.07 0)
 			(uuid "beba62e8-267b-44db-9097-b8e15addb379")
 			(effects
 				(font
@@ -7284,7 +7374,7 @@
 			)
 		)
 		(pin "PHI0_PROBE" input
-			(at 139.065 180.34 0)
+			(at 139.065 180.975 0)
 			(uuid "8399af22-c190-46f5-b327-0471f93af85e")
 			(effects
 				(font
@@ -7386,6 +7476,26 @@
 		(pin "~{CASS_RD}" bidirectional
 			(at 122.555 181.61 270)
 			(uuid "68492bf1-8b7f-475b-92e9-cacd8054115e")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(pin "PLA_CDONE" input
+			(at 139.065 177.165 0)
+			(uuid "984b5a76-f7dc-4cb9-aa85-98354d7b4ba5")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(pin "PLA_ENABLE" output
+			(at 102.87 165.1 180)
+			(uuid "277f2f24-a9d0-40b2-915a-c86677d792cc")
 			(effects
 				(font
 					(size 1.27 1.27)
