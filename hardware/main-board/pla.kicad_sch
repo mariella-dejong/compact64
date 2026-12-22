@@ -3787,10 +3787,6 @@
 		(uuid "50de2912-a6e3-4f6a-904a-2b3b743854f1")
 	)
 	(no_connect
-		(at 28.575 56.515)
-		(uuid "5a962fe4-a8f9-48c9-94e3-b0c3495a59e1")
-	)
-	(no_connect
 		(at 28.575 61.595)
 		(uuid "655fafe0-093e-4c32-b0f2-6d609a444790")
 	)
@@ -3831,10 +3827,6 @@
 		(uuid "ae0bc930-48dd-4fb7-8f61-d53aac117345")
 	)
 	(no_connect
-		(at 28.575 74.295)
-		(uuid "bc58fa58-49e6-4781-b19d-5e20c597bbc6")
-	)
-	(no_connect
 		(at 47.625 142.24)
 		(uuid "c3ae23f9-eeef-436f-adc7-2f92f7cbfd1f")
 	)
@@ -3853,6 +3845,10 @@
 	(no_connect
 		(at 28.575 59.055)
 		(uuid "e382c542-57bc-4bb9-8cdd-5947af0413c0")
+	)
+	(no_connect
+		(at 28.575 74.295)
+		(uuid "e9e3da9a-61b2-49a2-8fc8-1d2aa9ab8f5e")
 	)
 	(no_connect
 		(at 237.49 125.73)
@@ -5082,6 +5078,17 @@
 			(justify right)
 		)
 		(uuid "427c3459-d9b0-43f5-a295-a1fdabe709aa")
+	)
+	(hierarchical_label "PLA_ENABLE"
+		(shape input)
+		(at 28.575 56.515 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "46b5ba3e-58af-4b80-a461-7388a627be8f")
 	)
 	(hierarchical_label "~{ROMH}"
 		(shape output)

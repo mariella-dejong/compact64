@@ -2942,6 +2942,16 @@
 	)
 	(wire
 		(pts
+			(xy 95.885 165.1) (xy 95.885 243.205)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "9c16b6b1-1495-496e-98ed-427e5f6b96a8")
+	)
+	(wire
+		(pts
 			(xy 287.02 175.895) (xy 287.02 260.35)
 		)
 		(stroke
@@ -3639,6 +3649,16 @@
 			(type default)
 		)
 		(uuid "caaabb2f-b929-4484-81d5-98b489a9c0a5")
+	)
+	(wire
+		(pts
+			(xy 102.87 165.1) (xy 95.885 165.1)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "cb085999-6ec1-41f0-a5c9-f04b5a5debd0")
 	)
 	(wire
 		(pts
@@ -6831,6 +6851,16 @@
 				(justify left)
 			)
 		)
+		(pin "PLA_ENABLE" input
+			(at 95.885 243.205 90)
+			(uuid "aaa474a2-0855-4c99-91b0-6f4576187681")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
 		(instances
 			(project "compact64"
 				(path "/01e2bfaf-4d9e-453f-884b-2ddc31de1b57"
@@ -7461,6 +7491,16 @@
 					(size 1.27 1.27)
 				)
 				(justify right)
+			)
+		)
+		(pin "PLA_ENABLE" output
+			(at 102.87 165.1 180)
+			(uuid "277f2f24-a9d0-40b2-915a-c86677d792cc")
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
 			)
 		)
 		(instances
