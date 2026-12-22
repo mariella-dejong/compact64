@@ -26,6 +26,7 @@ under `hardware/` can register it the same way.
 | `C64_Expansion_Port` | `EdgeSlot_WingTAT_ER44BGFBK_2x22_P2.54mm_Horizontal` | C5173343 | C64 expansion (cartridge) port, 2x22 contacts |
 | `C64_Cassette_Port` | `C64_Cassette_Port_Edge_2x06_P3.96mm`      |             | C64 cassette port, 2x6 edge fingers on the board |
 | `C64_User_Port`     | `C64_User_Port_Edge_2x12_P3.96mm`          |             | C64 user port, 2x12 edge fingers on the board |
+| `ICE40HX1K-VQ100`   | `Package_QFP:TQFP-100_14x14mm_P0.5mm`      | C1519043    | Lattice iCE40HX1K FPGA in the VQ100 package; one unit per I/O bank plus power and configuration |
 
 Footprints for parts that use a standard KiCad symbol:
 
@@ -45,7 +46,9 @@ library (`QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm_ThermalVias` and
 KiCad library exception for designs that use them. The modified files keep
 that licence; their descriptions name the original footprint.
 The `MD-40SM` symbol is likewise a modified copy of KiCad's
-`Connector:Mini-DIN-4` symbol and keeps the same licence.
+`Connector:Mini-DIN-4` symbol and keeps the same licence. So is the
+`ICE40HX1K-VQ100` symbol, which takes its layout from KiCad's
+`FPGA_Lattice:ICE40HX1K-TQ144`.
 
 ### LM61440
 
@@ -500,6 +503,59 @@ the same pad positions.
 - There is no 3D model.
 
 ![Expansion port footprint](images/ER44BGFBK_footprint.png)
+
+### iCE40HX1K FPGA (VQ100)
+
+The Lattice iCE40HX1K in the 100-pin VQFP package (VQ100), a candidate for
+U301 (#219). KiCad's `FPGA_Lattice` library only has the HX1K in the TQ144
+package (#221).
+
+- **Pinout source:** Lattice's "iCE40 Pinout HX1K" spreadsheet
+  (`iCE40PinoutHX1K.xlsx`, version 2.1, 13 June 2013; listed on the iCE40
+  page as 7/1/2013), column "VQ100". All 100 pins are in the symbol, with
+  the pin names of the spreadsheet. The I/O pins match the `.pins vq100`
+  list of Project IceStorm (`chipdb-1k.txt`, 72 pins), and the I/O count
+  per bank (19, 19, 12, 18, plus 4 SPI) matches the pin information summary
+  of the iCE40 LP/HX family data sheet
+  ([FPGA-DS-02029](https://www.latticesemi.com/view_document?document_id=49312),
+  formerly DS1040, version 4.3).
+- **Units:** the same split as `ICE40HX1K-TQ144`: A is bank 0 (`IOT_`), B
+  bank 1 (`IOR_`), C bank 2 (`IOB_`), D bank 3 (`IOL_`), E power and
+  configuration. Each bank unit has its I/O pins on the left, in package
+  order, and its `VCCIO` on top. Unit E has the SPI configuration pins
+  (`IOB_44_SDO`, `IOB_45_SDI`, `IOB_46_SCK`, `IOB_47_SS`) and `CRESET_B` on
+  the left, `CDONE` on the right, the supplies on top and GND at the
+  bottom. The VQ100 has no PLL, so the `VCCPLL` and `GNDPLL` pins of the
+  TQ144 are gone, and it has no NC pins.
+- **Special pins:** the global buffer inputs keep their function in the
+  name: `GBIN0` (pin 90), `GBIN1` (89), `GBIN2` (63), `GBIN3` (62), `GBIN4`
+  (34), `GBIN5` (33), `GBIN6` (15), `GBIN7` (13). `IOB_42_CBSEL0` and
+  `IOB_43_CBSEL1` are the cold boot select pins.
+- **Pin types:** I/O pins (also the SPI pins, which are user I/O after
+  configuration) are bidirectional, supplies power inputs, `CRESET_B` an
+  input. `CDONE` is open collector: the data sheet calls it I/O with a weak
+  pull-up and may need an external pull-up when it drives other parts.
+- **Stacked supply pins:** like KiCad's own symbol, pins with the same
+  supply are stacked: one visible power input, the others hidden and
+  passive on the same spot. The hidden pins are: GND 17, 23, 32, 39, 47,
+  55, 70, 84, 98 (on pin 5); VCC 35, 61, 77 (on 11); `VCCIO_0` 92 (on 88);
+  `VCCIO_1` 67 (on 58); `VCCIO_2` 38 (on 31); `VCCIO_3` 14, 22 (on 6).
+- **VPP_FAST** (pin 76) must stay unconnected (data sheet); put a
+  no-connect flag on it. `VPP_2V5` and `VCC_SPI` need a supply even when
+  the FPGA loads its configuration from SPI flash.
+- **Footprint:** KiCad's `Package_QFP:TQFP-100_14x14mm_P0.5mm` fits the
+  Lattice drawing of the iCE40 VQ100
+  ([FPGA-DS-02053](https://www.latticesemi.com/view_document?document_id=213),
+  version 8.8, section 64): body 14 mm x 14 mm (D1, E1), 16 mm over the
+  leads (D, E), 0.5 mm pitch, 1.0 mm body thickness (A2), leads 0.17 mm to
+  0.27 mm wide with a foot of 0.45 mm to 0.75 mm (L). The pads are
+  0.30 mm x 1.475 mm, 15.325 mm between their centres: they reach 0.40 mm
+  past the lead tips, 0.33 mm to 0.63 mm past the heel of the foot, and
+  0.075 mm under the body. The 0.30 mm pad width is also what Lattice uses in its VQ100
+  layout example (FPGA-TN-02160, table 7.1). Pin 1 is the top pin on the
+  left side and the pins count counter-clockwise, as in the drawing.
+
+![ICE40HX1K-VQ100 symbol](images/ICE40HX1K-VQ100_symbol.png)
 
 ## Adding parts
 
