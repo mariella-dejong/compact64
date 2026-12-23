@@ -12,7 +12,9 @@
 # - settings_test: the settings in flash (settings.c), with the power cut
 #   at every point of a write;
 # - controllers_test: the readiness and version checks of the controllers
-#   over the I2C link (controllers.c), against a model of the three targets.
+#   over the I2C link (controllers.c), against a model of the three targets;
+# - launch_test: the launcher's supervisor side (launch.c, launch_card.c,
+#   u1401_load.c, #97) against a model of U1401 and a FAT RAM disk.
 #   make                    build and run the tests
 #   make V=1                also print the event log and the directory listing
 #   make U301_BIN=u301.bin  load a real u301.bin in the U301 test
@@ -30,13 +32,15 @@ SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $
          $(SD)/c64sd_detect.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
-all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/settings_test build/controllers_test
+all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/settings_test \
+		build/controllers_test build/launch_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
 	./build/drive_sd_test
 	./build/settings_test
 	./build/controllers_test
+	./build/launch_test $(if $(V),-v)
 
 build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
@@ -61,6 +65,13 @@ build/drive_sd_test: drive_sd_test.c drive_test.c $(DRIVE) $(DRIVE:.c=.h) $(SV)/
 		$(SV)/launch_card.c $(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -Wno-unused-function -pthread \
 		-o $@ drive_sd_test.c $(DRIVE) $(SV)/drive_card.c $(SV)/launch_card.c $(SDSRC)
+
+# The launcher's supervisor side (#97): launch.c and u1401_load.c against a
+# model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).
+build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/launch_card.c $(SV)/launch_card.h \
+		../../sd/test/card_model.h $(SV)/u1401_load.c $(SV)/u1401_load.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
+		$(SV)/launch.c $(SV)/launch_card.c $(SV)/u1401_load.c $(SDSRC)
 
 build:
 	mkdir -p build
