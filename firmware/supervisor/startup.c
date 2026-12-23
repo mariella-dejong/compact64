@@ -15,8 +15,8 @@ static const char *const state_names[SV_STATE_COUNT] = {
     [SV_RAILS_DOWN] = "rails-down",
     [SV_CLOCK] = "clock",
     [SV_U301] = "u301",
-    [SV_CONTROLLERS] = "controllers",
     [SV_POWER_UP] = "power-up",
+    [SV_CONTROLLERS] = "controllers",
     [SV_CLOCK_CHECK] = "clock-check",
     [SV_RESET_WAIT] = "reset-wait",
     [SV_RELEASE_CHECK] = "release-check",
@@ -80,9 +80,16 @@ static bool switches_on(sv_out_t out, bool level) {
     }
 }
 
+static bool is_run(sv_out_t out) {
+    return out == SV_OUT_RUN_U1401 || out == SV_OUT_RUN_CIA1 || out == SV_OUT_RUN_CIA2;
+}
+
 static void set(sv_t *sv, sv_out_t out, bool level) {
     if (sv->watch.tripped != SV_ERR_NONE && switches_on(out, level)) {
         return;
+    }
+    if (is_run(out) && level && !sv->rails_on) {
+        return;  // never a controller without its rails (see SV_POWER_UP)
     }
     if (sv->out[out] != level) {
         sv->out[out] = level;
@@ -138,13 +145,15 @@ static void shut_down(sv_t *sv) {
     const bool clocks = sv->out[SV_OUT_POWER_ON];
     set(sv, SV_OUT_RESET_HOLD, true);
     set(sv, SV_OUT_PLA_ENABLE, false);
+    // The controllers into reset before their rails fall: in reset their
+    // pins are inputs, so nothing feeds the chips that lose their supply.
+    set(sv, SV_OUT_RUN_U1401, false);
+    set(sv, SV_OUT_RUN_CIA1, false);
+    set(sv, SV_OUT_RUN_CIA2, false);
     set(sv, SV_OUT_POWER_ON, false);
     if (clocks) {
         (void)sv_hw_clock_outputs(false);
     }
-    set(sv, SV_OUT_RUN_U1401, false);
-    set(sv, SV_OUT_RUN_CIA1, false);
-    set(sv, SV_OUT_RUN_CIA2, false);
     set(sv, SV_OUT_LED_ACT, false);
     sv->rails_on = false;
     watch_arm(sv, false);
@@ -164,10 +173,10 @@ void sv_watch_tick(sv_t *sv) {
             // The order of shut_down(), without the I2C transfer.
             sv_hw_set(SV_OUT_RESET_HOLD, true);
             sv_hw_set(SV_OUT_PLA_ENABLE, false);
-            sv_hw_set(SV_OUT_POWER_ON, false);
             sv_hw_set(SV_OUT_RUN_U1401, false);
             sv_hw_set(SV_OUT_RUN_CIA1, false);
             sv_hw_set(SV_OUT_RUN_CIA2, false);
+            sv_hw_set(SV_OUT_POWER_ON, false);
             w->tripped = code[i];
             return;
         }
@@ -356,33 +365,6 @@ static void step_state(sv_t *sv, uint32_t now) {
         if (r == SV_SKIP) {
             logf_("u301 not loaded: no loader yet (#86); ~RESET stays low");
         }
-        set(sv, SV_OUT_RUN_U1401, true);
-        set(sv, SV_OUT_RUN_CIA1, true);
-        set(sv, SV_OUT_RUN_CIA2, true);
-        enter(sv, SV_CONTROLLERS, now);
-        break;
-
-    case SV_CONTROLLERS:
-        // With the rails still off: U1401 loads its ROM images from the
-        // EEPROM, then all three report ready (#229).
-        set(sv, SV_OUT_LED_ACT, true);
-        r = sv_hw_controllers_ready(&which);
-        if (r == SV_PENDING && t < c->controllers_timeout_ms) {
-            break;
-        }
-        set(sv, SV_OUT_LED_ACT, false);
-        if (r == SV_PENDING || r == SV_FAIL) {
-            fault(sv, (sv_error_t)(SV_ERR_U1401_READY + (which ? which - 1 : 0)), now);
-            break;
-        }
-        if (sv_hw_rom_check(&which) == SV_FAIL) {
-            fault(sv, (sv_error_t)(SV_ERR_ROM_BASIC + (which ? which - 1 : 0)), now);
-            break;
-        }
-        if (sv_hw_version_check(&which) == SV_FAIL) {
-            fault(sv, (sv_error_t)(SV_ERR_U1401_VERSION + (which ? which - 1 : 0)), now);
-            break;
-        }
         set(sv, SV_OUT_POWER_ON, true);
         sv->t_power = now;
         enter(sv, SV_POWER_UP, now);
@@ -409,9 +391,40 @@ static void step_state(sv_t *sv, uint32_t now) {
             fault(sv, SV_ERR_RESET_NOT_LOW, now);
             break;
         }
-        enter(sv, SV_CLOCK_CHECK, now);
+        // The controllers run only with the rails up: until then, a pin
+        // they drive would feed current into an unpowered chip (U1401's
+        // COLORD0 to COLORD3 into the VIC-II, the CIA controllers through
+        // their level shifters). ~RESET stays low, so the 6510 waits.
+        set(sv, SV_OUT_RUN_U1401, true);
+        set(sv, SV_OUT_RUN_CIA1, true);
+        set(sv, SV_OUT_RUN_CIA2, true);
+        enter(sv, SV_CONTROLLERS, now);
         break;
     }
+
+    case SV_CONTROLLERS:
+        // U1401 loads its ROM images from the EEPROM, then all three report
+        // ready (#229), all while ~RESET is held low.
+        set(sv, SV_OUT_LED_ACT, true);
+        r = sv_hw_controllers_ready(&which);
+        if (r == SV_PENDING && t < c->controllers_timeout_ms) {
+            break;
+        }
+        set(sv, SV_OUT_LED_ACT, false);
+        if (r == SV_PENDING || r == SV_FAIL) {
+            fault(sv, (sv_error_t)(SV_ERR_U1401_READY + (which ? which - 1 : 0)), now);
+            break;
+        }
+        if (sv_hw_rom_check(&which) == SV_FAIL) {
+            fault(sv, (sv_error_t)(SV_ERR_ROM_BASIC + (which ? which - 1 : 0)), now);
+            break;
+        }
+        if (sv_hw_version_check(&which) == SV_FAIL) {
+            fault(sv, (sv_error_t)(SV_ERR_U1401_VERSION + (which ? which - 1 : 0)), now);
+            break;
+        }
+        enter(sv, SV_CLOCK_CHECK, now);
+        break;
 
     case SV_CLOCK_CHECK:
         if (!sv->entered) {

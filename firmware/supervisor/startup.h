@@ -67,8 +67,8 @@ typedef enum {
     SV_RAILS_DOWN,     // wait until every rail reads off (#111)
     SV_CLOCK,          // program the clock synthesizer, outputs disabled
     SV_U301,           // load U301 (#86)
-    SV_CONTROLLERS,    // release U1401, U1501, U1601 and wait for them (#229, #52, #53)
     SV_POWER_UP,       // POWER_ON high, wait for PGOOD, CAN+5V and +9V
+    SV_CONTROLLERS,    // release U1401, U1501, U1601 and wait for them (#229, #52, #53)
     SV_CLOCK_CHECK,    // enable the clocks, count PHI0 and PHI2 (#50)
     SV_RESET_WAIT,     // PLA_ENABLE high, hold ~RESET for its minimum time
     SV_RELEASE_CHECK,  // ~RESET released: it must read high
@@ -166,7 +166,7 @@ void sv_step(sv_t *sv);
 
 // One sample of the rails, from a timer interrupt every SV_WATCH_TICK_US
 // on the core that runs sv_step(). Once tripped, it sets ~RESET low,
-// PLA_ENABLE low, POWER_ON low and the RUN lines low itself, at once; the
+// PLA_ENABLE low, the RUN lines low and POWER_ON low itself, at once; the
 // next sv_step() does the rest (clock outputs, log, fault code). It touches
 // nothing else in `sv`, and works whatever the main loop is doing.
 void sv_watch_tick(sv_t *sv);

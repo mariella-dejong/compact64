@@ -31,9 +31,9 @@ Nothing of this has run on a board yet.
 | `boot` | Safe state: GPIO0 high (Q1301 holds `~RESET` low), `POWER_ON`, `PLA_ENABLE`, `PLA_RESET` and the three `RUN` lines low, LEDs off. The clock synthesizer's outputs are disabled, in case the supervisor was reset while they ran. GPIO11 and GPIO12 go low first of all (erratum E9) | at once | |
 | `rails-down` | Waits until `PGOOD`, `CAN5V_PROBE` and `9V_PROBE` all read low, and then 100 ms more. After a reset of the supervisor or a short dip, the rails may still be up (#111) | rails off for 100 ms | 11 if they are not off after 1 s |
 | `clock` | Programs the clock synthesizer for the standard (PAL by default) with its outputs disabled, waits for the PLL to lock and reads the registers back (Compact64Clock, #156). Two attempts | programmed | 21 |
-| `u301` | Loads U301's configuration (#86) and checks `CDONE`. This comes before the controllers run, so that they never see U301's unconfigured outputs. Then all three `RUN` lines go high together | loaded, or no loader yet | 31 |
-| `controllers` | With the rails still off: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the ROM image check (#52) and the version check (#53) | all passed | 41 to 43 after 2 s; 51 to 53; 44 to 46 |
-| `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301 | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
+| `u301` | Loads U301's configuration (#86) and checks `CDONE`. This comes before the controllers run, so that they never see U301's unconfigured outputs | loaded, or no loader yet | 31 |
+| `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
+| `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the ROM image check (#52) and the version check (#53) | all passed | 41 to 43 after 2 s; 51 to 53; 44 to 46 |
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
 | `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON` | 500 ms | |
 | `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
@@ -45,17 +45,20 @@ Nothing of this has run on a board yet.
 The rails are watched from `power-up` on, in every state, from a timer
 interrupt every 0.5 ms (`sv_watch_tick()`), so that nothing in the main loop
 can delay it. If `PGOOD`, `CAN5V_PROBE` or `9V_PROBE` reads low three times
-in a row, the interrupt itself sets `~RESET` low, `PLA_ENABLE` low,
-`POWER_ON` low and the three `RUN` lines low, 1 to 1.5 ms after the rail
+in a row, the interrupt itself sets `~RESET` low, `PLA_ENABLE` low, the
+three `RUN` lines low and `POWER_ON` low, 1 to 1.5 ms after the rail
 dropped. The next pass of the main loop disables the clock outputs, logs it
 and shows code 12, 13 or 14. One or two low samples are taken as a glitch:
 `PGOOD` reaches GPIO3 as a 5 V signal through 1k.
 
 When the firmware switches off, it goes in this order (#48, #86): `~RESET`
-low, `PLA_ENABLE` low, `POWER_ON` low, the clock outputs disabled over I2C,
-then the three `RUN` lines low. The clock outputs come after `POWER_ON`, so
-that a device that holds the I2C bus cannot delay the rails; the inputs of
-U1201 to U1203 tolerate 3.3 V while `CAN+5V` is off.
+low, `PLA_ENABLE` low, the three `RUN` lines low, `POWER_ON` low, then the
+clock outputs disabled over I2C. The controllers go into reset before their
+rails fall, so that their pins are inputs by then and feed nothing into the
+chips that lose their supply; for the same reason they are released only
+once the rails are up (`power-up` above). The clock outputs come after
+`POWER_ON`, so that a device that holds the I2C bus cannot delay the rails;
+the inputs of U1201 to U1203 tolerate 3.3 V while `CAN+5V` is off.
 
 The hardware watchdog runs with a period of 500 ms and is fed once per pass
 of the main loop and before each attempt to program the clock synthesizer

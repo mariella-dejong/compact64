@@ -97,6 +97,8 @@ static bool rail(unsigned i) {
     return b.out[SV_OUT_POWER_ON] ? dt >= b.rail_up_ms : dt < b.rail_down_ms && b.t_power_change != 0;
 }
 
+static unsigned run_unpowered;
+
 uint32_t sv_hw_now_ms(void) {
     return b.now;
 }
@@ -110,6 +112,10 @@ void sv_hw_set(sv_out_t out, bool level) {
     }
     if (out == SV_OUT_RUN_U1401 && level && !b.out[out]) {
         b.cdone_at_run = b.cdone;
+    }
+    if ((out == SV_OUT_RUN_U1401 || out == SV_OUT_RUN_CIA1 || out == SV_OUT_RUN_CIA2) && level && !b.out[out] &&
+        !(rail(0) && rail(1) && rail(2))) {
+        run_unpowered++;  // a controller started with a rail off (checked after every test)
     }
     b.out[out] = level;
     if (level && b.first_high[out] == NEVER) {
@@ -295,10 +301,13 @@ static void test_normal_start(void) {
     CHECK(b.t_u301 != NEVER && b.cdone_at_run, "U301 loaded before the controllers run");
     CHECK(hi[SV_OUT_RUN_U1401] == hi[SV_OUT_RUN_CIA1] && hi[SV_OUT_RUN_CIA1] == hi[SV_OUT_RUN_CIA2],
           "the three controllers released together");
-    CHECK(hi[SV_OUT_RUN_U1401] <= b.t_ready_first && b.t_ready_first <= hi[SV_OUT_POWER_ON],
-          "readiness asked before POWER_ON");
-    CHECK(b.t_clocks_on > hi[SV_OUT_POWER_ON] + b.rail_up_ms, "clock outputs on after the rails: %lu",
-          (unsigned long)b.t_clocks_on);
+    CHECK(hi[SV_OUT_RUN_U1401] + 1 >= hi[SV_OUT_POWER_ON] + b.rail_up_ms + sv.cfg.rails_settle_ms,
+          "the controllers run only once the rails are up and settled: RUN %lu ms after POWER_ON",
+          (unsigned long)(hi[SV_OUT_RUN_U1401] - hi[SV_OUT_POWER_ON]));
+    CHECK(hi[SV_OUT_RUN_U1401] <= b.t_ready_first && b.t_ready_first < lo[SV_OUT_RESET_HOLD],
+          "readiness asked after RUN, with ~RESET held");
+    CHECK(b.t_clocks_on > hi[SV_OUT_POWER_ON] + b.rail_up_ms && b.t_clocks_on >= b.t_ready_first,
+          "clock outputs on after the rails and the controllers: %lu", (unsigned long)b.t_clocks_on);
     CHECK(hi[SV_OUT_PLA_ENABLE] > b.t_clocks_on && hi[SV_OUT_PLA_ENABLE] < lo[SV_OUT_RESET_HOLD],
           "PLA_ENABLE after the clocks, before ~RESET is released");
     CHECK(lo[SV_OUT_RESET_HOLD] - hi[SV_OUT_POWER_ON] >= 500, "~RESET held %lu ms after POWER_ON",
@@ -473,7 +482,8 @@ static void test_rail_trip_inside_a_step(void) {
 }
 
 // The order of shut_down() (#48, #86, and the review of #235): ~RESET low,
-// PLA_ENABLE low, POWER_ON low, then the clock outputs over I2C, then RUN.
+// PLA_ENABLE low, the three RUN lines low, POWER_ON low, then the clock
+// outputs over I2C.
 static void test_shutdown_order(void) {
     board_reset();
     start();
@@ -488,11 +498,11 @@ static void test_shutdown_order(void) {
           sv_state_name(sv.state), sv.error);
     const unsigned *lo = b.seq_low;
     CHECK(b.out[SV_OUT_RESET_HOLD], "~RESET held");
-    CHECK(lo[SV_OUT_PLA_ENABLE] > s0 && lo[SV_OUT_PLA_ENABLE] < lo[SV_OUT_POWER_ON], "PLA_ENABLE before POWER_ON");
+    CHECK(lo[SV_OUT_PLA_ENABLE] > s0 && lo[SV_OUT_PLA_ENABLE] < lo[SV_OUT_RUN_U1401], "PLA_ENABLE before RUN");
+    CHECK(lo[SV_OUT_RUN_U1401] > s0 && lo[SV_OUT_RUN_U1401] < lo[SV_OUT_POWER_ON] &&
+              lo[SV_OUT_RUN_CIA1] < lo[SV_OUT_POWER_ON] && lo[SV_OUT_RUN_CIA2] < lo[SV_OUT_POWER_ON],
+          "the controllers in reset before POWER_ON");
     CHECK(lo[SV_OUT_POWER_ON] < b.seq_clocks_off, "POWER_ON before the clock outputs (I2C)");
-    CHECK(b.seq_clocks_off < lo[SV_OUT_RUN_U1401] && b.seq_clocks_off < lo[SV_OUT_RUN_CIA1] &&
-              b.seq_clocks_off < lo[SV_OUT_RUN_CIA2],
-          "the clock outputs before RUN");
 }
 
 static void test_clock_outputs_fail(void) {
@@ -615,7 +625,7 @@ static void test_controllers(void) {
     start();
     CHECK(run_until(SV_FAULT, 4000), "state %s", sv_state_name(sv.state));
     CHECK(sv.error == SV_ERR_CIA1_READY, "CIA 1 not ready: error %d", sv.error);
-    CHECK(b.first_high[SV_OUT_POWER_ON] == NEVER, "rails never on");
+    CHECK(b.first_high[SV_OUT_RUN_CIA1] > b.first_high[SV_OUT_POWER_ON], "the controllers ran with the rails on");
     safe_off("controllers");
     board_reset();
     b.rom_result = SV_FAIL;
@@ -677,7 +687,9 @@ int main(int argc, char **argv) {
         printf("%s\n", tests[i].name);
         board_reset();
         b.verbose = verbose;
+        run_unpowered = 0;
         tests[i].fn();
+        CHECK(run_unpowered == 0, "%s: a RUN line went high with a rail off, %u times", tests[i].name, run_unpowered);
         if (failures != before) {
             printf("  %d failed\n", failures - before);
         }
