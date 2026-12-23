@@ -173,6 +173,10 @@ typedef struct {
     // CASS_MOTOR low: the 6510 runs the motor. For the status only; the
     // output pauses by itself.
     bool (*motor_on)(void *ctx);
+    // Words handed to the part of the output that runs without the CPU
+    // (the DMA on the RP2350), since start; at most what is written. NULL:
+    // everything written.
+    uint32_t (*given)(void *ctx);
 } c64tape_port_t;
 
 typedef enum {
@@ -248,6 +252,21 @@ c64tape_status_t c64tape_wind_seconds(c64tape_deck_t *d, double seconds);
 // it holds ring_words / 2 edges, about 0.2 ms each with the fastest turbo
 // loaders, so call it at least as often as that lasts.
 void c64tape_poll(c64tape_deck_t *d, uint32_t max_edges);
+
+// How long the output keeps playing correctly without any CPU, in
+// microseconds: no c64tape_poll(), no interrupts on any core. A lower
+// bound (a stopped motor only makes it longer). UINT32_MAX while the deck
+// is not playing, or once the rest of the tape is handed over.
+//
+// The rule for the supervisor: anything that stops the interrupts or parks
+// the cores for a while (erasing or programming flash, #111/#243) first
+// calls c64tape_poll(), then goes ahead only if this covers the worst case
+// of what it does; otherwise it polls on and asks again a little later.
+// On the RP2350 the DMA gets new words only when it has moved the last
+// ones, so right before that the answer is small, and right after it
+// nearly the whole ring: about 0.2 s with the fastest turbo loaders, 0.4 s
+// with the KERNAL's own format (c64tape_rp2350.h).
+uint32_t c64tape_unattended_us(const c64tape_deck_t *d);
 
 // The position (recording cycles from the start of the data), in seconds,
 // and as the Datasette counter.

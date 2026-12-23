@@ -38,8 +38,12 @@ typedef struct {
     // TX FIFO and DMA: words come from ring[taken & mask] up to `avail`.
     const uint32_t *ring;
     uint32_t mask;
-    uint32_t avail;   // words written by the deck
+    uint32_t avail;   // words given to the DMA
     uint32_t pulled;  // words the program has pulled
+    // Called when the program wants a word and the DMA has none left: the
+    // DMA's "transfer done" interrupt, which may raise avail (NULL: none).
+    void (*refill)(void *ctx);
+    void *refill_ctx;
     // CASS_MOTOR: high (motor off) from toggles[0] to toggles[1], from
     // toggles[2] to toggles[3], ...; initially low.
     const uint64_t *toggles;
@@ -214,6 +218,9 @@ static void sim_step(pio_sim_t *s) {
         if (!((ins >> 7) & 1u)) {
             fprintf(stderr, "pio_sim: push not modelled\n");
             exit(2);
+        }
+        if (s->pulled == s->avail && s->refill) {
+            s->refill(s->refill_ctx);
         }
         if (s->pulled == s->avail) {
             if ((ins >> 5) & 1u) {
