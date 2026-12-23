@@ -390,6 +390,32 @@ void c64tape_poll(c64tape_deck_t *d, uint32_t max_edges) {
     fill(d, max_edges);
 }
 
+uint32_t c64tape_unattended_us(const c64tape_deck_t *d) {
+    if (d->state != C64TAPE_PLAYING || !d->rec_hz) {
+        return UINT32_MAX;
+    }
+    const uint32_t given = d->port->given ? d->port->given(d->port->ctx) : d->written;
+    if (d->source_done && given == d->written) {
+        return UINT32_MAX;
+    }
+    // The output is at most at the falling edge of pair `now` (the pair
+    // after the one it has taken words of), and it runs dry no earlier
+    // than the falling edge of the last pair handed over, which comes
+    // after that pair's start mark.
+    const uint32_t now = d->port->played(d->port->ctx) / 2u + 1u;
+    if (given < 2u) {
+        return 0;
+    }
+    const uint32_t last = given / 2u - 1u;
+    if (last <= now) {
+        return 0;
+    }
+    const uint32_t half = (d->ring_words - 1u) >> 1;
+    const uint64_t cycles = d->marks[last & half].start - d->marks[now & half].start;
+    const uint64_t us = cycles * 1000000u / d->rec_hz;
+    return us >= UINT32_MAX ? UINT32_MAX - 1u : (uint32_t)us;
+}
+
 uint64_t c64tape_position(const c64tape_deck_t *d) {
     if (d->state != C64TAPE_PLAYING) {
         return d->pos;
