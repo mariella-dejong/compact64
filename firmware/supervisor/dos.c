@@ -65,6 +65,27 @@ void dos_set_image(dos_t *dos, const vd_image_t *img) {
     dos->last_file[0] = '\0';
 }
 
+static void open_file(dos_t *dos, uint8_t sa, char *name);
+
+void dos_mount_done(dos_t *dos, const vd_image_t *img, bool ok) {
+    const bool was_pending = dos->mount_pending;
+    dos->mount_pending = false;
+    dos->img = img;
+    dos->last_file[0] = '\0';
+    if (!was_pending) {
+        close_all(dos);
+        return;
+    }
+    dos_set_status(dos, ok ? DOS_OK : DOS_NOT_FOUND);
+    for (unsigned sa = 0; sa < 15; sa++) {
+        if (dos->ch[sa].kind == DOS_CH_WAIT) {
+            char name[DOS_NAME_MAX];
+            memcpy(name, dos->ch[sa].name, sizeof(name));
+            open_file(dos, (uint8_t)sa, name);
+        }
+    }
+}
+
 // ---- Directory listing ----
 
 static void put(dos_t *dos, uint8_t b) {
@@ -172,16 +193,16 @@ static void command(dos_t *dos, char *cmd) {
             dos_set_status(dos, DOS_SYNTAX);
         }
     } else if (starts(cmd, "CD:") || starts(cmd, "CD/")) {  // SD2IEC: change the image
-        if (dos->img && dos->img->mount) {
-            const vd_image_t *img = dos->img;
-            if (img->mount(img->ctx, cmd + 3) == 0) {
-                dos_set_image(dos, img);
-                dos_set_status(dos, DOS_OK);
-            } else {
-                dos_set_status(dos, DOS_NOT_FOUND);
-            }
-        } else {
+        if (!dos->can_mount) {
             dos_set_status(dos, DOS_SYNTAX);
+        } else if (!dos->mount_pending) {  // a second CD: meanwhile is ignored
+            // Let go of the image now: from here on nothing on this side
+            // reads it, so the mounter may reuse its memory.
+            close_all(dos);
+            dos->img = NULL;
+            strncpy(dos->mount_name, cmd + 3, sizeof(dos->mount_name) - 1);
+            dos->mount_name[sizeof(dos->mount_name) - 1] = '\0';
+            dos->mount_pending = true;
         }
     } else {
         dos_set_status(dos, DOS_SYNTAX);
@@ -193,6 +214,12 @@ static void open_file(dos_t *dos, uint8_t sa, char *name) {
     ch->kind = DOS_CH_CLOSED;
     if (sa == 15) {
         command(dos, name);
+        return;
+    }
+    if (dos->mount_pending) {  // LOAD"*" straight after CD:
+        ch->kind = DOS_CH_WAIT;
+        strncpy(ch->name, name, sizeof(ch->name) - 1);
+        ch->name[sizeof(ch->name) - 1] = '\0';
         return;
     }
     if (!dos->img) {
@@ -324,6 +351,9 @@ void dos_unlisten(dos_t *dos) {
 
 dos_out_t dos_peek(dos_t *dos, uint8_t sa, uint8_t *byte, bool *eoi) {
     sa &= 0x0F;
+    if (dos->mount_pending && (sa == 15 || dos->ch[sa].kind == DOS_CH_WAIT)) {
+        return DOS_PENDING;  // the status of CD:, or a file on the new image
+    }
     if (sa == 15) {
         if (dos->status_pos >= dos->status_len) {
             dos_set_status(dos, DOS_OK);

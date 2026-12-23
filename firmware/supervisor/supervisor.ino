@@ -115,6 +115,9 @@ void setup() {
 void loop() {
     hw_watchdog_feed();
     sv_step(&sv);
+#if SV_DRIVE
+    drive_poll();  // CD: from the C64, on this core (no mounter yet: #96)
+#endif
 
     static char line[32];
     static size_t len = 0;

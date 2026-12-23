@@ -212,7 +212,7 @@ model of the C64.
   `31,SYNTAX ERROR,00,00`, `74,DRIVE NOT READY,00,00` (no image) and
   `26,WRITE PROTECT ON,00,00`. Commands: `I`, `UI` or `UJ` (reset),
   `U0>` + `CHR$(n)` (device number 4 to 30), `CD:name` (another image,
-  when the image source offers it, #96).
+  when the image source offers it, #96; see Image source).
 - **Read-only for now:** SAVE and writing to a file give `26,WRITE
   PROTECT ON`; the data is taken and dropped, so the C64 does not hang.
   Writing is a later step.
@@ -220,8 +220,11 @@ model of the C64.
   USB command `drive <n>` changes it, `drive off` switches the drive off: it
   then does not answer at all, as a drive that is switched off.
 - **Reset:** a low `~RESET` (GPIO1) resets the drive, as on a 1541: the
-  channels close and the status is `73` again. The device number and the
-  image stay.
+  channels close and the status is `73` again. The image stays, and so does
+  a device number set with `U0>` or `drive <n>`. That is a choice: a 1541
+  goes back to its jumpered number at reset, but here the number has no
+  jumper, and a reset of the C64 should not move the drive away from the
+  number the user gave it.
 
 ### Timing
 
@@ -270,18 +273,50 @@ does: a `.d64` is 171 KB, and the RP2354B has 520 KB. So the SD card code
 (#96) copies the image into RAM when it mounts it, and writes it back
 later, once there is writing.
 
+The bus loop (`loop1()` and the bus layer in `iec.c`) runs from RAM, not
+from flash: core 0's code and data share the XIP cache, and a miss costs
+about 0.3 to 0.5 us, which a loop with a 20 us budget should not depend
+on. The DOS stays in flash, as it runs only at byte boundaries while the
+device holds CLK or DATA.
+
+At the end of each byte the device releases DATA, and only a low DATA from
+3 us after that release counts as the listener's acknowledge: the line
+rises through the 1k pull-ups into the cable, so a read straight after the
+release can still see the device's own pull.
+
 On the board, `drive` shows `gap_max_us`, the longest time between two
 calls on core 1, and `drive bench` times a call and the two DOS calls on
-core 0, for the bench.
+core 0, for the bench. `gap_max_us` should be read with USB traffic
+running as well.
 
 ### Image source
 
 `d64.h` defines the image as a `vd_image_t` with a `read_sector` function
-(and, for later, `write_sector` and `mount` for `CD:`). The SD card code
-(#96) hands its image over with `drive_set_image()`; core 1 takes it over
-between two bus steps. Until then the drive starts with a demo disk made on
-the fly: `COMPACT 64 DEMO` with one program, `HELLO` (`10 PRINT"HELLO FROM
-COMPACT 64"`).
+(and, for later, `write_sector`). Until the SD card code is there, the
+drive starts with a demo disk made on the fly: `COMPACT 64 DEMO` with one
+program, `HELLO` (`10 PRINT"HELLO FROM COMPACT 64"`).
+
+The rules between the cores are in `drive.h`:
+
+- **Core 1 never touches the SD card.** Everything that needs the card
+  runs on core 0, under the SD card lock of Compact64Sd (`c64sd_lock()`,
+  #96), which the USB mass storage and the Datasette share.
+- **Handing over an image:** `drive_set_image(img, timeout_ms)` on core 0
+  waits until core 1 has switched to the new image between two bus steps.
+  Only when it returns true may core 0 free or overwrite the old one.
+- **`CD:name`:** the DOS lets go of the image at once, so that nothing on
+  core 1 reads it any more, and asks core 0 with a sequence number.
+  `drive_poll()` in core 0's main loop calls the mounter that the SD card
+  code registers with `drive_set_mounter()`, again and again while it
+  returns "busy", so that a copy of 171 KB from the card can be split into
+  steps of a few milliseconds (the watchdog, the rail watch and USB need
+  the loop). The mounter answers with the image to go on with: the new one,
+  or after a failure the old one if it is still intact. Meanwhile the bus
+  goes on (ATN is answered), and the command channel and any file opened
+  in the meantime, such as LOAD"*" straight after `CD:`, hold CLK until the
+  answer is there; the C64 waits for that without a timeout. The status is
+  then `00, OK` or `62,FILE NOT FOUND`. A second `CD:` while one is pending
+  is ignored. Without a mounter, `CD:` is a syntax error.
 
 ### Host test
 
@@ -302,13 +337,18 @@ memory. It checks:
 - a device number nobody has (DEVICE NOT PRESENT), changing it with
   `U0>`, a drive switched off;
 - the command channel and SAVE on the read-only image;
+- `CD:` with a mounter that answers 50 ms later: the status and LOAD"*"
+  wait for it, a failed `CD:` gives `62`, the bus answers other devices
+  meanwhile, and no sector of the old image is read while it is pending;
+- a DATA line that rises 2 us late after the device releases it, and a
+  byte that the C64 does not acknowledge (a frame error);
 - the timing on the bus (Tv, Ts, Tbb, the ATN answer) against the chart;
 - every phase of the bad lines with the C64's shortest bits;
 - that the model catches a talker with bits that are too short;
 - how far apart the calls of `iec_step()` can be (20 us).
 
-Fast loaders, writing, `CD:` with a real image changer and the ACT LED
-for drive activity are not there yet.
+Fast loaders, writing, a real image changer for `CD:` (#96) and the ACT
+LED for drive activity are not there yet.
 
 ## WeAct board
 
