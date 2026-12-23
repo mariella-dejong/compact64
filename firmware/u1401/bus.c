@@ -335,6 +335,34 @@ static inline __attribute__((always_inline)) void delay_loops(uint32_t n) {
 #endif
 
 #if BUS_BANK_SOURCE
+#if BUS_BANK_SOURCE == 1
+// The bank of before an early store that turned out not to be a write to
+// port A. Without the lock: if core 0 changed the copies since
+// (bank.seq), it also gave vic_watch the new bank, perhaps before this
+// store, so it is given again.
+static inline void take_back(uint32_t pa0, uint32_t seq0) {
+    pio1->txf[SM_W_VIC] = bank_base | pa0;
+    if (bank.seq != seq0) {
+        pio1->txf[SM_W_VIC] = bank_base | bank.pa;
+    }
+}
+#endif
+
+// Core 1, a KERNAL read of $FFFD right after one of $FFFC: the copies of
+// PRA and DDRA as after a reset (bus.h). After the read is over.
+static void __not_in_flash_func(bank_vector)(void) {
+    spin_lock_unsafe_blocking(bank_lock);
+    bank.pra = 0;
+    bank.ddra = 0;
+    bank.pa = 3;
+    bank.seq = bank.seq + 1u;
+#if BUS_BANK_SOURCE == 1
+    pio1->txf[SM_W_VIC] = bank_base | 3u;
+#endif
+    spin_unlock_unsafe(bank_lock);
+    bus_stats.bank_vectors++;
+}
+
 // A 6510 (or DMA) write in a 6510 cycle without a select so far: perhaps
 // one to CIA 2's PRA or DDRA. A RAM write gets ~CASRAM when ~CAS falls and
 // a colour RAM write ~COLORAM; then this returns and the bus loop takes
@@ -343,16 +371,21 @@ static inline __attribute__((always_inline)) void delay_loops(uint32_t n) {
 // last sample before the fall, as for a RAM write. Mode 1 gives vic_watch
 // the bank already from the samples before the fall (the VIC-II fetches
 // nothing in the 6510's half), and takes it back if a select comes.
-static void __not_in_flash_func(io_write)(sio_hw_t *sio, uint32_t lo) {
+//
+// Returns the sample that showed a select, for the bus loop to take at
+// once, or NO_SAMPLE.
+#define NO_SAMPLE 0xFFFFFFFFu  // all selects high: never one with a select
+static uint32_t __not_in_flash_func(io_write)(sio_hw_t *sio, uint32_t lo) {
     uint32_t hi = sio->gpio_hi_in;
     if ((hi & (C64_HI_AEC | C64_HI_PHI2)) != (C64_HI_AEC | C64_HI_PHI2)) {
-        return;  // R/~W is not the 6510's in the VIC-II's half
+        return NO_SAMPLE;  // R/~W is not the 6510's in the VIC-II's half
     }
     // The pins now, in the 6510's half: the bank before this write, settled
     // (CIA 2 changes them after the fall).
     const uint32_t pins = BANK_PINS(hi);
-    const uint32_t pra = bank.pra, ddra = bank.ddra, pa0 = bank.pa;
+    const uint32_t pra = bank.pra, ddra = bank.ddra, pa0 = bank.pa, seq0 = bank.seq;
     uint32_t x = lo, shown = pa0;
+    (void)seq0;
     (void)pra;  // mode 2 works out the bank only at the fall
     (void)ddra;
     (void)shown;
@@ -366,10 +399,10 @@ static void __not_in_flash_func(io_write)(sio_hw_t *sio, uint32_t lo) {
             // A select (or R/~W high again): not I/O.
 #if BUS_BANK_SOURCE == 1
             if (shown != pa0) {
-                pio1->txf[SM_W_VIC] = bank_base | pa0;
+                take_back(pa0, seq0);
             }
 #endif
-            return;
+            return (y & C64_LO_SELECTS) != C64_LO_SELECTS ? y : NO_SAMPLE;
         }
         x = y;
 #if BUS_BANK_SOURCE == 1
@@ -386,10 +419,10 @@ static void __not_in_flash_func(io_write)(sio_hw_t *sio, uint32_t lo) {
     if (((x >> C64_GPIO_A0) & CIA2_PORT_A_MASK) != CIA2_PORT_A) {
 #if BUS_BANK_SOURCE == 1
         if (shown != pa0) {
-            pio1->txf[SM_W_VIC] = bank_base | pa0;  // the address changed at the end
+            take_back(pa0, seq0);  // the address changed at the end
         }
 #endif
-        return;
+        return NO_SAMPLE;
     }
     spin_lock_unsafe_blocking(bank_lock);
     // The pins should agree with what the writes gave before this one.
@@ -410,6 +443,7 @@ static void __not_in_flash_func(io_write)(sio_hw_t *sio, uint32_t lo) {
 #endif
     spin_unlock_unsafe(bank_lock);
     bus_stats.bank_writes++;
+    return NO_SAMPLE;
 }
 
 void bus_bank_poll(void) {
@@ -481,6 +515,9 @@ void __not_in_flash_func(bus_run)(void) {
     uint8_t *const ram = bus_ram;
     uint8_t *const color = bus_color;
     const uint8_t *const rom = bus_rom;
+#if BUS_BANK_SOURCE
+    uint32_t last_kernal = 0;  // the address of the last KERNAL read (bank_vector())
+#endif
 
     (void)save_and_disable_interrupts();
 
@@ -489,6 +526,9 @@ void __not_in_flash_func(bus_run)(void) {
         do {
             lo = sio->gpio_in;
         } while ((lo & WAKE) == WAKE);
+#if BUS_BANK_SOURCE
+    take:
+#endif
 
         if (!(lo & C64_LO_CASRAM)) {
             if ((lo & C64_LO_COLORAM) && !(lo & C64_LO_RW)) {
@@ -529,6 +569,14 @@ void __not_in_flash_func(bus_run)(void) {
             }
             pio->txf[SM_CPU_DRIVE] = 0;
             bus_stats.rom_read++;
+#if BUS_BANK_SOURCE
+            if (sel == C64_LO_KERNAL) {
+                if (a == 0x1FFDu && last_kernal == 0x1FFCu) {
+                    bank_vector();
+                }
+                last_kernal = a;
+            }
+#endif
             TP_CPU_OFF();
             continue;
         }
@@ -586,7 +634,12 @@ void __not_in_flash_func(bus_run)(void) {
 
 #if BUS_BANK_SOURCE
         if (lo & C64_LO_CHAROM) {
-            io_write(sio, lo);  // no select: R/~W woke the loop
+            TP_CPU_ON();
+            lo = io_write(sio, lo);  // no select: R/~W woke the loop
+            TP_CPU_OFF();
+            if (lo != NO_SAMPLE) {
+                goto take;  // the select that ended it, without another look
+            }
             continue;
         }
 #endif

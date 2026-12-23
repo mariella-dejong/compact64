@@ -35,11 +35,11 @@ static void fill_memory(uint32_t seed) {
 static void print_stats() {
 #if BUS_BANK_SOURCE
     Serial.printf("stats ram_write=%lu rom_read=%lu color_read=%lu color_write=%lu bank_writes=%lu "
-                  "bank_mismatch=%lu bank_fixes=%lu\n",
+                  "bank_mismatch=%lu bank_fixes=%lu bank_vectors=%lu\n",
                   (unsigned long)bus_stats.ram_write, (unsigned long)bus_stats.rom_read,
                   (unsigned long)bus_stats.color_read, (unsigned long)bus_stats.color_write,
                   (unsigned long)bus_stats.bank_writes, (unsigned long)bus_stats.bank_mismatch,
-                  (unsigned long)bus_stats.bank_fixes);
+                  (unsigned long)bus_stats.bank_fixes, (unsigned long)bus_stats.bank_vectors);
 #else
     Serial.printf("stats ram_write=%lu rom_read=%lu color_read=%lu color_write=%lu\n",
                   (unsigned long)bus_stats.ram_write, (unsigned long)bus_stats.rom_read,
