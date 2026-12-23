@@ -20,6 +20,10 @@
 # or builds with the OSS CAD Suite (OSS_CAD_SUITE), see README.md.
 # library, which programs the clock synthesizer (#156). keymap builds the
 # example of the USB keyboard mapping library Compact64Keys (#12).
+# <sketch> is u1401, exerciser, cia1, cia2 or sdcard. cia1 and cia2 build
+# the CIA controller firmware (firmware/cia) for U1501 or U1601 (#182).
+# sdcard builds the example of the Compact64Sd library, the supervisor's SD
+# card (#96).
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -94,8 +98,13 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Keys/examples/keymap
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    sdcard)
+        # Example of the SD card library (#96).
+        sketch=$here/libraries/Compact64Sd/examples/sdcard
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|ice40-loader|keymap [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|ice40-loader|keymap|sdcard [port]" >&2
         exit 2
         ;;
 esac
@@ -154,6 +163,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Ice40" \
     --library "$here/libraries/Compact64Keys" \
+    --library "$here/libraries/Compact64Sd" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then
