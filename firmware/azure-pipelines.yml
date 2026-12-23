@@ -3,7 +3,8 @@
 #
 #   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
-#                        RP2354B and WeAct
+#                        RP2354B and WeAct, and CIA 1 with the USB keyboard host
+#                        (cia1-usbhost)
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
@@ -143,6 +144,7 @@ stages:
               # build.sh target:board:clock in MHz (empty: the sketch's own)
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
+                      cia1-usbhost:rp2354b:300 cia1-usbhost:weact:300
                       exerciser:rp2354b: exerciser:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
@@ -150,8 +152,19 @@ stages:
                 CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
                 echo "##[endgroup]"
               done
-              # arduino-cli doesn't fail on warnings; we do.
-              if grep -E ': warning:' "${LOG}"; then
+              # arduino-cli doesn't fail on warnings; we do. Except in the
+              # core's Adafruit TinyUSB library (cia1-usbhost): its own
+              # sources and headers warn when the core compiles them, which
+              # is not our code. Our files include it only through
+              # firmware/cia/tinyusb.h, which turns its header warning off,
+              # so a warning in our own files still fails the build.
+              if grep -rlE --include='*.c' --include='*.cpp' --include='*.h' --include='*.ino' \
+                   '#include *[<"]Adafruit_TinyUSB.h[>"]' firmware | grep -v '^firmware/cia/tinyusb.h$'; then
+                echo "Include Adafruit_TinyUSB.h through firmware/cia/tinyusb.h (see above)" >&2
+                exit 1
+              fi
+              if grep -E ': warning:' "${LOG}" |
+                   grep -Ev '/packages/rp2040/hardware/rp2040/[^/]+/libraries/Adafruit_TinyUSB_Arduino/'; then
                 echo "Compiler warnings (see above)" >&2
                 exit 1
               fi
@@ -170,6 +183,8 @@ stages:
                       weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
                       weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
+                      rp2354b/cia1-usbhost-300mhz:cia:cia-firmware:cia1-usbhost-rp2354b-300mhz
+                      weact/cia1-usbhost-300mhz:cia:cia-firmware:cia1-usbhost-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
                       weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz)
               for i in "${IMAGES[@]}"; do
