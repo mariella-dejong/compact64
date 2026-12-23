@@ -158,9 +158,12 @@ SDK (its breakpoint becomes a HardFault without a debugger). The handler
 - it turns ERR and the heartbeat on, steady, a pattern that no state of
   the state machine shows.
 
-The reset button then restarts the supervisor. A fault on core 1 only
-stops the drive: it releases the bus and waits, while core 0 goes on
-watching the system.
+The reset button then restarts the supervisor. The handler switches the
+watchdog off, so that a fault that comes back does not restart the system
+again and again. A fault on core 1 only stops the drive: it releases the
+bus and waits, while core 0 goes on watching the system and logs it. Before
+the next flash write, core 0 holds core 1 in reset, because the handler's
+loop runs from flash.
 
 ## Reset button and other resets (#88)
 
@@ -243,11 +246,27 @@ is built to lose power at any moment.
   - **Unchanged settings:** they are not written again.
 - **When it writes:** only on a USB command. It writes only in `running`,
   `held` or `fault`, only while no rail that should be up reads low, not
-  within 1 s of a rail drop (`sv_flash_write_allowed()`), and with the
-  drive only between two commands on the bus. A write stops both cores
-  for tens of milliseconds. If a write is not allowed, the change still
-  applies until the next power-up, and the answer says `ok
-  not-saved=<reason>`.
+  within 1 s of a rail drop (`sv_flash_write_allowed()`). If a write is not
+  allowed, the change still applies until the next power-up, and the
+  answer says `ok not-saved=<reason>`.
+- **What a write stops:** while the flash erases or programs, nothing may
+  run from it.
+  - Core 0 runs with its interrupts off for the sector erase: about 45 ms,
+    at most 400 ms for a flash of this kind. That includes the rail watch,
+    so a rail that drops during the erase is switched off up to that much
+    later. The rails are checked again before each page is programmed, and
+    a rail that dropped stops the write; the store keeps the old copy. The
+    watchdog is fed just before the erase.
+  - Core 1 is not parked. It goes on from RAM with its interrupts off
+    (`drive_flash_hold()`) and keeps answering the bus, but calls nothing
+    of the DOS, which is in flash. A transfer at that moment pauses with
+    the drive holding CLK or DATA, which the C64 waits for without a
+    timeout, and ATN is still answered within 1 ms. A bus reset during the
+    write is done after it. If core 1 does not answer within 10 ms, nothing
+    is written.
+  - The Datasette (#100) and USB mass storage (#96) are not linked in yet.
+    Their interrupts stop during a write too, so once they are, a write
+    must also wait until they are idle (a TODO in `save_settings()`).
 - **Later writers:**
   - the SD card (#96): write to a temporary file and rename it;
   - firmware updates (#53) and U301's configuration (#86): keep the old
@@ -460,6 +479,9 @@ memory. It checks:
   meanwhile, and no sector of the old image is read while it is pending;
 - a DATA line that rises 2 us late after the device releases it, and a
   byte that the C64 does not acknowledge (a frame error);
+- the DOS held for 40 ms of every 100 ms, as for a flash write, and for
+  150 ms at once: LOADs, a directory, a missing device and the command
+  channel still work, and no sector is read while it is held;
 - the timing on the bus (Tv, Ts, Tbb, the ATN answer) against the chart;
 - every phase of the bad lines with the C64's shortest bits;
 - that the model catches a talker with bits that are too short;

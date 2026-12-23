@@ -34,6 +34,9 @@ uint32_t hw_phi0_hz(int standard);
 // timer interrupt on this core. Call after sv_init().
 void hw_watch_start(sv_t *sv);
 
+// A fault on core 1 stopped the virtual drive (#111, #132).
+bool hw_core1_faulted(void);
+
 // Starts the hardware watchdog (HW_WATCHDOG_MS); a watchdog reset returns
 // GPIO2 to its reset state, which switches the rails off. Feed it once per
 // pass of the main loop.
