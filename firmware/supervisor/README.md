@@ -232,9 +232,10 @@ registers 0x20 to 0x2F), little endian, as `u1401_load.h` defines it:
   mailbox), 1 none, 2 BASIC, 3 SYS, 4 autostart, as in the design's table.
   Modes 1 to 4 wait for READY.
 
-The status is read every 16 chunks and after the last one. A RAW commit
-is copied in U1401's handler, so the status after it already says
-COMMITTED.
+The status is read every 16 chunks and after the last one. U1401's link
+handler runs in an interrupt and only records a COMMIT; its main loop
+checks the CRC-32 and copies, so a RAW commit reads WAITING for a moment
+before COMMITTED (the client reads the status up to 20 times).
 
 **What is missing.** U1401's side of these registers (on #229's target)
 does not exist yet, nor have the I2C timings been measured (#229). Until

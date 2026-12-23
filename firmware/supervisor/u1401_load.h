@@ -57,6 +57,7 @@ extern "C" {
 #define UL_STATUS_LEN 8u
 #define UL_RETRIES 3u        // resends of one chunk before giving up
 #define UL_STATUS_EVERY 16u  // chunks between status reads
+#define UL_RAW_POLLS 20u     // status reads for a RAW commit to finish (about 6 ms at 400 kHz)
 
 // Start modes of COMMIT.
 typedef enum {
@@ -157,8 +158,9 @@ ul_result_t ul_send_start(ul_send_t *s, const ul_link_t *l, uint8_t session, uin
 ul_result_t ul_send_step(ul_send_t *s);
 
 // A short write that is copied at once (mode RAW), whole: BEGIN, the
-// chunks, COMMIT, then the status until COMMITTED (a few reads). For the
-// launcher's mailbox.
+// chunks, COMMIT, then the status until COMMITTED: U1401 reports WAITING
+// until its main loop has checked and copied it, at most UL_RAW_POLLS
+// reads. For the launcher's mailbox.
 ul_result_t ul_write_raw(const ul_link_t *l, uint8_t session, uint16_t addr, const uint8_t *data, uint32_t len,
                          ul_status_t *status);
 
