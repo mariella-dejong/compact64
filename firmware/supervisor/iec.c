@@ -272,8 +272,8 @@ static void IEC_FAST(tx_step)(iec_t *d, uint32_t now, uint8_t low) {
         }
         break;
     case T_HOLD: {
-        if (dt < d->hold) {
-            break;
+        if (dt < d->hold || d->hold_dos) {
+            break;  // CLK stays pulled: not ready to send
         }
         bool eoi = false;
         switch (dos_peek(d->dos, d->talk_sa, &d->byte, &eoi)) {
@@ -339,7 +339,11 @@ static void IEC_FAST(tx_step)(iec_t *d, uint32_t now, uint8_t low) {
             if (d->eoi) {
                 d->stats.eoi_tx++;
             }
-            dos_advance(d->dos, d->talk_sa);
+            if (d->hold_dos) {
+                d->advance_pending = true;  // done at the next step without hold_dos
+            } else {
+                dos_advance(d->dos, d->talk_sa);
+            }
             if (d->eoi) {
                 release_all(d, IEC_TX_DONE);
             } else {
@@ -367,8 +371,16 @@ uint8_t IEC_FAST(iec_step)(iec_t *d, uint32_t now, uint8_t low) {
     d->started = true;
     if (!d->dos || d->dos->device == 0) {  // switched off
         release_all(d, IEC_IDLE);
-        d->listener = d->talker = d->rx_pending = false;
+        d->listener = d->talker = d->rx_pending = d->advance_pending = false;
         return 0;
+    }
+    if (d->hold_dos) {
+        if (d->rx_pending) {
+            return d->pulls;  // DATA stays pulled: busy, which also answers ATN
+        }
+    } else if (d->advance_pending) {
+        d->advance_pending = false;
+        dos_advance(d->dos, d->talk_sa);
     }
     if (d->rx_pending) {
         d->rx_pending = false;

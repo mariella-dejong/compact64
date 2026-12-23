@@ -70,9 +70,13 @@ void drive_set_device(uint8_t device);
 
 // Bytes moved so far, for the ACT LED (sv_hw_activity()).
 uint32_t drive_activity(void);
-// Whether the drive is between commands: a flash write (which stops core 1
-// for tens of milliseconds) is safe for the bus then.
-bool drive_idle(void);
+
+// Core 0, around a flash erase or program (#111): with `on`, asks core 1 to
+// run only from RAM, with its interrupts off and without the DOS, and waits
+// at most timeout_ms for it to say so. False: it did not (core 1 stopped,
+// or not started): do not write. The bus goes on meanwhile; a transfer
+// pauses, holding CLK or DATA, until drive_flash_hold(false, 0).
+bool drive_flash_hold(bool on, uint32_t timeout_ms);
 
 // Prints the `drive bench` line: the time of a bus step and of the DOS's
 // longest calls, measured on core 0.
