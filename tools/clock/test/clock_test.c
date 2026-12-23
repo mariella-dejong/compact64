@@ -279,6 +279,38 @@ static void test_unbonded_bits(void) {
     CHECK(r.reg == 26 && r.expected == 0xF4 && r.got == 0x04, "reg %u expected 0x%02X got 0x%02X", r.reg,
           r.expected, r.got);
 
+    // Reserved bits and the Si5351C's CLKIN_DIV (15, 28, 44, 52, 60, 165 to
+    // 167, 183) are not compared either: read back as 0 or as 1, the
+    // program still passes.
+    static const struct {
+        uint8_t reg, keep;
+    } reserved[] = {{15, 0x0C}, {28, 0x03}, {44, 0x7F}, {52, 0x7F}, {60, 0x7F},
+                    {165, 0x7F}, {166, 0x7F}, {167, 0x7F}, {183, 0xC0}};
+    for (int fixed = 0; fixed <= 1; fixed++) {
+        current = fixed ? "reserved bits read as 1" : "reserved bits read as 0";
+        dev_reset();
+        for (size_t i = 0; i < sizeof reserved / sizeof reserved[0]; i++) {
+            d.keep_mask[reserved[i].reg] = reserved[i].keep;
+            d.fixed[reserved[i].reg] = fixed ? (uint8_t)~reserved[i].keep : 0x00;
+        }
+        CHECK(c64clock_program(I2C, C64CLOCK_PAL, &r) == C64CLOCK_OK, "PAL: %s at %u", c64clock_error_name(r.error),
+              r.reg);
+        CHECK(c64clock_program(I2C, C64CLOCK_NTSC, &r) == C64CLOCK_OK, "NTSC: %s at %u", c64clock_error_name(r.error),
+              r.reg);
+    }
+    // A functional bit among them still counts: XTAL_CL of 183.
+    current = "XTAL_CL reads back wrong";
+    dev_reset();
+    d.keep_mask[183] = 0x7F;
+    CHECK(c64clock_program(I2C, C64CLOCK_PAL, &r) == C64CLOCK_MISMATCH && r.reg == 183, "%s at %u",
+          c64clock_error_name(r.error), r.reg);
+    current = "PLLA_SRC reads back wrong";
+    dev_reset();
+    d.keep_mask[15] = 0xFB;
+    d.fixed[15] = 0x04;
+    CHECK(c64clock_program(I2C, C64CLOCK_PAL, &r) == C64CLOCK_MISMATCH && r.reg == 15, "%s at %u",
+          c64clock_error_name(r.error), r.reg);
+
     current = "the CLK3 to CLK7 controls are not checked";
     dev_reset();
     d.keep_mask[19] = d.keep_mask[20] = d.keep_mask[21] = d.keep_mask[25] = 0x00;
@@ -398,12 +430,25 @@ static void test_outputs(void) {
           c64clock_error_name(r.error), d.reg[3]);
     CHECK(c64clock_set_outputs(I2C, false, NULL) == C64CLOCK_OK && d.reg[3] == C64CLOCK_OUTPUT_DISABLE, "off 0x%02X",
           d.reg[3]);
-    d.keep_mask[3] = 0x7F;
-    CHECK(c64clock_set_outputs(I2C, true, &r) == C64CLOCK_MISMATCH, "%s", c64clock_error_name(r.error));
-    CHECK(r.reg == 3 && r.expected == 0xF8 && r.got == 0x78, "reg %u expected 0x%02X got 0x%02X", r.reg, r.expected,
+    // The 10-pin part may not keep the enables of CLK3 to CLK7 (bits 7:3):
+    // read back as 0 or as 1, on and off still pass (review of #252).
+    for (int fixed = 0; fixed <= 1; fixed++) {
+        d.keep_mask[3] = 0x07;
+        d.fixed[3] = fixed ? 0xF8 : 0x00;
+        CHECK(c64clock_set_outputs(I2C, true, &r) == C64CLOCK_OK, "on, CLK3 to CLK7 not kept (fixed=%d): %s got 0x%02X",
+              fixed, c64clock_error_name(r.error), d.reg[3]);
+        CHECK(c64clock_set_outputs(I2C, false, &r) == C64CLOCK_OK, "off, CLK3 to CLK7 not kept (fixed=%d): %s", fixed,
+              c64clock_error_name(r.error));
+    }
+    // An enable of CLK0 to CLK2 that does not stick is still a mismatch.
+    d.keep_mask[3] = 0xFE;
+    d.fixed[3] = 0x00;
+    CHECK(c64clock_set_outputs(I2C, false, &r) == C64CLOCK_MISMATCH, "%s", c64clock_error_name(r.error));
+    CHECK(r.reg == 3 && r.expected == 0xFF && r.got == 0xFE, "reg %u expected 0x%02X got 0x%02X", r.reg, r.expected,
           r.got);
-    d.keep_mask[3] = 0xF7;
-    CHECK(c64clock_set_outputs(I2C, true, &r) == C64CLOCK_MISMATCH && r.got == 0xF0, "%s got 0x%02X",
+    d.keep_mask[3] = 0xFB;
+    d.fixed[3] = 0x04;
+    CHECK(c64clock_set_outputs(I2C, true, &r) == C64CLOCK_MISMATCH && r.got == 0xFC, "%s got 0x%02X",
           c64clock_error_name(r.error), r.got);
 }
 
