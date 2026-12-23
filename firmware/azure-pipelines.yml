@@ -429,10 +429,6 @@ stages:
                       weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
                       rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-150mhz
                       weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz
-                      rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
-                      weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
-                      rp2354b/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-rp2354b-150mhz
-                      weact/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-weact-150mhz
                       weact/instrument:instrument:exerciser-firmware:instrument-weact-300mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
@@ -450,8 +446,6 @@ stages:
               done
               U301_SHA256=$(sha256sum "$(U301_BIN)" | cut -d' ' -f1)
               U301_FROM=$(head -n 1 "$(dirname "$(U301_BIN)")/BUILD_INFO.txt")
-              for d in u1401-firmware cia-firmware exerciser-firmware ice40-loader-firmware; do
-              for d in u1401-firmware cia-firmware exerciser-firmware supervisor-firmware; do
               for d in u1401-firmware cia-firmware exerciser-firmware supervisor-firmware ice40-loader-firmware; do
                 (
                   cd "$(OUT_DIR)/${d}"
