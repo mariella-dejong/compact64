@@ -12,6 +12,7 @@ contains the Pico SDK.
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
+| `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
@@ -54,8 +55,9 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `rp2354b` (default) | An RP2354B board, as U1401 | `rp2040:rp2040:generic_rp2350:variantchip=RP2350B,flash=2097152_0` |
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
-In the Arduino IDE, link or copy `libraries/Compact64Bus` and
-`libraries/Compact64Cia` into the `libraries` folder of your sketchbook. For
+In the Arduino IDE, link or copy `libraries/Compact64Bus`,
+`libraries/Compact64Cia` and `libraries/Compact64Sd` into the `libraries`
+folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 
@@ -73,6 +75,41 @@ $pioasm -v 1 -o c-sdk firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/l
 $pioasm -v 1 -o c-sdk firmware/cia/cia_bank.pio firmware/cia/cia_bank.pio.h
 ```
 
+## SD card
+
+`libraries/Compact64Sd` is the supervisor's SD card (#96). The supervisor
+firmware (#48) calls it; its example `examples/sdcard` (`build.sh sdcard`)
+mounts a card and lists it over USB serial. None of it has run on hardware
+yet.
+
+- **Card:** SPI mode on SPI0 (GPIO34 to GPIO36, chip select GPIO39), 400 kHz
+  until the card is ready, then 25 MHz; SDSC, SDHC and SDXC cards, with CRC
+  checks on commands and data, a block with a bad CRC read again once
+  (`c64sd_card.h`). The driver talks through a small bus interface, so the
+  host tests run it against a card model.
+- **Card detect:** GPIO33, debounced for 50 ms (`c64sd_detect.h`). The
+  socket's drawing does not say whether the switch closes or opens with a
+  card in; the library assumes low means a card (`C64SD_DET_CARD_LEVEL`),
+  to be checked on the prototype.
+- **File system:** [FatFs](libraries/Compact64Sd/src/fatfs/README.md) R0.16
+  by ChaN, built in: FAT12, FAT16, FAT32 and exFAT, long file names in
+  UTF-8, read and write. FatFs is plain C, so the host tests run the same
+  code on RAM disks; it has a permissive BSD-style licence, and is the
+  usual choice on small systems. The Arduino-Pico core's own SdFat (MIT,
+  C++, tied to the Arduino SPI and file classes) and its FatFS library (set
+  up for the flash) are not used.
+- **Images:** `.prg`, `.d64` (35, 40 and 42 tracks, error tables), `.t64`
+  and `.tap` (header and pulse stream) in `c64img.h`, listing and reading
+  only, every offset and chain checked. `c64media.h` shows the card as
+  folders and images, and an image as files with name, type, size and load
+  address, for #97 and #99.
+- **Settings:** `/compact64.ini`, `key = value` lines; `video = PAL` or
+  `video = NTSC` (#156). No card, no file, no line or a wrong value give
+  PAL (`c64set.h`). `c64set_video_t` has the values of the clock library's
+  `c64clock_standard_t` (PAL 0, NTSC 1).
+- **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
+  and `.g64`, and the status indicator (#55).
+
 ## Continuous integration
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
@@ -82,8 +119,9 @@ agents, with arduino-pico 6.3.2. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz and the exerciser at 250 MHz, each for the RP2354B board and the
-  WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
+  300 MHz, the exerciser at 250 MHz and the SD card example (`sdcard`) at
+  150 MHz, each for the RP2354B board and the WeAct board, with `CLEAN=1
+  build.sh`, and fails on any compiler warning;
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example
