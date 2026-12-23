@@ -2,13 +2,16 @@
 
 Only LCSC part numbers (and, for the search, a value and package) are sent.
 The cache lives in $XDG_CACHE_HOME/compact64-bom (default ~/.cache), one
-JSON file per part, and is reused for --max-age days.
+JSON file per part, and is reused for --max-age days. A part JLCPCB did
+not return, or whose Preferred flag the search could not tell, is not
+cached, so that a failed request is tried again on the next run.
 """
 
+import http.client
 import json
 import os
+import re
 import time
-import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
@@ -17,8 +20,11 @@ DETAIL_URL = ("https://cart.jlcpcb.com/shoppingCart/smtGood/"
 SEARCH_URL = ("https://jlcpcb.com/api/overseas-pcb-order/v1/shoppingCart/"
               "smtGood/selectSmtComponentList/v2")
 AGENT = "compact64-bom-audit/1.0"
-BROWSER = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-           "(KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36")
+LCSC = re.compile(r"C\d+")
+# Network and protocol failures: URLError and timeouts are OSErrors; a
+# connection cut in the middle of a reply is an HTTPException; bad JSON is
+# a ValueError.
+NET_ERRORS = (OSError, http.client.HTTPException, ValueError)
 
 
 def cache_dir():
@@ -37,9 +43,8 @@ def _get(url):
 
 def _post(url, body):
     req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
-        "User-Agent": BROWSER, "Accept": "application/json",
-        "Content-Type": "application/json", "Origin": "https://jlcpcb.com",
-        "Referer": "https://jlcpcb.com/parts"}, method="POST")
+        "User-Agent": AGENT, "Accept": "application/json",
+        "Content-Type": "application/json"}, method="POST")
     with urllib.request.urlopen(req, timeout=30) as r:
         return json.load(r)
 
@@ -88,13 +93,15 @@ def fetch(code):
         for item in search(code, size=10):
             if str(item.get("componentCode", "")).upper() == code.upper():
                 preferred = bool(item.get("preferredComponentFlag"))
-    except (urllib.error.URLError, ValueError):
-        preferred = None
+    except NET_ERRORS:
+        preferred = None  # unknown: a refused or failed search
     return normalize(code, data, preferred)
 
 
 def detail(code, max_age=30.0, offline=False):
     """Part data for one LCSC number; None if it could not be fetched."""
+    if not LCSC.fullmatch(code.upper()):
+        return {"lcsc": code, "error": "no valid LCSC number"}
     path = os.path.join(cache_dir(), code.upper() + ".json")
     if os.path.exists(path):
         try:
@@ -109,9 +116,11 @@ def detail(code, max_age=30.0, offline=False):
         return None
     try:
         d = fetch(code)
-    except (urllib.error.URLError, ValueError, TimeoutError) as e:
-        return {"lcsc": code, "error": str(e)}
-    json.dump(d, open(path, "w"), indent=1)
+    except NET_ERRORS as e:
+        return {"lcsc": code, "error": str(e) or type(e).__name__}
+    if not d.get("missing") and d.get("preferred") is not None:
+        with open(path, "w") as f:
+            json.dump(d, f, indent=1)
     time.sleep(0.3)
     return d
 

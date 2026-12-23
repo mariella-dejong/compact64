@@ -411,16 +411,17 @@ def main():
     rows = []
     for code, ps in sorted(lines.items()):
         d = data.get(code) or {}
-        if not d or jlcpcb.is_basic(d):
-            continue
+        if not d or d.get("error") or d.get("missing") or jlcpcb.is_basic(d):
+            continue  # not fetched: listed under M
         kind = "preferred extended (no setup fee)" if d.get("preferred") \
-            else "extended"
+            else "extended" if d.get("preferred") is not None \
+            else "extended (Preferred unknown: the search failed)"
         sugg = cfg.get("dropin", {}).get(code, "")
         if args.suggest and not sugg and not d.get("preferred"):
             sugg = suggest(ps[0], d)
         rows.append((code, d["mpn"], refs_text(p.ref for p in ps), kind,
                      sugg))
-    n = sum(1 for r in rows if r[3] == "extended")
+    n = sum(1 for r in rows if r[3].startswith("extended"))
     rep.add("%d extended parts with a setup fee, %d preferred extended, %d "
             "basic." % (n, len(rows) - n,
                         sum(1 for c in lines if data.get(c)
