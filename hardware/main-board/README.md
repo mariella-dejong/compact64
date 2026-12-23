@@ -895,7 +895,11 @@ Pin 2 of each header is GND.
   computes them from it with the formulas of Skyworks AN619, prints the
   register map in write order, and checks the PLL and divider limits, the
   exact frequencies and ratios, and every clock frequency in the tables of
-  this section (#227). Run it after changing the table.
+  this section (#227). It also generates the register header of the
+  supervisor's clock synthesizer library,
+  [`firmware/libraries/Compact64Clock`](../../firmware/libraries/Compact64Clock)
+  (#156, see the [firmware README](../../firmware/README.md#clock-synthesizer)).
+  After changing the table, run it with `--header`.
 - Keep the outputs' disable state at low (register 24 = 0x00, the Si5351
   default), not high impedance. Otherwise the buffer inputs float while
   `CAN+5V` comes up. If the MS5351M turns out to behave differently, add
