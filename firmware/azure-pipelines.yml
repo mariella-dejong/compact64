@@ -5,6 +5,7 @@
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
+#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -25,7 +26,8 @@
 # was turned on by mistake.
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` on PATH.
+# `python3` on PATH. The agents have no C compiler, so the host tests
+# (tools/supervisor/test and the others) are run locally, not here.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -125,7 +127,8 @@ stages:
               test -x "${PIOASM}"
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
-                         firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio; do
+                         firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
+                         firmware/supervisor/edge_count.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2
@@ -150,7 +153,8 @@ stages:
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
-                      clocksynth:rp2354b: clocksynth:weact:)
+                      clocksynth:rp2354b: clocksynth:weact:
+                      supervisor:rp2354b: supervisor:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
@@ -178,7 +182,9 @@ stages:
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
                       weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
-                      weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz)
+                      weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
+                      rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
+                      weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
@@ -193,7 +199,7 @@ stages:
                   cp "${SRC}" "$(OUT_DIR)/${ARTIFACT}/${NAME}-${V}.${ext}"
                 done
               done
-              for d in u1401-firmware cia-firmware exerciser-firmware; do
+              for d in u1401-firmware cia-firmware exerciser-firmware supervisor-firmware; do
                 (
                   cd "$(OUT_DIR)/${d}"
                   {
@@ -230,6 +236,13 @@ stages:
             inputs:
               targetPath: '$(OUT_DIR)/exerciser-firmware'
               artifact: exerciser-firmware
+              publishLocation: pipeline
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish supervisor-firmware
+            inputs:
+              targetPath: '$(OUT_DIR)/supervisor-firmware'
+              artifact: supervisor-firmware
               publishLocation: pipeline
 
           - bash: |
