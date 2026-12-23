@@ -23,7 +23,7 @@
 # was turned on by mistake.
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` on PATH.
+# `python3` on PATH, and a C compiler (`cc`) and `make` for the host tests.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -38,6 +38,8 @@ trigger:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
 
 pr:
   branches:
@@ -50,6 +52,8 @@ pr:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
 
 pool:
   name: linux-x64
@@ -109,6 +113,11 @@ stages:
                 arduino-cli core install "rp2040:rp2040@${CORE_VERSION}"
               fi
             displayName: Install Arduino-Pico $(CORE_VERSION)
+
+          - bash: |
+              set -euo pipefail
+              tools/sd/test/run.sh
+            displayName: Host tests of the SD card library
 
           - bash: |
               set -euo pipefail
