@@ -254,8 +254,8 @@ extern "C" void isr_hardfault(void) {
     bool out[SV_OUT_COUNT];
     sv_panic_levels(out);
     static const sv_out_t order[] = {
-        SV_OUT_RESET_HOLD, SV_OUT_PLA_ENABLE, SV_OUT_POWER_ON, SV_OUT_RUN_U1401, SV_OUT_RUN_CIA1,
-        SV_OUT_RUN_CIA2,   SV_OUT_LED_RDY,    SV_OUT_LED_ACT,  SV_OUT_LED_ERR,   SV_OUT_HEARTBEAT,
+        SV_OUT_RESET_HOLD, SV_OUT_PLA_ENABLE, SV_OUT_RUN_U1401, SV_OUT_RUN_CIA1, SV_OUT_RUN_CIA2,
+        SV_OUT_POWER_ON,   SV_OUT_LED_RDY,    SV_OUT_LED_ACT,   SV_OUT_LED_ERR,  SV_OUT_HEARTBEAT,
     };
     static_assert(sizeof(order) / sizeof(order[0]) == SV_OUT_COUNT, "every output");
     for (sv_out_t o : order) {
