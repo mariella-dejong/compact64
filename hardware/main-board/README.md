@@ -1591,8 +1591,12 @@ for the XC9572XL's output enable and JTAG pull-ups; they are free now.
   | 46 | `SPI_SI` (`PLA_SDI`) | GPIO47 (SPI1 TX) | Configuration data into U301 |
   | 45 | `SPI_SO` (`PLA_SDO`) | GPIO44 (SPI1 RX) | Not used for configuration; free for the design after it |
 
-  - The HX1K's configuration is about 32 KB, so loading takes about 12 ms
-    at 25 MHz, including the 800 us wait after `CRESET_B` rises.
+  - The HX1K's configuration is 32,220 bytes, so loading takes about 15 ms
+    at 18.75 MHz (the loader's default), including the 1200 us wait after
+    `CRESET_B` rises (FPGA-TN-02001; the data sheet gives 800 us for the
+    HX1K).
+  - The supervisor has to keep driving `PLA_RESET` high while U301 runs:
+    R307 resets U301 as soon as GPIO20 lets go.
   - R307 pulls `CRESET_B` down, so U301 stays unconfigured while the
     supervisor is in reset or has no firmware. R307 is below the 8.2 kOhm
     that RP2350 erratum E9 calls for.
@@ -1765,8 +1769,9 @@ U301 uses the symbol `compact64:ICE40HX1K-VQ100` (#221).
   is built in the firmware pipeline with the open-source iCE40 tools (Yosys, nextpnr, IceStorm), so
   nobody needs vendor tools to build the board.
 - **Supervisor (#86):** loads the configuration over SPI after every
-  power-up of `+3V3` and checks `CDONE`. The iCE40 has no USERCODE; how the
-  supervisor identifies the loaded design is part of #86.
+  power-up of `+3V3` and checks `CDONE`, with the `Compact64Ice40` library
+  (`firmware/README.md`, Loading U301). The iCE40 has no USERCODE; the
+  firmware carries the SHA-256 of the `u301.bin` it embeds as its build ID.
 
 Datasheets:
 [iCE40 LP/HX family (FPGA-DS-02029)](https://www.latticesemi.com/view_document?document_id=49312),
