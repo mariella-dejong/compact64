@@ -192,6 +192,8 @@ synchronizer.
 | `pulse <gpio> [ms]` | CIA mode: prints `armed`, waits up to `ms` (default 1000) for a low pulse on the pin, and prints its length (`pulse low_ns=`) |
 | `pull <hex>` | CIA mode: holds the port lines in the mask (bit n for GPIOn) low, `pull 0` lets go |
 | `dut <line>` | CIA mode: sends the line to the DUT's console UART (GPIO43, from PIO2) and prints its answer (GPIO42), for a DUT whose USB port is a host; see CIA 1's USB host below |
+| `i2c <khz> [addr [gap_us [regs\|bulk]]]` | The supervisor's side of the link (#229), on the exerciser's core 1, so it runs during batches: I2C0 on GPIO40 and GPIO41 to the DUT's target at `addr` (default 0x41). `regs`: write SCRATCH, read registers 0x00 to 0x0F; `bulk`: 256-byte writes to SINK, its counters read every 16. `i2c 0` stops, `i2c` alone prints the counters and the times of the writes and reads (min/avg/max us), `i2c clear` clears them |
+| `i2c w <addr> <reg> [bytes]`, `i2c r <addr> <reg> [n]` | One write or read (register, repeated start, up to 32 bytes) at 100 kHz, with the traffic stopped |
 
 `result` reports `moved` and `max_move_ns`: one list cannot change its pins
 more often than every three clocks (12 ns), so when two edges of different
@@ -235,7 +237,8 @@ README timing notes, to be replaced by measurements on the prototype (#158).
 `aecsettle <loops>`, `drive <mA> fast|slow [mask]` (D and COLORD outputs,
 2 mA slow by default; the mask picks pins, bits 0 to 7 for D0 to D7 and 8 to
 11 for COLORD0 to COLORD3), `peek <addr>`, `regs` (PIO0 state machine
-registers).
+registers), `link [clear]` (the I2C target's counters, #229; also in the CIA
+builds, with `link off|on` to stop and start serving it).
 
 ## Board under test firmware
 
@@ -644,7 +647,8 @@ board (J1501), so TinyUSB's host stack has to run next to the bus loop
 builds CIA 1 with Arduino-Pico's "Adafruit TinyUSB Host (native)" stack
 ([`cia/usb_host.cpp`](../cia/usb_host.cpp)). Core 0 serves it from the
 watcher: `cia_bus_watch_ports()` calls a hook every millisecond
-(`CIA_WATCH_HOOK`, only in this build), in the high half of `PHI2`. The
+(`CIA_WATCH_HOOK`, also used by the link of #229), in the high half of
+`PHI2`. The
 hook looks at the NVIC's pending bit of the USB interrupt and, when it is
 set, calls TinyUSB's interrupt handler and then its task itself, with
 interrupts still held. The controller polls a keyboard's interrupt

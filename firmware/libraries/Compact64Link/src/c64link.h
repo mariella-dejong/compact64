@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// The supervisor's link to the controllers (#229): an I2C target on I2C0
+// (GPIO40 SDA, GPIO41 SCL on U1401, U1501 and U1601), for #48, #53, #156
+// and #97. Core 0 serves it, either polled (the CIA controllers, from the
+// port pin watcher) or from the I2C0 interrupt (U1401, whose core 0 has
+// interrupts on). Core 1 and its bus loop are not touched.
+//
+// Transactions: a write is [addr+W][reg][data...], a read is
+// [addr+W][reg][Sr][addr+R][data...]. In a plain register the number goes
+// up by one per byte. A block register (SINK, and 0x20 to 0x2F where the
+// firmware has a handler, #97) takes the whole write, up to LINK_BLOCK_MAX
+// bytes, and hands it to a handler on core 0 at the STOP. Reads of a block
+// register go to the firmware's handler byte by byte (0xFF without one).
+//
+// Registers:
+//
+//   0x00 ID        r   0xC6 in every Compact 64 controller
+//   0x01 UNIT      r   1: U1401 (RAM and ROM), 2: U1501 (CIA 1), 3: U1601 (CIA 2)
+//   0x02 VERSION   r   firmware version, major
+//   0x03 MINOR     r   firmware version, minor
+//   0x04 PROTOCOL  r   version of this register map, 1
+//   0x05 CAPS      r   bit 0: bulk load into RAM (#97); bit 1: USB keyboard (#12)
+//   0x06 STATUS    r   bit 0: ready (the bus loop runs); bit 1: PHI2 ran
+//                      since the last read of STATUS; bit 2: SETTINGS were
+//                      taken
+//   0x07 ERROR     r   the last error (LINK_ERR_*), 0 once read
+//   0x08 SETTINGS  rw  per unit. CIA: bit 0 NTSC (TOD reference 60 Hz,
+//                      #156), bit 1 8521 instead of 6526 (at the next start)
+//   0x0F SCRATCH   rw  for tests of the link
+//   0x10 CYCLES    r   0x10 to 0x13: PHI2 cycles so far, little endian, taken
+//                      when 0x10 is read (0 on U1401, which does not count them)
+//   0x18 SINK_OK   r   0x18 and 0x19: SINK blocks that were right
+//   0x1A SINK_BAD  r   0x1A and 0x1B: SINK blocks that were not
+//   0x1F SINK      w   block: LINK_SINK_LEN bytes whose sum is 0 mod 256, for
+//                      tests of long writes (the bench, the supervisor's
+//                      self-test)
+//   0x20 to 0x2F       reserved for #97 (bulk load, U1401 only)
+//
+// Other registers read as 0xFF. A write to a register that does not exist
+// or cannot be written is ACKed but dropped, and sets ERROR: RP2350's I2C
+// target cannot NACK a single byte while a transaction runs (its
+// SLV_DATA_NACK_ONLY may only change while it is idle), and a target cannot
+// NACK a read at all. So the supervisor reads ERROR after a write it cares
+// about. Only a wrong address is NACKed.
+//
+// Clock stretching: the target holds SCL low when a read request waits for
+// core 0 and when its receive FIFO is full (IC_CON.RX_FIFO_FULL_HLD_CTRL). Nothing is lost, a transaction only
+// takes longer. The upper bound is in the README of the bench (#229) for each
+// controller; the supervisor's timeout should be 10 ms.
+
+#ifndef C64LINK_H
+#define C64LINK_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define LINK_GPIO_SDA 40
+#define LINK_GPIO_SCL 41
+
+#define LINK_ADDR_U1401 0x40  // 7-bit addresses on the supervisor's I2C0
+#define LINK_ADDR_U1501 0x41
+#define LINK_ADDR_U1601 0x42
+
+#define LINK_REG_ID 0x00
+#define LINK_REG_UNIT 0x01
+#define LINK_REG_VERSION 0x02
+#define LINK_REG_MINOR 0x03
+#define LINK_REG_PROTOCOL 0x04
+#define LINK_REG_CAPS 0x05
+#define LINK_REG_STATUS 0x06
+#define LINK_REG_ERROR 0x07
+#define LINK_REG_SETTINGS 0x08
+#define LINK_REG_SCRATCH 0x0F
+#define LINK_REG_CYCLES 0x10
+#define LINK_REG_SINK_OK 0x18
+#define LINK_REG_SINK_BAD 0x1A
+#define LINK_REG_SINK 0x1F
+#define LINK_REG_BULK_FIRST 0x20  // #97
+#define LINK_REG_BULK_LAST 0x2F
+
+#define LINK_ID 0xC6
+#define LINK_PROTOCOL 1
+#define LINK_UNIT_U1401 1
+#define LINK_UNIT_U1501 2
+#define LINK_UNIT_U1601 3
+#define LINK_CAPS_BULK_LOAD 0x01u
+#define LINK_CAPS_USB_KEYBOARD 0x02u
+#define LINK_STATUS_READY 0x01u
+#define LINK_STATUS_PHI2 0x02u
+#define LINK_STATUS_TAKEN 0x04u
+#define LINK_SETTINGS_NTSC 0x01u
+#define LINK_SETTINGS_8521 0x02u
+
+#define LINK_ERR_UNKNOWN 1    // write to a register that does not exist
+#define LINK_ERR_READ_ONLY 2  // write to a register that cannot be written
+#define LINK_ERR_TOO_LONG 3   // block longer than LINK_BLOCK_MAX
+#define LINK_ERR_ABORT 4      // the master stopped a read early (TX_ABRT)
+
+#define LINK_BLOCK_MAX 320
+#define LINK_SINK_LEN 256
+
+// A block for one of 0x20 to 0x2F, on core 0, from link_service() or the
+// interrupt, at the end of the write. `sum` is the sum of the bytes mod 256.
+// The buffer is free again when the handler returns. While it runs the
+// target holds SCL at the next byte, so it may take a while on U1401 (its
+// time adds to the stretch), but only a few hundred clocks on the CIA
+// controllers, whose port pins wait meanwhile.
+typedef void (*link_block_fn)(uint8_t reg, const uint8_t *data, size_t len, uint8_t sum);
+// A read of one of 0x20 to 0x2F: byte `index` of the answer, on core 0.
+typedef uint8_t (*link_read_fn)(uint8_t reg, uint32_t index);
+
+typedef struct {
+    uint8_t addr, unit, version, minor, caps;
+    uint32_t (*cycles)(void);  // PHI2 cycles so far, or NULL
+    link_block_fn bulk;        // handlers for 0x20 to 0x2F (#97), or NULL
+    link_read_fn bulk_read;
+    // The interrupt of I2C0 on this core (U1401), or false: the caller
+    // calls link_service() (the CIA controllers).
+    bool irq;
+} link_config_t;
+
+typedef struct {
+    uint32_t services, reads, writes, stops, aborts, rejected, blocks;
+} link_stats_t;
+
+// Core 0: I2C0 as the target, with the pull-ups on (4.7k on the board).
+void link_start(const link_config_t *cfg);
+// Core 0, polled builds: serves the target. Short (about 100 clocks a byte,
+// plus a block's handler); call it whenever SCL is low or link_busy is set.
+void link_service(void);
+extern volatile bool link_busy;  // in a transaction: call link_service()
+
+void link_set_status(uint8_t bits, bool on);
+// Core 0: true once after the supervisor wrote SETTINGS, with the value.
+// The caller sets LINK_STATUS_TAKEN when it has applied it.
+bool link_settings(uint8_t *v);
+void link_stats(link_stats_t *out);
+void link_clear(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
