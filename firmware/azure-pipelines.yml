@@ -9,6 +9,10 @@
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
 #                        firmware (#86) will embed it
+#   launcher             the C64-side launcher (#97): launcher.prg and the
+#                        launcher.h that the supervisor firmware will embed,
+#                        built with a pinned cc65 and tested on the host by
+#                        the launcher job
 #
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
@@ -21,7 +25,8 @@
 # was turned on by mistake.
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` on PATH.
+# `python3` on PATH, and a C compiler (`cc`) and `make` for the host tests
+# and for building cc65.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -70,6 +75,15 @@ variables:
     value: '2026-12-21'
   - name: OSS_CAD_SUITE_SHA256
     value: '1b4061d7cb9ee4ead1d36df36a153a7f4dbbd34a7ae9bc460a7009bb51c0bdb2'
+
+  # The cc65 release whose ca65 and ld65 build the launcher (#97). cc65
+  # publishes no Linux binaries, so the launcher job builds the two tools
+  # from this release's source archive once per agent. (The 2.19 sources
+  # still call themselves 2.18 in `ca65 --version`.)
+  - name: CC65_VERSION
+    value: '2.19'
+  - name: CC65_SHA256
+    value: '157b8051aed7f534e5093471e734e7a95e509c577324099c3c81324ed9d0de77'
 
 stages:
   - stage: Firmware
@@ -296,5 +310,85 @@ stages:
 
           - bash: |
               rm -rf "$(Build.ArtifactStagingDirectory)/u301-configuration" "$(Agent.TempDirectory)/u301"
+            displayName: Clean up build folders
+            condition: always()
+
+      - job: launcher
+        displayName: Build and test the launcher
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+              DEST="$(Agent.ToolsDirectory)/cc65/${CC65_VERSION}"
+              if [ -x "${DEST}/bin/ca65" ] && [ -x "${DEST}/bin/ld65" ]; then
+                echo "cc65 ${CC65_VERSION} already installed in ${DEST}"
+              else
+                TMP="$(Agent.TempDirectory)/cc65-${CC65_VERSION}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}/x"
+                TGZ="${TMP}/cc65-${CC65_VERSION}.tar.gz"
+                echo "Downloading cc65 ${CC65_VERSION}"
+                curl -fsSL --retry 3 -o "${TGZ}" \
+                  "https://github.com/cc65/cc65/archive/refs/tags/V${CC65_VERSION}.tar.gz"
+                echo "${CC65_SHA256}  ${TGZ}" | sha256sum -c -
+                tar -xzf "${TGZ}" -C "${TMP}/x"
+                SRC="${TMP}/x/cc65-${CC65_VERSION}"
+                make -C "${SRC}/src" -j"$(nproc)" ca65 ld65
+                mkdir -p "${TMP}/install/bin"
+                cp "${SRC}/bin/ca65" "${SRC}/bin/ld65" "${TMP}/install/bin/"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/install" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              "${DEST}/bin/ca65" --version
+              echo "##vso[task.setvariable variable=CC65]${DEST}"
+            displayName: Install cc65 $(CC65_VERSION)
+
+          - bash: |
+              set -euo pipefail
+              make -C firmware/launcher/test
+            displayName: Build the launcher and test it
+            env:
+              CC65: $(CC65)
+
+          - bash: |
+              set -euo pipefail
+              V="$(Build.BuildNumber)"
+              B=firmware/launcher/test/build
+              D="$(Build.ArtifactStagingDirectory)/launcher"
+              rm -rf "${D}"
+              mkdir -p "${D}"
+              for f in launcher.prg launcher.bin launcher.h launcher.map; do
+                cp "${B}/${f}" "${D}/${f%.*}-${V}.${f##*.}"
+              done
+              cd "${D}"
+              {
+                echo "Compact 64 launcher ${V}"
+                echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
+                echo "cc65 ${CC65_VERSION}"
+                echo
+                echo "The C64-side launcher (#97): launcher.prg loads and starts at \$C000"
+                echo "(SYS 49152); launcher.h has the same program for the supervisor"
+                echo "firmware, and the mailbox layout. See firmware/launcher/README.md."
+              } > BUILD_INFO.txt
+              sha256sum ./* > SHA256SUMS
+              ls -la
+            displayName: Collect the launcher
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish launcher
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/launcher'
+              artifact: launcher
+              publishLocation: pipeline
+
+          - bash: |
+              rm -rf "$(Build.ArtifactStagingDirectory)/launcher" firmware/launcher/test/build
             displayName: Clean up build folders
             condition: always()

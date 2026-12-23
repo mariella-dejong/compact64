@@ -12,6 +12,7 @@ contains the Pico SDK.
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
+| `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
@@ -99,6 +100,15 @@ the artifact `u301-configuration`, see
 [Configuration file](../hardware/main-board/cpld/README.md#configuration-file).
 It downloads the release once per agent (about 690 MB, checked against its
 SHA-256) and keeps it in the agent's tools directory.
+
+A third job, `launcher`, builds the C64-side launcher (#97) with `ca65` and
+`ld65` from a pinned cc65 release, runs its host test
+(`firmware/launcher/test`) and publishes `launcher.prg` and the C header
+`launcher.h` for the supervisor as the artifact `launcher`, see
+[launcher/README.md](launcher/README.md#building). cc65 has no Linux
+binaries, so the job builds the two tools from the release's source archive
+(checked against its SHA-256) once per agent and keeps them in the agent's
+tools directory; this needs a C compiler and `make` on the agent.
 
 ### Setting it up in Azure DevOps
 
