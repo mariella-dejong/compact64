@@ -119,7 +119,7 @@ class Model:
         """Parameter names an expression uses, through the events."""
         out = []
         for node in ast.walk(self.parse(expr)):
-            if isinstance(node, ast.Name) and node.id not in ("max", "min"):
+            if isinstance(node, ast.Name) and node.id not in ("max", "min", "cycle"):
                 name = node.id.replace("__", ".")
                 if name in self.events:
                     out += [n for n in self.names(self.events[name]) if n not in out]
@@ -150,6 +150,8 @@ class Model:
             if isinstance(node, ast.Constant):
                 return iv(node.value)
             if isinstance(node, ast.Name):
+                if node.id == "cycle":
+                    return iv(self.cycle_ns[cond["id"]])  # one cycle exactly: the next PHI0 fall
                 name = node.id.replace("__", ".")
                 if name in self.events:
                     return self.eval(self.events[name], cond, _depth + 1)
@@ -374,6 +376,11 @@ def report(model):
     ref = conds[0]
     w(f"Time lines for {ref['name']}, in ns from the `PHI0` fall (the start of")
     w("phase 1). A bar spans the earliest to the latest time of an event.")
+    w("Events in phase 2 count from the `PHI0` rise, and those at its end from")
+    w("the next `PHI0` fall, one cycle after the start, as the paths do; the")
+    w("bars of the `PHI0` rise and of what follows it are wide because the")
+    w("data sheet gives the high and the low time of `PHI0` as ranges whose sum")
+    w("is always one cycle. `PHI2` falls after the cycle's end by its lag.")
     w("")
     for cyc in model.cycles:
         w(f"### {cyc['name']}")

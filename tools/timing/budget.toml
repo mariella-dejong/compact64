@@ -195,10 +195,18 @@ measure = "#158: PHI2 against PHI0 at U201."
 [param."cpu.taes"]
 min = 30
 max = 75
-kind = "datasheet"
+kind = "literature"
 source = "mos6510"
-desc = "AEC high to address valid (tAES max 75; min not given, 30 assumed from the C64-Wiki's 60 to 75 ns after PHI2)"
+desc = "AEC high to address valid (tAES max 75 from the data sheet, which gives no minimum; 30 from the C64-Wiki's 60 to 75 ns after PHI2 on original boards)"
 measure = "#158: A0 to A15 against PHI2 in 6510 cycles (C64-Wiki: 60 to 75 ns after PHI2 rises on an original board)."
+
+[param."cpu.taes_drive"]
+min = 30
+max = 75
+kind = "assumption"
+source = "mos6510"
+desc = "AEC high to the 6510 starting to drive A0 to A15, which can be before the address is valid; not given anywhere, taken as the earliest valid address"
+measure = "#158: the overlap of U508's output and the 6510's address on A0 to A7 when AEC rises."
 
 [param."cpu.taed"]
 min = 30
@@ -692,8 +700,8 @@ note = "The data sheet gives no set-up time for the chip select; Tasrin is assum
 id = "u508-off"
 group = "Bus hand-over"
 name = "U508 off before the 6510 drives A0 to A7 (AEC rises)"
-slack = "u301.aec_caec + u305.tpd + cpu.taes - (u301.aec_aecoe + u508.tdis)"
-note = "AEC and U306 are common to both sides. Rests on the 6510 not driving sooner than 30 ns after its AEC rises."
+slack = "u301.aec_caec + u305.tpd + cpu.taes_drive - (u301.aec_aecoe + u508.tdis)"
+note = "AEC and U306 are common to both sides. Rests on the 6510 not starting to drive sooner than 30 ns after its AEC rises (cpu.taes_drive, an assumption); with 0 the slack is about -7 ns, a few ns of overlap between an LVC driver and an NMOS output."
 
 [[path]]
 id = "u505-off"
@@ -853,8 +861,8 @@ events = [
   ["~CAS low", "vic.tpl + vic.cas_fall"],
   ["~CASRAM low", "vic.tpl + casram"],
   ["D valid from U1401 (RAM)", "vic.tpl + max(cpu_addr + u1401.addr_to_d, casram + u1401.ram_after_select) + board.bus"],
-  ["6510 needs D", "vic.tpl + cpu_deadline"],
-  ["PHI2 falls", "vic.tpl + vic.tph + cpu.phi2_lag"],
+  ["6510 needs D", "cycle + cpu.phi2_lag - cpu.tdsu"],
+  ["PHI2 falls", "cycle + cpu.phi2_lag"],
 ]
 
 [[cycle]]
@@ -870,9 +878,9 @@ events = [
   ["~CAS low", "vic.tpl + vic.cas_fall"],
   ["GR/~W low", "vic.tpl + vic.cas_fall + u303.tpd + u301.cas_grw"],
   ["write data valid (tMDS)", "vic.tpl + cpu.phi2_lag + cpu.tmds"],
-  ["PHI2 falls", "vic.tpl + vic.tph + cpu.phi2_lag"],
-  ["6510 write data held to", "vic.tpl + vic.tph + cpu.phi2_lag + cpu.thw"],
-  ["GR/~W rises", "vic.tpl + vic.tph + vic.tclh + u303.tpd + u301.cas_grw"],
+  ["PHI2 falls", "cycle + cpu.phi2_lag"],
+  ["6510 write data held to", "cycle + cpu.phi2_lag + cpu.thw"],
+  ["GR/~W rises", "cycle + vic.tclh + u303.tpd + u301.cas_grw"],
 ]
 
 [[cycle]]
@@ -888,7 +896,7 @@ events = [
   ["~CASRAM low", "vic.tpl + casram"],
   ["COLORD valid", "vic.tpl + vic.trhl - vic.tasrout + u508.tpd + u1401.addr_to_d"],
   ["D valid from U1401", "vic.tpl + max(vic.trhl - vic.tasrout + u508.tpd + u1401.vic_addr_to_d, casram + u1401.vic_ram_after_select) + board.bus"],
-  ["VIC-II latches D0 to D11", "vic.tpl + vic.tph - vic.tds"],
+  ["VIC-II latches D0 to D11", "cycle - vic.tds"],
 ]
 
 [[cycle]]

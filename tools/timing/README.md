@@ -13,6 +13,10 @@ tools/timing/budget.py --check    # exit 1 if the report is out of date
 
 Python 3.11 or later, no other packages. The report is
 [`hardware/main-board/bus-timing.md`](../../hardware/main-board/bus-timing.md).
+The pipeline (the timing job in `firmware/azure-pipelines.yml`) runs
+`--check`, so commit the report with every change of `budget.toml` or
+`budget.py`. In expressions, `cycle` is one cycle of the condition exactly
+(the next `PHI0` fall), for the cycle drawings.
 
 ## Files
 

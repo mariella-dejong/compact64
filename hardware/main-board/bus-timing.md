@@ -70,6 +70,7 @@ own operating point.
 | [CIA register write: 6510 data hold against the controller's last sample](#cia-write-hold) | 6.6 | 6.6 | **under 10 ns** | - |
 | [VIC-II RAM fetch in phase 1 (g-, p- and s-access): D valid before PHI0 rises](#vic-ram) | 73.5 | 17.9 | assumption | `board.bus` |
 | [VA4, VA5 set-up at U1401 when ~CASRAM falls](#col-setup) | 21.2 | 21.2 | assumption | `vic.col_after_cas` |
+| [U508 off before the 6510 drives A0 to A7 (AEC rises)](#u508-off) | 23.2 | 23.2 | assumption | `cpu.taes_drive` |
 | [VIC-II RAM fetch in phase 2 (bad line c-access, sprite s-access): D valid before PHI0 falls](#vic-ram-phi2) | 63.1 | 31.5 | assumption | `board.bus` |
 | [6510 RAM read: D valid before PHI2 falls](#ram-read) | 67.1 | 35.5 | assumption | `board.bus`, `u1401.addr_to_d` |
 | [6510 BASIC or KERNAL read (core 1): D valid before PHI2 falls](#rom-read) | 105.4 | 45.4 | assumption | `board.bus` |
@@ -82,6 +83,11 @@ own operating point.
 
 Time lines for PAL 100 %, in ns from the `PHI0` fall (the start of
 phase 1). A bar spans the earliest to the latest time of an event.
+Events in phase 2 count from the `PHI0` rise, and those at its end from
+the next `PHI0` fall, one cycle after the start, as the paths do; the
+bars of the `PHI0` rise and of what follows it are wide because the
+data sheet gives the high and the low time of `PHI0` as ranges whose sum
+is always one cycle. `PHI2` falls after the cycle's end by its lag.
 
 ### VIC-II fetch in phase 1, then a 6510 read in phase 2
 
@@ -107,8 +113,8 @@ PHI2 rises                                                     [==]  523.1 to 56
 ~CAS low                                                                  [=====]  679.9 to 757.8
 ~CASRAM low                                                                 [=====]  701.1 to 790.0
 D valid from U1401 (RAM)                                                         [======]  781.1 to 875.0
-6510 needs D                                                                              [=====]  905.8 to 988.4
-PHI2 falls                                                                                       []  1005.8 to 1088.4
+6510 needs D                                                                                 []  945.0 to 955.0
+PHI2 falls                                                                                        |  1045.0 to 1055.0
 ```
 
 ### 6510 write in phase 2 (RAM, colour RAM, a CIA register)
@@ -126,9 +132,9 @@ CIA controller samples ~CS                                        [==]  529.8 to
 ~CAS low                                                                    [=====]  679.9 to 757.8
 GR/~W low                                                                    [=====]  688.8 to 772.9
 write data valid (tMDS)                                                [===========]  603.1 to 769.4
-PHI2 falls                                                                                         []  1005.8 to 1088.4
-6510 write data held to                                                                             |  1015.8 to 1098.4
-GR/~W rises                                                                                        []  999.6 to 1098.6
+PHI2 falls                                                                                          |  1045.0 to 1055.0
+6510 write data held to                                                                             |  1055.0 to 1065.0
+GR/~W rises                                                                                         |  1038.9 to 1065.1
 ```
 
 ### Bad line or sprite cycle: the VIC-II keeps the bus in phase 2
@@ -146,7 +152,7 @@ PHI0 rises (AEC stays low)                                     [==]  493.1 to 52
 ~CASRAM low                                                                   [=====]  701.1 to 790.0
 COLORD valid                                                                  [=========]  705.5 to 840.8
 D valid from U1401                                                                   [======]  805.1 to 899.0
-VIC-II latches D0 to D11                                                                      [====]  925.8 to 998.4
+VIC-II latches D0 to D11                                                                        |  965.0
 ```
 
 ### VIC-II bank switch: a write to $DD00, then the next VIC-II fetch
@@ -204,8 +210,8 @@ VIC-II latches D                                                  [==]  443.1 to
 
 | Path | PAL 100 % | PAL 110 % | NTSC 100 % | NTSC 110 % | Rests on | Flags |
 | ---- | ----: | ----: | ----: | ----: | -------- | ----- |
-| <a id="vic-reg-addr"></a>Register address on VA0 to VA5 set-up to ~RAS (phase 2) | 6.4 | -8.3 | 0.5 | -13.6 | datasheet, model | **below 0** |
-| <a id="vic-reg-cs"></a>~VIC set-up to ~RAS (phase 2) | -13.2 | -27.8 | -19.1 | -33.2 | datasheet, model, assumption | **below 0**, assumption |
+| <a id="vic-reg-addr"></a>Register address on VA0 to VA5 set-up to ~RAS (phase 2) | 6.4 | -8.3 | 0.5 | -13.6 | datasheet, model, literature | **below 0** |
+| <a id="vic-reg-cs"></a>~VIC set-up to ~RAS (phase 2) | -13.2 | -27.8 | -19.1 | -33.2 | datasheet, model, literature, assumption | **below 0**, assumption |
 
 - **vic-reg-addr:** `vic.trhl - vic.tasrin - max(cpu_addr + u505.tpd, vic.taec + u306.tpd + u301.aec_naec + u505.ten)`. On paper this rests on the 6510's worst-case tAES; the 74LS257 of the original board was slower than U505 (4.6 ns at most).
 - **vic-reg-cs:** `vic.trhl - vic.tcs_ras - (cpu_addr + u304.tpd + u301.dec_vic + u305.tpd)`. The data sheet gives no set-up time for the chip select; Tasrin is assumed. The original board decoded ~VIC through the PLA and a 74LS139, which took longer than U304, U301 and U305.
@@ -214,11 +220,11 @@ VIC-II latches D                                                  [==]  443.1 to
 
 | Path | PAL 100 % | PAL 110 % | NTSC 100 % | NTSC 110 % | Rests on | Flags |
 | ---- | ----: | ----: | ----: | ----: | -------- | ----- |
-| <a id="u508-off"></a>U508 off before the 6510 drives A0 to A7 (AEC rises) | 23.2 | 23.2 | 23.2 | 23.2 | datasheet, model | - |
+| <a id="u508-off"></a>U508 off before the 6510 drives A0 to A7 (AEC rises) | 23.2 | 23.2 | 23.2 | 23.2 | datasheet, model, assumption | assumption |
 | <a id="u505-off"></a>U505, U506 still drive VA0 to VA7 after the PHI0 fall (AEC falls) (time, not slack) | 27.4 to 48.9 | 27.4 to 48.9 | 27.4 to 48.9 | 27.4 to 48.9 | datasheet, model | - |
 | <a id="cpu-off"></a>6510 still drives A0 to A15 after the PHI0 fall (CAEC falls, tAED) (time, not slack) | 57.5 to 169.9 | 57.5 to 169.9 | 57.5 to 169.9 | 57.5 to 169.9 | datasheet, model | - |
 
-- **u508-off:** `u301.aec_caec + u305.tpd + cpu.taes - (u301.aec_aecoe + u508.tdis)`. AEC and U306 are common to both sides. Rests on the 6510 not driving sooner than 30 ns after its AEC rises.
+- **u508-off:** `u301.aec_caec + u305.tpd + cpu.taes_drive - (u301.aec_aecoe + u508.tdis)`. AEC and U306 are common to both sides. Rests on the 6510 not starting to drive sooner than 30 ns after its AEC rises (cpu.taes_drive, an assumption); with 0 the slack is about -7 ns, a few ns of overlap between an LVC driver and an NMOS output.
 - **u505-off:** `vic.taec + u306.tpd + u301.aec_naec + u505.tdis`. The VIC-II only needs its row address 35 ns before ~RAS (155 ns or later), so any overlap with its own address drivers is short and between push-pull drivers of similar strength.
 - **cpu-off:** `caec + cpu.taed`. The same on the original board, through the 7408. During that time A8 to A11 are driven by both the 6510 and the VIC-II.
 
@@ -300,6 +306,7 @@ brackets link to the tables above.
 - GR/~W against D0 to D3 and PHI2 in colour RAM writes. ([colour-write](#colour-write))
 - D0 to D7 release after ~CASRAM, ~CHAROM and the ROM selects rise. ([read-hold-ram](#read-hold-ram), [read-hold-rom](#read-hold-rom), [vic-hold-char](#vic-hold-char), [vic-hold-ram](#vic-hold-ram))
 - ~VIC_SELECT against ~RAS in a 6510 cycle that reads a VIC-II register. ([vic-reg-cs](#vic-reg-cs))
+- The overlap of U508's output and the 6510's address on A0 to A7 when AEC rises. ([u508-off](#u508-off))
 - VA4 and VA5 against ~CAS in VIC-II cycles on the 8565 (the original PAL board slowed ~CAS with C203, probably because of this). ([col-glitch](#col-glitch), [col-setup](#col-setup), [vic-char](#vic-char))
 - Rising edge of ~VA14 and ~VA15 at U1401 and U306 after a bank switch. ([bank-u1401](#bank-u1401), [bank-u301](#bank-u301))
 
@@ -335,7 +342,8 @@ brackets link to the tables above.
 | `vic.tds` | 50.0 | 50.0 |  | datasheet | [mos6567](#sources) | data set-up to the PHI0 edge for VIC-II fetches (Tds) |
 | `vic.tdh` | 40.0 | 40.0 |  | datasheet | [mos6567](#sources) | data hold after the PHI0 edge for VIC-II fetches (Tdh) |
 | `cpu.phi2_lag` | 30.0 | 40.0 |  | literature | [c64wiki](#sources) | PHI0 to PHI2 through the 6510 |
-| `cpu.taes` | 30.0 | 75.0 |  | datasheet | [mos6510](#sources) | AEC high to address valid (tAES max 75; min not given, 30 assumed from the C64-Wiki's 60 to 75 ns after PHI2) |
+| `cpu.taes` | 30.0 | 75.0 |  | literature | [mos6510](#sources) | AEC high to address valid (tAES max 75 from the data sheet, which gives no minimum; 30 from the C64-Wiki's 60 to 75 ns after PHI2 on original boards) |
+| `cpu.taes_drive` | 30.0 | 75.0 |  | assumption | [mos6510](#sources) | AEC high to the 6510 starting to drive A0 to A15, which can be before the address is valid; not given anywhere, taken as the earliest valid address |
 | `cpu.taed` | 30.0 | 120.0 |  | datasheet | [mos6510](#sources) | AEC low to address off (tAED max 120) |
 | `cpu.tdsu` | 100.0 | 100.0 |  | datasheet | [mos6510](#sources) | read data set-up before PHI2 falls (tDSU) |
 | `cpu.thr` | 10.0 | 10.0 |  | datasheet | [mos6510](#sources) | read data hold after PHI2 falls (tHR) |
