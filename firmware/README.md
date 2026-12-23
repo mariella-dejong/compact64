@@ -113,18 +113,20 @@ library compiles; it has not run on hardware yet.
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
 `main` and on pull requests that change `firmware/`, the 6510 emulator the
-exerciser uses (`tools/cia/third_party/chips`) or the clock synthesizer's
-header generator (`tools/clock`), on the self-hosted `linux-x64` agents, with
+exerciser uses (`tools/cia/third_party/chips`), the clock synthesizer's
+header generator (`tools/clock`) or the supervisor's host tests
+(`tools/supervisor`), on the self-hosted `linux-x64` agents, with
 arduino-pico 6.3.2. A change to the main board README does not start it,
 because that would run the whole firmware build for every hardware change. If
 a change to the README's clock table makes the header stale, the next
-firmware build fails instead. The agents have no C compiler, so the host
-tests (`make -C tools/supervisor/test` and the others under `tools/`) are
-not run there: run them before a pull request. It:
+firmware build fails instead. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
+- runs the host tests of the supervisor's start-up
+  (`make -C tools/supervisor/test`), and skips them with a warning on an
+  agent without `make` or `cc`;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz, the supervisor and the clock synthesizer
   example (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the

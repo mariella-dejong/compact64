@@ -20,8 +20,7 @@ Build it with `firmware/build.sh supervisor` (150 MHz; see
 [../README.md](../README.md)). The state machine has no Pico SDK calls, so
 it also runs on the host against a model of the board:
 `make -C tools/supervisor/test` (`V=1` prints the event log). The pipeline
-does not run them, because its agents have no C compiler: run them before
-a pull request.
+runs those tests before it builds the firmware.
 
 Nothing of this has run on a board yet.
 
