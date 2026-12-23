@@ -160,7 +160,7 @@ static uint32_t xorshift(uint32_t *s) {
 }
 
 // The samples of one output after an edge from level a to level b.
-static void analyse(u301_timing_t *r, unsigned o, const uint32_t *s, uint32_t window, unsigned shift, unsigned a,
+static void analyse(u301_timing_t *r, unsigned o, const uint64_t *s, uint32_t window, unsigned shift, unsigned a,
                     unsigned b) {
     u301_tout_t *t = &r->o[o];
     if (a == b) {
@@ -226,50 +226,35 @@ void u301_timing(unsigned input, uint32_t count, uint32_t seed, uint32_t window,
     const uint32_t bases = count ? count : (U301_VECTORS >> 1);
     r->bases = bases;
     r->enable = enable_of(u301_hw_get());
-    uint32_t done = 0;  // outputs measured in an earlier pass
-    for (unsigned base = 0; base <= 16; base += 16) {
-        if (gpio < base || gpio >= base + 32u) {
-            continue;
-        }
-        uint32_t mask = 0;
-        for (unsigned o = 0; o < U301_N_OUTPUTS; o++) {
-            const unsigned g = u301_out_gpio[o];
-            if (g >= base && g < base + 32u && !(done & (1u << o))) {
-                mask |= 1u << o;
-            }
-        }
-        if (!mask) {
-            continue;
-        }
-        done |= mask;
-        uint32_t rng = seed ? seed : 1u;
-        u301_hw_edge_begin(gpio, base);
-        for (uint32_t n = 0; n < bases; n++) {
-            const uint32_t other = count ? (xorshift(&rng) & ((U301_VECTORS >> 1) - 1u)) : n;
-            const uint32_t v0 = with_input(other, input);
-            const bool en = enable_of(u301_hw_get());
-            r->enable_changed += en != r->enable;
-            for (unsigned e = 0; e < 2; e++) {
-                const unsigned level = 1u - e;  // rising, then falling
-                const uint32_t va = v0 | ((uint32_t)(level ^ 1u) << input);
-                const uint32_t vb = v0 | ((uint32_t)level << input);
-                const uint32_t ea = u301_ref(va, en), eb = u301_ref(vb, en);
-                u301_hw_put(u301_gpio_of(va));
-                uint32_t s[U301_MAX_WINDOW];
-                for (uint32_t k = 0; k < window; k += 4) {
-                    u301_hw_edge(level, settle, k, &s[k]);
-                    r->trials++;
-                }
-                for (unsigned o = 0; o < U301_N_OUTPUTS; o++) {
-                    if (mask & (1u << o)) {
-                        analyse(r, o, s, window, u301_out_gpio[o] - base, (ea >> o) & 1u, (eb >> o) & 1u);
-                    }
-                }
-                r->edges++;
-            }
-        }
-        u301_hw_edge_end();
+    r->synced = u301_hw_sync();
+    if (!r->synced) {
+        return;
     }
+    uint32_t rng = seed ? seed : 1u;
+    u301_hw_edge_begin(gpio);
+    for (uint32_t n = 0; n < bases; n++) {
+        const uint32_t other = count ? (xorshift(&rng) & ((U301_VECTORS >> 1) - 1u)) : n;
+        const uint32_t v0 = with_input(other, input);
+        const bool en = enable_of(u301_hw_get());
+        r->enable_changed += en != r->enable;
+        for (unsigned e = 0; e < 2; e++) {
+            const unsigned level = 1u - e;  // rising, then falling
+            const uint32_t va = v0 | ((uint32_t)(level ^ 1u) << input);
+            const uint32_t vb = v0 | ((uint32_t)level << input);
+            const uint32_t ea = u301_ref(va, en), eb = u301_ref(vb, en);
+            u301_hw_put(u301_gpio_of(va));
+            uint64_t s[U301_MAX_WINDOW];
+            for (uint32_t k = 0; k < window; k += 4) {
+                u301_hw_edge(level, settle, k, &s[k]);
+                r->trials++;
+            }
+            for (unsigned o = 0; o < U301_N_OUTPUTS; o++) {
+                analyse(r, o, s, window, u301_out_gpio[o], (ea >> o) & 1u, (eb >> o) & 1u);
+            }
+            r->edges++;
+        }
+    }
+    u301_hw_edge_end();
 }
 
 bool u301_cal(uint32_t reps, uint32_t *min, uint32_t *max) {
@@ -278,22 +263,25 @@ bool u301_cal(uint32_t reps, uint32_t *min, uint32_t *max) {
     bool ok = true;
     *min = ~0u;
     *max = 0;
-    u301_hw_edge_begin(U301_GPIO_CAL_OUT, 16);
+    if (!u301_hw_sync()) {
+        return false;
+    }
+    u301_hw_edge_begin(U301_GPIO_CAL_OUT);
     for (uint32_t rep = 0; rep < reps && ok; rep++) {
         for (unsigned e = 0; e < 2; e++) {
             const unsigned level = 1u - e;
-            uint32_t s[16];
+            uint64_t s[16];
             for (uint32_t k = 0; k < 16; k += 4) {
                 u301_hw_edge(level, settle, k, &s[k]);
             }
             uint32_t d = 0;
-            while (d < 16 && ((s[d] >> (U301_GPIO_CAL_IN - 16)) & 1u) != level) {
+            while (d < 16 && ((s[d] >> U301_GPIO_CAL_IN) & 1u) != level) {
                 d++;
             }
             // A wire: from the first sample that shows the edge on, all do.
             bool steady = d < 16;
             for (uint32_t j = d; j < 16 && steady; j++) {
-                steady = ((s[j] >> (U301_GPIO_CAL_IN - 16)) & 1u) == level;
+                steady = ((s[j] >> U301_GPIO_CAL_IN) & 1u) == level;
             }
             if (!steady) {
                 ok = false;

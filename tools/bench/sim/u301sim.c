@@ -43,7 +43,7 @@ static struct {
 
 static uint64_t in_mask, cur;  // the inputs as the exerciser drives them
 static uint32_t hb_count;
-static unsigned edge_gpio, edge_base;
+static unsigned edge_gpio;
 static bool edge_on, edge_level;  // edge_on: the PIO has edge_gpio
 
 static uint32_t vector_of(uint64_t g) {
@@ -123,14 +123,17 @@ uint32_t u301_hw_sys_hz(void) {
     return 300000000u;
 }
 
-void u301_hw_edge_begin(unsigned gpio, unsigned base) {
+bool u301_hw_sync(void) {
+    return true;
+}
+
+void u301_hw_edge_begin(unsigned gpio) {
     edge_gpio = gpio;
     edge_on = true;
-    edge_base = base;
     edge_level = (cur >> gpio) & 1u;
 }
 
-void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint32_t s[4]) {
+void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint64_t s[4]) {
     (void)settle;
     const uint64_t bit = 1ull << edge_gpio;
     const bool cal = edge_gpio == U301_GPIO_CAL_OUT;
@@ -177,7 +180,7 @@ void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint32_t s[4]) {
         if (cal && sw.wire) {
             g |= (uint64_t)(t >= CAL_DELAY ? level : !level) << U301_GPIO_CAL_IN;
         }
-        s[i] = (uint32_t)(g >> edge_base);
+        s[i] = g;
     }
 }
 
@@ -287,10 +290,27 @@ int main(int argc, char **argv) {
           (unsigned long)tr.o[U301_O_N_CASRAM].n[1], (long)tr.o[U301_O_GR_W].min[0]);
     u301_timing(input_of("a12"), 4096, 7, 48, 100, &tr);
     clean = timing_clean(&tr, U301_N_OUTPUTS, 0, OUT_DELAY - CAL_DELAY, &n_out);
+    if (getenv("U301_DEBUG")) {
+        for (unsigned o = 0; o < U301_N_OUTPUTS; o++) {
+            const u301_tout_t *t = &tr.o[o];
+            printf("    %s n=%lu/%lu min=%ld/%ld max=%ld/%ld early=%lu late=%lu glitch=%lu\n", u301_output_names[o],
+                   (unsigned long)t->n[0], (unsigned long)t->n[1], (long)t->min[0], (long)t->min[1], (long)t->max[0],
+                   (long)t->max[1], (unsigned long)t->early, (unsigned long)t->late, (unsigned long)t->glitch);
+        }
+    }
     CHECK(clean && tr.o[U301_O_N_VIC].n[0] && tr.o[U301_O_N_CIA1].n[0] && tr.o[U301_O_N_CASRAM].n[0] &&
-              tr.o[U301_O_N_KERNAL].n[0] && tr.o[U301_O_GR_W].n[0],
-          "timing a12, 4096 settings, both PIO windows: %u outputs switch, all %d clocks", n_out,
+              tr.o[U301_O_N_CHAROM].n[0] && tr.o[U301_O_GR_W].n[0] && !tr.o[U301_O_N_KERNAL].n[0],
+          "timing a12, 4096 settings: %u outputs switch (not ~KERNAL), all %d clocks", n_out,
           OUT_DELAY - CAL_DELAY);
+
+    u301_timing(U301_N_DMA, 4096, 3, 48, 100, &tr);
+    clean = timing_clean(&tr, U301_N_OUTPUTS, 0, OUT_DELAY - CAL_DELAY, &n_out);
+    CHECK(clean && tr.o[U301_O_CAEC].n[0] && tr.o[U301_O_CAEC].n[1] && tr.o[U301_O_RDY].n[0] && n_out == 2,
+          "timing n_dma (GPIO6): CAEC and RDY (GPIO36, GPIO37) switch, %d clocks", OUT_DELAY - CAL_DELAY);
+    u301_timing(U301_AEC, 4096, 5, 48, 100, &tr);
+    clean = timing_clean(&tr, U301_N_OUTPUTS, 0, OUT_DELAY - CAL_DELAY, &n_out);
+    CHECK(clean && tr.o[U301_O_N_VIC].n[0] && tr.o[U301_O_N_AEC].n[0] && tr.o[U301_O_AEC_N_OE].n[1],
+          "timing aec (GPIO35): ~VIC (GPIO10), ~AEC and AEC_~OE switch, %u outputs", n_out);
 
     printf("wrong equation: ~BASIC without R/~W\n");
     reset_sw();

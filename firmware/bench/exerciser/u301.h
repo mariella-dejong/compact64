@@ -51,13 +51,16 @@ void u301_hw_put(uint64_t gpio); // the input pins (u301_gpio_of()) at once
 uint64_t u301_hw_get(void);      // GPIO0 to GPIO47
 void u301_hw_wait_ns(uint32_t ns);
 uint32_t u301_hw_sys_hz(void);
-// Timing trials. u301_hw_edge_begin() hands `gpio` to PIO and samples the
-// 32 GPIOs from `base` (0 or 16, it must hold `gpio`). Each u301_hw_edge()
-// sets `gpio` to !level, holds it `settle` clocks, sets it to `level` at
-// clock 0, and returns the samples at clocks k + 2 to k + 5 (bit n: GPIO
-// base + n). u301_hw_edge_end() gives the pin back, at its last level.
-void u301_hw_edge_begin(unsigned gpio, unsigned base);
-void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint32_t s[4]);
+// Timing trials. u301_hw_edge_begin() hands `gpio` to PIO. Each
+// u301_hw_edge() sets it to !level, holds that `settle` clocks, sets it to
+// `level` at clock 0, and returns GPIO0 to GPIO47 at clocks k + 2 to k + 5
+// (k a multiple of 4). u301_hw_edge_end() gives the pin back, at its last
+// level. u301_hw_sync() first measures where the samplers are against the
+// edge, on edges of A12 (GPIO20, which every sampler sees); false if that
+// fails.
+bool u301_hw_sync(void);
+void u301_hw_edge_begin(unsigned gpio);
+void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint64_t s[4]);
 void u301_hw_edge_end(void);
 
 // --- Tests.
@@ -105,6 +108,7 @@ typedef struct {
 
 typedef struct {
     unsigned input;
+    bool synced;  // u301_hw_sync() worked; else nothing was measured
     uint32_t bases, edges, trials, window;
     int32_t cal;
     bool enable;
@@ -115,9 +119,8 @@ typedef struct {
 
 // Toggles `input` (a vector bit) both ways from `count` settings of the
 // other 20 inputs (0: all 2^20, in order; else random from `seed`), and
-// samples for `window` clocks after each edge (a multiple of 4, at most
-// U301_MAX_WINDOW). Outputs on GPIOs outside the PIO's 32 that hold the
-// input are measured in a second pass, if one holds both.
+// samples every output for `window` clocks after each edge (a multiple of
+// 4, at most U301_MAX_WINDOW).
 void u301_timing(unsigned input, uint32_t count, uint32_t seed, uint32_t window, uint32_t settle_ns,
                  u301_timing_t *r);
 

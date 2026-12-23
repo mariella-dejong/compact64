@@ -30,10 +30,10 @@ static __pio_const uint16_t u301_edge_program_instructions[] = {
     0x80a0, //  3: pull   block
     0xa027, //  4: mov    x, osr
     0x0045, //  5: jmp    x--, 5
-    0x80a0, //  6: pull   block
-    0xa027, //  7: mov    x, osr
-    0xa002, //  8: mov    pins, y
-    0x0049, //  9: jmp    x--, 9
+    0xc00b, //  6: irq    prev nowait 3
+    0xc01b, //  7: irq    next nowait 3
+    0xa342, //  8: nop                           [3]
+    0xa002, //  9: mov    pins, y
     0x4000, // 10: in     pins, 32
     0x4000, // 11: in     pins, 32
     0x4000, // 12: in     pins, 32
@@ -55,6 +55,45 @@ static __pio_const struct pio_program u301_edge_program = {
 static inline pio_sm_config u301_edge_program_get_default_config(uint offset) {
     pio_sm_config c = pio_get_default_sm_config();
     sm_config_set_wrap(&c, offset + u301_edge_wrap_target, offset + u301_edge_wrap);
+    return c;
+}
+#endif
+
+// ----------- //
+// u301_sample //
+// ----------- //
+
+#define u301_sample_wrap_target 0
+#define u301_sample_wrap 7
+#define u301_sample_pio_version 1
+
+static __pio_const uint16_t u301_sample_program_instructions[] = {
+            //     .wrap_target
+    0x80a0, //  0: pull   block
+    0xa027, //  1: mov    x, osr
+    0x20c3, //  2: wait   1 irq, 3
+    0x0043, //  3: jmp    x--, 3
+    0x4000, //  4: in     pins, 32
+    0x4000, //  5: in     pins, 32
+    0x4000, //  6: in     pins, 32
+    0x4000, //  7: in     pins, 32
+            //     .wrap
+};
+
+#if !PICO_NO_HARDWARE
+static __pio_const struct pio_program u301_sample_program = {
+    .instructions = u301_sample_program_instructions,
+    .length = 8,
+    .origin = -1,
+    .pio_version = u301_sample_pio_version,
+#if PICO_PIO_VERSION > 0
+    .used_gpio_ranges = 0x0
+#endif
+};
+
+static inline pio_sm_config u301_sample_program_get_default_config(uint offset) {
+    pio_sm_config c = pio_get_default_sm_config();
+    sm_config_set_wrap(&c, offset + u301_sample_wrap_target, offset + u301_sample_wrap);
     return c;
 }
 #endif

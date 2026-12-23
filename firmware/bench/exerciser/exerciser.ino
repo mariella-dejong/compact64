@@ -82,9 +82,9 @@ static void u301_command(int argc, char **argv) {
     const char *sub = argc > 1 ? argv[1] : "";
     if (!strcmp(sub, "state")) {
         const uint64_t g = u301_hw_get();
-        Serial.printf("u301 state enable=%u heartbeat=%u outputs=0x%05lx gpio=0x%012llx\n",
+        Serial.printf("u301 state enable=%u heartbeat=%u outputs=0x%05lx gpio=0x%04lx%08lx\n",
                       (unsigned)((g >> U301_GPIO_ENABLE) & 1u), (unsigned)((g >> U301_GPIO_HEARTBEAT) & 1u),
-                      (unsigned long)u301_outputs_of(g), (unsigned long long)g);
+                      (unsigned long)u301_outputs_of(g), (unsigned long)(g >> 32), (unsigned long)(uint32_t)g);
     } else if (!strcmp(sub, "logic")) {
         const uint32_t first = argc > 2 ? strtoul(argv[2], nullptr, 0) : 0;
         const uint32_t count = argc > 3 ? strtoul(argv[3], nullptr, 0) : 0;
@@ -119,6 +119,10 @@ static void u301_command(int argc, char **argv) {
         const uint32_t settle = argc > 6 ? strtoul(argv[6], nullptr, 0) : 100;
         static u301_timing_t r;
         u301_timing(input, count, seed, window, settle, &r);
+        if (!r.synced) {
+            Serial.println("error the samplers do not see A12 (GPIO20) change in step");
+            return;
+        }
         u301_print_timing(r, settle);
     } else if (!strcmp(sub, "cal") && argc > 3 && !strcmp(argv[2], "set")) {
         u301_cal_clocks = (int32_t)strtol(argv[3], nullptr, 0);
@@ -130,7 +134,7 @@ static void u301_command(int argc, char **argv) {
             Serial.printf("u301 cal min=%lu max=%lu cal=%ld\n", (unsigned long)lo, (unsigned long)hi,
                           (long)u301_cal_clocks);
         } else {
-            Serial.println("error no wire from GPIO42 to GPIO43");
+            Serial.println("error no wire from GPIO42 to GPIO43, or the samplers do not see A12 change in step");
         }
     } else {
         Serial.println("error u301 state | logic [first] [count] [settle_ns] | heartbeat [edges] [settle_ns] | "
