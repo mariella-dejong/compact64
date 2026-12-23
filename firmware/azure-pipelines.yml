@@ -5,7 +5,9 @@
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
-#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct
+#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct;
+#                        its start-up state machine is tested on the host
+#                        first (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -25,9 +27,9 @@
 # enforce that. The condition on the stage below only catches a setting that
 # was turned on by mistake.
 #
-# Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` on PATH. The agents have no C compiler, so the host tests
-# (tools/supervisor/test and the others) are run locally, not here.
+# Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`,
+# `make` and a C compiler (`cc`) on PATH. An agent without `make` or `cc`
+# skips the host tests with a warning, until the agent images have them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -44,6 +46,8 @@ trigger:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # Host tests of the supervisor's start-up state machine.
+      - tools/supervisor/**
 
 pr:
   branches:
@@ -58,6 +62,8 @@ pr:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # Host tests of the supervisor's start-up state machine.
+      - tools/supervisor/**
 
 pool:
   name: linux-x64
@@ -144,6 +150,17 @@ stages:
               # Frequencies table of the main board README (#156, #227).
               python3 tools/clock/si5351_check.py --quiet --check
             displayName: Check the generated clock synthesizer header
+
+          - bash: |
+              set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=warning]No make or cc on this agent: host tests skipped"
+                exit 0
+              fi
+              # The supervisor's start-up state machine against a model of
+              # the board (#48); a few seconds.
+              make -C tools/supervisor/test
+            displayName: Run the host tests
 
           - bash: |
               set -euo pipefail
