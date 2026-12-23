@@ -1,0 +1,551 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// Start-up state machine of the supervisor, see startup.h and README.md.
+
+#include "startup.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+
+#include "sv_hw.h"
+
+static const char *const state_names[SV_STATE_COUNT] = {
+    [SV_BOOT] = "boot",
+    [SV_RAILS_DOWN] = "rails-down",
+    [SV_CLOCK] = "clock",
+    [SV_U301] = "u301",
+    [SV_POWER_UP] = "power-up",
+    [SV_CONTROLLERS] = "controllers",
+    [SV_CLOCK_CHECK] = "clock-check",
+    [SV_RESET_WAIT] = "reset-wait",
+    [SV_RELEASE_CHECK] = "release-check",
+    [SV_RUNNING] = "running",
+    [SV_SOFT_RESET] = "soft-reset",
+    [SV_HELD] = "held",
+    [SV_FAULT] = "fault",
+};
+
+const char *sv_state_name(sv_state_t state) {
+    return (unsigned)state < SV_STATE_COUNT ? state_names[state] : "?";
+}
+
+void sv_default_config(sv_config_t *cfg) {
+    *cfg = (sv_config_t){
+        .standard = 0,
+        .phi0_hz = 985249,
+        .rails_down_timeout_ms = 1000,
+        .rails_down_settle_ms = 100,
+        .controllers_timeout_ms = 2000,
+        .rails_up_timeout_ms = 100,
+        .rails_settle_ms = 10,
+        .clock_start_ms = 10,
+        .count_window_us = 10000,
+        .freq_tolerance_ppm = 5000,
+        .reset_min_ms = 500,
+        .release_check_ms = 10,
+        .soft_reset_ms = 500,
+        .debounce_ms = 20,
+        .clock_attempts = 2,
+    };
+}
+
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+static void logf_(const char *fmt, ...) {
+    char line[120];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    sv_hw_log(line);
+}
+
+// The levels that switch the system on: never set while the rail watch
+// has tripped and sv_step() has not yet taken it (the interrupt can come in
+// the middle of a step).
+static bool switches_on(sv_out_t out, bool level) {
+    switch (out) {
+    case SV_OUT_RESET_HOLD:
+        return !level;
+    case SV_OUT_POWER_ON:
+    case SV_OUT_PLA_ENABLE:
+    case SV_OUT_RUN_U1401:
+    case SV_OUT_RUN_CIA1:
+    case SV_OUT_RUN_CIA2:
+        return level;
+    default:
+        return false;
+    }
+}
+
+static bool is_run(sv_out_t out) {
+    return out == SV_OUT_RUN_U1401 || out == SV_OUT_RUN_CIA1 || out == SV_OUT_RUN_CIA2;
+}
+
+static void set(sv_t *sv, sv_out_t out, bool level) {
+    if (sv->watch.tripped != SV_ERR_NONE && switches_on(out, level)) {
+        return;
+    }
+    if (is_run(out) && level && !sv->rails_on) {
+        return;  // never a controller without its rails (see SV_POWER_UP)
+    }
+    if (sv->out[out] != level) {
+        sv->out[out] = level;
+        sv_hw_set(out, level);
+    }
+}
+
+static void enter(sv_t *sv, sv_state_t state, uint32_t now) {
+    sv->state = state;
+    sv->t_state = now;
+    sv->entered = false;
+    logf_("state %s t_ms=%lu", sv_state_name(state), (unsigned long)now);
+}
+
+static bool rail_up(sv_in_t in) {
+    return sv_hw_get(in);
+}
+
+// The rails, in the order of the checks: the first one that is off, or
+// SV_ERR_NONE.
+static sv_error_t rail_missing(void) {
+    if (!rail_up(SV_IN_PGOOD)) {
+        return SV_ERR_PGOOD;
+    }
+    if (!rail_up(SV_IN_CAN5V)) {
+        return SV_ERR_CAN5V;
+    }
+    if (!rail_up(SV_IN_9V)) {
+        return SV_ERR_9V;
+    }
+    return SV_ERR_NONE;
+}
+
+static bool any_rail_on(void) {
+    return rail_up(SV_IN_PGOOD) || rail_up(SV_IN_CAN5V) || rail_up(SV_IN_9V);
+}
+
+static void watch_arm(sv_t *sv, bool on) {
+    sv->watch.armed = false;
+    for (unsigned i = 0; i < 3; i++) {
+        sv->watch.low[i] = 0;
+    }
+    sv->watch.tripped = SV_ERR_NONE;
+    sv->watch.armed = on;
+}
+
+// Everything off, in the order of #48 and #86: ~RESET low first, U301's
+// outputs off before the rails go, the controllers back into reset last.
+// The clock outputs go off over I2C after POWER_ON, so that a slave that
+// holds the bus cannot delay the rails; the inputs of U1201 to U1203
+// tolerate 3.3 V with CAN+5V off.
+static void shut_down(sv_t *sv) {
+    const bool clocks = sv->out[SV_OUT_POWER_ON];
+    set(sv, SV_OUT_RESET_HOLD, true);
+    set(sv, SV_OUT_PLA_ENABLE, false);
+    // The controllers into reset before their rails fall: in reset their
+    // pins are inputs, so nothing feeds the chips that lose their supply.
+    set(sv, SV_OUT_RUN_U1401, false);
+    set(sv, SV_OUT_RUN_CIA1, false);
+    set(sv, SV_OUT_RUN_CIA2, false);
+    set(sv, SV_OUT_POWER_ON, false);
+    if (clocks) {
+        (void)sv_hw_clock_outputs(false);
+    }
+    set(sv, SV_OUT_LED_ACT, false);
+    sv->rails_on = false;
+    watch_arm(sv, false);
+}
+
+void sv_watch_tick(sv_t *sv) {
+    sv_watch_t *w = &sv->watch;
+    if (!w->armed || w->tripped != SV_ERR_NONE) {
+        return;
+    }
+    static const sv_in_t in[3] = {SV_IN_PGOOD, SV_IN_CAN5V, SV_IN_9V};
+    static const sv_error_t code[3] = {SV_ERR_PGOOD, SV_ERR_CAN5V, SV_ERR_9V};
+    for (unsigned i = 0; i < 3; i++) {
+        if (rail_up(in[i])) {
+            w->low[i] = 0;
+        } else if (++w->low[i] >= SV_WATCH_SAMPLES) {
+            // The order of shut_down(), without the I2C transfer.
+            sv_hw_set(SV_OUT_RESET_HOLD, true);
+            sv_hw_set(SV_OUT_PLA_ENABLE, false);
+            sv_hw_set(SV_OUT_RUN_U1401, false);
+            sv_hw_set(SV_OUT_RUN_CIA1, false);
+            sv_hw_set(SV_OUT_RUN_CIA2, false);
+            sv_hw_set(SV_OUT_POWER_ON, false);
+            w->tripped = code[i];
+            return;
+        }
+    }
+}
+
+static void fault(sv_t *sv, sv_error_t error, uint32_t now) {
+    shut_down(sv);
+    sv->error = error;
+    logf_("fault code=%d in=%s t_ms=%lu", (int)error, sv_state_name(sv->state), (unsigned long)now);
+    enter(sv, SV_FAULT, now);
+}
+
+void sv_init(sv_t *sv, const sv_config_t *cfg) {
+    *sv = (sv_t){0};
+    if (cfg) {
+        sv->cfg = *cfg;
+    } else {
+        sv_default_config(&sv->cfg);
+    }
+    sv->state = SV_BOOT;
+    sv->t_state = sv_hw_now_ms();
+}
+
+void sv_request_reset(sv_t *sv) {
+    sv->reset_request = true;
+}
+
+void sv_request_restart(sv_t *sv) {
+    sv->restart_request = true;
+}
+
+// Debounced button: true once, on a press.
+static bool button_pressed(sv_t *sv, uint32_t now) {
+    const bool raw = sv_hw_get(SV_IN_BUTTON);
+    if (raw != sv->button_raw) {
+        sv->button_raw = raw;
+        sv->t_button = now;
+    }
+    if (raw != sv->button && now - sv->t_button >= sv->cfg.debounce_ms) {
+        sv->button = raw;
+        return raw;
+    }
+    return false;
+}
+
+static uint32_t expected_count(const sv_config_t *c) {
+    return (uint32_t)((uint64_t)c->phi0_hz * c->count_window_us / 1000000u);
+}
+
+static bool within(uint32_t got, uint32_t want, uint32_t ppm) {
+    uint32_t tol = (uint32_t)((uint64_t)want * ppm / 1000000u);
+    if (tol < 2) {
+        tol = 2;  // the count is +/-1 at each end of the window
+    }
+    return got + tol >= want && got <= want + tol;
+}
+
+// #50: with the clocks on and ~RESET low, the VIC-II makes PHI0 and the
+// 6510 makes PHI2 from it.
+static sv_error_t check_clocks(sv_t *sv) {
+    const uint32_t want = expected_count(&sv->cfg);
+    sv->phi0_count = sv_hw_count_edges(SV_IN_PHI0, sv->cfg.count_window_us);
+    sv->phi2_count = sv_hw_count_edges(SV_IN_PHI2, sv->cfg.count_window_us);
+    logf_("clocks phi0=%lu phi2=%lu expected=%lu window_us=%lu", (unsigned long)sv->phi0_count,
+          (unsigned long)sv->phi2_count, (unsigned long)want, (unsigned long)sv->cfg.count_window_us);
+    if (sv->phi0_count < want / 10) {
+        return SV_ERR_NO_PHI0;
+    }
+    if (!within(sv->phi0_count, want, sv->cfg.freq_tolerance_ppm)) {
+        return SV_ERR_PHI0_FREQ;
+    }
+    if (!within(sv->phi2_count, sv->phi0_count, sv->cfg.freq_tolerance_ppm)) {
+        return SV_ERR_NO_PHI2;
+    }
+    return SV_ERR_NONE;
+}
+
+// RDY, ERR and the heartbeat, from the state and the time in it.
+static bool err_pattern(sv_error_t code, uint32_t t) {
+    const uint32_t d1 = (uint32_t)code / 10, d2 = (uint32_t)code % 10;
+    const uint32_t flash = 500, gap = 1000, pause = 2000;
+    const uint32_t period = (d1 + d2) * flash + gap + pause;
+    uint32_t p = t % period;
+    if (p < d1 * flash) {
+        return p % flash < flash / 2;
+    }
+    p -= d1 * flash + gap;
+    if (p < d2 * flash) {  // also false in the gap: p wrapped around
+        return p % flash < flash / 2;
+    }
+    return false;
+}
+
+static void update_leds(sv_t *sv, uint32_t now) {
+    const uint32_t t = now - sv->t_state;
+    bool rdy = false, err = false, fast;
+    switch (sv->state) {
+    case SV_RUNNING:
+    case SV_SOFT_RESET:
+        rdy = true;
+        fast = sv->state == SV_SOFT_RESET;
+        break;
+    case SV_HELD:
+        rdy = (t / 1000) % 2 == 0;  // 0.5 Hz
+        fast = true;
+        break;
+    case SV_FAULT:
+        err = err_pattern(sv->error, t);
+        fast = false;
+        break;
+    default:  // start-up
+        rdy = (t / 250) % 2 == 0;  // 2 Hz
+        fast = true;
+        break;
+    }
+    set(sv, SV_OUT_LED_RDY, rdy);
+    set(sv, SV_OUT_LED_ERR, err);
+    // #132: about 1 Hz when running normally (also while showing a fault),
+    // about 5 Hz while waiting. From the main loop, so a hang stops it.
+    set(sv, SV_OUT_HEARTBEAT, fast ? (now / 100) % 2 : (now / 500) % 2);
+}
+
+static void step_state(sv_t *sv, uint32_t now) {
+    const sv_config_t *c = &sv->cfg;
+    const uint32_t t = now - sv->t_state;
+    sv_result_t r;
+    unsigned which = 0;
+
+    switch (sv->state) {
+    case SV_BOOT:
+        // The safe state (#48, #88): ~RESET held low, rails off, U301 off,
+        // the controllers in reset. Set every output, whatever came before.
+        for (unsigned i = 0; i < SV_OUT_COUNT; i++) {
+            sv->out[i] = i == SV_OUT_RESET_HOLD;
+            sv_hw_set((sv_out_t)i, sv->out[i]);
+        }
+        // The supervisor may have been reset with the outputs on.
+        (void)sv_hw_clock_outputs(false);
+        sv->rails_on = false;
+        sv->u301_loaded = false;
+        sv->error = SV_ERR_NONE;
+        enter(sv, SV_RAILS_DOWN, now);
+        sv->t_mark = now;
+        break;
+
+    case SV_RAILS_DOWN:
+        // #111: after a reset of the supervisor or a short dip the rails may
+        // still be up. Start only from rails that are off.
+        if (any_rail_on()) {
+            sv->t_mark = now;
+            if (t >= c->rails_down_timeout_ms) {
+                fault(sv, SV_ERR_RAILS_STUCK_ON, now);
+            }
+        } else if (now - sv->t_mark >= c->rails_down_settle_ms) {
+            enter(sv, SV_CLOCK, now);
+        }
+        break;
+
+    case SV_CLOCK:
+        set(sv, SV_OUT_LED_ACT, true);
+        r = SV_FAIL;
+        for (unsigned i = 0; i < c->clock_attempts && r != SV_PASS; i++) {
+            r = sv_hw_clock_program(c->standard);
+            logf_("clock program standard=%d attempt=%u result=%d", c->standard, i + 1, (int)r);
+        }
+        set(sv, SV_OUT_LED_ACT, false);
+        if (r != SV_PASS) {
+            fault(sv, SV_ERR_CLOCK_SYNTH, now);
+        } else {
+            enter(sv, SV_U301, now);
+        }
+        break;
+
+    case SV_U301:
+        // #86: before the controllers run, so that they never see U301's
+        // unconfigured outputs.
+        set(sv, SV_OUT_LED_ACT, true);
+        r = sv_hw_u301_load();
+        set(sv, SV_OUT_LED_ACT, false);
+        if (r == SV_FAIL || (r == SV_PASS && !sv_hw_get(SV_IN_CDONE))) {
+            fault(sv, SV_ERR_U301, now);
+            break;
+        }
+        sv->u301_loaded = r == SV_PASS;
+        if (r == SV_SKIP) {
+            logf_("u301 not loaded: no loader yet (#86); ~RESET stays low");
+        }
+        set(sv, SV_OUT_POWER_ON, true);
+        sv->t_power = now;
+        enter(sv, SV_POWER_UP, now);
+        sv->t_mark = now;
+        break;
+
+    case SV_POWER_UP: {
+        const sv_error_t missing = rail_missing();
+        if (missing != SV_ERR_NONE) {
+            sv->t_mark = now;
+            if (t >= c->rails_up_timeout_ms) {
+                fault(sv, missing, now);
+            }
+            break;
+        }
+        if (now - sv->t_mark < c->rails_settle_ms) {
+            break;
+        }
+        logf_("rails up after_ms=%lu", (unsigned long)(sv->t_mark - sv->t_power));
+        sv->rails_on = true;
+        watch_arm(sv, true);
+        // Q1301 has held ~RESET since boot; with +5V up it must read low.
+        if (sv_hw_get(SV_IN_RESET_LINE)) {
+            fault(sv, SV_ERR_RESET_NOT_LOW, now);
+            break;
+        }
+        // The controllers run only with the rails up: until then, a pin
+        // they drive would feed current into an unpowered chip (U1401's
+        // COLORD0 to COLORD3 into the VIC-II, the CIA controllers through
+        // their level shifters). ~RESET stays low, so the 6510 waits.
+        set(sv, SV_OUT_RUN_U1401, true);
+        set(sv, SV_OUT_RUN_CIA1, true);
+        set(sv, SV_OUT_RUN_CIA2, true);
+        enter(sv, SV_CONTROLLERS, now);
+        break;
+    }
+
+    case SV_CONTROLLERS:
+        // U1401 loads its ROM images from the EEPROM, then all three report
+        // ready (#229), all while ~RESET is held low.
+        set(sv, SV_OUT_LED_ACT, true);
+        r = sv_hw_controllers_ready(&which);
+        if (r == SV_PENDING && t < c->controllers_timeout_ms) {
+            break;
+        }
+        set(sv, SV_OUT_LED_ACT, false);
+        if (r == SV_PENDING || r == SV_FAIL) {
+            fault(sv, (sv_error_t)(SV_ERR_U1401_READY + (which ? which - 1 : 0)), now);
+            break;
+        }
+        if (sv_hw_rom_check(&which) == SV_FAIL) {
+            fault(sv, (sv_error_t)(SV_ERR_ROM_BASIC + (which ? which - 1 : 0)), now);
+            break;
+        }
+        if (sv_hw_version_check(&which) == SV_FAIL) {
+            fault(sv, (sv_error_t)(SV_ERR_U1401_VERSION + (which ? which - 1 : 0)), now);
+            break;
+        }
+        enter(sv, SV_CLOCK_CHECK, now);
+        break;
+
+    case SV_CLOCK_CHECK:
+        if (!sv->entered) {
+            sv->entered = true;
+            // CAN+5V is up: the buffers U1201 to U1203 are powered (#76).
+            if (sv_hw_clock_outputs(true) != SV_PASS) {
+                fault(sv, SV_ERR_CLOCK_SYNTH, now);
+            }
+            break;
+        }
+        if (t < c->clock_start_ms) {
+            break;
+        }
+        {
+            const sv_error_t e = check_clocks(sv);
+            if (e != SV_ERR_NONE) {
+                fault(sv, e, now);
+                break;
+            }
+        }
+        // #48, #86: U301's outputs on once +5V is good and before ~RESET is
+        // released, so that the 6510 starts with RDY, CAEC and the selects.
+        if (sv->u301_loaded && sv_hw_get(SV_IN_CDONE)) {
+            set(sv, SV_OUT_PLA_ENABLE, true);
+        }
+        enter(sv, SV_RESET_WAIT, now);
+        break;
+
+    case SV_RESET_WAIT:
+        // #88: at least the 0.5 s of the old power-on reset (U20B), for
+        // disk drives and cartridges.
+        if (now - sv->t_power < c->reset_min_ms) {
+            break;
+        }
+        if (!sv->out[SV_OUT_PLA_ENABLE]) {
+            enter(sv, SV_HELD, now);
+            break;
+        }
+        set(sv, SV_OUT_RESET_HOLD, false);
+        enter(sv, SV_RELEASE_CHECK, now);
+        break;
+
+    case SV_RELEASE_CHECK:
+        if (sv_hw_get(SV_IN_RESET_LINE)) {
+            sv->ext_reset = false;
+            enter(sv, SV_RUNNING, now);
+        } else if (t >= c->release_check_ms) {
+            fault(sv, SV_ERR_RESET_STUCK, now);
+        }
+        break;
+
+    case SV_RUNNING:
+        if (button_pressed(sv, now) || sv->reset_request) {
+            sv->reset_request = false;
+            sv->soft_resets++;
+            set(sv, SV_OUT_RESET_HOLD, true);
+            logf_("soft reset n=%lu", (unsigned long)sv->soft_resets);
+            enter(sv, SV_SOFT_RESET, now);
+            break;
+        }
+        // #88: resets from the user port, the serial bus or a cartridge are
+        // only logged.
+        if (!sv_hw_get(SV_IN_RESET_LINE)) {
+            if (!sv->ext_reset) {
+                sv->ext_reset = true;
+                sv->ext_resets++;
+                logf_("external reset n=%lu", (unsigned long)sv->ext_resets);
+            }
+        } else {
+            sv->ext_reset = false;
+        }
+        break;
+
+    case SV_SOFT_RESET:
+        (void)button_pressed(sv, now);  // a press during the pulse does nothing
+        sv->reset_request = false;
+        if (t < c->soft_reset_ms) {
+            break;
+        }
+        if (sv_hw_get(SV_IN_RESET_LINE)) {
+            fault(sv, SV_ERR_RESET_NOT_LOW, now);
+            break;
+        }
+        set(sv, SV_OUT_RESET_HOLD, false);
+        enter(sv, SV_RELEASE_CHECK, now);
+        break;
+
+    case SV_HELD:
+        (void)button_pressed(sv, now);
+        sv->reset_request = false;
+        break;
+
+    case SV_FAULT:
+        sv->reset_request = false;
+        if (button_pressed(sv, now)) {
+            logf_("restart by the reset button");
+            enter(sv, SV_BOOT, now);
+        }
+        break;
+
+    case SV_STATE_COUNT:
+        break;
+    }
+}
+
+void sv_step(sv_t *sv) {
+    const uint32_t now = sv_hw_now_ms();
+    if (sv->restart_request) {
+        sv->restart_request = false;
+        shut_down(sv);
+        logf_("restart");
+        enter(sv, SV_BOOT, now);
+    }
+    // #48, #111: once the rails are up, a rail that drops switches
+    // everything off. The timer interrupt has already done the urgent part.
+    if (sv->rails_on) {
+        const sv_error_t missing = sv->watch.tripped;
+        if (missing != SV_ERR_NONE) {
+            fault(sv, missing, now);
+        }
+    }
+    step_state(sv, now);
+    update_leds(sv, now);
+}
