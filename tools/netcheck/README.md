@@ -93,9 +93,11 @@ For each 3.3 V pin such a port reaches, the script solves the resistor
 network with all rails at 0 V for two kinds of device: one with a 1k
 pull-up to 5 V (as on the serial bus of a 1541) and one with a stiff 5 V
 output. A pin over its unpowered limit with the 1k device is a finding; one
-that is only over it with a stiff output is listed apart. The unpowered
-rails are not quite at 0 V, since the device feeds them through the
-pull-ups, so the real voltage is a little higher.
+that is only over it with a stiff output is listed apart. The figures are
+a lower bound, not a worst case: a device that drives several lines high
+feeds the unpowered `+5V` rail through the other pull-ups (R1615 to R1628
+on the user port) and lifts it above 0 V, so each pin can rise towards the
+figure for a stiff output.
 
 **V, input levels.** 5 V CMOS inputs that need more than 2.4 V for a high
 (the 4066's control inputs, 3.5 V) and that a 3.3 V part drives without a

@@ -538,7 +538,9 @@ def solve(b, pin_net, src_net, vsrc, rsrc, depth=4):
 def check_board_off(b, findings, info):
     """Ports whose devices may have their own supply, into 3.3 V pins while
     the board is off: the rails are taken as 0 V. Two device models: a 1k
-    pull-up to 5 V (the serial bus of a 1541) and a stiff 5 V output."""
+    pull-up to 5 V (the serial bus of a 1541) and a stiff 5 V output. A
+    lower bound: a device that drives several lines feeds the unpowered
+    rails through the other pull-ups and lifts them above 0 V."""
     for ref in sorted(b.nl.parts, key=refkey):
         c = b.cls[ref]
         if not c or c[1] > 3.6:
@@ -562,10 +564,11 @@ def check_board_off(b, findings, info):
                 info.append(f"{nd} on {label(b, nd.net)}: {worst_1k:.2f} V with a 1k pull-up in the device, "
                             f"{worst:.2f} V with a stiff 5 V output (limit {voff:g} V)")
                 continue
-            det.append(f"limit with the part unpowered: {voff:g} V ({why}); the board's rails taken as 0 V")
+            det.append(f"limit with the part unpowered: {voff:g} V ({why}); the board's rails taken as 0 V, "
+                       f"so these are lower bounds: with several lines driven, the unpowered +5V rises")
             findings.append(Finding(f"X {ref}.{nd.pin} {label(b, nd.net)}", "X",
                                     f"{nd} of {b.nl.parts[ref].value} on {label(b, nd.net)}: "
-                                    f"a device with its own supply can take it to {worst_1k:.2f} V "
+                                    f"a device with its own supply can take it to at least {worst_1k:.2f} V "
                                     f"through a 1k pull-up while the board is off", det))
 
 
