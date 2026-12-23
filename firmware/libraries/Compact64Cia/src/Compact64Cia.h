@@ -7,6 +7,7 @@
 #include "c64cia_pins.h"
 #include "cia6526.h"
 #include "cia_bus.h"
+#include "cia_gate.h"
 #include "cia_matrix.h"
 
 #endif
