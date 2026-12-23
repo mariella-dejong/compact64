@@ -84,7 +84,9 @@ static uint32_t window_start_us;
 
 // ~CAS (GPIO47) clocks PWM slice 11, channel B, on its falling edges. The
 // output enable is forced off, so that the PWM never drives the pin; the
-// PIO and SIO inputs see the pin as before.
+// PIO and SIO inputs see the pin as before. The override comes after the
+// function select: gpio_set_function() writes the whole CTRL register and
+// would clear it. `gate` reads it back (cas_oe).
 static void cas_counter_init(void) {
     cas_slice = pwm_gpio_to_slice_num(C64_GPIO_CAS);
     pwm_config c = pwm_get_default_config();
@@ -92,11 +94,19 @@ static void cas_counter_init(void) {
     pwm_config_set_clkdiv_int(&c, 1);
     pwm_config_set_wrap(&c, 0xFFFF);
     pwm_init(cas_slice, &c, true);
-    gpio_set_oeover(C64_GPIO_CAS, GPIO_OVERRIDE_LOW);
     gpio_set_function(C64_GPIO_CAS, GPIO_FUNC_PWM);
+    gpio_set_oeover(C64_GPIO_CAS, GPIO_OVERRIDE_LOW);
     cas_last = (uint16_t)pwm_get_counter(cas_slice);
     window_start_us = time_us_32();
 }
+
+// True while GPIO47's output enable is forced off (OEOVER = LOW).
+static bool cas_oe_off(void) {
+    const uint32_t ctrl = io_bank0_hw->io[C64_GPIO_CAS].ctrl;
+    return ((ctrl & IO_BANK0_GPIO0_CTRL_OEOVER_BITS) >> IO_BANK0_GPIO0_CTRL_OEOVER_LSB) == GPIO_OVERRIDE_LOW;
+}
+
+static uint32_t cas_skipped;  // windows too long to count (u1401_gate_window)
 
 static void set_gate(bool open) {
     bus_set_drivers(open);
@@ -121,8 +131,13 @@ static void board_poll(void) {
     const uint16_t cnt = (uint16_t)pwm_get_counter(cas_slice);
     const uint32_t edges = (uint16_t)(cnt - cas_last);
     cas_last = cnt;
-    // A late poll (USB on core 0) makes a longer window: scale to 1 ms.
-    const uint32_t per_ms = elapsed > 1000 ? (uint32_t)((uint64_t)edges * 1000u / elapsed) : edges;
+    // A late poll (USB on core 0) makes a longer window: scale to 1 ms; one
+    // so late that the counter may have wrapped is not counted at all.
+    uint32_t per_ms;
+    if (!u1401_gate_window(edges, elapsed, &per_ms)) {
+        cas_skipped++;
+        return;
+    }
     u1401_board.cas_per_ms = per_ms;
     u1401_board.uptime_ms = millis();
     const bool changed = u1401_gate_step(&gate, &gate_config, per_ms);
@@ -173,10 +188,12 @@ static void print_info() {
 static void print_gate() {
     static const char *const modes[] = {"auto", "open", "closed"};
     const uint32_t m = u1401_board.gate_mode;
-    Serial.printf("gate mode=%s open=%lu opens=%lu closes=%lu cas_per_ms=%lu drive=%lumA %s mask=0x%03lx\n",
+    Serial.printf("gate mode=%s open=%lu opens=%lu closes=%lu cas_per_ms=%lu skipped=%lu cas_oe=%s drive=%lumA %s "
+                  "mask=0x%03lx\n",
                   m < 3 ? modes[m] : "?", (unsigned long)u1401_board.gate_open,
                   (unsigned long)u1401_board.gate_opens, (unsigned long)u1401_board.gate_closes,
-                  (unsigned long)u1401_board.cas_per_ms, (unsigned long)u1401_board.drive_ma,
+                  (unsigned long)u1401_board.cas_per_ms, (unsigned long)cas_skipped, cas_oe_off() ? "off" : "PWM",
+                  (unsigned long)u1401_board.drive_ma,
                   u1401_board.drive_fast ? "fast" : "slow", (unsigned long)u1401_board.drive_mask);
 }
 

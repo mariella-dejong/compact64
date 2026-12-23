@@ -30,7 +30,9 @@ extern "C" {
 
 // Falling ~CAS edges per 1 ms: two per cycle on the board, 1970 at PAL and
 // 2045 at NTSC; one per cycle on the bench exerciser, about 985. 110 % PAL
-// gives 2167.
+// gives 2167, 130 % PAL 2561: the upper limit is only 1.5 % above that, so
+// an overclock test beyond about 132 % PAL closes the gate (raise
+// U1401_GATE_MAX_EDGES for it).
 #ifndef U1401_GATE_MIN_EDGES
 #define U1401_GATE_MIN_EDGES 800u
 #endif
@@ -39,12 +41,21 @@ extern "C" {
 #endif
 // Windows in a row: the supervisor holds ~RESET for 500 ms after POWER_ON,
 // so 50 ms costs nothing; 2 ms after ~CAS stops, the pins are inputs.
+//
+// What the gate cannot see: on a power-down ~CAS keeps running while
+// CAN+5V sags, until the VIC-II stops, and for that time D0 to D7 still
+// drive into the falling 5 V side. Only a message from the supervisor
+// (#229: rails up, and rails going down) can close the gate earlier.
 #ifndef U1401_GATE_ON_MS
 #define U1401_GATE_ON_MS 50u
 #endif
 #ifndef U1401_GATE_OFF_MS
 #define U1401_GATE_OFF_MS 2u
 #endif
+// The ~CAS counter (PWM slice 11) has 16 bits: it wraps after 65536 edges,
+// 25 ms at U1401_GATE_MAX_EDGES. A longer window (core 0's loop stalled,
+// for example by USB or a long commit of #268) may have wrapped.
+#define U1401_GATE_MAX_WINDOW_US 20000u
 
 typedef struct {
     uint32_t min_edges, max_edges;  // a plausible count per window
@@ -66,6 +77,13 @@ void u1401_gate_init(u1401_gate_t *g);
 // One window of 1 ms with `edges` falling edges of ~CAS. Returns true if
 // the gate changed (opened or closed); g->open is the new state.
 bool u1401_gate_step(u1401_gate_t *g, const u1401_gate_config_t *c, uint32_t edges);
+
+// A measured window: `edges` counted in `elapsed_us` (at least 1000).
+// Writes the count scaled to 1 ms and returns true; false for a window
+// longer than U1401_GATE_MAX_WINDOW_US, whose count may have wrapped:
+// skip it (no u1401_gate_step), so the gate keeps its state and its count
+// of windows in a row.
+bool u1401_gate_window(uint32_t edges, uint32_t elapsed_us, uint32_t *per_ms);
 
 #ifdef __cplusplus
 }

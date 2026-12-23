@@ -133,6 +133,35 @@ int main(void) {
         CHECK(g.bad == UINT32_MAX, "bad saturates");
     }
 
+    // Measured windows: scaled to 1 ms, and skipped once the 16-bit
+    // counter may have wrapped (65536 edges, 25 ms at the upper limit).
+    {
+        uint32_t per = 0;
+        CHECK(u1401_gate_window(1970, 1000, &per) && per == 1970, "1 ms: as counted, %u", per);
+        CHECK(u1401_gate_window(3940, 2000, &per) && per == 1970, "2 ms: scaled, %u", per);
+        CHECK(u1401_gate_window(39400, U1401_GATE_MAX_WINDOW_US, &per) && per == 1970, "20 ms: scaled, %u", per);
+        per = 12345;
+        CHECK(!u1401_gate_window(1970, U1401_GATE_MAX_WINDOW_US + 1, &per) && per == 12345, "longer: skipped");
+        CHECK((uint64_t)U1401_GATE_MAX_EDGES * U1401_GATE_MAX_WINDOW_US / 1000u < 65536u,
+              "no wrap within the longest window at the upper limit");
+        // A stall in the middle of an open gate: the skipped window neither
+        // closes it nor restarts the count. A wrapped count (here 30 ms of
+        // 2167 per ms, mod 65536) would have looked like 2 per ms and closed it
+        // after two such windows.
+        u1401_gate_t g;
+        u1401_gate_init(&g);
+        feed(&g, 100, 2167);
+        const uint32_t wrapped = (30u * 2167u) & 0xFFFFu;
+        unsigned stepped = 0;
+        for (unsigned i = 0; i < 3; i++) {
+            if (u1401_gate_window(wrapped, 30000, &per)) {
+                u1401_gate_step(&g, &cfg, per);
+                stepped++;
+            }
+        }
+        CHECK(g.open && !stepped && g.good == 100, "three stalls of 30 ms: still open, %u windows in a row", g.good);
+    }
+
     printf("gate: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

@@ -14,6 +14,14 @@ void u1401_gate_init(u1401_gate_t *g) {
     *g = z;
 }
 
+bool u1401_gate_window(uint32_t edges, uint32_t elapsed_us, uint32_t *per_ms) {
+    if (elapsed_us > U1401_GATE_MAX_WINDOW_US) {
+        return false;
+    }
+    *per_ms = elapsed_us > 1000u ? (uint32_t)((uint64_t)edges * 1000u / elapsed_us) : edges;
+    return true;
+}
+
 bool u1401_gate_step(u1401_gate_t *g, const u1401_gate_config_t *c, uint32_t edges) {
     g->last_edges = edges;
     if (edges >= c->min_edges && edges <= c->max_edges) {
