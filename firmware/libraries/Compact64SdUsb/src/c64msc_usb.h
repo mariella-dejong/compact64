@@ -15,6 +15,19 @@
 //   - "Adafruit TinyUSB" (USE_TINYUSB): Adafruit_USBD_MSC. Its USB task
 //     runs from yield() after loop(), so it never meets the main loop.
 //
+// Timing: the card work for the PC (reads, and writing out the write
+// buffer) runs in the USB task: with "Pico SDK" a user interrupt on core 0,
+// which c64msc_usb_begin() sets to the lowest priority, with "Adafruit
+// TinyUSB" yield() on core 0. While the PC reads or writes, the main loop
+// of core 0 can be held up for one card command at a time: a few ms
+// usually, up to C64SD_WRITE_TIMEOUT_MS (500 ms) while the card does its
+// own housekeeping. Interrupts at the default priority still run. So the
+// supervisor (#48) must not rely on core 0's main loop alone for anything
+// with a deadline (rail checks, the reset button, power loss, #111): use
+// an interrupt or core 1. Call c64msc_usb_begin() on core 0, and with
+// "Adafruit TinyUSB" keep the main loop (c64msc_poll() and the hooks) on
+// core 0 as well.
+//
 // A PC is "attached" while VBUS_DET (GPIO13: VBUS through R1304/R1305) is
 // high and the PC has configured the device. On a board without VBUS_DET
 // (vbus_pin -1), only the configuration counts.

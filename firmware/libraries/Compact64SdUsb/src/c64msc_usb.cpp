@@ -23,6 +23,8 @@
 #endif
 
 #include "hardware/gpio.h"
+#include "hardware/irq.h"
+#include "pico/platform.h"
 
 static c64msc_t *msc;
 static c64msc_usb_config_t config;
@@ -40,11 +42,15 @@ static uint32_t hook_millis(void *ctx) {
 
 #ifdef USE_TINYUSB
 // The USB task runs from yield() on core 0, never in the middle of the
-// main loop's code; a flag is enough, and covers a main loop on core 1.
+// main loop's code, so a flag is enough, as long as the main loop (every
+// call of c64msc_poll() and the hooks) is on core 0 too. It is not a lock
+// between cores: a main loop on core 1 could meet a USB callback that is
+// already reading the card on core 0.
 static volatile bool held;
 
 static void hook_lock(void *ctx) {
     (void)ctx;
+    hard_assert(get_core_num() == 0);  // see above
     held = true;
 }
 
@@ -175,6 +181,13 @@ bool c64msc_usb_begin(c64msc_t *m, const c64msc_usb_config_t *cfg) {
         gpio_init((uint)cfg->vbus_pin);
         gpio_disable_pulls((uint)cfg->vbus_pin);
     }
+    // The USB task interrupt (core 0) reads and writes the card for the PC,
+    // which can take up to C64SD_WRITE_TIMEOUT_MS while a card is busy.
+    // At the lowest priority every other interrupt of core 0 at the default
+    // priority still runs meanwhile; only the main loop of core 0 waits.
+    if (get_core_num() == 0) {
+        irq_set_priority(USB.usbTaskIRQ, PICO_LOWEST_IRQ_PRIORITY);
+    }
     USB.disconnect();
     ep_in = USB.registerEndpointIn();
     ep_out = USB.registerEndpointOut();
@@ -227,7 +240,11 @@ extern "C" int32_t tud_msc_write10_cb(uint8_t lun, uint32_t lba, uint32_t offset
 
 extern "C" void tud_msc_write10_complete_cb(uint8_t lun) {
     (void)lun;
-    (void)c64msc_flush(msc);  // on the card before the PC hears "done"
+    // TinyUSB calls this once the command's status (CSW) is queued, so the
+    // PC has already heard "done": the buffer goes to the card right after,
+    // before the USB task handles the PC's next command. If that write
+    // fails, c64msc fails the PC's next read or write (write_failed).
+    (void)c64msc_flush(msc);
 }
 
 extern "C" bool tud_msc_start_stop_cb(uint8_t lun, uint8_t power_condition, bool start, bool load_eject) {

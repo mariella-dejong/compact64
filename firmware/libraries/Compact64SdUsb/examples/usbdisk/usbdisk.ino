@@ -14,7 +14,9 @@
 //
 // Commands (one per line):
 //   status        owner, card, PC, counters
-//   allow on|off  whether the PC may have the card (off: as when the C64 runs)
+//   allow on|off  whether the PC may have the card (off: as when the C64 runs;
+//                 waits while the PC keeps the drive mounted)
+//   take          takes the card back from the PC now, as pulling a USB stick
 //   ls            the root folder, while the firmware has the card
 
 #include <Compact64Sd.h>
@@ -33,25 +35,37 @@ static c64msc_owner_t shown = C64MSC_NO_CARD;
 
 // The firmware lets go of the card. A real supervisor pauses the virtual
 // drive, the Datasette and anything else that reads the card here, and
-// returns false while one of them is in the middle of a transfer.
+// returns false while one of them is in the middle of a transfer. The SD
+// card lock (c64sd_lock.h) keeps the other core out meanwhile: if it holds
+// the lock, the answer is "not yet" (forced: wait for it).
 static bool release(void *ctx, bool forced) {
     (void)ctx;
-    (void)forced;
+    if (forced) {
+        c64sd_lock();
+    } else if (!c64sd_lock_try()) {
+        return false;
+    }
     if (mounted) {
         f_unmount("");
         mounted = false;
     }
     c64sd_disk_attach(nullptr);
+    c64sd_unlock();
     return true;
 }
 
 // The firmware takes the card (again): mount, read the settings, resume.
 static void acquire(void *ctx, const c64sd_blockdev_t *d) {
     (void)ctx;
+    c64sd_lock();
     c64sd_disk_attach(d);
-    if (f_mount(&fs, "", 1) != FR_OK) {
+    const FRESULT m = f_mount(&fs, "", 1);
+    if (m != FR_OK) {
         f_unmount("");
         c64sd_disk_attach(nullptr);
+    }
+    c64sd_unlock();
+    if (m != FR_OK) {
         return;
     }
     mounted = true;
@@ -62,8 +76,10 @@ static void acquire(void *ctx, const c64sd_blockdev_t *d) {
 }
 
 static void status() {
-    Serial.printf("status owner=%s pc=%s mounted=%s read=%lu written=%lu errors=%lu lost=%lu handovers=%lu\n",
-                  c64msc_owner_name(msc.owner), c64msc_usb_attached() ? "yes" : "no", mounted ? "yes" : "no",
+    Serial.printf("status owner=%s pc=%s%s mounted=%s read=%lu written=%lu errors=%lu lost=%lu handovers=%lu\n",
+                  c64msc_owner_name(msc.owner), c64msc_usb_attached() ? "yes" : "no",
+                  c64msc_pc_holds(&msc) ? " (still mounted on the PC: eject it there, or take)" : "",
+                  mounted ? "yes" : "no",
                   (unsigned long)msc.blocks_read, (unsigned long)msc.blocks_written, (unsigned long)msc.errors,
                   (unsigned long)msc.lost_writes, (unsigned long)msc.handovers);
 }
@@ -93,10 +109,12 @@ static void handle_command(char *line) {
         c64msc_allow(&msc, true);
     } else if (!strcmp(line, "allow off")) {
         c64msc_allow(&msc, false);
+    } else if (!strcmp(line, "take")) {
+        c64msc_take_back(&msc);
     } else if (!strcmp(line, "ls")) {
         list();
     } else {
-        Serial.println("error: status, allow on, allow off, ls");
+        Serial.println("error: status, allow on, allow off, take, ls");
     }
 }
 
@@ -120,12 +138,16 @@ void loop() {
     static size_t len = 0;
     switch (c64sd_detect_update(&detect, c64sd_rp2350_card_in(), millis())) {
     case C64SD_DETECT_INSERTED:
+        // The card was out, so neither the PC nor FatFs uses it; the lock
+        // keeps the other core's FatFs calls away from SPI0 meanwhile.
+        c64sd_lock();
         if (c64sd_init(&card, &bus, C64SD_FAST_HZ) == C64SD_OK) {
             c64sd_disk_card(&dev, &card);
             c64msc_card(&msc, &dev);
         } else {
             Serial.println("card error");
         }
+        c64sd_unlock();
         break;
     case C64SD_DETECT_REMOVED:
         c64msc_card(&msc, nullptr);
