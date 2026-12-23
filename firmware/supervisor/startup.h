@@ -9,8 +9,11 @@
 //
 // Plain C without the Pico SDK: the hardware is behind sv_hw.h, so the same
 // code runs in the host tests (tools/supervisor/test). sv_step() is called
-// from the main loop; it never blocks for long (the longest steps are the
-// clock synthesizer, about 5 ms, and the U301 load, about 15 ms).
+// from the main loop. Its longest steps block: programming the clock
+// synthesizer (up to about 210 ms per attempt, two attempts, with the rails
+// off), counting PHI0 and PHI2 (20 ms) and loading U301 (about 15 ms). The
+// rails do not depend on the main loop: sv_watch_tick() runs from a timer
+// interrupt every SV_WATCH_TICK_US and switches everything off by itself.
 // firmware/supervisor/README.md describes the states, the timings and the
 // LED patterns.
 
@@ -121,6 +124,18 @@ typedef struct {
     unsigned clock_attempts;          // tries to program the clock synthesizer
 } sv_config_t;
 
+// The rail watch (#48, #111). sv_watch_tick() samples PGOOD, CAN5V_PROBE
+// and 9V_PROBE from a timer interrupt; a rail that reads low
+// SV_WATCH_SAMPLES times in a row trips it. A glitch of one sample does not.
+#define SV_WATCH_TICK_US 500u
+#define SV_WATCH_SAMPLES 3u
+
+typedef struct {
+    volatile bool armed;          // rails up: watching
+    volatile uint8_t low[3];      // consecutive low samples: PGOOD, CAN+5V, +9V
+    volatile sv_error_t tripped;  // the rail that tripped it, until sv_step() takes it
+} sv_watch_t;
+
 typedef struct {
     sv_config_t cfg;
     sv_state_t state;
@@ -142,11 +157,19 @@ typedef struct {
     uint32_t phi0_count;    // last counts, over count_window_us
     uint32_t phi2_count;
     bool out[SV_OUT_COUNT]; // last levels set
+    sv_watch_t watch;       // shared with the timer interrupt
 } sv_t;
 
 void sv_default_config(sv_config_t *cfg);
 void sv_init(sv_t *sv, const sv_config_t *cfg);
 void sv_step(sv_t *sv);
+
+// One sample of the rails, from a timer interrupt every SV_WATCH_TICK_US
+// on the core that runs sv_step(). Once tripped, it sets ~RESET low,
+// PLA_ENABLE low, POWER_ON low and the RUN lines low itself, at once; the
+// next sv_step() does the rest (clock outputs, log, fault code). It touches
+// nothing else in `sv`, and works whatever the main loop is doing.
+void sv_watch_tick(sv_t *sv);
 
 // Soft reset of the running system, as the reset button does.
 void sv_request_reset(sv_t *sv);

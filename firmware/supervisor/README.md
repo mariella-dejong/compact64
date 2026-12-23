@@ -43,13 +43,27 @@ Nothing of this has run on a board yet.
 | `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 could not be loaded because the loader of #86 is not there yet. A bring-up state | `restart` | rails |
 | `fault` | Everything off, the error code on the ERR LED | reset button or `restart`: back to `boot` | |
 
-The rails are watched from `power-up` on, in every state: if `PGOOD`,
-`CAN5V_PROBE` or `9V_PROBE` drops, the firmware switches everything off in
-the same pass of the main loop and shows code 12, 13 or 14.
+The rails are watched from `power-up` on, in every state, from a timer
+interrupt every 0.5 ms (`sv_watch_tick()`), so that nothing in the main loop
+can delay it. If `PGOOD`, `CAN5V_PROBE` or `9V_PROBE` reads low three times
+in a row, the interrupt itself sets `~RESET` low, `PLA_ENABLE` low,
+`POWER_ON` low and the three `RUN` lines low, 1 to 1.5 ms after the rail
+dropped. The next pass of the main loop disables the clock outputs, logs it
+and shows code 12, 13 or 14. One or two low samples are taken as a glitch:
+`PGOOD` reaches GPIO3 as a 5 V signal through 1k.
 
 When the firmware switches off, it goes in this order (#48, #86): `~RESET`
-low, `PLA_ENABLE` low, the clock outputs disabled, `POWER_ON` low, then the
-three `RUN` lines low.
+low, `PLA_ENABLE` low, `POWER_ON` low, the clock outputs disabled over I2C,
+then the three `RUN` lines low. The clock outputs come after `POWER_ON`, so
+that a device that holds the I2C bus cannot delay the rails; the inputs of
+U1201 to U1203 tolerate 3.3 V while `CAN+5V` is off.
+
+The hardware watchdog runs with a period of 500 ms and is fed once per pass
+of the main loop and before each attempt to program the clock synthesizer
+(up to about 210 ms each). If the main loop stops, the watchdog resets the
+supervisor, which returns GPIO2 to its reset state and so switches the
+rails off (main board README, Input switch); the start-up then begins
+again from `boot`.
 
 ### Timings
 
@@ -67,6 +81,8 @@ They are in `sv_default_config()` in `startup.c`.
 | `~RESET` release check | 10 ms | R201 (1k) pulls the line up in microseconds |
 | Soft reset pulse | 500 ms | the same as the power-on reset, so that every device on the line sees a full reset |
 | Button debounce | 20 ms | the level must be stable this long |
+| Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
+| Watchdog | 500 ms | more than the longest step of the main loop, one attempt at programming the clock synthesizer (about 210 ms) |
 
 ## Status LEDs (#55)
 
@@ -136,7 +152,7 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 
 | Command | Answer |
 | ------- | ------ |
-| `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft and external resets |
+| `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft and external resets, USB lines dropped |
 | `log` | the last 32 event lines (the start-up runs before a terminal is open), then `end` |
 | `reset` | soft reset while running |
 | `restart` | everything off, then a new start-up |
@@ -144,6 +160,15 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 
 The firmware also prints each event as an `event ...` line while a terminal
 is connected.
+
+USB serial output never blocks the firmware for long. A terminal that has
+the port open but does not read (a paused terminal, a script that stopped
+reading) would otherwise stop arduino-pico's `Serial.write` for up to a
+second. An event line goes out only if it fits into the transmit buffer at
+once; a reply to a command waits at most 50 ms for room. A line that does
+not fit is dropped whole, and the next ones are dropped at once until the
+host reads again. `status` shows the number of dropped lines
+(`usb_dropped`); the event lines stay in the ring buffer that `log` prints.
 
 ## WeAct board
 

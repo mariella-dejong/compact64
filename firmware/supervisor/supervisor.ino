@@ -12,6 +12,12 @@
 // (#52), the version check (#53). The PAL/NTSC setting from the SD card
 // (#96, #156) is not read yet: the standard is PAL, the default.
 //
+// The rails are watched from a timer interrupt (sv_watch_tick), so that
+// nothing in the main loop can delay switching them off, and the hardware
+// watchdog resets the supervisor, which switches the rails off, if the main
+// loop stops for HW_WATCHDOG_MS. USB serial output never blocks for long
+// (hw_printf).
+//
 // USB serial commands: `status`, `log`, `reset` (soft reset), `restart`
 // (everything off and start again; also leaves a fault), `pal`, `ntsc`
 // (standard for the next start-up).
@@ -33,12 +39,12 @@ static void configure(int standard) {
 }
 
 static void print_status() {
-    Serial.printf("status firmware=supervisor state=%s error=%d standard=%s phi0=%lu phi2=%lu "
-                  "soft_resets=%lu ext_resets=%lu u301=%s t_ms=%lu\n",
-                  sv_state_name(sv.state), (int)sv.error,
-                  c64clock_standard_name((c64clock_standard_t)sv.cfg.standard), (unsigned long)sv.phi0_count,
-                  (unsigned long)sv.phi2_count, (unsigned long)sv.soft_resets, (unsigned long)sv.ext_resets,
-                  sv.u301_loaded ? "loaded" : "not-loaded", (unsigned long)millis());
+    hw_printf("status firmware=supervisor state=%s error=%d standard=%s phi0=%lu phi2=%lu "
+              "soft_resets=%lu ext_resets=%lu u301=%s usb_dropped=%lu t_ms=%lu\n",
+              sv_state_name(sv.state), (int)sv.error, c64clock_standard_name((c64clock_standard_t)sv.cfg.standard),
+              (unsigned long)sv.phi0_count, (unsigned long)sv.phi2_count, (unsigned long)sv.soft_resets,
+              (unsigned long)sv.ext_resets, sv.u301_loaded ? "loaded" : "not-loaded", (unsigned long)hw_usb_dropped(),
+              (unsigned long)millis());
 }
 
 static void handle_command(const char *line) {
@@ -47,21 +53,21 @@ static void handle_command(const char *line) {
         print_status();
     } else if (!strcmp(line, "log")) {
         hw_print_log();
-        Serial.println("end");
+        hw_printf("end\n");
     } else if (!strcmp(line, "reset")) {
         sv_request_reset(&sv);
-        Serial.println("ok");
+        hw_printf("ok\n");
     } else if (!strcmp(line, "restart")) {
         sv_request_restart(&sv);
-        Serial.println("ok");
+        hw_printf("ok\n");
     } else if (c64clock_parse_standard(line, &s)) {
         // Takes effect at the next start-up (`restart`).
         sv.cfg.standard = s;
         sv.cfg.phi0_hz = hw_phi0_hz(s);
         hw_set_standard(s);
-        Serial.println("ok");
+        hw_printf("ok\n");
     } else {
-        Serial.println("error commands: status log reset restart pal ntsc");
+        hw_printf("error commands: status log reset restart pal ntsc\n");
     }
 }
 
@@ -70,9 +76,12 @@ void setup() {
     Serial.begin(115200);
     // TODO(#96, #156): the standard from the setting on the SD card.
     configure(C64CLOCK_STANDARD_DEFAULT);
+    hw_watch_start(&sv);
+    hw_watchdog_start();
 }
 
 void loop() {
+    hw_watchdog_feed();
     sv_step(&sv);
 
     static char line[32];

@@ -52,6 +52,14 @@ typedef struct {
     bool ext_reset;          // another device holds ~RESET low
     bool q1301_open;         // Q1301 does not pull ~RESET low
     uint32_t phi0_hz;
+    bool outputs_fail;       // the clock outputs cannot be enabled
+    // Order of events within a millisecond: a sequence number for each.
+    unsigned seq;
+    unsigned seq_low[SV_OUT_COUNT];  // last time each output went low
+    unsigned seq_clocks_off;
+    // An interrupt of the rail watch in the middle of counting PHI0: drop
+    // this rail and run the watch this often from sv_hw_count_edges().
+    int lose_while_counting;
     bool verbose;
 } board_t;
 
@@ -109,6 +117,7 @@ void sv_hw_set(sv_out_t out, bool level) {
     }
     if (!level) {
         b.last_low[out] = b.now;
+        b.seq_low[out] = ++b.seq;
     }
 }
 
@@ -131,7 +140,15 @@ bool sv_hw_get(sv_in_t in) {
     }
 }
 
+static sv_t sv;
+
 uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) {
+    if (b.lose_while_counting) {
+        b.rail_lost[b.lose_while_counting - 1] = true;
+        for (unsigned i = 0; i < SV_WATCH_SAMPLES; i++) {
+            sv_watch_tick(&sv);
+        }
+    }
     const bool running = b.clocks_on && rail(1) && b.vic;
     if (!running || (in == SV_IN_PHI2 && !(b.cpu && rail(0)))) {
         return 0;
@@ -149,8 +166,11 @@ sv_result_t sv_hw_clock_program(int standard) {
 }
 
 sv_result_t sv_hw_clock_outputs(bool on) {
-    if (on && b.programmed < 0) {
+    if (on && (b.programmed < 0 || b.outputs_fail)) {
         return SV_FAIL;
+    }
+    if (!on) {
+        b.seq_clocks_off = ++b.seq;
     }
     if (on && !b.clocks_on) {
         b.t_clocks_on = b.now;
@@ -196,8 +216,6 @@ void sv_hw_log(const char *line) {
 }
 
 // ---- Test helpers ----
-
-static sv_t sv;
 static int failures, checks;
 
 #define CHECK(cond, ...)                                     \
@@ -218,10 +236,18 @@ static void start(void) {
     sv_init(&sv, &cfg);
 }
 
+// One millisecond: a pass of the main loop and two ticks of the rail watch.
+static void step_ms(void) {
+    sv_step(&sv);
+    for (unsigned i = 0; i < 1000 / SV_WATCH_TICK_US; i++) {
+        sv_watch_tick(&sv);
+    }
+    b.now++;
+}
+
 static void run(uint32_t ms) {
     for (uint32_t i = 0; i < ms; i++) {
-        sv_step(&sv);
-        b.now++;
+        step_ms();
     }
 }
 
@@ -231,8 +257,7 @@ static bool run_until(sv_state_t state, uint32_t ms) {
         if (sv.state == state) {
             return true;
         }
-        sv_step(&sv);
-        b.now++;
+        step_ms();
     }
     return sv.state == state;
 }
@@ -250,8 +275,7 @@ static unsigned err_flashes(uint32_t ms) {
     unsigned n = 0;
     bool last = b.out[SV_OUT_LED_ERR];
     for (uint32_t i = 0; i < ms; i++) {
-        sv_step(&sv);
-        b.now++;
+        step_ms();
         if (b.out[SV_OUT_LED_ERR] && !last) {
             n++;
         }
@@ -371,17 +395,135 @@ static void test_pgood_lost(void) {
     run(100);
     b.rail_lost[0] = true;
     const uint32_t t = b.now;
-    run(1);
+    run(3);
     CHECK(sv.state == SV_FAULT && sv.error == SV_ERR_PGOOD, "state %s error %d", sv_state_name(sv.state), sv.error);
-    CHECK(b.last_low[SV_OUT_POWER_ON] == t && b.last_low[SV_OUT_PLA_ENABLE] == t, "switched off in the same step");
+    CHECK(b.t_power_change - t <= 1, "switched off within 1.5 ms: %lu", (unsigned long)(b.t_power_change - t));
     safe_off("PGOOD lost");
     // CAN+5V lost while running.
     board_reset();
     start();
     CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
     b.rail_lost[1] = true;
-    run(1);
+    run(3);
     CHECK(sv.error == SV_ERR_CAN5V, "CAN+5V lost: error %d", sv.error);
+}
+
+// The review of #235: the main loop can stop (USB serial, a library), so
+// the rail watch must switch off by itself, from its timer interrupt.
+static void test_rail_watch_without_main_loop(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    b.rail_lost[2] = true;
+    for (unsigned i = 0; i < SV_WATCH_SAMPLES; i++) {
+        sv_watch_tick(&sv);
+    }
+    CHECK(!b.out[SV_OUT_POWER_ON] && !b.out[SV_OUT_PLA_ENABLE] && b.out[SV_OUT_RESET_HOLD],
+          "off from the interrupt alone: POWER_ON %d PLA_ENABLE %d RESET_HOLD %d", b.out[SV_OUT_POWER_ON],
+          b.out[SV_OUT_PLA_ENABLE], b.out[SV_OUT_RESET_HOLD]);
+    CHECK(!b.out[SV_OUT_RUN_U1401] && !b.out[SV_OUT_RUN_CIA1] && !b.out[SV_OUT_RUN_CIA2], "RUN low");
+    CHECK(sv.state == SV_RUNNING && b.clocks_on, "the rest waits for the main loop");
+    run(1);
+    CHECK(sv.state == SV_FAULT && sv.error == SV_ERR_9V, "state %s error %d", sv_state_name(sv.state), sv.error);
+    safe_off("+9V lost, main loop stopped");
+}
+
+// One or two low samples are a glitch; three in a row (1 to 1.5 ms) trip.
+static void test_rail_glitch(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    for (unsigned n = 1; n < SV_WATCH_SAMPLES; n++) {
+        b.rail_lost[0] = true;
+        for (unsigned i = 0; i < n; i++) {
+            sv_watch_tick(&sv);
+        }
+        b.rail_lost[0] = false;
+        run(5);
+        CHECK(sv.state == SV_RUNNING && b.out[SV_OUT_POWER_ON], "%u low samples: state %s", n,
+              sv_state_name(sv.state));
+    }
+    // Low samples of different rails do not add up.
+    b.rail_lost[0] = true;
+    sv_watch_tick(&sv);
+    sv_watch_tick(&sv);
+    b.rail_lost[0] = false;
+    b.rail_lost[1] = true;
+    sv_watch_tick(&sv);
+    b.rail_lost[1] = false;
+    run(5);
+    CHECK(sv.state == SV_RUNNING, "two rails, one sample each: %s", sv_state_name(sv.state));
+    b.rail_lost[0] = true;
+    run(3);
+    CHECK(sv.state == SV_FAULT && sv.error == SV_ERR_PGOOD, "three samples: state %s error %d",
+          sv_state_name(sv.state), sv.error);
+}
+
+// The interrupt can trip in the middle of a step: the step must not switch
+// anything on afterwards (here PLA_ENABLE, set at the end of clock-check).
+static void test_rail_trip_inside_a_step(void) {
+    board_reset();
+    b.lose_while_counting = 3;  // +9V
+    start();
+    CHECK(run_until(SV_FAULT, 3000), "state %s", sv_state_name(sv.state));
+    CHECK(sv.error == SV_ERR_9V, "error %d", sv.error);
+    CHECK(b.first_high[SV_OUT_PLA_ENABLE] == NEVER, "PLA_ENABLE never high");
+    CHECK(b.last_low[SV_OUT_RESET_HOLD] == NEVER, "~RESET never released");
+    safe_off("+9V lost while counting");
+}
+
+// The order of shut_down() (#48, #86, and the review of #235): ~RESET low,
+// PLA_ENABLE low, POWER_ON low, then the clock outputs over I2C, then RUN.
+static void test_shutdown_order(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    // A soft reset in which ~RESET does not go low (code 61) goes through
+    // shut_down() and stays in fault, which sets nothing again.
+    sv_request_reset(&sv);
+    run(1);
+    b.q1301_open = true;
+    const unsigned s0 = b.seq;
+    CHECK(run_until(SV_FAULT, 1000) && sv.error == SV_ERR_RESET_NOT_LOW, "state %s error %d",
+          sv_state_name(sv.state), sv.error);
+    const unsigned *lo = b.seq_low;
+    CHECK(b.out[SV_OUT_RESET_HOLD], "~RESET held");
+    CHECK(lo[SV_OUT_PLA_ENABLE] > s0 && lo[SV_OUT_PLA_ENABLE] < lo[SV_OUT_POWER_ON], "PLA_ENABLE before POWER_ON");
+    CHECK(lo[SV_OUT_POWER_ON] < b.seq_clocks_off, "POWER_ON before the clock outputs (I2C)");
+    CHECK(b.seq_clocks_off < lo[SV_OUT_RUN_U1401] && b.seq_clocks_off < lo[SV_OUT_RUN_CIA1] &&
+              b.seq_clocks_off < lo[SV_OUT_RUN_CIA2],
+          "the clock outputs before RUN");
+}
+
+static void test_clock_outputs_fail(void) {
+    board_reset();
+    b.outputs_fail = true;
+    start();
+    CHECK(run_until(SV_FAULT, 3000), "state %s", sv_state_name(sv.state));
+    CHECK(sv.error == SV_ERR_CLOCK_SYNTH, "error %d", sv.error);
+    CHECK(b.first_high[SV_OUT_POWER_ON] != NEVER, "after POWER_ON");
+    CHECK(b.first_high[SV_OUT_PLA_ENABLE] == NEVER, "PLA_ENABLE never high");
+    safe_off("clock outputs");
+}
+
+static void test_ntsc(void) {
+    board_reset();
+    b.phi0_hz = 1022727;
+    sv_config_t cfg;
+    sv_default_config(&cfg);
+    cfg.standard = 1;
+    cfg.phi0_hz = 1022727;
+    sv_init(&sv, &cfg);
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    CHECK(b.programmed == 1, "NTSC programmed: %d", b.programmed);
+    CHECK(sv.phi0_count == 10227 && sv.phi2_count == 10227, "counts %lu %lu", (unsigned long)sv.phi0_count,
+          (unsigned long)sv.phi2_count);
+    // A PAL VIC-II with NTSC set.
+    board_reset();
+    b.phi0_hz = 985249;
+    sv_init(&sv, &cfg);
+    CHECK(run_until(SV_FAULT, 3000), "PAL chip: state %s", sv_state_name(sv.state));
+    CHECK(sv.error == SV_ERR_PHI0_FREQ, "error %d", sv.error);
 }
 
 static void test_soft_reset(void) {
@@ -516,6 +658,12 @@ int main(int argc, char **argv) {
         {"PHI0 frequency", test_phi0_frequency},
         {"rail does not come up", test_rail_does_not_come_up},
         {"rail lost while running", test_pgood_lost},
+        {"rail watch without the main loop", test_rail_watch_without_main_loop},
+        {"rail glitch", test_rail_glitch},
+        {"rail trip inside a step", test_rail_trip_inside_a_step},
+        {"shutdown order", test_shutdown_order},
+        {"clock outputs fail", test_clock_outputs_fail},
+        {"NTSC", test_ntsc},
         {"soft reset", test_soft_reset},
         {"external reset", test_external_reset},
         {"reset line faults", test_reset_line_faults},
