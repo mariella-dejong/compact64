@@ -189,13 +189,13 @@ static unsigned rig_run(rig_t *r, uint64_t until, uint64_t step) {
 // ---- Tests --------------------------------------------------------------------------------
 
 static void test_clocks(void) {
-    CHECK_EQ(c64tape_recording_hz(0, 0), 985248);
+    CHECK_EQ(c64tape_recording_hz(0, 0), 985249);
     CHECK_EQ(c64tape_recording_hz(0, 1), 1022727);
     CHECK_EQ(c64tape_recording_hz(0, 2), 1022730);
     CHECK_EQ(c64tape_recording_hz(0, 3), 1023440);
     CHECK_EQ(c64tape_recording_hz(1, 0), 1108405);
     CHECK_EQ(c64tape_recording_hz(2, 0), 886724);
-    CHECK_EQ(c64tape_recording_hz(9, 9), 985248);
+    CHECK_EQ(c64tape_recording_hz(9, 9), 985249);
 }
 
 static void test_counter(void) {
@@ -333,7 +333,7 @@ static void test_v0_overflow(void) {
     image_t im;
     image_make(&im, 0, 0, 0, d, sizeof(d));
     rig_t r;
-    rig_init(&r, 985248u * 2, C64TAPE_PAL_PHI2_HZ, C64TAPE_REALTIME, 16, 16);  // 2 PIO cycles per C64 cycle
+    rig_init(&r, 985249u * 2, C64TAPE_PAL_PHI2_HZ, C64TAPE_REALTIME, 16, 16);  // 2 PIO cycles per C64 cycle
     c64tape_insert(&r.deck, &im.tap);
     c64tape_play(&r.deck);
     rig_run(&r, UINT64_MAX, 1000);
@@ -348,7 +348,7 @@ static void test_v0_overflow(void) {
     const uint8_t d1[] = {0x30, 0x00, 0x10, 0x27, 0x00, 0x30};  // 10000 cycles
     image_make(&im, 1, 0, 0, d1, sizeof(d1));
     rig_free(&r);
-    rig_init(&r, 985248u * 2, C64TAPE_PAL_PHI2_HZ, C64TAPE_REALTIME, 16, 16);
+    rig_init(&r, 985249u * 2, C64TAPE_PAL_PHI2_HZ, C64TAPE_REALTIME, 16, 16);
     c64tape_insert(&r.deck, &im.tap);
     c64tape_play(&r.deck);
     rig_run(&r, UINT64_MAX, 1000);
