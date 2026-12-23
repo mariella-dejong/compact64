@@ -35,7 +35,15 @@
 // An image word as the read driver takes it (cia_bus.pio): the plain word
 // (register 4n + k in bits 8k to 8k + 7) rotated left by 8, so that one
 // `out pins` of 8 * (3 - k) bits, shifting left, drives register 4n + k.
-static inline uint32_t image_word(uint32_t w) { return (w << 8) | (w >> 24); }
+#define IMAGE_WORD(w) (((uint32_t)(w) << 8) | ((uint32_t)(w) >> 24))
+static inline uint32_t image_word(uint32_t w) { return IMAGE_WORD(w); }
+// What `out pins, n` (OUT_COUNT 8, shifting left, n = 8 * (3 - k), 0 for 32)
+// drives from the word w: register 4n + k must be byte k of the plain word.
+#define OUT_BYTE(w, n) ((n) == 0 ? (uint32_t)(w) & 0xFFu : ((uint32_t)(w) >> (32u - (n))) & 0xFFu)
+#define IMAGE_TEST 0x44332211u
+_Static_assert(OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 24) == 0x11u && OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 16) == 0x22u &&
+                   OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 8) == 0x33u && OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 0) == 0x44u,
+               "image_word() and cia_read's `out pins, 8 * (3 - k)` disagree");
 
 // The bits of the access word that the rise word does not have yet.
 #define CIA_S_ACCESS ((0xFu << CIA_GPIO_A0) | CIA_S_RW | CIA_S_CS)
@@ -140,6 +148,14 @@ void cia_bus_init(void) {
     // clock 61).
     memcpy(read_ins, cia_read_program_instructions, sizeof(read_ins));
     cia_bus_set_sample(read_ins, cia_read_offset_pre, cia_read_offset_pre2);
+    // From the sample (the instruction after pre2) to `mov x, status`
+    // (read): 10 clocks without the delays at post1 and post2, which must
+    // fit into their 5-bit fields (CIA_BUS_SAMPLE_CLOCKS is at least 2).
+    _Static_assert(cia_read_offset_read - (cia_read_offset_pre2 + 1u) == 10u &&
+                       cia_read_offset_pre2 < cia_read_offset_post1 && cia_read_offset_post1 < cia_read_offset_post2 &&
+                       cia_read_offset_post2 < cia_read_offset_read,
+                   "cia_read: 10 clocks from the sample to mov x, status, and 61 below");
+    _Static_assert((61u - 2u) - (61u - 2u) / 2u <= 31u, "cia_read: post1 and post2 delays");
     {
         const uint32_t post = CIA_BUS_SAMPLE_CLOCKS <= 61 ? 61u - CIA_BUS_SAMPLE_CLOCKS : 0u;
         read_ins[cia_read_offset_post1] = with_delay(read_ins[cia_read_offset_post1], post / 2u);
