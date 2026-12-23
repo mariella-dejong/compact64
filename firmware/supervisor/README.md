@@ -15,6 +15,7 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `sv_hw.h` | The hardware interface of the state machine |
 | `hw.cpp`, `hw.h` | That interface on the board, and the hooks for the pieces that come later |
 | `pins.h` | The pins used, from the pin table in the main board README |
+| `settings.c`, `settings.h` | The settings in flash, two copies that survive a power loss (#111) |
 | `edge_count.pio` | PIO edge counter for `PHI0` and `PHI2` (#50) |
 | `iec.c`, `iec.h` | Virtual drive: the device side of the serial bus, in plain C |
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
@@ -90,16 +91,27 @@ They are in `sv_default_config()` in `startup.c`.
 | Button debounce | 20 ms | the level must be stable this long |
 | Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
 | Watchdog | 500 ms | more than the longest step of the main loop, one attempt at programming the clock synthesizer (about 210 ms) |
+| Cold reset | button held 2 s | long enough not to happen by accident, short enough to wait for |
+| RAM clearing | at most 500 ms | U1401 clears 64 KB in well under a frame; after that the reset goes on as a soft reset |
+| Restart after a power dip | 1 s after the fault, only after 10 s of running, at most 3 times | see [Power loss](#power-loss-111) |
+| ACT after activity | 100 ms | a single byte stays visible |
 
 ## Status LEDs (#55)
 
 | State | RDY (white) | ERR (amber) | ACT (green) |
 | ----- | ----------- | ----------- | ----------- |
 | Start-up checks running | blinks at 2 Hz | off | on while the clock synthesizer is programmed, U301 is loaded and the controllers are asked |
-| Running | on | off | off (later: supervisor activity) |
-| Soft reset | on | off | off |
-| Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | off |
-| Start refused or switched off | off | error code | off |
+| Running | on | off | activity |
+| Soft reset | on | off | activity |
+| Cold reset (button held 2 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
+| Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | activity |
+| Start refused or switched off | off | error code | activity |
+| Firmware crashed (fault handler) | off | steady on | off |
+
+**ACT:** the start-up sequence owns it for its own steps. In every other
+state it shows activity: on for at least 100 ms after each byte of the
+virtual drive (#99), later also SD card access (#96), and while a cold
+reset clears the RAM. During a LOAD it stays on.
 
 **Error code:** ERR flashes the first digit, pauses 1 s, flashes the second
 digit, then pauses 2 s, and repeats. A flash is 0.25 s on and 0.25 s off.
@@ -124,7 +136,9 @@ Code 21 is two flashes, a pause, one flash.
 
 The reset button (or `restart`) starts a new attempt from a fault. A chip
 that shorts its rail is then switched on again, which is why only the user
-can do this.
+can do this. The one exception is a rail that drops after the system has
+run for 10 s: that is most likely a dip of the input, and the supervisor
+starts again by itself, see [Power loss](#power-loss-111).
 
 ## Heartbeat (#132)
 
@@ -132,15 +146,116 @@ D1301 on GPIO32 (bring-up boards only) toggles from the main loop: about
 5 Hz while the start-up waits (and in `held` and `soft-reset`), about 1 Hz
 while running or showing a fault. A loop that hangs stops it.
 
+**Steady on** means the fault handler: a HardFault, or a `panic()` of the
+SDK (its breakpoint becomes a HardFault without a debugger). The handler
+(`isr_hardfault()` in `hw.cpp`) only writes registers:
+
+- it releases the serial bus;
+- it stops core 1 (the virtual drive);
+- it sets the outputs of `sv_panic_levels()` in the order of a normal
+  switch-off: `~RESET` held, `PLA_ENABLE` low, `POWER_ON` low, the
+  controllers in reset;
+- it turns ERR and the heartbeat on, steady, a pattern that no state of
+  the state machine shows.
+
+The reset button then restarts the supervisor. A fault on core 1 only
+stops the drive: it releases the bus and waits, while core 0 goes on
+watching the system.
+
 ## Reset button and other resets (#88)
 
-- **Button (GPIO15):** an input without pulls (erratum E9). A press that
-  is stable for 20 ms gives one soft reset while running, and a new
-  start-up from a fault. During the start-up and in `held` it does nothing.
-- **USB:** `reset` gives the same soft reset.
+- **Button (GPIO15):** an input without pulls (erratum E9).
+  - **While running:** a press that is stable for 20 ms starts a soft
+    reset at once. `~RESET` stays low while the button is held, and at
+    least 500 ms.
+  - **Held for 2 s:** the reset becomes a cold reset. RDY blinks fast to
+    show it, and U1401 clears the RAM while `~RESET` is still low.
+  - **From a fault:** a press starts a new attempt.
+  - **During the start-up and in `held`:** it does nothing.
+  - **No double press:** it would delay every soft reset while it waits
+    for a second press.
+- **USB:** `reset` gives the same soft reset, `cold` the cold reset.
+- **Cold reset (`sv_hw_clear_ram()`, over the link of #229):** the
+  supervisor asks U1401 to set its RAM and colour RAM to the contents they
+  have after U1401's own power-on, then polls until U1401 is done.
+  - `~RESET` stays low all the while.
+  - U1401 keeps serving the VIC-II meanwhile.
+  - Nothing survives, not even a program that hooks the reset through
+    "CBM80" at $8004.
+  - If U1401 is not done within 500 ms, reports an error, or the link is
+    not there yet, the supervisor logs it and the reset goes on as a soft
+    reset.
 - **Other sources:** a low `~RESET` while the supervisor does not hold it
   is logged (`ext_resets` in `status`), and nothing else happens.
-- **RAM:** U1401 does not see `~RESET`, so a soft reset keeps the RAM.
+- **RAM:** U1401 does not see `~RESET`, so a soft reset keeps the RAM; only
+  the cold reset clears it.
+
+## Power loss (#111)
+
+The supervisor gets no warning in hardware, and no hold-up time: once
+`+5V` collapses, `+3V3` follows within milliseconds (#110). So the firmware
+is built to lose power at any moment.
+
+- **Every start is a full start-up.** The firmware does not trust anything
+  from before:
+  - it sets the safe state at once and waits until every rail reads off;
+  - it programs the clock synthesizer again;
+  - it loads U301 again and checks the controllers again.
+
+  It logs why the supervisor itself started (`boot=` in `status`: power-on,
+  brown-out, RUN pin, watchdog, debugger, glitch), but does nothing
+  differently.
+- **Early warning while running:** `CAN+5V`'s regulator drops out at about
+  10 V of input, long before `+5V` (about 5.5 V) and `+3V3`. So a failing
+  input shows first as a low `CAN5V_PROBE` or `PGOOD`. The state machine
+  then switches everything off in the same pass (code 12, 13 or 14), and
+  refuses flash writes. This is the only warning there is, and only while
+  the rails are on.
+- **Short dips:** if the supervisor is still there 1 s after such a drop,
+  it was a dip, and the supervisor starts again by itself. This happens
+  only if the system had been running for at least 10 s, so a chip that
+  shorts a rail at power-up never cycles, and at most 3 times until the
+  button or `restart` starts it again. In between, ERR shows the code.
+- **Brown-out detector:** the RP2350's detector watches its core supply.
+  The firmware keeps it enabled at its reset level of 0.946 V. It only
+  sees the core supply, which the RP2350's own regulator holds at 1.10 V
+  until `+3V3` is far below what the flash and the I/O need. A higher
+  level would therefore not notice a sagging `+3V3` any earlier, and would
+  only add the risk of resets from load steps. A sagging `+3V3` itself is
+  only caught by a voltage supervisor on RUN, which the board does not
+  have (see the PR for #111).
+- **Settings in flash (`settings.c`):** the supervisor stores only small
+  settings: the video standard (`pal`, `ntsc`) and the drive's device
+  number (`drive <n>`).
+  - **Where:** two copies in the last two 4 KB sectors below the end of the
+    flash. One is the sector that arduino-pico keeps for its EEPROM
+    library, which this firmware does not use; the other is the sector
+    below it.
+  - **What a copy holds:** a magic number, a sequence number, the length,
+    a format version, the settings and a CRC-32.
+  - **How it writes:** a write erases and programs the sector of the older
+    copy and reads it back. The copy in use is never touched.
+  - **At start:** the newest copy with a good CRC wins. With none, the
+    defaults apply (PAL, device 8).
+  - **Power loss:** a loss at any moment of a write leaves the old or the
+    new settings, never a mix. The host test cuts the power at every point
+    of a write.
+  - **Unchanged settings:** they are not written again.
+- **When it writes:** only on a USB command. It writes only in `running`,
+  `held` or `fault`, only while no rail that should be up reads low, not
+  within 1 s of a rail drop (`sv_flash_write_allowed()`), and with the
+  drive only between two commands on the bus. A write stops both cores
+  for tens of milliseconds. If a write is not allowed, the change still
+  applies until the next power-up, and the answer says `ok
+  not-saved=<reason>`.
+- **Later writers:**
+  - the SD card (#96): write to a temporary file and rename it;
+  - firmware updates (#53) and U301's configuration (#86): keep the old
+    image until the new one is verified, check versions at the next
+    start-up and retry.
+
+  They have to follow the same rules: start only when
+  `sv_flash_write_allowed()` says so, and survive a cut anyway.
 
 ## Not done yet
 
@@ -152,6 +267,7 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 | `sv_hw_u301_load()` | #86 (loader library in progress) | U301 stays unconfigured, so the start-up ends in `held` with `~RESET` low |
 | `sv_hw_controllers_ready()` | #229 | the controllers are not asked |
 | `sv_hw_rom_check()` | #52 | |
+| `sv_hw_clear_ram()` | #229 | a cold reset is a soft reset (logged) |
 | `sv_hw_version_check()` | #53 | |
 | PAL/NTSC setting | #96, #156 | PAL; `ntsc` over USB for the next `restart` |
 
@@ -159,13 +275,14 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 
 | Command | Answer |
 | ------- | ------ |
-| `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft and external resets, USB lines dropped |
+| `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft, cold and external resets, restarts after power dips, why the supervisor started (`boot=`), the settings copy in use (`settings_slot`, `settings_seq`), USB lines dropped |
 | `log` | the last 32 event lines (the start-up runs before a terminal is open), then `end` |
 | `reset` | soft reset while running |
 | `restart` | everything off, then a new start-up |
-| `pal`, `ntsc` | the standard for the next start-up |
+| `pal`, `ntsc` | the standard for the next start-up, kept in flash |
+| `cold` | cold reset while running: the soft reset, and U1401 clears the RAM |
 | `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |
-| `drive <4-30>`, `drive off` | device number, or the drive switched off |
+| `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 
 The firmware also prints each event as an `event ...` line while a terminal
@@ -216,9 +333,10 @@ model of the C64.
 - **Read-only for now:** SAVE and writing to a file give `26,WRITE
   PROTECT ON`; the data is taken and dropped, so the C64 does not hang.
   Writing is a later step.
-- **Device number:** 8, or `SV_DRIVE_DEVICE` at build time. `U0>` or the
-  USB command `drive <n>` changes it, `drive off` switches the drive off: it
-  then does not answer at all, as a drive that is switched off.
+- **Device number:** 8 by default, kept in the settings in flash. The USB
+  command `drive <n>` changes and stores it, `drive off` switches the drive
+  off: it then does not answer at all, as a drive that is switched off.
+  `U0>` changes it until the next power-up, as on a 1541.
 - **Reset:** a low `~RESET` (GPIO1) resets the drive, as on a 1541: the
   channels close and the status is `73` again. The image stays, and so does
   a device number set with `U0>` or `drive <n>`. That is a choice: a 1541
@@ -347,8 +465,8 @@ memory. It checks:
 - that the model catches a talker with bits that are too short;
 - how far apart the calls of `iec_step()` can be (20 us).
 
-Fast loaders, writing, a real image changer for `CD:` (#96) and the ACT
-LED for drive activity are not there yet.
+Fast loaders, writing and a real image changer for `CD:` (#96) are not
+there yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
 
 ## WeAct board
 
