@@ -1,0 +1,60 @@
+* SPDX-License-Identifier: Apache-2.0
+* SPDX-FileCopyrightText: 2026 Compact 64 contributors
+* Issue #9: does a headphone output change the level of the white RCA jack?
+*
+* Four copies of the existing stage, each with the RCA jack loaded by an
+* amplifier input of 10k, and with:
+*   1  nothing else (today)
+*   a  option A, passive: tip and ring each through 220 ohm to a 32 ohm
+*      earpiece (headphones plugged in)
+*   b  option B: the input of the op-amp buffer, 1 uF into 100k, on the
+*      emitter of Q1701
+*   c  option C: the input of the TPA6138A2, 10 uF (about 6 uF at its
+*      bias) into both channels' Rin of 22k (virtual ground), on the
+*      emitter of Q1701
+* The SID swings 3 Vpp at 1 kHz, the worst case.
+.include sid_stage.inc
+
+V9 vdd9 0 9
+Vsig sig 0 SIN(0 1.5 1k)
+
+X1s vdd9 sig s1 sid
+X1  vdd9 s1 e1 a1 sidstage
+Rrca1 a1 0 10k
+
+Xas vdd9 sig sa sid
+Xa  vdd9 sa ea aa sidstage
+Rrcaa aa 0 10k
+Rta aa ta 220
+Rpta ta 0 32
+Rra aa ra 220
+Rpra ra 0 32
+
+Xbs vdd9 sig sb sid
+Xb  vdd9 sb eb ab sidstage
+Rrcab ab 0 10k
+Cinb eb inb 1u
+Rinb inb 0 100k
+
+Xcs vdd9 sig sc sid
+Xc  vdd9 sc ec ac sidstage
+Rrcac ac 0 10k
+Cinc ec inc 6u
+Rinc inc 0 11k
+
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=6
+tran 2u 120m 100m
+meas tran a1pp PP v(a1)
+meas tran aapp PP v(aa)
+meas tran abpp PP v(ab)
+meas tran acpp PP v(ac)
+meas tran tapp PP v(ta)
+meas tran aamin MIN v(aa)
+meas tran aamax MAX v(aa)
+fourier 1k v(a1) v(aa) v(ab) v(ac) v(ta)
+wrdata out/load.txt v(a1) v(aa) v(ab) v(ac) v(ta)
+.endc
+.end

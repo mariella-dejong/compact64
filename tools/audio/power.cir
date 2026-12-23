@@ -1,0 +1,117 @@
+* SPDX-License-Identifier: Apache-2.0
+* SPDX-FileCopyrightText: 2026 Compact 64 contributors
+* Issue #9: clicks and pops in the headphones at power-up and power-down.
+*
+* The rails follow the switched input 12V_IN_SW (behavioural): it rises in
+* 10 ms at t = 50 ms and is switched off at t = 2 s, after which the input
+* capacitors let it fall to 0 V in about 150 ms; at t = 2.5 s it comes back
+* (switched off and on again quickly). +9V (U902, CJ78M09) needs
+* about 2 V more than its output, so it falls first. +3V3, which feeds the
+* TPA6138A2, stays on (it is on 12V_MAIN, before the input switch, and is
+* backed up from +5V). The SID plays nothing: only the pops are left.
+* Headphones: 32 ohm per earpiece.
+*
+*   a  passive: tip from AUDIO_OUT through 220 ohm
+*   b  NE5532 follower on +9V, biased at 4.5 V (47k/47k, 47 uF), 1 uF in,
+*      100k to the bias, 220 uF out, 10k bleed, 33 ohm
+*   c  TPA6138A2 (tpa.inc) on +3V3, both channels from one 10 uF input
+*      capacitor (about 6 uF at its 4 V bias) on the emitter of Q1701;
+*      Mute from +9V through 200k/100k with 22 uF (about 15 uF at 3 V),
+*      100k in series to the pin, and a diode to +9V that empties the
+*      capacitor when +9V goes away;
+*      UVP from +9V through 22k/4.7k (mutes below 7.1 V)
+*   d  as c, but UVP from 12V_IN_SW through 51k/6.8k (mutes below 10.6 V,
+*      before the CJ78M09 drops out): the proposal
+*   n  as c, without Mute and UVP (both tied high)
+.include sid_stage.inc
+.include tpa.inc
+
+V12 v12 0 PWL(0 0 50m 0 60m 12 2 12 2.15 0 2.5 0 2.51 12)
+B9  v9 0 V = min(9, max(0, V(v12)-2))
+V33 v33 0 3.3
+Vsig sig 0 0
+
+* ---- a: passive
+Xsa v9 sig sa sid
+Xa  v9 sa ea aa sidstage
+Rta aa ta 220
+Rpa ta 0 32
+
+* ---- b: op-amp on +9V
+Xsb v9 sig sb sid
+Xb  v9 sb eb ab sidstage
+Rb1 v9 bias 47k
+Rb2 bias 0 47k
+Cb  bias 0 47u
+Cinb eb inp 1u
+Rinb inp bias 100k
+Bop opo 0 V = max(min(V(inp), V(v9)-1.5), 0)
+Rop opo ob 1
+Coutb ob o2 220u
+Rbl o2 0 10k
+Routb o2 tb 33
+Rpb tb 0 32
+
+* ---- Mute delay, shared by c, d
+Rm1 v9 mn 200k
+Rm2 mn 0 100k
+Cm  mn 0 15u
+Dm  mn v9 D1N4148
+Rm3 mn mute 100k
+Rmp mute 0 100Meg
+.model D1N4148 D(IS=2.52n RS=0.568 N=1.752 CJO=4p M=0.4 TT=20n BV=100)
+
+* ---- c: UVP from +9V
+Xsc v9 sig sc sid
+Xc  v9 sc ec ac sidstage
+Cinc ec xc 6u
+Ru1c v9 uvpc 22k
+Ru2c uvpc 0 4.7k
+XtcL xc mute uvpc v33 tc tpa
+XtcR xc mute uvpc v33 tcr tpa
+Rpc tc 0 32
+Rpcr tcr 0 32
+
+* ---- d: UVP from 12V_IN_SW
+Xsd v9 sig sd sid
+Xd  v9 sd ed ad sidstage
+Cind ed xd 6u
+Ru1d v12 uvpd 51k
+Ru2d uvpd 0 6.8k
+XtdL xd mute uvpd v33 td tpa
+XtdR xd mute uvpd v33 tdr tpa
+Rpd td 0 32
+Rpdr tdr 0 32
+
+* ---- n: no Mute, no UVP
+Xsn v9 sig sn sid
+Xn  v9 sn en an sidstage
+Cinn en xn 6u
+XtnL xn v33 v33 v33 tn tpa
+XtnR xn v33 v33 v33 tnr tpa
+Rpn tn 0 32
+Rpnr tnr 0 32
+
+.control
+set wr_singlescale
+set wr_vecnames
+option numdgt=6
+tran 20u 3.6 0 20u
+foreach o a b c d n
+  meas tran {$o}_up_max MAX v(t{$o}) from=0 to=1.9
+  meas tran {$o}_up_min MIN v(t{$o}) from=0 to=1.9
+  meas tran {$o}_dn_max MAX v(t{$o}) from=1.9 to=2.45
+  meas tran {$o}_dn_min MIN v(t{$o}) from=1.9 to=2.45
+  meas tran {$o}_re_max MAX v(t{$o}) from=2.45 to=3.6
+  meas tran {$o}_re_min MIN v(t{$o}) from=2.45 to=3.6
+end
+meas tran mute_on WHEN v(mute)=1.65 RISE=1
+meas tran mute_min_off MIN v(mute) from=2.3 to=2.5
+meas tran mute_on2 WHEN v(mute)=1.65 RISE=2
+meas tran mute_max MAX v(mute)
+meas tran uvpd_max MAX v(uvpd)
+meas tran uvpd_off WHEN v(uvpd)=1.25 FALL=1
+meas tran v9_falls WHEN v(v9)=8.95 FALL=1
+wrdata out/power.txt v(v12) v(v9) v(ed) v(mute) v(uvpd) v(ta) v(tb) v(tc) v(td) v(tn)
+.endc
+.end

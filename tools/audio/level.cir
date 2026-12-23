@@ -1,0 +1,60 @@
+* SPDX-License-Identifier: Apache-2.0
+* SPDX-FileCopyrightText: 2026 Compact 64 contributors
+* Issue #9: levels and frequency response at the headphone jack, with the
+* SID at 1 Vpp (loud music) and 3 Vpp (its maximum) at 1 kHz.
+*   b  NE5532 follower on +9V (as in power.cir), 33 ohm out
+*   c  TPA6138A2 (tpa.inc), both channels from one 10 uF input capacitor
+*      (about 6 uF at its bias), 33 ohm out
+* For each, the tip drives 32 ohm headphones and the ring a 10k line input.
+.include sid_stage.inc
+.include tpa.inc
+V9 vdd9 0 9
+V33 v33 0 3.3
+.param amp=1.5
+Vsig sig 0 SIN(0 {amp} 1k) AC 1
+
+Xsb vdd9 sig sb sid
+Xb  vdd9 sb eb ab sidstage
+Rrcab ab 0 10k
+Rb1 vdd9 bias 47k
+Rb2 bias 0 47k
+Cb  bias 0 47u
+Cinb eb inp 1u
+Rinb inp bias 100k
+Bop opo 0 V = max(min(V(inp), V(vdd9)-1.5), 1.0)
+Rop opo ob 1
+Coutb ob o2 220u
+Rbl o2 0 10k
+Routb o2 tb 33
+Rpb tb 0 32
+Routb2 o2 lb 33
+Rlb lb 0 10k
+
+Xsc vdd9 sig sc sid
+Xc  vdd9 sc ec ac sidstage
+Rrcac ac 0 10k
+Cinc ec xc 6u
+XtcL xc v33 v33 v33 tc tpa
+XtcR xc v33 v33 v33 lc tpa
+Rpc tc 0 32
+Rlc lc 0 10k
+
+.control
+set wr_singlescale
+set wr_vecnames
+foreach a 0.5 1.5
+  alterparam amp=$a
+  reset
+  tran 5u 1.2 1.18
+  meas tran sid_pp PP v(sc)
+  meas tran aout_pp PP v(ac)
+  meas tran b_hp_pp PP v(tb)
+  meas tran b_line_pp PP v(lb)
+  meas tran c_hp_pp PP v(tc)
+  meas tran c_line_pp PP v(lc)
+  fourier 1k v(tc) v(lc) v(tb)
+end
+ac dec 20 2 100k
+wrdata out/level_ac.txt vdb(ac) vdb(lc) vdb(tc) vdb(tb)
+.endc
+.end
