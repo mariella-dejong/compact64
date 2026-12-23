@@ -194,8 +194,9 @@ stages:
                 exit 1
               fi
               # The supervisor's start-up state machine against a model of
-              # the board (#48); a few seconds.
-              make -C tools/supervisor/test
+              # the board (#48), and loading U301 in it with the u301.bin
+              # that the firmware embeds (#257); a few seconds.
+              make -C tools/supervisor/test U301_BIN="${U301_BIN}"
             displayName: Run the host tests
 
           - bash: |

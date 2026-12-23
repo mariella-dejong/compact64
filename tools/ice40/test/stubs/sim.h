@@ -45,6 +45,7 @@ typedef enum { SPI_CPHA_0 = 0, SPI_CPHA_1 = 1 } spi_cpha_t;
 typedef enum { SPI_LSB_FIRST = 0, SPI_MSB_FIRST = 1 } spi_order_t;
 uint spi_get_index(const spi_inst_t *spi);
 uint spi_init(spi_inst_t *spi, uint baudrate);
+void spi_deinit(spi_inst_t *spi);
 void spi_set_format(spi_inst_t *spi, uint bits, spi_cpol_t cpol, spi_cpha_t cpha, spi_order_t order);
 int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len);
 bool spi_is_readable(const spi_inst_t *spi);

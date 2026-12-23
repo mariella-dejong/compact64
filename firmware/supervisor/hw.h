@@ -53,4 +53,15 @@ uint32_t hw_usb_dropped(void);
 // Prints the last event lines over USB serial.
 void hw_print_log(void);
 
+// U301's loader (#86, #257), for `status`.
+typedef struct {
+    const char *build_id;     // of the embedded u301.bin: the first 16 hex digits of its SHA-256
+    bool cdone;               // now
+    uint32_t loads, failures; // since start
+    unsigned attempts_failed; // in the last load
+    uint32_t load_us;         // the last attempt
+    const char *status;       // of the last attempt, or "none"
+} hw_u301_info_t;
+void hw_u301_info(hw_u301_info_t *info);
+
 #endif
