@@ -15,6 +15,7 @@ contains the Pico SDK.
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `libraries/Compact64Ice40/` | Loads an iCE40's configuration over slave SPI: the supervisor's loader for U301 (#86), see [Loading U301](#loading-u301) |
 | `bench/ice40-loader/` | Bench sketch that loads `u301.bin` into the iCE40 test board (#225) with that library, see [bench/README.md](bench/README.md#ice40-loader) |
+| `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
@@ -61,8 +62,8 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia` and `libraries/Compact64Clock` into the `libraries`
-folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock` and
+`libraries/Compact64Keys` into the `libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 `libraries/Compact64Cia` and `libraries/Compact64Ice40` into the `libraries`
@@ -157,20 +158,24 @@ library compiles; it has not run on hardware yet.
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
 `main` and on pull requests that change `firmware/`, the 6510 emulator the
-exerciser uses (`tools/cia/third_party/chips`) or the clock synthesizer's
-header generator (`tools/clock`), on the self-hosted `linux-x64` agents, with
-arduino-pico 6.3.2. A change to the main board README does not start it,
-because that would run the whole firmware build for every hardware change. If
-a change to the README's clock table makes the header stale, the next
-firmware build fails instead. It:
+exerciser uses (`tools/cia/third_party/chips`), the clock synthesizer's
+header generator (`tools/clock`) or the host tests of the key mapping
+(`tools/keys`), on the self-hosted `linux-x64` agents, with arduino-pico
+6.3.2. A change to the main board README does not start it, because that
+would run the whole firmware build for every hardware change. If a change to
+the README's clock table makes the header stale, the next firmware build
+fails instead. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
+- runs the host tests of the USB keyboard mapping (`make -C tools/keys/test`);
+  an agent without `make` or `cc` fails the build;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz, the exerciser at 250 MHz and the clock synthesizer example
-  (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
-  WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
+  300 MHz, the exerciser at 250 MHz, the clock synthesizer example
+  (`clocksynth`, not published) at 150 MHz and the example of `Compact64Keys`
+  (`keymap`, not published), each for the RP2354B board and the WeAct board,
+  with `CLEAN=1 build.sh`, and fails on any compiler warning;
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example
