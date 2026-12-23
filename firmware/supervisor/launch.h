@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// The supervisor's side of the C64 launcher (#97): loading a program from
+// the SD card straight into the C64's RAM through U1401 (u1401_load.h), and
+// serving the launcher program of firmware/launcher through its mailbox.
+// Plain C, run in steps from the main loop (launch_step()), so that the
+// host tests (tools/supervisor/test/launch_test.c) run it against a model
+// of U1401 and a RAM disk.
+//
+// Run flow, for a file and for the launcher itself:
+//   1. Read the file from the card into a buffer (with the card's lock).
+//   2. Ask for a soft reset of the C64 (#88), and send the file to U1401's
+//      staging buffer while the C64 resets and boots.
+//   3. Once ~RESET is released again (the start-up is back in `running`),
+//      COMMIT with the start mode: BASIC (RUN) for a file at $0801,
+//      autostart (Return) for one that covers the vectors at $0300 to
+//      $0333, SYS 49152 for the launcher, otherwise none. U1401 waits for
+//      READY, copies, and starts it.
+//   4. Wait until U1401 reports COMMITTED (and STARTED for a start mode).
+// Any failure leaves the C64 at READY, untouched, and is reported
+// (launch_t.error_text, the log, the ERR LED pattern of the caller).
+//
+// Launcher service: once the launcher runs, the status of U1401 is read
+// every poll_ms. A new request (REQ_SEQ) is read with PEEK and answered as
+// firmware/launcher/README.md says: the page first, RSP_SEQ last in a
+// commit of its own. The current folder and selection stay in the
+// supervisor, so the next start of the launcher opens where the user was.
+
+#ifndef LAUNCH_H
+#define LAUNCH_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "c64media.h"
+#include "u1401_load.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifndef LAUNCH_MAX_ENTRIES
+#define LAUNCH_MAX_ENTRIES 512u  // entries of one folder or image that are kept
+#endif
+#define LAUNCH_NAME_MAX 96u      // bytes of a file name that is kept (UTF-8); longer ones are left out
+#define LAUNCH_PATH_MAX 256u
+#define LAUNCH_HOTKEY_MS 2000u   // reset button held this long starts the launcher
+
+// The launcher's mailbox (firmware/launcher/mailbox.inc). launch.c checks
+// these against the generated launcher.h where it is included.
+#define LAUNCH_MB_REQ 0xCF00u
+#define LAUNCH_REQ_SIZE 16u
+#define LAUNCH_MB_RSP 0xCC00u
+#define LAUNCH_RSP_SIZE 688u
+#define LAUNCH_PAGE 20u
+#define LAUNCH_ENTRY_SIZE 32u
+#define LAUNCH_TEXT_LEN 32u
+#define LAUNCH_NAME_LEN 28u
+#define LAUNCH_MB_VERSION 1u
+
+typedef enum {
+    LAUNCH_IDLE = 0,
+    LAUNCH_RESET,    // soft reset asked for, sending the file meanwhile
+    LAUNCH_SENT,     // all of it is in U1401, waiting for ~RESET to be released
+    LAUNCH_COMMIT,   // COMMIT sent, waiting for U1401 to copy and start it
+    LAUNCH_SERVE,    // the launcher runs: serving its mailbox
+} launch_state_t;
+
+// One entry of the current folder or image.
+typedef struct {
+    uint8_t kind;     // LAUNCHER_KIND_* of mailbox.inc
+    uint16_t blocks;  // 0xFFFF: none shown
+    union {
+        char name[LAUNCH_NAME_MAX];  // folder: the file name, UTF-8
+        c64img_file_t file;          // image: the file
+    } u;
+} launch_entry_t;
+
+typedef struct {
+    const ul_link_t *link;
+    void *ctx;
+    // Soft reset of the C64 (#88), as the reset button does.
+    void (*reset_c64)(void *ctx);
+    // True while the start-up is in `running` (~RESET released).
+    bool (*c64_running)(void *ctx);
+    // The card, mounted. Called with the card's lock held; FR_OK if a file
+    // system is there.
+    FRESULT (*mount)(void *ctx);
+    void (*log)(void *ctx, const char *line);
+    // Called during long card work (a big folder), for the watchdog; or NULL.
+    void (*keepalive)(void *ctx);
+    // The launcher program (launcher.h), without its load address.
+    const uint8_t *launcher;
+    uint32_t launcher_len;
+    uint16_t launcher_load;
+    uint32_t poll_ms;        // status polls while the launcher runs (20)
+    uint32_t reset_ms;       // longest wait for ~RESET after the soft reset (2000)
+    uint32_t commit_ms;      // longest wait for COMMITTED: U1401's 5 s for READY and more (8000)
+    uint32_t start_ms;       // longest wait for the launcher's magic after it was started (3000)
+    uint32_t lock_ms;        // longest wait for the card's lock (200, below the watchdog's 500 ms)
+} launch_config_t;
+
+typedef struct {
+    launch_config_t cfg;
+    launch_state_t state;
+    uint32_t t_state;
+    uint8_t session;
+    // The file being run
+    uint8_t buf[65536 + 2];
+    uint32_t len;            // bytes in buf, load address included
+    ul_mode_t mode;
+    uint16_t sys;
+    bool is_launcher;        // the file is the launcher: serve it afterwards
+    bool seen_reset;         // the start-up left `running` after the request
+    ul_send_t send;
+    ul_status_t status;
+    // The folder or image the launcher shows
+    char path[LAUNCH_PATH_MAX];   // folder, "/" for the root
+    char image[LAUNCH_NAME_MAX];  // an image in that folder that is open, or ""
+    launch_entry_t entries[LAUNCH_MAX_ENTRIES];
+    c64media_dir_t dir;           // scratch for listings
+    c64media_image_t img;         // scratch for images
+    uint16_t count;          // entries kept
+    uint16_t select;         // the selection, for LIST $FFFF
+    bool listed;             // entries[] belongs to path and image
+    bool truncated;          // the folder had more entries than LAUNCH_MAX_ENTRIES
+    // The mailbox
+    uint8_t rsp[LAUNCH_RSP_SIZE];  // the last answer, as the launcher has it
+    uint8_t last_req;        // REQ_SEQ answered last
+    bool served;             // last_req is valid
+    bool magic_seen;
+    uint32_t t_poll;
+    // Results
+    char error_text[LAUNCH_TEXT_LEN + 1];  // ASCII, the last error, "" if none
+    uint32_t runs, failures, requests;
+    // The hotkey
+    bool held, fired;
+    uint32_t t_held;
+} launch_t;
+
+void launch_default_config(launch_config_t *cfg);
+void launch_init(launch_t *l, const launch_config_t *cfg);
+void launch_step(launch_t *l, uint32_t now_ms);
+
+// Starts the launcher (the hotkey, or `launch` over USB). False if a run
+// is in progress.
+bool launch_start_launcher(launch_t *l, uint32_t now_ms);
+// Runs a file of the card directly: a .prg, or with `inner` the file of
+// that name in a .d64 or .t64 (`load_only`: start mode none).
+bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load_only, uint32_t now_ms);
+// Runs a program from memory (load address first), as the launcher does.
+bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_only, uint32_t now_ms);
+
+// The reset button's debounced state, from the main loop: held for
+// LAUNCH_HOTKEY_MS starts the launcher (#97). The press itself already
+// gave a soft reset (#88), which the launcher's own reset follows.
+void launch_button(launch_t *l, bool held, uint32_t now_ms);
+
+const char *launch_state_name(launch_state_t s);
+// The start mode for a program at load..end-1 (end = load + data bytes).
+ul_mode_t launch_mode_for(uint16_t load, uint32_t end, bool load_only);
+// A file name (UTF-8) as PETSCII for the launcher's upper case character
+// set, padded with spaces to n.
+void launch_petscii(uint8_t *out, const char *in, unsigned n);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
