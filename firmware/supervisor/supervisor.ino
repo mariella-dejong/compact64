@@ -29,6 +29,10 @@
 //
 // `cold` makes a cold reset (#88). `pal`, `ntsc` and `drive <n>` are kept
 // in the settings in flash (#111, settings.c).
+//
+// `bringup ...` sets the bring-up options (#256, README.md): skip the PHI0
+// or PHI2 check, choose the RUN lines, stop in `held`, and a repeat mode
+// for an analog scope. All but the repeat mode are kept in flash.
 
 #include <Compact64Clock.h>
 
@@ -46,13 +50,135 @@ static sv_settings_t settings;
 #define SV_DRIVE_HELP ""
 #endif
 
+static void save_settings();
+
 static void configure(int standard) {
     sv_config_t cfg;
     sv_default_config(&cfg);
     cfg.standard = standard;
     cfg.phi0_hz = hw_phi0_hz(standard);
+    cfg.skip_phi0 = (settings.bringup_skip & 1) != 0;
+    cfg.skip_phi2 = (settings.bringup_skip & 2) != 0;
+    cfg.run_mask = settings.bringup_run & SV_RUN_ALL;
+    cfg.hold = settings.bringup_hold != 0;
     hw_set_standard(standard);
     sv_init(&sv, &cfg);
+}
+
+// The bring-up options as one line, for `bringup` and `status`.
+static void print_bringup() {
+    const sv_config_t *c = &sv.cfg;
+    char run[20] = "";
+    if (c->run_mask == 0) {
+        strcpy(run, "none");
+    } else {
+        if (c->run_mask & SV_RUN_U1401) {
+            strcat(run, ",u1401");
+        }
+        if (c->run_mask & SV_RUN_CIA1) {
+            strcat(run, ",cia1");
+        }
+        if (c->run_mask & SV_RUN_CIA2) {
+            strcat(run, ",cia2");
+        }
+    }
+    char repeat[24] = "off";
+    if (c->repeat_on_ms) {
+        snprintf(repeat, sizeof(repeat), "%lu/%lu", (unsigned long)c->repeat_on_ms, (unsigned long)c->repeat_off_ms);
+    }
+    hw_printf("bringup phi0=%s phi2=%s run=%s hold=%s repeat=%s repeats=%lu\n", c->skip_phi0 ? "skip" : "check",
+              c->skip_phi2 ? "skip" : "check", run[0] == ',' ? run + 1 : run, c->hold ? "on" : "off", repeat,
+              (unsigned long)sv.repeats);
+}
+
+// The options other than the repeat mode, into the stored settings.
+static void bringup_to_settings() {
+    settings.bringup_skip = (uint8_t)((sv.cfg.skip_phi0 ? 1 : 0) | (sv.cfg.skip_phi2 ? 2 : 0));
+    settings.bringup_run = sv.cfg.run_mask;
+    settings.bringup_hold = sv.cfg.hold ? 1 : 0;
+}
+
+static bool parse_run(const char *arg, uint8_t *mask) {
+    if (!strcmp(arg, "all")) {
+        *mask = SV_RUN_ALL;
+        return true;
+    }
+    if (!strcmp(arg, "none")) {
+        *mask = 0;
+        return true;
+    }
+    uint8_t m = 0;
+    char buf[24];
+    strncpy(buf, arg, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = '\0';
+    for (char *p = strtok(buf, ","); p; p = strtok(nullptr, ",")) {
+        if (!strcmp(p, "u1401")) {
+            m |= SV_RUN_U1401;
+        } else if (!strcmp(p, "cia1")) {
+            m |= SV_RUN_CIA1;
+        } else if (!strcmp(p, "cia2")) {
+            m |= SV_RUN_CIA2;
+        } else {
+            return false;
+        }
+    }
+    *mask = m;
+    return m != 0;
+}
+
+// `bringup` and its options (#256). The state machine reads them as it
+// goes: from the next start-up on (`restart`), or for the rest of the one
+// in progress if it has not passed that step yet. The repeat mode acts at
+// once.
+static void handle_bringup(const char *arg) {
+    sv_config_t *c = &sv.cfg;
+    if (!*arg) {
+        print_bringup();
+        return;
+    }
+    if (!strcmp(arg, "repeat off")) {
+        c->repeat_on_ms = 0;
+        hw_printf("ok\n");
+        return;
+    }
+    if (!strncmp(arg, "repeat ", 7)) {
+        char *end;
+        const unsigned long on = strtoul(arg + 7, &end, 10);
+        const unsigned long off = strtoul(end, &end, 10);
+        if (*end || on < 20 || on > 60000 || off < 100 || off > 60000) {
+            hw_printf("error bringup repeat <on_ms 20-60000> <off_ms 100-60000>, or off\n");
+            return;
+        }
+        c->repeat_off_ms = off;
+        c->repeat_on_ms = on;  // last: sv_step() acts on it
+        sv.repeats = 0;
+        hw_printf("ok\n");  // not stored
+        return;
+    }
+    if (!strcmp(arg, "off")) {
+        c->skip_phi0 = c->skip_phi2 = c->hold = false;
+        c->run_mask = SV_RUN_ALL;
+        c->repeat_on_ms = 0;
+    } else if (!strcmp(arg, "phi0 skip") || !strcmp(arg, "phi0 check")) {
+        c->skip_phi0 = arg[5] == 's';
+    } else if (!strcmp(arg, "phi2 skip") || !strcmp(arg, "phi2 check")) {
+        c->skip_phi2 = arg[5] == 's';
+    } else if (!strcmp(arg, "hold on") || !strcmp(arg, "hold off")) {
+        c->hold = arg[6] == 'n';
+    } else if (!strncmp(arg, "run ", 4)) {
+        uint8_t m;
+        if (!parse_run(arg + 4, &m)) {
+            hw_printf("error bringup run all|none|<u1401,cia1,cia2>\n");
+            return;
+        }
+        c->run_mask = m;
+    } else {
+        hw_printf("error bringup [off | phi0 skip|check | phi2 skip|check | run <lines> | hold on|off | "
+                  "repeat <on_ms> <off_ms>|off]\n");
+        return;
+    }
+    bringup_to_settings();
+    save_settings();
 }
 
 static void print_status() {
@@ -68,6 +194,9 @@ static void print_status() {
               (unsigned long)sv.ext_resets, sv.dip_restarts, sv.u301_loaded ? "loaded" : "not-loaded",
               sv_boot_reason_name(sv.boot_reason), slot, (unsigned long)seq, (unsigned long)hw_usb_dropped(),
               (unsigned long)millis());
+    if (sv_bringup_active(&sv.cfg)) {
+        print_bringup();  // a reminder that the start-up is not the normal one
+    }
 }
 
 // Stores the settings (#111). Writes only when the state machine allows it
@@ -76,18 +205,30 @@ static void print_status() {
 // loss). TODO(#100, #96): once the Datasette and USB mass storage are
 // linked in, also wait until they are idle, as their interrupts stop
 // during the write.
+// A change that could not be written in the state or power of the moment
+// (the repeat mode of #256 never reaches `running`, `held` or `fault` with
+// a short on time) is written later, from loop(), once the same rules allow
+// it.
+static bool settings_pending = false;
+
 static void save_settings() {
-    const char *why = nullptr;
     if (!sv_flash_write_allowed(&sv)) {
-        why = "state-or-power";
+        settings_pending = true;
+        hw_printf("ok later=state-or-power\n");
+        return;
     }
-    if (!why && hw_settings_save(&settings) < 0) {
-        why = "flash-error";
-    }
-    if (why) {
-        hw_printf("ok not-saved=%s\n", why);
+    settings_pending = false;
+    if (hw_settings_save(&settings) < 0) {
+        hw_printf("ok not-saved=flash-error\n");
     } else {
         hw_printf("ok\n");
+    }
+}
+
+static void save_settings_pending() {
+    if (settings_pending && sv_flash_write_allowed(&sv)) {
+        settings_pending = false;
+        sv_hw_log(hw_settings_save(&settings) < 0 ? "settings not saved: flash error" : "settings saved");
     }
 }
 
@@ -107,6 +248,8 @@ static void handle_command(const char *line) {
     } else if (!strcmp(line, "restart")) {
         sv_request_restart(&sv);
         hw_printf("ok\n");
+    } else if (!strcmp(line, "bringup") || !strncmp(line, "bringup ", 8)) {
+        handle_bringup(line[7] ? line + 8 : "");
     } else if (c64clock_parse_standard(line, &s)) {
         // Takes effect at the next start-up (`restart`).
         sv.cfg.standard = s;
@@ -134,7 +277,7 @@ static void handle_command(const char *line) {
         }
 #endif
     } else {
-        hw_printf("error commands: status log reset cold restart pal ntsc" SV_DRIVE_HELP "\n");
+        hw_printf("error commands: status log reset cold restart pal ntsc bringup" SV_DRIVE_HELP "\n");
     }
 }
 
@@ -149,6 +292,9 @@ void setup() {
     if (settings.drive_device != 0 && (settings.drive_device < 4 || settings.drive_device > 30)) {
         settings.drive_device = 8;
     }
+    settings.bringup_skip &= 3;
+    settings.bringup_run &= SV_RUN_ALL;
+    settings.bringup_hold = settings.bringup_hold == 1;
 #if SV_DRIVE
     drive_init(settings.drive_device);  // starts core 1
 #endif
@@ -162,6 +308,7 @@ void setup() {
 void loop() {
     hw_watchdog_feed();
     sv_step(&sv);
+    save_settings_pending();
 #if SV_DRIVE
     drive_poll();  // CD: from the C64, on this core (no mounter yet: #96)
     static bool core1_logged;

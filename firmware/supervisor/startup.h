@@ -76,7 +76,8 @@ typedef enum {
     SV_RELEASE_CHECK,  // ~RESET released: it must read high
     SV_RUNNING,        // the C64 runs
     SV_SOFT_RESET,     // ~RESET held low by a soft reset (#88)
-    SV_HELD,           // rails and clocks on, but ~RESET held: U301 not loaded (bring-up)
+    SV_HELD,           // rails and clocks on, but ~RESET held: U301 not loaded, or on request (bring-up)
+    SV_REPEAT_OFF,     // repeat mode (bring-up): everything off for repeat_off_ms, then again
     SV_FAULT,          // everything off, error code on the ERR LED
     SV_STATE_COUNT,
 } sv_state_t;
@@ -150,7 +151,24 @@ typedef struct {
     uint32_t flash_quiet_ms;          // no flash writes this long after a rail dropped
     // ACT LED (#55, #99).
     uint32_t act_hold_ms;             // ACT stays on this long after activity
+    // Bring-up options (#256, the plan on #158). All off by default; the
+    // normal start-up is then unchanged.
+    bool skip_phi0;                   // no PHI0 check (VIC-II not fitted): no code 22 or 24
+    bool skip_phi2;                   // no PHI2 check (6510 not fitted): no code 23
+    uint8_t run_mask;                 // the RUN lines raised: SV_RUN_..., SV_RUN_ALL by default
+    bool hold;                        // stop in `held`, also with U301 loaded
+    uint32_t repeat_on_ms;            // repeat mode: switch off this long after POWER_ON; 0 off
+    uint32_t repeat_off_ms;           // ... stay off this long, then start again
 } sv_config_t;
+
+// The RUN lines, for run_mask and the controller hooks.
+#define SV_RUN_U1401 0x01u
+#define SV_RUN_CIA1 0x02u
+#define SV_RUN_CIA2 0x04u
+#define SV_RUN_ALL 0x07u
+
+// Whether any bring-up option differs from the default.
+bool sv_bringup_active(const sv_config_t *cfg);
 
 // The rail watch (#48, #111). sv_watch_tick() samples PGOOD, CAN5V_PROBE
 // and 9V_PROBE from a timer interrupt; a rail that reads low
@@ -199,6 +217,7 @@ typedef struct {
     uint32_t act_count;     // last value of sv_hw_activity()
     uint32_t t_act;
     bool act_seen;
+    uint32_t repeats;       // power-ups of the repeat mode since it was set
     uint32_t phi0_count;    // last counts, over count_window_us
     uint32_t phi2_count;
     bool out[SV_OUT_COUNT]; // last levels set

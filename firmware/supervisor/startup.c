@@ -23,6 +23,7 @@ static const char *const state_names[SV_STATE_COUNT] = {
     [SV_RUNNING] = "running",
     [SV_SOFT_RESET] = "soft-reset",
     [SV_HELD] = "held",
+    [SV_REPEAT_OFF] = "repeat-off",
     [SV_FAULT] = "fault",
 };
 
@@ -72,7 +73,12 @@ void sv_default_config(sv_config_t *cfg) {
         .dip_restarts_max = 3,
         .flash_quiet_ms = 1000,
         .act_hold_ms = 100,
+        .run_mask = SV_RUN_ALL,
     };
+}
+
+bool sv_bringup_active(const sv_config_t *cfg) {
+    return cfg->skip_phi0 || cfg->skip_phi2 || cfg->run_mask != SV_RUN_ALL || cfg->hold || cfg->repeat_on_ms;
 }
 
 #if defined(__GNUC__)
@@ -180,6 +186,9 @@ static void shut_down(sv_t *sv) {
         (void)sv_hw_clock_outputs(false);
     }
     set(sv, SV_OUT_LED_ACT, false);
+    if (sv->cfg.repeat_on_ms) {
+        set(sv, SV_OUT_HEARTBEAT, false);  // the scope trigger follows POWER_ON
+    }
     sv->rails_on = false;
     watch_arm(sv, false);
 }
@@ -212,6 +221,13 @@ static void fault(sv_t *sv, sv_error_t error, uint32_t now) {
     shut_down(sv);
     sv->error = error;
     logf_("fault code=%d in=%s t_ms=%lu", (int)error, sv_state_name(sv->state), (unsigned long)now);
+    if (sv->cfg.repeat_on_ms) {
+        // A fault ends the repeat mode (#256): the start-up after it (reset
+        // button, restart, a dip restart) is a normal one, and GPIO32 is
+        // the heartbeat again.
+        sv->cfg.repeat_on_ms = 0;
+        logf_("repeat ended by fault code=%d after n=%lu", (int)error, (unsigned long)sv->repeats);
+    }
     enter(sv, SV_FAULT, now);
 }
 
@@ -285,18 +301,29 @@ static bool within(uint32_t got, uint32_t want, uint32_t ppm) {
 // #50: with the clocks on and ~RESET low, the VIC-II makes PHI0 and the
 // 6510 makes PHI2 from it.
 static sv_error_t check_clocks(sv_t *sv) {
-    const uint32_t want = expected_count(&sv->cfg);
-    sv->phi0_count = sv_hw_count_edges(SV_IN_PHI0, sv->cfg.count_window_us);
-    sv->phi2_count = sv_hw_count_edges(SV_IN_PHI2, sv->cfg.count_window_us);
+    const sv_config_t *c = &sv->cfg;
+    const uint32_t want = expected_count(c);
+    sv->phi0_count = sv_hw_count_edges(SV_IN_PHI0, c->count_window_us);
+    sv->phi2_count = sv_hw_count_edges(SV_IN_PHI2, c->count_window_us);
     logf_("clocks phi0=%lu phi2=%lu expected=%lu window_us=%lu", (unsigned long)sv->phi0_count,
-          (unsigned long)sv->phi2_count, (unsigned long)want, (unsigned long)sv->cfg.count_window_us);
-    if (sv->phi0_count < want / 10) {
-        return SV_ERR_NO_PHI0;
+          (unsigned long)sv->phi2_count, (unsigned long)want, (unsigned long)c->count_window_us);
+    // Bring-up (#256): a check can be skipped while its chip is not fitted.
+    // The counts are still taken and logged.
+    if (c->skip_phi0) {
+        logf_("bring-up: PHI0 check skipped");
+    } else {
+        if (sv->phi0_count < want / 10) {
+            return SV_ERR_NO_PHI0;
+        }
+        if (!within(sv->phi0_count, want, c->freq_tolerance_ppm)) {
+            return SV_ERR_PHI0_FREQ;
+        }
     }
-    if (!within(sv->phi0_count, want, sv->cfg.freq_tolerance_ppm)) {
-        return SV_ERR_PHI0_FREQ;
-    }
-    if (!within(sv->phi2_count, sv->phi0_count, sv->cfg.freq_tolerance_ppm)) {
+    if (c->skip_phi2) {
+        logf_("bring-up: PHI2 check skipped");
+    } else if (!within(sv->phi2_count, c->skip_phi0 ? want : sv->phi0_count, c->freq_tolerance_ppm)) {
+        // Against PHI0 as counted, or against the standard's value when
+        // PHI0 is not checked.
         return SV_ERR_NO_PHI2;
     }
     return SV_ERR_NONE;
@@ -361,8 +388,12 @@ static void update_leds(sv_t *sv, uint32_t now) {
             sv->clear == 1 || (sv->act_seen && now - sv->t_act < sv->cfg.act_hold_ms));
     }
     // #132: about 1 Hz when running normally (also while showing a fault),
-    // about 5 Hz while waiting. From the main loop, so a hang stops it.
-    set(sv, SV_OUT_HEARTBEAT, fast ? (now / 100) % 2 : (now / 500) % 2);
+    // about 5 Hz while waiting. From the main loop, so a hang stops it. In
+    // the repeat mode it is the scope trigger instead, high while POWER_ON
+    // is (#256).
+    if (!sv->cfg.repeat_on_ms) {
+        set(sv, SV_OUT_HEARTBEAT, fast ? (now / 100) % 2 : (now / 500) % 2);
+    }
 }
 
 // RAM clearing of a cold reset (#88). Gives up after clear_ram_timeout_ms:
@@ -472,6 +503,14 @@ static void step_state(sv_t *sv, uint32_t now) {
         if (r == SV_SKIP) {
             logf_("u301 not loaded: no loader yet (#86); ~RESET stays low");
         }
+        if (c->repeat_on_ms) {
+            // Repeat mode: GPIO32 rises just before POWER_ON, as the
+            // trigger of an analog scope (#256).
+            set(sv, SV_OUT_HEARTBEAT, true);
+            sv->repeats++;
+            logf_("repeat n=%lu on_ms=%lu off_ms=%lu", (unsigned long)sv->repeats, (unsigned long)c->repeat_on_ms,
+                  (unsigned long)c->repeat_off_ms);
+        }
         set(sv, SV_OUT_POWER_ON, true);
         sv->t_power = now;
         enter(sv, SV_POWER_UP, now);
@@ -502,9 +541,14 @@ static void step_state(sv_t *sv, uint32_t now) {
         // they drive would feed current into an unpowered chip (U1401's
         // COLORD0 to COLORD3 into the VIC-II, the CIA controllers through
         // their level shifters). ~RESET stays low, so the 6510 waits.
-        set(sv, SV_OUT_RUN_U1401, true);
-        set(sv, SV_OUT_RUN_CIA1, true);
-        set(sv, SV_OUT_RUN_CIA2, true);
+        // Bring-up (#256): only the controllers in run_mask.
+        set(sv, SV_OUT_RUN_U1401, (c->run_mask & SV_RUN_U1401) != 0);
+        set(sv, SV_OUT_RUN_CIA1, (c->run_mask & SV_RUN_CIA1) != 0);
+        set(sv, SV_OUT_RUN_CIA2, (c->run_mask & SV_RUN_CIA2) != 0);
+        if (c->run_mask != SV_RUN_ALL) {
+            logf_("bring-up: RUN only for%s%s%s", c->run_mask & SV_RUN_U1401 ? " u1401" : "",
+                  c->run_mask & SV_RUN_CIA1 ? " cia1" : "", c->run_mask & SV_RUN_CIA2 ? " cia2" : "");
+        }
         enter(sv, SV_CONTROLLERS, now);
         break;
     }
@@ -513,7 +557,7 @@ static void step_state(sv_t *sv, uint32_t now) {
         // U1401 loads its ROM images from the EEPROM, then all three report
         // ready (#229), all while ~RESET is held low.
         set(sv, SV_OUT_LED_ACT, true);
-        r = sv_hw_controllers_ready(&which);
+        r = sv_hw_controllers_ready(c->run_mask, &which);
         if (r == SV_PENDING && t < c->controllers_timeout_ms) {
             break;
         }
@@ -522,11 +566,11 @@ static void step_state(sv_t *sv, uint32_t now) {
             fault(sv, (sv_error_t)(SV_ERR_U1401_READY + (which ? which - 1 : 0)), now);
             break;
         }
-        if (sv_hw_rom_check(&which) == SV_FAIL) {
+        if ((c->run_mask & SV_RUN_U1401) && sv_hw_rom_check(&which) == SV_FAIL) {
             fault(sv, (sv_error_t)(SV_ERR_ROM_BASIC + (which ? which - 1 : 0)), now);
             break;
         }
-        if (sv_hw_version_check(&which) == SV_FAIL) {
+        if (sv_hw_version_check(c->run_mask, &which) == SV_FAIL) {
             fault(sv, (sv_error_t)(SV_ERR_U1401_VERSION + (which ? which - 1 : 0)), now);
             break;
         }
@@ -566,7 +610,10 @@ static void step_state(sv_t *sv, uint32_t now) {
         if (now - sv->t_power < c->reset_min_ms) {
             break;
         }
-        if (!sv->out[SV_OUT_PLA_ENABLE]) {
+        if (!sv->out[SV_OUT_PLA_ENABLE] || c->hold) {
+            if (c->hold) {
+                logf_("bring-up: held on request");
+            }
             enter(sv, SV_HELD, now);
             break;
         }
@@ -643,6 +690,22 @@ static void step_state(sv_t *sv, uint32_t now) {
         sv->reset_request = false;
         break;
 
+    case SV_REPEAT_OFF:
+        // Repeat mode (#256): everything is off; start again after
+        // repeat_off_ms (rails-down then waits until they read off). The
+        // reset button ends the repeat mode here: the next start-up is a
+        // normal one and stays on.
+        sv->reset_request = false;
+        sv->cold_request = false;
+        if (button_pressed(sv, now)) {
+            sv->cfg.repeat_on_ms = 0;
+            logf_("repeat ended by the reset button after n=%lu", (unsigned long)sv->repeats);
+            enter(sv, SV_BOOT, now);
+        } else if (t >= c->repeat_off_ms) {
+            enter(sv, SV_BOOT, now);
+        }
+        break;
+
     case SV_FAULT:
         sv->reset_request = false;
         sv->cold_request = false;
@@ -695,6 +758,14 @@ void sv_step(sv_t *sv) {
                 sv->t_restart = now + sv->cfg.dip_restart_ms;
             }
         }
+    }
+    // Repeat mode (#256): each power-up lasts repeat_on_ms from POWER_ON,
+    // whatever state it has reached. A fault ends the repeat mode (fault()).
+    if (sv->cfg.repeat_on_ms && sv->out[SV_OUT_POWER_ON] && sv->state != SV_FAULT &&
+        now - sv->t_power >= sv->cfg.repeat_on_ms) {
+        shut_down(sv);
+        logf_("repeat off after_ms=%lu state=%s", (unsigned long)(now - sv->t_power), sv_state_name(sv->state));
+        enter(sv, SV_REPEAT_OFF, now);
     }
     step_state(sv, now);
     update_leds(sv, now);
