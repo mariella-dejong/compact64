@@ -21,46 +21,57 @@
 
 ; Read driver. The RX FIFO, used as four registers, holds the 16 CIA
 ; registers as the CPU prepared them for this cycle: entry n holds registers
-; 4n to 4n + 3, register 4n in bits 0 to 7. IN base GPIO8, IN_COUNT 19:
-; A0 to A3 in bits 0 to 3, R/~W in bit 17, ~CS in bit 18. OUT pins D0 to D7.
-; With ~CS low and R/~W high in the sample, drive the register that A0 to
-; A3 select until PHI2 falls. The CPU writes the image after the previous
-; cycle and then sets interrupt flag 0 (CIA_PIO_IRQ_READY); a read waits for
-; it, so the image only has to be ready by the 6510's data setup time, not
-; when PHI2 rises. Without it by the time PHI2 falls, the read is not
-; driven at all (never into the next cycle). The flag is cleared when PHI2
-; falls. jmp_pin PHI2; mov status: all ones while flag 0 is set. A read
-; takes the image 71 clocks after it sees PHI2 high, whatever the sample
-; time: core 0 (cia_bus_watch_ports()) has until then to show port changes
-; (the delays at `post1` and `post2` are set with the sample time).
+; 4n to 4n + 3, register 4n + k in bits 8 * (k + 1) to 8 * (k + 1) + 7,
+; mod 32 (cia_bus.c: image_word(), the plain word rotated left by 8). IN
+; base GPIO8, IN_COUNT 19 (the pins above read as 0): A0 to A3 in bits 0 to
+; 3, R/~W in bit 17, ~CS in bit 18. OUT pins D0 to D7; OSR and ISR shift
+; left. With ~CS low and R/~W high in the sample, drive the register that
+; A0 to A3 select until PHI2 falls.
+;
+; One instruction picks the byte, so every register is driven at the same
+; time (#247): ISR is built into `out pins, n` with n = 8 * (3 - A1:A0), 0
+; meaning 32, and run with `mov exec`. Shifting left, `out pins, n` drives
+; bits 32 - n to 39 - n of the entry, the byte where image_word() puts the
+; register. ISR gets 16 bits in every cycle, so its low half is that
+; instruction: 011 (OUT) at the end of the last cycle, 00000000 (no delay,
+; destination PINS), ~A1 ~A0, 000.
+;
+; The CPU writes the image after the previous cycle and then sets interrupt
+; flag 0 (CIA_PIO_IRQ_READY); a read waits for it, so the image only has to
+; be ready by the 6510's data setup time, not when PHI2 rises. Without it by
+; the time PHI2 falls, the read is not driven at all (never into the next
+; cycle). The flag is cleared when PHI2 falls. jmp_pin PHI2; mov status: all
+; ones while flag 0 is set. A read takes the image 71 clocks after it sees
+; PHI2 high, whatever the sample time: core 0 (cia_bus_watch_ports()) has
+; until then to show port changes (the delays at `post1` and `post2` are set
+; with the sample time). It drives D0 to D7 at clock 75 and sets their
+; directions at 76.
 .program cia_read
 .fifo txget
 .wrap_target
+    set x, 3
+    in x, 3                 ; OUT, for the instruction in ISR
 public pre:
     wait 1 gpio 24 [31]     ; delays set at load time, see above
 public pre2:
-    nop [7]
+    in null, 8 [7]
     mov osr, pins           ; the access
-    out isr, 2              ; A1, A0: byte in the entry
-    out y, 2                ; A3, A2: entry
-    out null, 13
-    out x, 1                ; R/~W
+    mov x, ~osr
+    in x, 2                 ; ~A1, ~A0: the bit count / 8
+    in null, 3
+    out x, 14               ; ~CS
 public post1:
-    jmp !x done [11]        ; a write
-    out x, 1                ; ~CS
+    jmp x-- done [10]       ; not selected
+    out x, 1                ; R/~W
 public post2:
-    jmp x-- done [12]       ; not selected; a read takes the image 71 clocks after the rise, for core 0
+    jmp !x done [11]        ; a write; a read takes the image 71 clocks after the rise, for core 0
+    out null, 13
+    out y, 2                ; A3, A2: entry
 read:
     mov x, status           ; the image of this cycle is written
     jmp !x not_ready
     mov osr, rxfifo[y]
-    mov y, isr
-shift:
-    jmp !y put
-    out null, 8
-    jmp y-- shift
-put:
-    out pins, 8
+    mov exec, isr           ; out pins, 8 * (3 - A1:A0)
     mov pindirs, ~null
 done:
     wait 0 gpio 24

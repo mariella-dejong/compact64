@@ -32,6 +32,11 @@
 #define SM_RISE 0u
 #define EMPTY_CYCLE (1u << (PIO_FSTAT_RXEMPTY_LSB + SM_CYCLE))
 #define EMPTY_RISE (1u << (PIO_FSTAT_RXEMPTY_LSB + SM_RISE))
+// An image word as the read driver takes it (cia_bus.pio): the plain word
+// (register 4n + k in bits 8k to 8k + 7) rotated left by 8, so that one
+// `out pins` of 8 * (3 - k) bits, shifting left, drives register 4n + k.
+static inline uint32_t image_word(uint32_t w) { return (w << 8) | (w >> 24); }
+
 // The bits of the access word that the rise word does not have yet.
 #define CIA_S_ACCESS ((0xFu << CIA_GPIO_A0) | CIA_S_RW | CIA_S_CS)
 
@@ -130,12 +135,13 @@ void cia_bus_init(void) {
 
     // cia_read: the sample CIA_BUS_SAMPLE_CLOCKS after the rise, and the
     // image still taken 71 clocks after it, as before #247: `mov x, status`
-    // runs CIA_BUS_SAMPLE_CLOCKS + 8 clocks plus the delays at post1 and
-    // post2 after the wait sees PHI2 high.
+    // runs CIA_BUS_SAMPLE_CLOCKS + 10 clocks plus the delays at post1 and
+    // post2 after the wait sees PHI2 high (later only for a sample after
+    // clock 61).
     memcpy(read_ins, cia_read_program_instructions, sizeof(read_ins));
     cia_bus_set_sample(read_ins, cia_read_offset_pre, cia_read_offset_pre2);
     {
-        const uint32_t post = CIA_BUS_SAMPLE_CLOCKS <= 63 ? 63u - CIA_BUS_SAMPLE_CLOCKS : 0u;
+        const uint32_t post = CIA_BUS_SAMPLE_CLOCKS <= 61 ? 61u - CIA_BUS_SAMPLE_CLOCKS : 0u;
         read_ins[cia_read_offset_post1] = with_delay(read_ins[cia_read_offset_post1], post / 2u);
         read_ins[cia_read_offset_post2] = with_delay(read_ins[cia_read_offset_post2], post - post / 2u);
     }
@@ -147,7 +153,7 @@ void cia_bus_init(void) {
     sm_config_set_in_pin_count(&c, CIA_GPIO_CS - CIA_GPIO_A0 + 1);
     sm_config_set_in_shift(&c, false, false, 32);
     sm_config_set_out_pins(&c, CIA_GPIO_D0, 8);
-    sm_config_set_out_shift(&c, true, false, 32);
+    sm_config_set_out_shift(&c, false, false, 32);  // left: see image_word()
     sm_config_set_jmp_pin(&c, CIA_GPIO_PHI2);
     sm_config_set_mov_status(&c, STATUS_IRQ_SET, CIA_PIO_IRQ_READY);
     sm_config_set_clkdiv_int_frac8(&c, 1, 0);
@@ -532,7 +538,8 @@ static void __attribute__((noinline)) __not_in_flash_func(port_a)(const cia_t *c
 // So are the functions it calls, cia_bus_poll() and cia_bus_tod_edge().
 void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_ports(const cia_board_t *board,
                                                                                     uint32_t us, uint32_t run_us) {
-    static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, state, t_poll, t_beat;
+    // ddrs: the upper half of state (DDRA, DDRB) as image_word() puts it.
+    static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, state, ddrs, t_poll, t_beat;
     static uint32_t (*__scratch_y("cia_watch_data") pins_fn)(uint32_t, uint32_t, uint32_t);
     const uint32_t in_mask = board->in_mask, in_mask_hi = board->in_mask_hi, pins_only = board->pins_only;
     const uint32_t t0 = time_us_32();
@@ -561,6 +568,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
             }
             __dmb();
             state = P.state;
+            ddrs = image_word(state & 0xFFFF0000u);
             pins_fn = L.pins_fn;
             fresh = true;
         }
@@ -573,7 +581,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
             if (pins_fn) {
                 const uint32_t levels = state & 0xFFFFu;
                 const uint32_t pins = pins_fn(in, in_hi, levels);
-                pio0->rxf_putget[SM_READ][0] = (pins & (levels | pins_only)) | (state & 0xFFFF0000u);
+                pio0->rxf_putget[SM_READ][0] = image_word(pins & (levels | pins_only)) | ddrs;
                 P.pins = pins;
             }
         }
@@ -657,9 +665,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     uint32_t watch = take_request(cia, &board, k.counters, k.ctrl);
     uint32_t prev = EDGES;
     post_ports(cia, L.levels);
-    pio->rxf_putget[SM_READ][1] = k.counters;
-    pio->rxf_putget[SM_READ][2] = cia_core_tod_word(cia);
-    pio->rxf_putget[SM_READ][3] = k.ctrl;
+    pio->rxf_putget[SM_READ][1] = image_word(k.counters);
+    pio->rxf_putget[SM_READ][2] = image_word(cia_core_tod_word(cia));
+    pio->rxf_putget[SM_READ][3] = image_word(k.ctrl);
     pio->irq = 1u << CIA_PIO_IRQ_MISSED;  // from before the loop
     pio->irq_force = 1u << CIA_PIO_IRQ_READY;
     resync();
@@ -958,20 +966,21 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 show_irq_now();
             }
         show:
-            pio->rxf_putget[SM_READ][1] = k.counters;
-            pio->rxf_putget[SM_READ][3] = k.ctrl;
+            pio->rxf_putget[SM_READ][1] = image_word(k.counters);
+            pio->rxf_putget[SM_READ][3] = image_word(k.ctrl);
             if (chg & (CIA_CORE_PORTS | CIA_CORE_TOD)) {
                 if (chg & CIA_CORE_PORTS) {
                     // The image with core 0's last look, before the ready
                     // flag, as core 0 may be too late for the next read;
                     // then core 0 looks again with the new levels and DDRs.
                     const uint32_t state = cia_core_ports_word(cia, L.levels);
-                    pio->rxf_putget[SM_READ][0] = cia_core_ports_word(cia, P.pins & (L.levels | board.pins_only));
+                    pio->rxf_putget[SM_READ][0] =
+                        image_word(cia_core_ports_word(cia, P.pins & (L.levels | board.pins_only)));
                     P.state = state;
                     ring_core0();
                 }
                 chg &= ~(CIA_CORE_PORTS | CIA_CORE_TOD);
-                pio->rxf_putget[SM_READ][2] = cia_core_tod_word(cia);
+                pio->rxf_putget[SM_READ][2] = image_word(cia_core_tod_word(cia));
             }
             // The ready flag for the read in the next cycle. If PHI2 has
             // fallen again already, that read is over, and the flag would
