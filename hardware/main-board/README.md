@@ -1894,11 +1894,11 @@ the user or replaced by images that are free of these rights.
 
 The supervisor (U1301) programs and controls the controller:
 
-- **Reset:** the supervisor's GPIO45 drives `RUN` through R1404 (1k). R1403
+- **Reset:** the supervisor's GPIO17 drives `RUN` through R1404 (1k). R1403
   (10k) pulls `RUN` to ground, so the controller stays in reset until the
   supervisor drives it high (about 3.0 V). With the supervisor in reset,
   `RUN` stays below 0.6 V.
-- **Programming:** the supervisor's GPIO46 and GPIO47 drive SWCLK and SWDIO
+- **Programming:** the supervisor's GPIO18 and GPIO19 drive SWCLK and SWDIO
   through R1405 and R1406 (33 Ohm). The supervisor writes the firmware to
   the controller's flash over SWD; this also works on a blank chip.
 - **Link:** both microcontrollers share I2C0 on GPIO40 and GPIO41.
@@ -2194,7 +2194,7 @@ and gates #89 and #83 had already freed.
 The supervisor (U1301) programs and controls the controller, the same way
 as the RAM and ROM controller:
 
-- **Reset:** the supervisor's GPIO44 drives `RUN` through R1502 (1k). R1504
+- **Reset:** the supervisor's GPIO16 drives `RUN` through R1502 (1k). R1504
   (10k) pulls `RUN` to ground, so the controller stays in reset until the
   supervisor drives it high.
 - **Programming:** the supervisor's GPIO42 and GPIO43 drive SWCLK and SWDIO
