@@ -5,9 +5,10 @@
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
-#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct;
-#                        its start-up state machine is tested on the host
-#                        first (tools/supervisor/test)
+#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct,
+#                        without and with the virtual drive (#99,
+#                        supervisor-drive); its start-up and the drive are
+#                        tested on the host first (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -170,7 +171,8 @@ stages:
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
                       clocksynth:rp2354b: clocksynth:weact:
-                      supervisor:rp2354b: supervisor:weact:)
+                      supervisor:rp2354b: supervisor:weact:
+                      supervisor-drive:rp2354b: supervisor-drive:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
@@ -200,7 +202,9 @@ stages:
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
                       weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
                       rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
-                      weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz)
+                      weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
+                      rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-150mhz
+                      weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
