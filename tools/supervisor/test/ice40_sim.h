@@ -25,7 +25,7 @@ typedef struct {
     bool creset, ss_now, cdone, match;
     const uint8_t *expect;
     size_t expect_len, received;
-    unsigned after;             // clocks after SPI_SS rose
+    unsigned after;             // clocks after the end of the image
     unsigned loads;             // successful configurations
     int dma_claimed;            // channels held now
     bool spi_released;          // spi_deinit() since the last spi_init()
