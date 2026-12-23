@@ -13,6 +13,11 @@
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). clocksynth builds the example of the Compact64Clock
 # library, which programs the clock synthesizer (#156).
+# <sketch> is u1401, exerciser, cia1, cia2 or ice40-loader. cia1 and cia2
+# build the CIA controller firmware (firmware/cia) for U1501 or U1601 (#182).
+# ice40-loader is the bench sketch that loads U301's configuration into an
+# iCE40 (#86); it embeds u301.bin, which u301_image.py takes from U301_BIN
+# or builds with the OSS CAD Suite (OSS_CAD_SUITE), see README.md.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -76,8 +81,14 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Clock/examples/clocksynth
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    ice40-loader)
+        # Bench loader for U301's iCE40 (#86), with u301.bin embedded.
+        sketch=$here/bench/ice40-loader
+        fqbn=$board,freq=${FREQ:-150}
+        u301=1
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|ice40-loader [port]" >&2
         exit 2
         ;;
 esac
@@ -89,6 +100,12 @@ fi
 extra=()
 if [ -n "${unit:-}" ]; then
     flags="$flags -DCIA_UNIT=$unit"
+fi
+# u301_image.h (u301.bin as a C array) goes into the output folder, not into
+# the repository.
+if [ -n "${u301:-}" ]; then
+    python3 "$here/u301_image.py" "$out/u301"
+    flags="$flags -I$out/u301"
 fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.
@@ -128,6 +145,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Bus" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
+    --library "$here/libraries/Compact64Ice40" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then
