@@ -13,8 +13,9 @@
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
 #                        generated register header matches the README
-#   (not published)      the example of the SD card library Compact64Sd
-#                        (#96), built so that the library compiles
+#   (not published)      the examples of the SD card library Compact64Sd
+#                        (#96) and the virtual Datasette Compact64Tape
+#                        (#101), built so that the libraries compile
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
@@ -55,6 +56,8 @@ trigger:
       - tools/clock/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host tests of the virtual Datasette (Compact64Tape).
+      - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
 
@@ -73,6 +76,8 @@ pr:
       - tools/clock/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host tests of the virtual Datasette (Compact64Tape).
+      - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
 
@@ -170,6 +175,11 @@ stages:
 
           - bash: |
               set -euo pipefail
+              tools/tape/test/run.sh
+            displayName: Host tests of the virtual Datasette
+
+          - bash: |
+              set -euo pipefail
               # The Arduino tools don't run pioasm, so the generated headers are
               # in the repository. Check that they match their .pio sources.
               DATA_DIR=$(arduino-cli config get directories.data 2>/dev/null || echo "${HOME}/.arduino15")
@@ -178,7 +188,8 @@ stages:
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
-                         firmware/supervisor/edge_count.pio; do
+                         firmware/supervisor/edge_count.pio \
+                         firmware/libraries/Compact64Tape/src/c64tape.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2
@@ -216,7 +227,8 @@ stages:
                       exerciser:rp2354b: exerciser:weact:
                       clocksynth:rp2354b: clocksynth:weact:
                       supervisor:rp2354b: supervisor:weact:
-                      sdcard:rp2354b: sdcard:weact:)
+                      sdcard:rp2354b: sdcard:weact:
+                      datasette:rp2354b: datasette:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
