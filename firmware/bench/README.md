@@ -238,7 +238,13 @@ README timing notes, to be replaced by measurements on the prototype (#158).
 2 mA slow by default; the mask picks pins, bits 0 to 7 for D0 to D7 and 8 to
 11 for COLORD0 to COLORD3), `peek <addr>`, `regs` (PIO0 state machine
 registers), `link [clear]` (the I2C target's counters, #229; also in the CIA
-builds, with `link off|on` to stop and start serving it).
+builds, with `link off|on` to stop and start serving it). U1401 also has
+`load` (the direct RAM load's state and counters, #97) and `loadstress
+[passes]` (default 100): core 0 writes all 64 KB of RAM back with its own
+contents, with interrupts off, as a commit of the load does, and prints the
+time per pass. The contents do not change, so a bench run with
+`loadstress` going on must stay at 0 errors: that is the check that a load
+does not disturb the bus loop on core 1.
 
 ## Board under test firmware
 

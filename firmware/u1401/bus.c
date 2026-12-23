@@ -87,6 +87,12 @@ void bus_rebuild_tables(void) {
     }
 }
 
+void bus_poke(uint32_t addr, uint8_t value) {
+    addr &= C64_RAM_SIZE - 1u;
+    bus_ram[addr] = value;
+    *vic_byte(addr) = value;
+}
+
 // Loads `value` into the OSR (and Y, if `y`) of a state machine.
 static void sm_load(PIO pio, uint sm, uint32_t value, bool y) {
     pio_sm_put_blocking(pio, sm, value);
