@@ -1,0 +1,31 @@
+# FatFs
+
+The FAT file system of the SD card library: FatFs by ChaN, a generic FAT
+and exFAT module for small embedded systems.
+
+| | |
+| --- | --- |
+| What | FatFs R0.16: `ff.c`, `ff.h`, `diskio.h`, `ffunicode.c`, `ffconf.h`, `00readme.txt`, `00history.txt` and `LICENSE.txt` from `source/` and the top folder of the archive |
+| Origin | <http://elm-chan.org/fsw/ff/>, archive `ff16.zip` (SHA-256 `99f7dc1f7e095356e4a9e3dbe29959090d8b948afe2bbc5441e52fdf4b85449e`), fetched 2026-12-23 |
+| Licence | The FatFs licence, a BSD-style licence with one condition: keep the copyright notice, the condition and the disclaimer with the source ([`LICENSE.txt`](LICENSE.txt), and the header of each file). It allows inclusion in this Apache-2.0 firmware |
+
+All files are unmodified except `ffconf.h`, the configuration, which keeps
+its original layout and comments. The changes:
+
+| Option | R0.16 | Here | Why |
+| ------ | ----- | ---- | --- |
+| `FF_USE_MKFS` | 0 | `C64SD_MKFS`, default 0 | The host tests format their volumes (`-DC64SD_MKFS=1`); the firmware does not format cards |
+| `FF_USE_LABEL` | 0 | 1 | The volume label, for the selection UI (#97) |
+| `FF_CODE_PAGE` | 932 | 437 | Short names in the US code page, as PCs write them |
+| `FF_USE_LFN` | 0 | 1 | Long file names, in a static buffer (the supervisor uses the card from one task) |
+| `FF_LFN_UNICODE` | 0 | 2 | File names in UTF-8 |
+| `FF_FS_EXFAT` | 0 | 1 | Cards over 32 GB come with exFAT (#96) |
+| `FF_FS_NORTC`, `FF_NORTC_YEAR` | 0, 2025 | 1, 2026 | The supervisor has no clock; written files get 2026-01-01 |
+
+`ffsystem.c` (memory and mutex functions) and the example `diskio.c` are
+left out: neither is needed with this configuration, and the disk
+functions are in `../c64sd_disk.c`.
+
+To update: fetch the new archive, copy the same files, carry the changes
+above over into the new `ffconf.h`, record the version and checksum here,
+and run the host tests (`tools/sd`).
