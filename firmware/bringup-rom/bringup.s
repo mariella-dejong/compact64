@@ -288,6 +288,9 @@ ram_test:
         sta ERRS
         sta ALINES
         sta ALINES+1
+        sta FAILA               ; the zero page test left its pattern here
+        sta FAILA+1
+        sta FAILB
         ldx #$0F
 @clr:   sta REGF,x
         dex
@@ -568,7 +571,8 @@ sum_add:
         rts
 
 sum_test:
-        ; This ROM from $E000 to $FFF5, up to the checksum itself.
+        ; This ROM from $E000 to $FFF5, up to the checksum itself, then
+        ; the vectors at $FFFA to $FFFF (as build.py sums them).
         lda #$E0
         ldx #$FF
         jsr sum_pages
@@ -578,6 +582,11 @@ sum_test:
         iny
         cpy #<INFO_KSUM
         bne @k
+        ldy #$FA
+@v:     lda $FF00,y
+        jsr sum_add
+        iny
+        bne @v
         lda SUM
         sta RB_KSUM
         lda SUM+1
@@ -678,7 +687,7 @@ vic_test:
 @colours:
         ldx #$20                ; $D020 to $D02E: four bits
 @cr:    ldy #$01
-@cp:    lda col_pat+1,y
+@cp:    lda col_pat+2,y         ; $05, $0A: each of the four bits 0 and 1
         sta T1
         sta VIC,x
         lda VIC,x
@@ -1011,7 +1020,15 @@ tod_status:
         jmp set_pass
 @f:     jmp set_fail
 
-; IRQ from CIA 1 timer A ($2000 cycles), for 5 frames.
+; IRQ from CIA 1 timer A ($2000 cycles), for 5 frames: 12 on PAL, 10 on
+; NTSC. Passes with IRQ_MIN to IRQ_MAX_PASS of them. A ~IRQ line that is
+; held low (a short, a pin not set up, the expansion port) would enter the
+; handler again at every RTI and never let this code go on: the handler
+; masks IRQs after IRQ_STUCK entries, so the test ends with that count
+; and fails.
+IRQ_MIN      = 6
+IRQ_MAX_PASS = 20
+IRQ_STUCK    = 32
 irq_test:
         lda #$00
         sta IRQCNT
@@ -1034,8 +1051,10 @@ irq_test:
         lda IRQCNT
         sta RB_IRQS
         ldx #T_IRQ
-        cmp #$02
+        cmp #IRQ_MIN
         bcc @f
+        cmp #IRQ_MAX_PASS+1
+        bcs @f
         jmp set_pass
 @f:     jmp set_fail
 
@@ -1400,7 +1419,15 @@ l_ports:  .byte "CONTROL PORTS", 0
 l_cass:   .byte "CASSETTE KEYS", 0
 
 d_none:   rts
-d_ram:    lda RB_RAM_ERRS
+d_ram:    lda RB_RAM_ALINES       ; an address line: no byte was tested
+          ora RB_RAM_ALINES+1
+          beq @e
+          jsr text
+          .byte "LINES ", 0
+          lda RB_RAM_ALINES
+          ldx RB_RAM_ALINES+1
+          jmp print_word
+@e:       lda RB_RAM_ERRS
           beq @o
           lda RB_RAM_ADDR
           ldx RB_RAM_ADDR+1
@@ -1519,7 +1546,8 @@ colour_bars:
         sta COLOUR
         rts
 
-; Eight solid sprites in the lower border area, in colours 1 to 8.
+; Eight solid sprites on the bottom text row (24; the border hides the
+; rest of them), in colours 1 to 8, below the menu hint on row 23.
 sprites_on:
         ldy #63
         lda #$FF
@@ -1538,7 +1566,7 @@ sprites_on:
         tay
         lda spr8_x,x
         sta VIC+$00,y
-        lda #234
+        lda #242                ; lines 243 to 250 visible
         sta VIC+$01,y
         dex
         bpl @s
@@ -1758,7 +1786,7 @@ loop13: lda $01                 ; motor bit, low = on, every 20 ms
         sta $01
         jsr_free_delay
         jmp loop13
-loop14: lda #$45                ; 440 Hz on PAL (432 Hz on NTSC)
+loop14: lda #$45                ; 440 Hz on PAL (457 Hz on NTSC)
         sta SID+$00
         lda #$1D
         sta SID+$01
@@ -1967,7 +1995,18 @@ row_hi:
 
 irq:    pha
         inc IRQCNT
-        lda CIA1+$0D
+        lda IRQCNT
+        cmp #IRQ_STUCK
+        bcc @ok
+        txa                     ; too many: RTI returns with I set
+        pha
+        tsx                     ; $0101,x: X, $0102,x: A, $0103,x: P
+        lda $0103,x
+        ora #$04
+        sta $0103,x
+        pla
+        tax
+@ok:    lda CIA1+$0D
         pla
         rti
 

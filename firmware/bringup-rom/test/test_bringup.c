@@ -49,6 +49,8 @@ typedef struct {
     uint16_t col_addr;         // a colour RAM cell with a stuck bit
     uint8_t col_mask;
     uint8_t vic_reg, vic_mask; // a VIC-II register bit stuck at 0
+    uint8_t vic_set_reg, vic_set_mask; // a VIC-II register bit stuck at 1 (0: none)
+    bool irq_stuck;            // ~IRQ held low (a short, a pin not set up)
     bool raster_dead;
     bool bank_swap;            // VA14 and VA15 swapped
     bool cia1_missing, cia2_missing;
@@ -143,7 +145,7 @@ static uint8_t vic_read(unsigned r) {
     case 0x1F: return collision() ? 1 : 0;
     default: break;
     }
-    if (r >= 0x20 && r <= 0x2E) return vic[r] | 0xF0;
+    if (r >= 0x20 && r <= 0x2E) return (vic[r] | 0xF0) | (r == F.vic_set_reg ? F.vic_set_mask : 0);
     if (r > 0x2E) return 0xFF;
     uint8_t v = vic[r];
     if (r == F.vic_reg) v &= (uint8_t)~F.vic_mask;
@@ -328,7 +330,7 @@ static void step(void) {
     cia_clock(&cia2);
     cycle++;
     pins &= ~(M6502_IRQ | M6502_NMI);
-    if (!F.cia1_missing && cia_irq(&cia1)) pins |= M6502_IRQ;
+    if ((!F.cia1_missing && cia_irq(&cia1)) || F.irq_stuck) pins |= M6502_IRQ;
     if (!F.cia2_missing && cia_irq(&cia2)) pins |= M6502_NMI;
 }
 
@@ -405,6 +407,9 @@ static void test_good(bool ntsc) {
     check(l == (ntsc ? 263u : 312u), "%s: %u lines", what, l);
     check(RB(RB_RAM_ERRS) == 0 && RB(RB_RAM_BLOCKS) == 0 && RB(RB_RAM_BLOCKS + 1) == 0, "%s: no RAM errors", what);
     check(RB(RB_RAM_HIGH_SKIPPED) == 0, "%s: RAM under the ROMs tested", what);
+    check(RB(RB_RAM_ADDR) == 0 && RB(RB_RAM_ADDR + 1) == 0 && RB(RB_RAM_BITS) == 0,
+          "%s: no leftover bad address in the result block (%02x%02x %02x)", what, RB(RB_RAM_ADDR + 1),
+          RB(RB_RAM_ADDR), RB(RB_RAM_BITS));
     check((unsigned)(RB(RB_KSUM) | RB(RB_KSUM + 1) << 8) == BRINGUP_KERNAL_SUM, "%s: ROM sum", what);
     check((unsigned)(RB(RB_CSUM) | RB(RB_CSUM + 1) << 8) == BRINGUP_CHAR_SUM, "%s: character ROM sum", what);
     unsigned s1 = 0, s2 = 0;
@@ -432,6 +437,11 @@ static void test_good(bool ntsc) {
     check(screen_has("FIRE ON PORT 2: SCOPE LOOPS"), "%s: menu hint", what);
     check((colram[3 * 40 + 18] & 0x0F) == 5, "%s: PASS in green", what);
     check(vic[0x15] == 0xFF, "%s: eight sprites on", what);
+    // They do not cover the hint on row 23 (lines 235 to 242; a sprite at
+    // Y shows on lines Y+1 to Y+21) and still show above the border (251).
+    bool below = true;
+    for (unsigned i = 0; i < 8; i++) below &= vic[0x01 + 2 * i] >= 242 && vic[0x01 + 2 * i] + 1 <= 250;
+    check(below, "%s: the sprites are below the hint, on row 24", what);
     check(n_gate_on >= 1, "%s: a tone", what);
     check((vic[0x11] & 0x10) && vic[0x18] == 0x14, "%s: display on, screen $0400", what);
     // The colour bars: colours 0 to 15 from column 4.
@@ -453,6 +463,9 @@ static void test_faults(void) {
         {"RAM address line A13 stuck", {.alias_a13 = true}, BIT(RAM), 0},
         {"colour RAM bit 2 stuck", {.col_addr = 0xD9A5, .col_mask = 0x04}, BIT(COLOR), 0},
         {"VIC-II register bit stuck", {.vic_reg = 0x05, .vic_mask = 0x08}, BIT(VIC), 0},
+        {"border colour bit 0 stuck at 1", {.vic_set_reg = 0x20, .vic_set_mask = 0x01}, BIT(VIC), 0},
+        {"background colour bit 2 stuck at 1", {.vic_set_reg = 0x21, .vic_set_mask = 0x04}, BIT(VIC), 0},
+        {"~IRQ held low", {.irq_stuck = true}, BIT(IRQ), 0},
         {"raster counter dead", {.raster_dead = true}, BIT(RASTER), 0},
         {"VA14 and VA15 swapped", {.bank_swap = true}, BIT(BANK), 0},
         // The floating bus reads $FF: the port lines look idle.
@@ -495,6 +508,13 @@ static void test_faults(void) {
     check((RB(RB_RAM_ALINES) | RB(RB_RAM_ALINES + 1) << 8) == 0x2000, "A13 stuck: address lines %02x%02x",
           RB(RB_RAM_ALINES + 1), RB(RB_RAM_ALINES));
     check(RB(RB_RAM_HIGH_SKIPPED) == 1, "A13 stuck: full test skipped");
+    check(strstr(screen_row(3), "FAIL LINES 2000") != NULL, "A13 stuck: RAM row '%s'", screen_row(3));
+    // ~IRQ held low: the handler masks IRQs after 32 entries, the test fails.
+    memset(&F, 0, sizeof(F));
+    F.irq_stuck = true;
+    machine_reset();
+    run_tests(40000000);
+    check(RB(RB_IRQS) == 32 && STATUS(T_IRQ) == BRINGUP_ST_FAIL, "~IRQ held low: %u IRQs, FAIL", RB(RB_IRQS));
     // RAM at $C000 bad: the part under the ROMs is not tested.
     memset(&F, 0, sizeof(F));
     F.ram_lo = 0xC800;

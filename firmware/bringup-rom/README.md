@@ -71,13 +71,14 @@ usable yet:
      are tested from a copy of the test at `$C000`, with `$01` = `$34`.
 4. **Colour RAM** (cyan): the low four bits of `$D800` to `$DBFF`, four
    patterns. The upper four bits are open and ignored.
-5. **Checksums:** this ROM (`$E000` to `$FFF5`) and the character ROM, read at
+5. **Checksums:** this ROM (`$E000` to `$FFF5`, then the vectors at `$FFFA`
+   to `$FFFF`) and the character ROM, read at
    `$D000` with `CHAREN` low. Both are Fletcher-16 sums, so bytes in the wrong
    place count. They are compared with the values that `build.py` stored at
    `$FFF6` and `$FFF8`. The BASIC area's sum is reported only.
 6. **VIC-II registers:** sprite positions, `$D010`, `$D015`, `$D017`,
    `$D01B` to `$D01D` with four patterns. The colour registers are tested
-   with two (four bits).
+   with `$05` and `$0A`, so each of their four bits is 0 once and 1 once.
 7. **Raster lines:** the highest raster line gives the lines per frame: 312
    (PAL), 263 or 262 (NTSC). Until this works, waits are timed delays.
 8. **CIA 1 and CIA 2:**
@@ -87,7 +88,13 @@ usable yet:
    - **TOD:** 50 Hz on PAL, 60 Hz on NTSC. After 0.3 s it must show 1 to 5
      tenths.
    - **Interrupts:** CIA 1's timer A must raise IRQs, and CIA 2's must raise
-     NMIs, at least two in 5 frames each.
+     NMIs, at least two in 5 frames each; for the IRQs 6 to 20 (12 on PAL,
+     10 on NTSC). A `~IRQ` line held low would make the CPU take the IRQ
+     again at every `RTI`: after 32 entries the handler returns with IRQs
+     masked, so the test ends with 32 and fails instead of hanging. Do not
+     press RESTORE while the tests run: an NMI then writes to the stack in
+     the zero page test, and in the RAM test under the ROMs the CPU would
+     take the NMI vector from RAM that holds a test pattern.
 9. **VIC-II banks:**
    - **Set-up:** each bank b has a screen at +$0800 with one solid character
      in row 0, column 10 b, and a solid sprite. Banks 1 and 3 have no
@@ -103,10 +110,11 @@ usable yet:
 
 Then it shows the results. Each row has a label, a status (PASS in green,
 FAIL in red, SKIP in yellow, `----` for a value that is only reported) and
-details. The details are the first bad address and bits, the sums, the
+details. The details are the first bad address and bits (or `LINES` and the
+bad address lines, when the address line test failed), the sums, the
 lines, the bank matrix (`1248` when right), the CIA flags, the counts and
-the port values. Below them come the 16 colours, eight sprites in the lower
-border area and a 0.3 s tone of 440 Hz. Fire on control port 2 then opens
+the port values. Below them come the 16 colours, eight sprites on the
+bottom row (below the hint on row 23) and a 0.3 s tone of 440 Hz. Fire on control port 2 then opens
 the menu of scope loops.
 
 On the 8565 at 985 kHz the tests take about 8.3 s, most of it the RAM test.

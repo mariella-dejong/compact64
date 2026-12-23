@@ -118,7 +118,7 @@ def main():
     csum = fletcher(chars)
     image[CSUM] = csum & 0xFF
     image[CSUM + 1] = csum >> 8
-    ksum = fletcher(image[:KSUM])
+    ksum = fletcher(image[:KSUM] + image[0x1FFA:0x2000])  # with the vectors, as sum_test
     image[KSUM] = ksum & 0xFF
     image[KSUM + 1] = ksum >> 8
     if csum in (0x0000, 0xFFFF) or ksum in (0x0000, 0xFFFF):
