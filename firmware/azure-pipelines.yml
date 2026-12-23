@@ -5,8 +5,9 @@
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
-#   (not published)      the example of the SD card library Compact64Sd
-#                        (#96), built so that the library compiles
+#   (not published)      the examples of the SD card library Compact64Sd
+#                        (#96) and the virtual Datasette Compact64Tape
+#                        (#101), built so that the libraries compile
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
@@ -128,7 +129,8 @@ stages:
               test -x "${PIOASM}"
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
-                         firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio; do
+                         firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
+                         firmware/libraries/Compact64Tape/src/c64tape.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2
@@ -146,7 +148,8 @@ stages:
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
-                      sdcard:rp2354b: sdcard:weact:)
+                      sdcard:rp2354b: sdcard:weact:
+                      datasette:rp2354b: datasette:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
