@@ -43,12 +43,15 @@ extern "C" {
 // ---- Clocks ---------------------------------------------------------------------
 
 // PHI2 of the two standards of the Compact 64 (#156) and of other machines
-// that write .tap files, in Hz. PAL: 17.734475 MHz / 18; NTSC: 14.31818 MHz / 14.
-#define C64TAPE_PAL_PHI2_HZ 985248u
+// that write .tap files, in Hz, rounded to whole hertz as in the clock
+// library (C64CLOCK_PAL_PHI0_HZ, C64CLOCK_NTSC_PHI0_HZ). PAL: 17734475 / 18
+// = 985248.6 Hz; NTSC: 11250000 / 11 = 1022727.3 Hz. The rounding is below
+// 0.6 ppm, far less than a Datasette's speed varies.
+#define C64TAPE_PAL_PHI2_HZ 985249u
 #define C64TAPE_NTSC_PHI2_HZ 1022727u
 
 // The clock of the machine that recorded the tape, from the header's
-// platform and video standard: C64 PAL 985248, NTSC 1022727, old NTSC
+// platform and video standard: C64 PAL 985249, NTSC 1022727, old NTSC
 // 1022730, PAL-N 1023440; VIC-20 PAL 1108405, NTSC 1022727; C16 and Plus/4
 // PAL 886724, NTSC 894886. Anything else: C64 PAL.
 uint32_t c64tape_recording_hz(uint8_t platform, uint8_t video);
