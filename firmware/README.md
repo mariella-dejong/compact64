@@ -139,7 +139,12 @@ storage class, is in `libraries/Compact64SdUsb`, with the example
 - **Back to the firmware:** at once when the PC ejects the drive or is
   unplugged; when the firmware withdraws it (`c64msc_allow(false)`, for
   example when the C64 is switched on, as the issue suggests), once the PC
-  has not read or written for 1 s. Everything the PC wrote is on the card
+  allows medium removal and has not read or written for 1 s. A PC that
+  keeps the volume mounted (Linux prevents removal then, because it keeps
+  file system data in its cache) keeps the card, and `c64msc_pc_holds()`
+  tells the firmware to ask the user to eject it on the PC.
+  `c64msc_take_back()` takes it at once, like pulling a USB stick, for an
+  explicit user action only. Everything the PC wrote is on the card
   before the acquire hook mounts it again. A PC that is still attached
   after ejecting gets the drive again only after it is plugged in again
   or loads it.
@@ -147,6 +152,16 @@ storage class, is in `libraries/Compact64SdUsb`, with the example
   CMD18), its writes through a buffer of 8 blocks (one CMD25), written out
   at the end of every write command. On the card side 1 MB takes about
   0.35 s at 25 MHz, more than USB full speed carries (about 1 MB/s).
+- **Timing:** the card work for the PC runs in the USB task on core 0, an
+  interrupt that `c64msc_usb_begin()` sets to the lowest priority. While
+  the PC reads or writes, core 0's main loop can wait for one card command:
+  a few ms, up to 500 ms when the card is busy with its own housekeeping.
+  Interrupts at the default priority still run, so the supervisor (#48)
+  keeps anything with a deadline (rail checks, the reset button, power
+  loss) in an interrupt or on core 1.
+- **Both cores:** the release hook takes the SD card lock with
+  `c64sd_lock_try()` and answers "not yet" while the other core holds it;
+  the acquire hook mounts under the lock.
 - **USB stack:** Arduino-Pico's own (the default "Pico SDK" stack, and its
   MSC class, as its FatFSUSB library uses it) is what the pipeline builds:
   it needs no change of the supervisor's board options, and keeps `Serial`
