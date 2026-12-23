@@ -63,6 +63,8 @@ static struct {
     uint32_t boot_ms;    // reset to READY
     bool booted;
     uint32_t t_keys;     // keys typed: the editor takes them a little later
+    bool irq_off;        // the KERNAL's interrupt stopped (no jiffy ticks)
+    uint32_t t_tick;     // the last tick of the jiffy clock
     unsigned resets;
     // Poke records
     unsigned pokes, low_pokes_after_vectors;
@@ -159,6 +161,12 @@ static void c64_tick(void) {
     }
     if (c.running && !c.booted && now - c.t_reset >= 500 + c.boot_ms) {
         c64_at_ready();
+    }
+    // The KERNAL's interrupt every 20 ms (PAL) once running: the jiffy
+    // clock counts at its start.
+    if (c.running && !c.irq_off && now % 20 == 7) {
+        ram[0xA2]++;
+        c.t_tick = now;
     }
     // The editor takes typed keys after a few ms; the program then runs
     // with the cursor off.
@@ -382,6 +390,8 @@ static void test_run_modes(void) {
     CHECK((ram[0x2D] | ram[0x2E] << 8) == end && (ram[0xAE] | ram[0xAF] << 8) == end && ram[0xBA] == 8,
           "VARTAB, EAL = end, FA = 8");
     CHECK(!memcmp(&ram[0x0277], "RUN\r", 4), "RUN typed");
+    CHECK(t.stats.commit_tick_ms >= 4 && t.stats.commit_tick_ms <= 8,
+          "copied in the quiet time after the KERNAL's interrupt: %u ms after it", t.stats.commit_tick_ms);
     run_ms(30);
     CHECK((status().flags & UL_FLAG_STARTED), "started once the editor took the keys");
 
@@ -397,6 +407,7 @@ static void test_run_modes(void) {
     st = wait_commit(7000);
     CHECK(st.state == UL_STATE_ERROR && st.error == UL_E_NO_READY, "no reset after BEGIN: no READY (%s)",
           ul_error_name(st.error));
+    before[0xA2] = ram[0xA2];  // the jiffy clock runs
     CHECK(!memcmp(before, ram, sizeof(before)), "the RAM is untouched");
 
     // Autostart over the vectors: the vectors come last.
@@ -411,6 +422,22 @@ static void test_run_modes(void) {
     CHECK(st.state == UL_STATE_COMMITTED, "committed: %u %s", st.state, ul_error_name(st.error));
     CHECK(c.vectors_last, "the vectors are written last");
     CHECK(!memcmp(&ram[0x02A7], prog, 1000) && ram[0xC6] == 0 && ram[0x0277] == '\r', "Return typed and taken");
+
+    // With the interrupt off (no jiffy ticks), the commit goes ahead after
+    // 100 ms without one.
+    c64_power_on();
+    u1401_reset();
+    fill(prog, 500, 13);
+    CHECK(send(10, 0xC000, prog, 500, &s) == UL_OK, "sent");
+    c64_reset(NULL);
+    run_ms(950);
+    c.irq_off = true;
+    CHECK(ul_commit(&link, 10, UL_MODE_NONE, 0, s.crc32) == UL_OK, "COMMIT");
+    run_ms(50);
+    CHECK(status().state == UL_STATE_WAITING, "waits for an interrupt first");
+    st = wait_commit(3000);
+    CHECK(st.state == UL_STATE_COMMITTED && t.stats.commit_tick_ms > 100,
+          "then copies without one: %s, %u ms after the last", ul_error_name(st.error), t.stats.commit_tick_ms);
 
     // SYS for the launcher, and none.
     c64_power_on();
@@ -443,6 +470,7 @@ static void test_run_modes(void) {
     CHECK(ul_commit(&link, 6, UL_MODE_BASIC, 0, s.crc32) == UL_OK, "COMMIT");
     st = wait_commit(3000);
     CHECK(st.state == UL_STATE_ERROR && st.error == UL_E_POINTERS, "TXTTAB not $0801: %s", ul_error_name(st.error));
+    before[0xA2] = ram[0xA2];  // the jiffy clock runs
     CHECK(!memcmp(before, ram, sizeof(before)), "the RAM is untouched");
     // The same for a machine code program: TXTTAB is checked in every mode.
     c64_power_on();
@@ -461,6 +489,7 @@ static void test_run_modes(void) {
     run_ms(950);
     CHECK(ul_commit(&link, 9, UL_MODE_SYS, 0xC000, s.crc32) == UL_OK, "COMMIT");
     t.ready = true;  // READY held, then a key comes in before the commit runs
+    t.cfg.tick_delay_ms = 0;
     ram[0xC6] = 1;
     c64load_poll(&t, now);
     CHECK(status().error == UL_E_POINTERS, "a key in the buffer: POINTERS");
@@ -473,6 +502,7 @@ static void test_run_modes(void) {
     CHECK(ul_commit(&link, 7, UL_MODE_RAW, 0, s.crc32 ^ 1) == UL_OK, "COMMIT");
     st = status();
     CHECK(st.state == UL_STATE_ERROR && st.error == UL_E_FILE_CRC, "file CRC: %s", ul_error_name(st.error));
+    before[0xA2] = ram[0xA2];  // the jiffy clock runs
     CHECK(!memcmp(before, ram, sizeof(before)), "the RAM is untouched");
 }
 

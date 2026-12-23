@@ -89,6 +89,42 @@ static void load_start() {
     c64load_init(&load, &cfg);
 }
 
+// loadstress (#268): 0 off, 1 RAM, 2 the staging buffer only.
+static uint32_t stress_mode, stress_left, stress_done, stress_worst_us;
+
+static void print_stress() {
+    static const char *const modes[] = {"off", "ram", "scratch"};
+    Serial.printf("loadstress mode=%s passes=%lu left=%lu worst_pass_us=%lu\n", modes[stress_mode],
+                  (unsigned long)stress_done, (unsigned long)stress_left, (unsigned long)stress_worst_us);
+}
+
+static void stress_pass() {
+    if (!stress_mode) {
+        return;
+    }
+    const uint32_t saved = save_and_disable_interrupts();
+    const uint32_t t1 = time_us_32();
+    if (stress_mode == 1) {
+        for (uint32_t a = 0; a < C64_RAM_SIZE; a++) {
+            bus_poke(a, bus_ram[a]);
+        }
+    } else {
+        volatile uint8_t *const st = load_stage;
+        for (uint32_t a = 0; a < C64LOAD_STAGE_SIZE; a++) {
+            const uint8_t v = st[a];
+            st[a] = v;
+            st[a ^ 0x8000u] = st[a ^ 0x8000u];
+        }
+    }
+    const uint32_t dt = time_us_32() - t1;
+    restore_interrupts(saved);
+    stress_worst_us = dt > stress_worst_us ? dt : stress_worst_us;
+    stress_done++;
+    if (stress_left && !--stress_left) {
+        stress_mode = 0;
+    }
+}
+
 static void print_load() {
     const c64load_stats_t &s = load.stats;
     Serial.printf("load state=%u session=%u next=%u error=%u ready=%d begins=%lu chunks=%lu chunk_errors=%lu "
@@ -185,25 +221,32 @@ static void handle_command(char *line) {
         // load: the direct RAM load's state and counters (#97).
         print_load();
     } else if (!strcmp(cmd, "loadstress")) {
-        // loadstress [passes]: core 0 writes all 64 KB of RAM back with its
-        // own contents, as a commit does (interrupts off, bus_poke), while
-        // the bench runs: the bench's error counts show whether core 1's
-        // bus loop notices. The contents do not change.
-        const unsigned passes = arg ? strtoul(arg, nullptr, 0) : 100;
-        uint32_t worst = 0;
-        const uint32_t t0 = time_us_32();
-        for (unsigned p = 0; p < passes; p++) {
-            const uint32_t saved = save_and_disable_interrupts();
-            const uint32_t t1 = time_us_32();
-            for (uint32_t a = 0; a < C64_RAM_SIZE; a++) {
-                bus_poke(a, bus_ram[a]);
-            }
-            const uint32_t dt = time_us_32() - t1;
-            restore_interrupts(saved);
-            worst = dt > worst ? dt : worst;
+        // loadstress ram|scratch [passes] | off: core 0 runs passes of 64 KB
+        // with interrupts off, as a commit does, one pass per turn of
+        // loop(), so that the console stays free for the bench (#268).
+        // `ram` writes each byte of RAM back with bus_poke(); a 6510 write
+        // that lands between the read and the write is lost, so a few
+        // errors are expected there. `scratch` makes the same traffic on
+        // the staging buffer only and leaves RAM alone. Passes 0: until
+        // `loadstress off`. Without arguments: the state.
+        const char *n = strtok(nullptr, " \t");
+        if (arg && (!strcmp(arg, "ram") || !strcmp(arg, "scratch"))) {
+            stress_mode = !strcmp(arg, "ram") ? 1 : 2;
+            stress_left = n ? strtoul(n, nullptr, 0) : 100;
+            stress_done = 0;
+            stress_worst_us = 0;
+            Serial.println("ok");
+        } else if (arg && !strcmp(arg, "off")) {
+            stress_mode = 0;
+            Serial.println("ok");
+        } else {
+            print_stress();
         }
-        Serial.printf("loadstress passes=%u total_us=%lu worst_pass_us=%lu\n", passes,
-                      (unsigned long)(time_us_32() - t0), (unsigned long)worst);
+    } else if (!strcmp(cmd, "vicdiff")) {
+        // vicdiff [repair]: bytes where the VIC-II's copy differs from RAM.
+        const bool repair = arg && !strcmp(arg, "repair");
+        Serial.printf("vicdiff mismatches=%lu%s\n", (unsigned long)bus_vic_mismatches(repair),
+                      repair ? " repaired" : "");
 #endif
     } else {
         Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] peek addr regs"
@@ -211,7 +254,7 @@ static void handle_command(char *line) {
                        " link [clear]"
 #endif
 #if U1401_LOAD
-                       " load loadstress [passes]"
+                       " load loadstress [ram|scratch [passes]|off] vicdiff [repair]"
 #endif
         );
     }
@@ -260,6 +303,7 @@ void loop() {
     }
 #if U1401_LOAD
     c64load_poll(&load, millis());
+    stress_pass();
 #endif
     if (!BUS_TRACE_PINS && millis() - last_beat >= 500) {
         last_beat = millis();

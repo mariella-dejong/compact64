@@ -19,6 +19,7 @@
 #define PNTR 0xD3u    // cursor column
 #define TBLX 0xD6u    // cursor row
 #define HIBASE 0x0288u
+#define TIME_LO 0xA2u // jiffy clock, low byte: counts at the start of the interrupt
 #define KEYD 0x0277u  // keyboard buffer, 10 bytes
 #define VECTORS_LO 0x0300u
 #define VECTORS_HI 0x0334u
@@ -66,6 +67,9 @@ void c64load_default_config(c64load_config_t *cfg) {
     cfg->ready_timeout_ms = 5000;
     cfg->ready_ms = 200;
     cfg->sample_ms = 10;
+    cfg->tick_delay_ms = 4;
+    cfg->tick_late_ms = 8;
+    cfg->tick_timeout_ms = 100;
 }
 
 void c64load_init(c64load_t *t, const c64load_config_t *cfg) {
@@ -353,6 +357,20 @@ static void commit_at_ready(c64load_t *t) {
     t->stats.commits++;
 }
 
+// Right after the KERNAL's interrupt, see c64load.h; or at any time if
+// there is no wait, or no interrupt seen for tick_timeout_ms (the
+// interrupt off: nothing writes then).
+static bool in_quiet_time(const c64load_t *t, uint32_t now) {
+    if (!t->cfg.tick_delay_ms) {
+        return true;
+    }
+    if (!t->tick_seen || now - t->t_tick > t->cfg.tick_timeout_ms) {
+        return now - t->t_commit > t->cfg.tick_timeout_ms;
+    }
+    const uint32_t since = now - t->t_tick;
+    return since >= t->cfg.tick_delay_ms && since <= t->cfg.tick_late_ms;
+}
+
 void c64load_poll(c64load_t *t, uint32_t now) {
     // READY detector, a few RAM reads every sample_ms.
     if (now - t->t_sample >= t->cfg.sample_ms) {
@@ -363,6 +381,14 @@ void c64load_poll(c64load_t *t, uint32_t now) {
             t->t_ready = now;
         }
         t->ready = sig && now - t->t_ready >= t->cfg.ready_ms;
+    }
+    // The KERNAL's interrupt, from the jiffy clock: every pass, so that the
+    // tick is seen within the main loop's time.
+    const uint8_t jiffy = peek(t, TIME_LO);
+    if (jiffy != t->jiffy) {
+        t->jiffy = jiffy;
+        t->tick_seen = true;
+        t->t_tick = now;
     }
     if (t->typed && !t->started && peek(t, NDX) == 0) {
         t->started = true;  // the editor took the keys: the program runs
@@ -398,8 +424,9 @@ void c64load_poll(c64load_t *t, uint32_t now) {
         t->state = C64LOAD_COMMITTED;
         t->commit_pending = false;
         t->stats.raw_commits++;
-    } else if (t->ready && t->was_not_ready) {
+    } else if (t->ready && t->was_not_ready && in_quiet_time(t, now)) {
         commit_at_ready(t);
+        t->stats.commit_tick_ms = t->tick_seen ? now - t->t_tick : ~0u;
     } else if (now - t->t_commit > t->cfg.ready_timeout_ms) {
         fail(t, C64LOAD_E_NO_READY);
     }

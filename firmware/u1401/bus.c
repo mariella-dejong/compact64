@@ -89,8 +89,30 @@ void bus_rebuild_tables(void) {
 
 void bus_poke(uint32_t addr, uint8_t value) {
     addr &= C64_RAM_SIZE - 1u;
-    bus_ram[addr] = value;
-    *vic_byte(addr) = value;
+    volatile uint8_t *const ram = &bus_ram[addr];
+    volatile uint8_t *const vic = vic_byte(addr);
+    *ram = value;
+    // Core 1 writes bus_ram first and the VIC-II's copy second. If it wrote
+    // this byte meanwhile, its value is in bus_ram: copy what bus_ram holds
+    // until it stays, so that both copies end up the same.
+    uint8_t v;
+    do {
+        v = *ram;
+        *vic = v;
+    } while (*ram != v);
+}
+
+uint32_t bus_vic_mismatches(bool repair) {
+    uint32_t n = 0;
+    for (uint32_t a = 0; a < C64_RAM_SIZE; a++) {
+        if (*vic_byte(a) != bus_ram[a]) {
+            n++;
+            if (repair) {
+                bus_poke(a, bus_ram[a]);
+            }
+        }
+    }
+    return n;
 }
 
 // Loads `value` into the OSR (and Y, if `y`) of a state machine.

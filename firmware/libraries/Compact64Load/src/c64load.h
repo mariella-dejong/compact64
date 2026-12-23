@@ -40,6 +40,18 @@
 // because the KERNAL's RAMTAS clears pages 0 and 2 right after the reset.
 // So a commit at READY needs a reset of the C64 after BEGIN, which the
 // supervisor always gives.
+//
+// Concurrent writes. The 6510 keeps running during a commit. At READY it
+// waits for a key in the editor's loop, which writes BLNSW ($CC) and
+// $0292 and nothing else, and every 1/60 s or 1/50 s the KERNAL's
+// interrupt writes the zero page, pages 2 and 3 (keyboard), the stack and
+// the cursor's screen and colour RAM bytes. The commit therefore copies in
+// the quiet time right after an interrupt (tick_delay_ms): a copy of 64 KB
+// takes about 5 ms at 300 MHz, and the next interrupt is 16 ms or more
+// away. A file that covers $CC or $0292 has those bytes overwritten by the
+// editor's loop; no normal program loads there. RAW commits (the
+// launcher's mailbox) copy at once: the launcher does not write its answer
+// area while it waits for the answer.
 
 #ifndef C64LOAD_H
 #define C64LOAD_H
@@ -119,10 +131,18 @@ typedef struct {
     uint32_t ready_timeout_ms; // a commit gives up if READY does not come (5000)
     uint32_t ready_ms;         // READY must hold this long (200)
     uint32_t sample_ms;        // READY detector period (10)
+    // The commit at READY waits for the KERNAL's interrupt (TIME, $A0 to
+    // $A2, counts at its start) and copies tick_delay_ms to tick_late_ms
+    // after it: the interrupt, which writes pages 0 to 3 and the screen, is
+    // over by then, and the next one is 16 ms or more away. 0: no wait.
+    uint32_t tick_delay_ms;    // 4
+    uint32_t tick_late_ms;     // 8
+    uint32_t tick_timeout_ms;  // no tick for this long: copy without it (100)
 } c64load_config_t;
 
 typedef struct {
     uint32_t begins, chunks, chunk_errors, commits, raw_commits, errors, peeks, status_reads;
+    uint32_t commit_tick_ms;   // the last commit at READY: ms after the interrupt (or ~0u: none seen)
 } c64load_stats_t;
 
 typedef struct {
@@ -143,6 +163,10 @@ typedef struct {
     // READY detector
     bool ready, was_not_ready;
     uint32_t t_ready, t_sample;
+    // The KERNAL's interrupt: the last value of $A2 and when it changed
+    uint8_t jiffy;
+    bool tick_seen;
+    uint32_t t_tick;
     // After a start mode: the typed keys were taken
     bool typed, started;
     // PEEK
