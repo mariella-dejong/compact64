@@ -308,8 +308,10 @@ Findings, at PAL and 100 % unless stated:
   so that sample always sees `~CS` high: 15 to 107 ns too early. The bench
   drives `~CS` in phase 1 and could not show this. The 6526 times a read
   from the later of `PHI2` rising and `~CS` falling, so the firmware has to
-  wait for `~CS` while `PHI2` is high; the register read then still has
-  about 100 ns to spare (44 ns at NTSC and 110 %).
+  wait for `~CS` while `PHI2` is high (#247). The register read leaves 58
+  ns (40 ns at NTSC), and 2 ns too few at NTSC and 110 %: the read driver
+  takes 3 PIO clocks longer for each byte it skips in its FIFO entry, up to
+  300 ns from the rise to D.
 - **VIC-II bank switch:** with the 1.5k pull-ups (#214) and 40 pF a
   released `~VA14` or `~VA15` leaves 50 ns, with 100 pF only 5 ns, and less
   than nothing at 110 %. U1401 could take the bank from the write to

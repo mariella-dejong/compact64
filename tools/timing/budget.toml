@@ -536,11 +536,11 @@ source = "ciapio"
 desc = "PHI2 rise to the one sample of A0 to A3, R/~W and ~CS (2-clock input synchroniser plus up to one clock, 300 MHz)"
 
 [param."cia.read_drive"]
-min = 237
-max = 254
+min = 267
+max = 300
 kind = "firmware"
 source = "ciapio"
-desc = "PHI2 rise to D driven in a read (wait of 62 clocks, about 10 instructions and the synchroniser, 300 MHz), if the register image is ready"
+desc = "PHI2 rise to D driven in a read, if the register image is ready: 80 to 90 PIO clocks at 300 MHz (2 to 3 in the synchroniser, mov pindirs 77 clocks after the wait sees PHI2 high plus 3 for each byte the shift loop skips, 0 to 3, and 1 until the pins change)"
 
 [param."cia.fall_sample_lag"]
 min = 0
