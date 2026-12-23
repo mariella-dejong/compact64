@@ -217,6 +217,11 @@ void c64img_tap_stream(const c64img_tap_t *tap, c64img_tap_stream_t *s);
 // version 0 zero byte counts as 256 * 8 cycles, its unknown length.
 uint32_t c64img_tap_next(c64img_tap_stream_t *s);
 
+// The offset in the data of the next byte the stream reads, and a jump to
+// such an offset (rewind and wind, #101). Seeking clears an error.
+uint32_t c64img_tap_tell(const c64img_tap_stream_t *s);
+void c64img_tap_seek(c64img_tap_stream_t *s, uint32_t offset);
+
 #ifdef __cplusplus
 }
 #endif
