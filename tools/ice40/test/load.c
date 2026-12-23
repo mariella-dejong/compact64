@@ -11,8 +11,9 @@
 //   - no clock within 1200 us after CRESET_B rises;
 //   - at least 8 clocks with SPI_SS high, then SPI_SS low and the image,
 //     byte for byte;
-//   - SPI_SS high after the image, at least 100 clocks before CDONE is
-//     read, and at least 49 clocks after CDONE is high.
+//   - SPI_SS still low for at least 100 clocks after the image, then
+//     SPI_SS high before CDONE is read (appendix A, table A.1 and its
+//     sample code), and at least 49 clocks after CDONE is high.
 //
 // It also runs the failure cases: an image the iCE40 rejects, CDONE stuck
 // high, a slow CDONE, bad arguments, no free DMA channel, and retries.
@@ -63,14 +64,15 @@ static struct {
     // Faults to put in
     bool reject;           // the CRC fails: CDONE never rises
     bool cdone_stuck;      // CDONE high all the time (wiring)
-    unsigned cdone_after;  // clocks after SPI_SS rises before CDONE goes high
+    unsigned cdone_after;  // clocks after the image before CDONE goes high
     // State
     enum state state;
     bool creset, ss;
     uint64_t creset_fall, creset_rise;
     unsigned dummy_clocks, after_clocks, clocks_at_cdone;
     bool cdone, cdone_read_high;
-    unsigned cdone_reads_before;  // clocks after SPI_SS rose when CDONE was first read
+    unsigned cdone_reads_before;  // clocks after the image when CDONE was first read high
+    unsigned ss_rose_after;       // clocks after the image when SPI_SS rose
     size_t received;
     const uint8_t *expect;
     size_t expect_len;
@@ -123,6 +125,7 @@ static void model_pins(void) {
         m.mismatch = false;
         m.cdone_read_high = false;
         m.cdone_reads_before = 0;
+        m.ss_rose_after = 0;
     }
     if (m.state == DUMMY && m.ss && !ss) {
         if (m.dummy_clocks < 8) {
@@ -131,8 +134,14 @@ static void model_pins(void) {
         m.state = IMAGE;
     }
     if (m.state == IMAGE && !m.ss && ss) {
-        m.state = AFTER;
-        m.after_clocks = 0;
+        violation("SPI_SS raised during the image, after %zu of %zu bytes", m.received, m.expect_len);
+    }
+    if (m.state == AFTER && !m.ss && ss && !m.ss_rose_after) {
+        // Table A.1: the image and the 100 clocks after it without a toggle.
+        if (m.after_clocks < 100) {
+            violation("SPI_SS raised %u clocks after the image, before 100", m.after_clocks);
+        }
+        m.ss_rose_after = m.after_clocks ? m.after_clocks : 1;
     }
     m.creset = creset;
     m.ss = ss;
@@ -172,11 +181,13 @@ static void model_byte(uint8_t b) {
             m.mismatch = true;
         }
         m.received++;
+        if (m.received == m.expect_len) {
+            // The iCE40 knows the end of the image from its contents.
+            m.state = AFTER;
+            m.after_clocks = 0;
+        }
         break;
     case AFTER:
-        if (!m.ss) {
-            violation("clocks after the image with SPI_SS low");
-        }
         m.after_clocks += 8;
         if (!m.cdone && !m.reject && !m.mismatch && m.received == m.expect_len &&
             m.after_clocks >= m.cdone_after) {
@@ -215,6 +226,11 @@ bool gpio_get(uint gpio) {
         if (m.state == AFTER && !m.cdone_read_high) {
             if (m.after_clocks < 100) {
                 violation("CDONE read after only %u clocks", m.after_clocks);
+            }
+            // Not a rule of the iCE40, but the order of appendix A's sample
+            // code, which the loader follows.
+            if (!m.ss) {
+                violation("CDONE read while SPI_SS is still low");
             }
             if (v) {
                 m.cdone_read_high = true;
@@ -475,6 +491,7 @@ static void test_ok(const char *name, uint32_t hz) {
     check(m.after_clocks - m.cdone_reads_before >= 49, name, "fewer than 49 clocks after CDONE read high");
     check(m.after_clocks - m.clocks_at_cdone >= 49, name, "fewer than 49 clocks after CDONE rose");
     check(m.after_clocks >= 100, name, "fewer than 100 clocks after the image");
+    check(m.ss_rose_after >= 100, name, "SPI_SS not held low for 100 clocks after the image");
     check(line(cfg.creset) && pins.dir[cfg.creset], name, "CRESET_B not driven high afterwards");
     check(line(cfg.ss), name, "SPI_SS not high afterwards");
     check(r.clear_us >= 1200, name, "clear time below 1200 us");
