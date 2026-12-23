@@ -121,7 +121,7 @@ fails instead. It:
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
 - runs the host tests of the USB keyboard mapping (`make -C tools/keys/test`);
-  an agent without `make` or `cc` skips them with a warning;
+  an agent without `make` or `cc` fails the build;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz, the clock synthesizer example
   (`clocksynth`, not published) at 150 MHz and the example of `Compact64Keys`
