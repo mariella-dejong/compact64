@@ -295,11 +295,18 @@ static c64sd_status_t read_multi(c64sd_card_t *c, uint32_t lba, uint8_t *buf, ui
         }
         (*done)++;
     }
-    const uint8_t r12 = command(c, 12, 0);
+    // The R1 of CMD12 is not checked: a card that has read ahead past the
+    // last block raises OUT_OF_RANGE here although every block asked for
+    // arrived with a good CRC (SD Physical Layer Simplified Specification
+    // 4.3.3), and a card may clock out a byte or two of the next block after
+    // the stop command, which the R1 loop can take for its answer. The CRC of
+    // each block already tells whether the data is good, so only the busy
+    // time after the stop counts.
+    (void)command(c, 12, 0);
     const bool ready = wait_ready(c, C64SD_WRITE_TIMEOUT_MS);
     deselect(c);
-    if (s == C64SD_OK && (r12 > R1_IDLE || !ready)) {
-        s = C64SD_ERR_CMD;
+    if (s == C64SD_OK && !ready) {
+        s = C64SD_ERR_TIMEOUT;
     }
     return s;
 }
