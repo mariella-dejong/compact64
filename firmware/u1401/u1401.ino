@@ -20,6 +20,13 @@
 #if U1401_LINK
 #include <c64link.h>
 #endif
+#ifndef U1401_LOAD
+#define U1401_LOAD U1401_LINK  // the direct RAM load on the link (#97)
+#endif
+#if U1401_LOAD
+#include <c64load.h>
+#include "hardware/sync.h"
+#endif
 // The firmware version in the link's VERSION and MINOR registers.
 #define U1401_VERSION_MAJOR 0
 #define U1401_VERSION_MINOR 1
@@ -38,6 +45,60 @@ static void fill_memory(uint32_t seed) {
     bus_rebuild_tables();
     pattern_seed = seed;
 }
+
+#if U1401_LOAD
+// The direct RAM load (#97, Compact64Load): the link's block registers 0x20
+// to 0x23. The handlers run in I2C0's interrupt on core 0 and only check
+// and stage; load_poll() in loop() does the commit into bus_ram and the
+// VIC-II's table (bus_poke). Core 1's bus loop is not touched.
+static uint8_t load_stage[C64LOAD_STAGE_SIZE];
+static c64load_t load;
+
+static uint8_t load_peek(void *, uint16_t a) {
+    return bus_ram[a];
+}
+
+static void load_poke(void *, uint16_t a, uint8_t v) {
+    bus_poke(a, v);
+}
+
+static uint32_t load_lock(void *) {
+    return save_and_disable_interrupts();
+}
+
+static void load_unlock(void *, uint32_t saved) {
+    restore_interrupts(saved);
+}
+
+static void load_block(uint8_t reg, const uint8_t *data, size_t len, uint8_t) {
+    c64load_block(&load, reg, data, len, millis());
+}
+
+static uint8_t load_read(uint8_t reg, uint32_t index) {
+    return c64load_read(&load, reg, index);
+}
+
+static void load_start() {
+    c64load_config_t cfg;
+    c64load_default_config(&cfg);
+    cfg.peek = load_peek;
+    cfg.poke = load_poke;
+    cfg.lock = load_lock;
+    cfg.unlock = load_unlock;
+    cfg.stage = load_stage;
+    c64load_init(&load, &cfg);
+}
+
+static void print_load() {
+    const c64load_stats_t &s = load.stats;
+    Serial.printf("load state=%u session=%u next=%u error=%u ready=%d begins=%lu chunks=%lu chunk_errors=%lu "
+                  "commits=%lu raw_commits=%lu errors=%lu status_reads=%lu peeks=%lu\n",
+                  load.state, load.session, load.next, load.error, load.ready, (unsigned long)s.begins,
+                  (unsigned long)s.chunks, (unsigned long)s.chunk_errors, (unsigned long)s.commits,
+                  (unsigned long)s.raw_commits, (unsigned long)s.errors, (unsigned long)s.status_reads,
+                  (unsigned long)s.peeks);
+}
+#endif
 
 static void print_stats() {
     Serial.printf("stats ram_write=%lu rom_read=%lu color_read=%lu color_write=%lu\n",
@@ -119,10 +180,38 @@ static void handle_command(char *line) {
                       (unsigned long)ls.stops, (unsigned long)ls.aborts, (unsigned long)ls.rejected,
                       (unsigned long)ls.blocks);
 #endif
+#if U1401_LOAD
+    } else if (!strcmp(cmd, "load")) {
+        // load: the direct RAM load's state and counters (#97).
+        print_load();
+    } else if (!strcmp(cmd, "loadstress")) {
+        // loadstress [passes]: core 0 writes all 64 KB of RAM back with its
+        // own contents, as a commit does (interrupts off, bus_poke), while
+        // the bench runs: the bench's error counts show whether core 1's
+        // bus loop notices. The contents do not change.
+        const unsigned passes = arg ? strtoul(arg, nullptr, 0) : 100;
+        uint32_t worst = 0;
+        const uint32_t t0 = time_us_32();
+        for (unsigned p = 0; p < passes; p++) {
+            const uint32_t saved = save_and_disable_interrupts();
+            const uint32_t t1 = time_us_32();
+            for (uint32_t a = 0; a < C64_RAM_SIZE; a++) {
+                bus_poke(a, bus_ram[a]);
+            }
+            const uint32_t dt = time_us_32() - t1;
+            restore_interrupts(saved);
+            worst = dt > worst ? dt : worst;
+        }
+        Serial.printf("loadstress passes=%u total_us=%lu worst_pass_us=%lu\n", passes,
+                      (unsigned long)(time_us_32() - t0), (unsigned long)worst);
+#endif
     } else {
         Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] peek addr regs"
 #if U1401_LINK
                        " link [clear]"
+#endif
+#if U1401_LOAD
+                       " load loadstress [passes]"
 #endif
         );
     }
@@ -141,6 +230,12 @@ void setup() {
     lc.version = U1401_VERSION_MAJOR;
     lc.minor = U1401_VERSION_MINOR;
     lc.irq = true;
+#if U1401_LOAD
+    load_start();
+    lc.bulk = load_block;
+    lc.bulk_read = load_read;
+    lc.caps |= LINK_CAPS_BULK_LOAD;
+#endif
     link_start(&lc);
     link_set_status(LINK_STATUS_READY, true);
 #endif
@@ -163,6 +258,9 @@ void loop() {
             line[len++] = (char)c;
         }
     }
+#if U1401_LOAD
+    c64load_poll(&load, millis());
+#endif
     if (!BUS_TRACE_PINS && millis() - last_beat >= 500) {
         last_beat = millis();
         sio_hw->gpio_hi_togl = C64_HI_HEARTBEAT;

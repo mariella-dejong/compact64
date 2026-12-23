@@ -14,6 +14,7 @@ contains the Pico SDK.
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
+| `libraries/Compact64Load/` | U1401's side of the direct RAM load (#97) on the link's registers 0x20 to 0x23, see [Direct RAM load](#direct-ram-load); host tests in [`tools/load`](../tools/load/test/test_load.c) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
@@ -57,7 +58,8 @@ Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).
 `LINK=0` builds `u1401`, `cia1` or `cia2` without the supervisor's I2C
-link (#229), for comparisons. (The CIA builds need `-DCIA_LINK=1
+link (#229), for comparisons; `LOAD=0` builds `u1401` with the link but
+without the direct RAM load (#97). (The CIA builds need `-DCIA_LINK=1
 -DCIA_WATCH_HOOK=1` for the link, as the library reads the second too;
 `build.sh` sets both.)
 The port may be a link such as `/dev/serial/by-id/...`. U1401 and the CIA
@@ -74,7 +76,8 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia`, `libraries/Compact64Clock`, `libraries/Compact64Link` and `libraries/Compact64Sd` into the `libraries`
+`libraries/Compact64Cia`, `libraries/Compact64Clock`, `libraries/Compact64Link`,
+`libraries/Compact64Load` and `libraries/Compact64Sd` into the `libraries`
 folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
@@ -165,6 +168,43 @@ yet.
   1.1 KB of stack per call.
 - **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
   and `.g64`, and the status indicator (#55).
+
+## Direct RAM load
+
+`libraries/Compact64Load` is U1401's side of the direct RAM load (#97): the
+supervisor writes a program into a 64 KB staging buffer on U1401 over the
+I2C link and commits it into the C64's RAM, at READY or at once. The
+protocol (registers 0x20 to 0x23, chunks with a CRC-16, a CRC-32 of the
+file, the start modes) is in
+[supervisor/README.md](supervisor/README.md#launcher-and-direct-ram-load-97);
+the supervisor's client is `supervisor/u1401_load.c`. None of it has run on
+hardware yet.
+
+- **Where it runs:** the link's block handlers, in I2C0's interrupt on core
+  0, check each chunk and copy it into the staging buffer; a COMMIT is only
+  recorded. `c64load_poll()` in core 0's main loop does the rest: the
+  CRC-32 (interrupts on), the copy into `bus_ram` and the VIC-II's table
+  (`bus_poke()`, interrupts off for a few ms at 64 KB; the bench command
+  `loadstress` measures it), the
+  timeouts and the READY detector. Core 1's bus loop is unchanged: the
+  same code at the same address as without the load, and its accesses
+  have priority on the bus fabric.
+- **READY:** read from RAM every 10 ms, nothing on the bus is watched:
+  the cursor blinks (BLNSW $CC = 0), the keyboard buffer is empty (NDX $C6
+  = 0), the cursor is in column 0 (PNTR $D3) and the row above it (TBLX
+  $D6, screen at HIBASE $0288) starts with `READY.`, for 200 ms in a row.
+  An old READY left in RAM does not count: the detector must have seen it
+  go away since BEGIN, which the C64's reset does (RAMTAS clears pages 0
+  and 2). The supervisor resets the C64 for every load.
+- **Commit:** as in the design on #97: never $0000/$0001; pages $04 up,
+  then $02 to $02FF and $0334 to $03FF, the vectors $0300 to $0333 last;
+  a read back of $0400 up; then EAL, FA = 8, and for BASIC VARTAB and the
+  line links, and the keys (`RUN`, `SYS<n>`, Return) with NDX last.
+  TXTTAB must be $0801 and the keyboard buffer empty, or the load fails
+  with the RAM untouched.
+- **Memory:** 64 KB of staging buffer, so U1401's static RAM goes from
+  52 % to 64 % of 512 KB.
+- **Build:** on by default with the link; `LOAD=0` leaves it out.
 
 ## Continuous integration
 

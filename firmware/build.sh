@@ -30,6 +30,8 @@
 #
 # LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
 # (#229), for comparisons.
+# LOAD=0 builds u1401 with the link but without the direct RAM load
+# (Compact64Load, #97).
 #
 # TRACE_PINS=1 builds U1401 with the trace pins (BUS_TRACE_PINS in
 # u1401/bus.h): GPIO44 and GPIO45 show where the bus loop is.
@@ -66,7 +68,9 @@ case ${1:-} in
         sketch=$here/u1401
         fqbn=$board,freq=${FREQ:-150}
         if [ "${LINK:-1}" != 1 ]; then
-            flags="-DU1401_LINK=0"
+            flags="-DU1401_LINK=0 -DU1401_LOAD=0"
+        elif [ "${LOAD:-1}" != 1 ]; then
+            flags="-DU1401_LOAD=0"  # the link without the direct RAM load (#97)
         fi
         ;;
     exerciser)
@@ -116,6 +120,8 @@ esac
 out=$here/build/${BOARD:-rp2354b}/$1
 if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
     out=$out-nolink
+elif [ "$1" = u1401 ] && [ "${LOAD:-1}" != 1 ]; then
+    out=$out-noload
 fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
     out=$out-${FREQ}mhz
@@ -186,6 +192,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64Link" \
+    --library "$here/libraries/Compact64Load" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then
