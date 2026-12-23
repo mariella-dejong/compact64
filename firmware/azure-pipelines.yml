@@ -11,7 +11,10 @@
 #                        tested on the host first (tools/supervisor/test
 #                        with u301.bin embedded (#86); its start-up state
 #                        machine is tested on the host first
-#                        (tools/supervisor/test)
+#                        (tools/supervisor/test
+#                        with the launcher embedded (#97); its start-up
+#                        state machine and its launcher service are tested
+#                        on the host first (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -42,9 +45,9 @@
 #                        timing report by the cpld job; the supervisor
 #                        firmware (#86) will embed it
 #   launcher             the C64-side launcher (#97): launcher.prg and the
-#                        launcher.h that the supervisor firmware will embed,
+#                        launcher.h that the supervisor firmware embeds,
 #                        built with a pinned cc65 and tested on the host by
-#                        the launcher job
+#                        the launcher job; the build job waits for it
 #
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
@@ -63,6 +66,8 @@
 # `python3` (3.11 or later, for the timing job) on PATH.
 # `python3` on PATH, and a C compiler (`cc`) and `make` for the host tests
 # and for building cc65.
+# `make` and a C compiler (`cc`) on PATH; the host tests and the build of
+# cc65 fail without them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -94,6 +99,8 @@ trigger:
       - tools/supervisor/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
 
 pr:
   branches:
@@ -123,6 +130,8 @@ pr:
       - tools/supervisor/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
 
 pool:
   name: linux-x64
@@ -165,6 +174,8 @@ stages:
         displayName: Compile and publish firmware images
         # Embeds the u301.bin that the cpld job built and tested.
         dependsOn: cpld
+        # Embeds the launcher.h that the launcher job built and tested.
+        dependsOn: launcher
         steps:
           - checkout: self
             displayName: Checkout repository
@@ -223,6 +234,23 @@ stages:
               set -euo pipefail
               tools/sd/test/run.sh
             displayName: Host tests of the SD card library
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download launcher
+            inputs:
+              buildType: current
+              artifactName: launcher
+              targetPath: '$(Agent.TempDirectory)/launcher'
+
+          - bash: |
+              set -euo pipefail
+              cd "$(Agent.TempDirectory)/launcher"
+              sha256sum -c SHA256SUMS
+              H=$(ls "$(pwd)"/launcher-*.h)
+              test "$(echo "${H}" | wc -l)" = 1
+              echo "launcher.h for the supervisor: ${H}"
+              echo "##vso[task.setvariable variable=LAUNCHER_H]${H}"
+            displayName: Check launcher.h
 
           - bash: |
               set -euo pipefail
@@ -312,7 +340,9 @@ stages:
                       supervisor:rp2354b: supervisor:weact:
                       supervisor-drive:rp2354b: supervisor-drive:weact:
                       supervisor:rp2354b: supervisor:weact:
-                      ice40-loader:rp2354b: ice40-loader:weact:)
+                      ice40-loader:rp2354b: ice40-loader:weact:
+                      supervisor:rp2354b: supervisor:weact:
+                      sdcard:rp2354b: sdcard:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
@@ -327,7 +357,9 @@ stages:
             displayName: Compile all sketches
             env:
               # build.sh ice40-loader embeds this file (u301_image.py).
-              U301_BIN: $(U301_BIN)
+              U301_BIN: $(U301_BIN
+              # The tested launcher.h of the launcher job, for the supervisor.
+              LAUNCHER_H: $(LAUNCHER_H)
 
           - bash: |
               set -euo pipefail

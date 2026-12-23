@@ -9,7 +9,8 @@ RAM through U1401.
 
 The design is in the design comment on #97 ("Selection on the C64 side").
 The supervisor's side (the hotkey, the directory pages, the load path) is
-not written yet. This folder has the C64 side, its host test and the build.
+in [`../supervisor`](../supervisor/README.md#launcher-and-direct-ram-load-97)
+(`launch.c`). This folder has the C64 side, its host test and the build.
 
 | File | Contents |
 | ---- | -------- |
@@ -151,8 +152,9 @@ make -C firmware/launcher/test        # assembles it and runs the host test
 `build.py` writes `launcher.prg` (with the load address `$C000`),
 `launcher.bin` (without it), `launcher.map` and `launcher.h`, a C header
 with the program as `launcher_code[LAUNCHER_SIZE]` and the mailbox layout.
-None of them is committed: the supervisor build will take `launcher.h`
-from the build, as with `u301.bin`.
+None of them is committed: the supervisor build takes `launcher.h` from
+the pipeline's `launcher` artifact or builds it (`firmware/build.sh
+supervisor`), as with `u301.bin`.
 
 The pipeline's `launcher` job ([`../azure-pipelines.yml`](../azure-pipelines.yml))
 builds `ca65` and `ld65` from the pinned cc65 release (source archive

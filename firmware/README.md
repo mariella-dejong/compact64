@@ -20,6 +20,7 @@ contains the Pico SDK.
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `libraries/Compact64Tape/` | The supervisor's virtual Datasette (#101): plays `.tap` images into the cassette port, see [Virtual Datasette](#virtual-datasette); host tests in [`tools/tape`](../tools/tape/README.md) |
 | `libraries/Compact64SdUsb/` | The SD card as a USB drive for a PC (#96), next to the USB serial console, see [SD card as a USB drive](#sd-card-as-a-usb-drive) |
+| `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
@@ -75,6 +76,7 @@ In the Arduino IDE, link or copy `libraries/Compact64Bus`,
 `libraries/Compact64Cia`, `libraries/Compact64Clock` and
 `libraries/Compact64Keys` into the `libraries` folder of your sketchbook. For
 `libraries/Compact64Cia` and `libraries/Compact64Sd` into the `libraries`
+`libraries/Compact64Cia`, `libraries/Compact64Clock` and `libraries/Compact64Sd` into the `libraries`
 folder of your sketchbook. For
 `libraries/Compact64Cia`, `libraries/Compact64Sd` and
 `libraries/Compact64Tape` into the `libraries` folder of your sketchbook. For
@@ -173,6 +175,10 @@ synthesizer Y1202 (MS5351M) at 0x60 on I2C0, GPIO40 and GPIO41 (#76, #156):
   starts on a free bus. The bus is shared with U1401 and the CIA
   controllers, which the supervisor resets through `RUN`, possibly in the
   middle of a transfer.
+  and reads every configuration register back. `c64clock_set_outputs()`
+  enables the outputs later, once `CAN+5V` is up (#48). Errors (no answer,
+  bus held low, no lock, a register that reads back wrong) come back as a
+  code and a report with the register concerned.
 - PAL is the default (`C64CLOCK_STANDARD_DEFAULT`). `c64clock_parse_standard()`
   reads "PAL" or "NTSC", for a setting on the SD card.
 - `c64clock_frequencies()` gives the exact clocks of a standard, including
@@ -353,6 +359,8 @@ hardware yet. The supervisor firmware (#48) builds it in only with
   (`C64TAPE_RP2350_RING_LOG2`, 24 bytes of RAM per edge).
 - **Not yet:** recording (`CASS_WRT`), and the controls from the selection
   UI (#97) or a hotkey.
+- **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
+  and `.g64`, and the status indicator (#55).
 
 ## Continuous integration
 
@@ -404,6 +412,10 @@ firmware build fails instead. It:
   virtual drive) and the clock synthesizer
   example (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
   WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
+  300 MHz, the exerciser at 250 MHz, the supervisor, the clock synthesizer
+  example (`clocksynth`, not published) and the SD card example (`sdcard`,
+  not published) at 150 MHz, each for the RP2354B board and the WeAct
+  board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
 - publishes four pipeline artifacts, `u1401-firmware`, `cia-firmware`,
   `exerciser-firmware` and `supervisor-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example
