@@ -1,0 +1,64 @@
+; SPDX-License-Identifier: Apache-2.0
+; SPDX-FileCopyrightText: 2026 Compact 64 contributors
+;
+; Virtual Datasette (#101, c64tape_rp2350.c): plays falling edges on
+; CASS_RD (GPIO24), open drain: side-set drives the pin's direction with
+; its output latch at 0, so the line is either pulled low or released,
+; never driven high.
+;
+; Generated header: pioasm -v 1 -o c-sdk c64tape.pio c64tape.pio.h (the
+; Arduino tools do not run pioasm; see firmware/README.md).
+;
+; The TX FIFO (joined, 8 deep, fed by DMA) holds two words per edge
+; (c64tape.c): m, the time to wait with the line released, and n, the time
+; to hold it low after the falling edge. From a rising edge to the next
+; falling edge takes 6 + 2 m cycles, from a falling edge to the rising edge
+; 3 + 2 n. With the FIFO empty the program waits at the first pull with
+; the line released.
+;
+; Motor: JMP_PIN and IN base are CASS_MOTOR (GPIO26), high = motor off.
+; The counting loops test it every step; with the motor off the count
+; stops where it is (the tape stands), the line is released, and once the
+; motor runs again the program waits Y steps (the spin-up, loaded once by
+; the CPU) before it counts on. The edge that was due comes when its time
+; has run, so a pause shifts the tape without losing or adding an edge.
+; A pause in the low phase releases the line early and does not pull it
+; low again: no extra falling edge.
+
+.program c64tape
+.side_set 1 opt pindirs
+.wrap_target
+    pull block              ; m: wait, line released
+    mov x, osr
+    pull block              ; n: low time, stays in the OSR
+high:
+    jmp pin pause_high
+    jmp x-- high
+    mov x, osr side 1       ; falling edge
+low:
+    jmp pin pause_low
+    jmp x-- low
+    nop side 0              ; rising edge
+.wrap
+
+pause_high:
+    mov isr, x              ; keep the count
+wait_high:
+    wait 0 pin 0            ; motor on
+    mov x, y
+spin_high:
+    jmp pin wait_high       ; off again during the spin-up
+    jmp x-- spin_high
+    mov x, isr
+    jmp high
+
+pause_low:
+    mov isr, x side 0       ; release: the stopped tape gives no signal
+wait_low:
+    wait 0 pin 0
+    mov x, y
+spin_low:
+    jmp pin wait_low
+    jmp x-- spin_low
+    mov x, isr
+    jmp low                 ; the rest of the low time, released
