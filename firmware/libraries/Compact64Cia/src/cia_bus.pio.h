@@ -26,6 +26,7 @@
 #define cia_read_offset_pre2 3u
 #define cia_read_offset_post1 9u
 #define cia_read_offset_post2 11u
+#define cia_read_offset_read 14u
 
 static __pio_const uint16_t cia_read_program_instructions[] = {
             //     .wrap_target
