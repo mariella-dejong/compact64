@@ -1703,7 +1703,8 @@ powered while the C64 chips are not.
 
 The original board took the PLA (about 20 to 35 ns) plus a 74LS139 stage
 for the I/O chip selects. Now an input goes through a level shifter
-(1.5 to 6 ns), U301 and, for the 5 V side, U305. The timing model of the
+(1.5 to 6 ns: Nexperia's 74LVC244A limits at 3.0 V to 3.6 V, 50 pF,
+-40 to +85 °C, with 5.9 ns rounded up), U301 and, for the 5 V side, U305. The timing model of the
 open-source tools gives, from pin to pin of U301 and at the board (#93,
 `hardware/main-board/cpld/ice40/timing.txt`):
 
@@ -1904,11 +1905,11 @@ the user or replaced by images that are free of these rights.
 
 The supervisor (U1301) programs and controls the controller:
 
-- **Reset:** the supervisor's GPIO45 drives `RUN` through R1404 (1k). R1403
+- **Reset:** the supervisor's GPIO17 drives `RUN` through R1404 (1k). R1403
   (10k) pulls `RUN` to ground, so the controller stays in reset until the
   supervisor drives it high (about 3.0 V). With the supervisor in reset,
   `RUN` stays below 0.6 V.
-- **Programming:** the supervisor's GPIO46 and GPIO47 drive SWCLK and SWDIO
+- **Programming:** the supervisor's GPIO18 and GPIO19 drive SWCLK and SWDIO
   through R1405 and R1406 (33 Ohm). The supervisor writes the firmware to
   the controller's flash over SWD; this also works on a blank chip.
 - **Link:** both microcontrollers share I2C0 on GPIO40 and GPIO41.
@@ -2204,7 +2205,7 @@ and gates #89 and #83 had already freed.
 The supervisor (U1301) programs and controls the controller, the same way
 as the RAM and ROM controller:
 
-- **Reset:** the supervisor's GPIO44 drives `RUN` through R1502 (1k). R1504
+- **Reset:** the supervisor's GPIO16 drives `RUN` through R1502 (1k). R1504
   (10k) pulls `RUN` to ground, so the controller stays in reset until the
   supervisor drives it high.
 - **Programming:** the supervisor's GPIO42 and GPIO43 drive SWCLK and SWDIO
