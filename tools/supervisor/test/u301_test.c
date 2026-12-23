@@ -199,7 +199,8 @@ sv_result_t sv_hw_u301_load(void) {
     b.t_load = ++b.seq;
     return sv_u301_load(&u301, &cfg, b.load, image_len);
 }
-sv_result_t sv_hw_controllers_ready(unsigned *which) {
+sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
+    (void)run;
     *which = 0;
     return SV_SKIP;
 }
@@ -207,7 +208,8 @@ sv_result_t sv_hw_rom_check(unsigned *which) {
     *which = 0;
     return SV_SKIP;
 }
-sv_result_t sv_hw_version_check(unsigned *which) {
+sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) {
+    (void)run;
     *which = 0;
     return SV_SKIP;
 }

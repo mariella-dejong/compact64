@@ -33,12 +33,13 @@ sv_result_t sv_hw_clock_outputs(bool on);
 sv_result_t sv_hw_u301_load(void);
 // The controllers report ready over I2C (#229): SV_PENDING while waiting;
 // on SV_FAIL or a timeout *which is the one not ready: 1 U1401, 2 CIA 1,
-// 3 CIA 2.
-sv_result_t sv_hw_controllers_ready(unsigned *which);
+// 3 CIA 2. Only those in `run` (SV_RUN_...) run, so only they are asked.
+sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which);
 // ROM images present and valid (#52); *which: 1 BASIC, 2 KERNAL, 3 character ROM.
+// Asked only while U1401 runs.
 sv_result_t sv_hw_rom_check(unsigned *which);
-// Firmware of the controllers up to date (#53); *which as for readiness.
-sv_result_t sv_hw_version_check(unsigned *which);
+// Firmware of the controllers in `run` up to date (#53); *which as for readiness.
+sv_result_t sv_hw_version_check(uint8_t run, unsigned *which);
 
 // Cold reset (#88): U1401 sets its RAM and colour RAM to the contents it
 // has after its own power-on, while ~RESET is held low, so that nothing
