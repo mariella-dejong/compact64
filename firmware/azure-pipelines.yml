@@ -199,10 +199,11 @@ stages:
     jobs:
       - job: build
         displayName: Compile and publish firmware images
-        # Embeds the u301.bin that the cpld job built and tested.
-        dependsOn: cpld
-        # Embeds the launcher.h that the launcher job built and tested.
-        dependsOn: launcher
+        # Embeds the u301.bin that the cpld job built and tested, and the
+        # launcher.h that the launcher job built and tested.
+        dependsOn:
+          - cpld
+          - launcher
         steps:
           - checkout: self
             displayName: Checkout repository
@@ -294,7 +295,7 @@ stages:
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
-                         firmware/libraries/Compact64Tape/src/c64tape.pio; do
+                         firmware/libraries/Compact64Tape/src/c64tape.pio \
                          firmware/supervisor/edge_count.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
@@ -375,25 +376,18 @@ stages:
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       u1401-board:rp2354b:300 u1401-board:weact:300
                       u1401:weact:300:BUS_BANK_SOURCE=1
-                      cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
+                      cia1:rp2354b:300 cia1:weact:300
+                      cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
                       clocksynth:rp2354b: clocksynth:weact:
                       ice40-loader:rp2354b: ice40-loader:weact:
                       keymap:rp2354b: keymap:weact:
                       sdcard:rp2354b: sdcard:weact:
-                      sdcard:rp2354b: sdcard:weact:
                       datasette:rp2354b: datasette:weact:
-                      sdcard:rp2354b: sdcard:weact:
                       usbdisk:rp2354b: usbdisk:weact:
                       supervisor:rp2354b: supervisor:weact:
-                      supervisor:rp2354b: supervisor:weact:
                       supervisor-drive:rp2354b: supervisor-drive:weact:
-                      supervisor:rp2354b: supervisor:weact:
-                      ice40-loader:rp2354b: ice40-loader:weact:
-                      supervisor:rp2354b: supervisor:weact:
-                      sdcard:rp2354b: sdcard:weact:
-                      exerciser:rp2354b: exerciser:weact: instrument:weact:
-                      clocksynth:rp2354b: clocksynth:weact:)
+                      instrument:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
@@ -408,7 +402,7 @@ stages:
             displayName: Compile all sketches
             env:
               # build.sh ice40-loader embeds this file (u301_image.py).
-              U301_BIN: $(U301_BIN
+              U301_BIN: $(U301_BIN)
               # The tested launcher.h of the launcher job, for the supervisor.
               LAUNCHER_H: $(LAUNCHER_H)
 
@@ -501,10 +495,6 @@ stages:
               publishLocation: pipeline
 
           - task: PublishPipelineArtifact@1
-            displayName: Publish ice40-loader-firmware
-            inputs:
-              targetPath: '$(OUT_DIR)/ice40-loader-firmware'
-              artifact: ice40-loader-firmware
             displayName: Publish supervisor-firmware
             inputs:
               targetPath: '$(OUT_DIR)/supervisor-firmware'
