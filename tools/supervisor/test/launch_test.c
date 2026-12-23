@@ -244,8 +244,64 @@ static void handle_data(const uint8_t *b, size_t n) {
     }
 }
 
+// ---- Model of U1501's EVENTS register (#12, #229) ---------------------------------
+//
+// As c64link.c: bit 0 set by a press of Alt + F12, kept until written with
+// a 1; reads do not clear it. Transfers to it do not count in m.transfers,
+// so the fault positions of the other tests stay where they are.
+
+static struct {
+    bool present;       // U1501 answers at 0x41
+    bool old_firmware;  // without EVENTS: reads 0xFF, writes dropped
+    uint8_t events;
+    unsigned fail_reads, fail_writes;  // the next n reads or writes fail
+    unsigned reads, writes;
+    uint32_t t_last_read;
+    uint32_t min_gap;   // shortest time between two reads
+} k;
+
+static void keys_reset(void) {
+    memset(&k, 0, sizeof(k));
+    k.min_gap = UINT32_MAX;
+}
+
+static int keys_write(const uint8_t *buf, size_t len) {
+    if (!k.present) {
+        return -1;
+    }
+    k.writes++;
+    if (k.fail_writes) {
+        k.fail_writes--;
+        return -1;
+    }
+    if (len == 2 && buf[0] == LAUNCH_KEYS_REG_EVENTS && !k.old_firmware) {
+        k.events &= (uint8_t)~buf[1];
+    }
+    return 0;
+}
+
+static int keys_write_read(const uint8_t *w, size_t wlen, uint8_t *r, size_t rlen) {
+    if (!k.present || wlen != 1 || rlen != 1) {
+        return -1;
+    }
+    if (k.reads && now - k.t_last_read < k.min_gap) {
+        k.min_gap = now - k.t_last_read;
+    }
+    k.reads++;
+    k.t_last_read = now;
+    if (k.fail_reads) {
+        k.fail_reads--;
+        return -1;
+    }
+    r[0] = w[0] == LAUNCH_KEYS_REG_EVENTS && !k.old_firmware ? k.events : 0xFF;
+    return 0;
+}
+
 static int link_write(void *ctx, uint8_t addr, const uint8_t *buf, size_t len) {
     (void)ctx;
+    if (addr == LAUNCH_KEYS_ADDR) {
+        return keys_write(buf, len);
+    }
     m.transfers++;
     if (addr != UL_ADDR || (m.fail_at && m.transfers == m.fail_at) || len < 1) {
         return -1;
@@ -283,6 +339,9 @@ static int link_write(void *ctx, uint8_t addr, const uint8_t *buf, size_t len) {
 
 static int link_write_read(void *ctx, uint8_t addr, const uint8_t *w, size_t wlen, uint8_t *r, size_t rlen) {
     (void)ctx;
+    if (addr == LAUNCH_KEYS_ADDR) {
+        return keys_write_read(w, wlen, r, rlen);
+    }
     m.transfers++;
     if (addr != UL_ADDR || (m.fail_at && m.transfers == m.fail_at) || wlen != 1) {
         return -1;
@@ -892,6 +951,122 @@ static void test_hotkey(void) {
     CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
 }
 
+// Alt + F12 on the USB keyboard, through U1501's EVENTS (#12).
+static void test_usb_hotkey(void) {
+    model_reset();
+    keys_reset();
+    service_reset();
+    run_ms(500);
+    CHECK(l.keys_errors >= 9 && l.state == LAUNCH_IDLE && m.resets == 0,
+          "no U1501 at 0x41: only errors counted (%u)", (unsigned)l.keys_errors);
+
+    k.present = true;
+    run_ms(500);
+    CHECK(k.reads >= 9 && k.reads <= 11, "polled every 50 ms: %u reads in 500 ms", k.reads);
+    CHECK(k.min_gap >= 50, "never more often than every 50 ms: %u", (unsigned)k.min_gap);
+    CHECK(k.writes == 0 && m.resets == 0, "nothing pressed: no clear, no start");
+
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 1 && l.state != LAUNCH_IDLE && m.resets == 1, "Alt + F12: the launcher starts: %s %u",
+          launch_state_name(l.state), m.resets);
+    CHECK(k.events == 0 && k.writes == 1, "and the bit is cleared");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served: %s %s", launch_state_name(l.state), l.error_text);
+    CHECK(m.resets == 1 && l.usb_hotkeys == 1, "once for one press");
+
+    // While the launcher runs: the hotkey starts it again, as the button does.
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 2 && m.resets == 2, "again while the launcher runs: a new start");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served again");
+
+    // A press during a run is taken and ignored, not kept for later.
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now), "a run");
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 3 && k.events == 0, "a press during the run is taken and cleared");
+    CHECK(run_until_state(LAUNCH_IDLE, 10000), "the run ends: %s %s", launch_state_name(l.state), l.error_text);
+    const unsigned resets = m.resets;
+    run_ms(500);
+    CHECK(m.resets == resets && l.state == LAUNCH_IDLE, "and nothing starts afterwards");
+
+    // A failed read loses nothing: the bit is still there next time.
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    k.fail_reads = 2;
+    run_ms(120);
+    CHECK(l.usb_hotkeys == 3 && k.events, "two failed reads: not taken yet");
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 4 && m.resets == resets + 1 && k.events == 0, "then taken once");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+
+    // A failed clear: the same press is seen again, cleared, and not taken twice.
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    k.fail_writes = 2;
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 5 && k.events, "taken, the clear failed");
+    run_ms(200);
+    CHECK(l.usb_hotkeys == 5 && k.events == 0, "cleared later, still one press: %u", (unsigned)l.usb_hotkeys);
+    CHECK(m.resets == resets + 2, "one start for it");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+
+    // A new press right after a good clear is a new press.
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 6, "a press");
+    run_ms(10);
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 7 && k.events == 0, "the next press, 10 ms after the clear, counts too");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+
+    // Every clear fails, then U1501 starts again (EVENTS 0): the next press
+    // is a new one.
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    k.fail_writes = 100000;
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 8 && k.events, "taken, the clear failed");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+    CHECK(l.usb_hotkeys == 8 && k.events, "the clears keep failing, still one press");
+    k.events = 0;  // U1501 restarted
+    k.fail_writes = 0;
+    run_ms(60);
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(60);
+    CHECK(l.usb_hotkeys == 9 && k.events == 0, "after EVENTS read 0, a new press counts: %u", (unsigned)l.usb_hotkeys);
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+
+    // Not polled while the C64 is off or in reset.
+    m.running = false;
+    const unsigned reads = k.reads;
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    for (unsigned i = 0; i < 300; i++) {
+        m.running = false;  // held there, against the model's own release
+        launch_step(&l, now);
+        now++;
+    }
+    CHECK(k.reads == reads, "no polls while not running");
+    m.running = true;
+    m.ready = true;
+    k.events = 0;
+
+    // An older U1501 firmware: 0xFF, never a start.
+    k.old_firmware = true;
+    const unsigned taken = l.usb_hotkeys, writes = k.writes, resets_before = m.resets;
+    run_ms(1000);
+    CHECK(l.usb_hotkeys == taken && k.writes == writes && m.resets == resets_before, "0xFF is no press");
+    k.old_firmware = false;
+
+    // Off in the configuration.
+    model_reset();
+    keys_reset();
+    k.present = true;
+    service_reset();
+    l.cfg.keys_poll_ms = 0;
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(500);
+    CHECK(k.reads == 0 && l.usb_hotkeys == 0, "keys_poll_ms 0: no polls");
+}
+
 static void test_petscii(void) {
     uint8_t out[12];
     launch_petscii(out, "Ab_9\xc3\xa9~x", 10);
@@ -906,7 +1081,8 @@ int main(int argc, char **argv) {
         void (*fn)(void);
     } tests[] = {
         {"CRC", test_crc},           {"load client", test_client}, {"run flow", test_run},
-        {"launcher service", test_launcher}, {"hotkey", test_hotkey},  {"PETSCII names", test_petscii},
+        {"launcher service", test_launcher}, {"hotkey", test_hotkey},  {"USB keyboard hotkey", test_usb_hotkey},
+        {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;
