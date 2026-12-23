@@ -18,6 +18,9 @@
 //     machine from a ring of words in RAM; its "transfer done" interrupt,
 //     on DMA_IRQ_1 by default as a shared handler, restarts it with the
 //     words written since. The handler is short: no tape work runs in it;
+//   - one hardware spin lock (any free one), between that interrupt and
+//     the deck, so that the deck may run on the other core than the
+//     interrupt;
 //   - RAM: the ring of C64TAPE_RP2350_RING_WORDS words (8 KB, aligned to its
 //     size for the DMA ring mode) and its marks (16 KB);
 //   - CPU: c64tape_poll() from the main loop, which reads the image and
@@ -27,7 +30,21 @@
 //     core 1 or another PIO) only has to call c64tape_poll() often enough:
 //     the ring holds 1024 edges, at least 0.2 s of the fastest turbo tape.
 //
-// The DMA interrupt is enabled on the core that calls c64tape_rp2350_init().
+// The DMA interrupt is enabled on the core that calls c64tape_rp2350_init();
+// the deck (c64tape_poll() and the other c64tape_* calls) may run on either
+// core, but all of it on one.
+//
+// Interrupts off: the state machine and the DMA play on without the CPU,
+// but only the words the DMA has been given; the interrupt gives it more
+// when it has moved them all. Before anything that keeps the interrupts of
+// the DMA interrupt's core off or parks the cores for longer than a few
+// ms (a flash erase: 45 ms typical, 400 ms at most for a 4 KB sector),
+// check c64tape_unattended_us() (c64tape.h). With the default ring it
+// reaches about 0.2 s with turbo loaders and 0.4 s with the KERNAL's
+// format right after a handover; a larger ring
+// (-DC64TAPE_RP2350_RING_LOG2=12 or 13, 24 bytes of RAM per edge) covers
+// more, or the operation waits until the tape is stopped.
+//
 // Nothing is touched before c64tape_rp2350_init(): without it the cassette
 // lines stay inputs.
 
@@ -48,7 +65,9 @@ extern "C" {
 #define C64TAPE_PIN_MOTOR 26
 #define C64TAPE_PIN_WRT 27
 
-#define C64TAPE_RP2350_RING_LOG2 11  // words
+#ifndef C64TAPE_RP2350_RING_LOG2
+#define C64TAPE_RP2350_RING_LOG2 11  // words: 1024 edges
+#endif
 #define C64TAPE_RP2350_RING_WORDS (1u << C64TAPE_RP2350_RING_LOG2)
 
 // A Datasette motor takes a moment to come up to speed; the KERNAL waits
@@ -70,7 +89,7 @@ void c64tape_rp2350_default_config(c64tape_rp2350_config_t *cfg);
 // Claims the resources, loads the program and makes the port for the deck
 // (c64tape_deck_init with c64tape_rp2350_ring() and c64tape_rp2350_marks()).
 // CASS_RD and CASS_SENSE stay released. False if no state machine, program
-// space or DMA channel is free.
+// space, DMA channel or spin lock is free.
 bool c64tape_rp2350_init(const c64tape_rp2350_config_t *cfg, c64tape_port_t *port);
 
 uint32_t *c64tape_rp2350_ring(void);

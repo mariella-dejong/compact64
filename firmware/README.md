@@ -161,12 +161,25 @@ hardware yet. The supervisor firmware (#48) builds it in only with
   image from the start; stopping keeps the position at the first edge not
   played.
 - **Resources:** one state machine (PIO2 by default), 23 instructions, one
-  DMA channel (any free one), a shared handler on `DMA_IRQ_1`, 24 KB of
-  RAM, all set in `c64tape_rp2350_config_t`. The DMA feeds the state
+  DMA channel (any free one), a shared handler on `DMA_IRQ_1`, one hardware
+  spin lock, 24 KB of RAM, all set in `c64tape_rp2350_config_t`. The spin
+  lock lets the deck run on the other core than the DMA interrupt (all
+  `c64tape_*` calls on one core). The DMA feeds the state
   machine from a ring of 1024 edges; `c64tape_poll()` from the main loop
   refills it from the image, and must run at least every 0.2 s during
   playback (one turbo pulse is about 0.2 ms). If it is late, the line stays
   released until the ring has words again, and the deck counts an underrun.
+- **Interrupts off:** the state machine and the DMA play on without the
+  CPU, but only the words the DMA has been given; its interrupt gives it
+  more when it has moved them all. Anything that keeps interrupts off or
+  parks the cores for longer than a few ms, such as erasing a flash sector
+  for the settings (#111, 45 ms typical, 400 ms at most), first calls
+  `c64tape_poll()` and goes ahead only if `c64tape_unattended_us()` covers
+  its worst case; otherwise it polls on and asks again. Right after a
+  handover that is nearly the whole ring: about 0.2 s with the fastest
+  turbo loaders, about 0.45 s with the KERNAL's format. Longer operations
+  wait until the tape is stopped, or use a larger ring
+  (`C64TAPE_RP2350_RING_LOG2`, 24 bytes of RAM per edge).
 - **Not yet:** recording (`CASS_WRT`), and the controls from the selection
   UI (#97) or a hotkey.
 

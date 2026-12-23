@@ -91,7 +91,21 @@ typedef struct {
     uint32_t stopped_played;
     uint32_t spin_steps;
     unsigned starts;
+    // The DMA: it plays what it was given (sim.avail); the deck's words
+    // reach it when it is idle, or from its interrupt when it has moved
+    // the last ones, unless the interrupts are off (blackout).
+    uint32_t written;
+    bool blackout;
+    unsigned handovers;
 } rig_t;
+
+static void r_refill(void *ctx) {
+    rig_t *r = ctx;
+    if (r->running && !r->blackout && r->written != r->sim.avail) {
+        r->sim.avail = r->written;
+        r->handovers++;
+    }
+}
 
 static void r_start(void *ctx) {
     rig_t *r = ctx;
@@ -99,6 +113,9 @@ static void r_start(void *ctx) {
     r->sim.y = r->spin_steps;
     r->sim.ring = r->ring;
     r->sim.mask = r->ring_words - 1u;
+    r->sim.refill = r_refill;
+    r->sim.refill_ctx = r;
+    r->written = 0;
     r->running = true;
     r->starts++;
 }
@@ -114,9 +131,16 @@ static void r_stop(void *ctx) {
 
 static void r_written(void *ctx, uint32_t words) {
     rig_t *r = ctx;
-    CHECK(words >= r->sim.avail);
+    CHECK(words >= r->written);
     CHECK(words - r->sim.pulled <= r->ring_words);  // never overwrites what is not played
-    r->sim.avail = words;
+    r->written = words;
+    if (r->sim.pulled == r->sim.avail) {
+        r_refill(r);  // the DMA is idle: give it the words at once
+    }
+}
+
+static uint32_t r_given(void *ctx) {
+    return ((rig_t *)ctx)->sim.avail;
 }
 
 static uint32_t r_played(void *ctx) {
@@ -126,7 +150,8 @@ static uint32_t r_played(void *ctx) {
 
 static bool r_idle(void *ctx) {
     rig_t *r = ctx;
-    return !r->running || (r->sim.pulled == r->sim.avail && r->sim.pc == 0 && !r->sim.pindir);
+    return !r->running ||
+           (r->sim.pulled == r->sim.avail && r->written == r->sim.avail && r->sim.pc == 0 && !r->sim.pindir);
 }
 
 static bool r_sense_low(void *ctx) {
@@ -151,8 +176,8 @@ static void rig_init(rig_t *r, uint32_t pio_hz, uint32_t target_hz, c64tape_timi
     r->ring_words = ring_words;
     r->ring = calloc(ring_words, 4);
     r->marks = calloc(ring_words / 2, sizeof(c64tape_mark_t));
-    r->port = (c64tape_port_t){r,       r_start,      r_stop,         r_written, r_played,
-                               r_idle,  r_sense_low,  r_sense_drive,  r_motor_on};
+    r->port = (c64tape_port_t){r,      r_start,     r_stop,        r_written,  r_played,
+                               r_idle, r_sense_low, r_sense_drive, r_motor_on, r_given};
     c64tape_config_t cfg;
     c64tape_default_config(&cfg, pio_hz, target_hz);
     cfg.timing = timing;
@@ -509,6 +534,107 @@ static void test_kernal(uint32_t target_hz, c64tape_timing_t timing, uint8_t vid
     image_free(&im);
 }
 
+// Interrupts off on all cores for a while (a flash erase, #243): the
+// supervisor asks c64tape_unattended_us() first and waits until it covers
+// the blackout. The tape must still load, without a gap.
+static void test_blackout(void) {
+    image_t im;
+    uint8_t hdr[192];
+    kernal_tape(&im, 0, hdr);
+    const uint32_t pio_hz = 300000000u;
+    const uint32_t blackout_us = 100000;  // more than a typical 4 KB erase (45 ms)
+    rig_t r;
+    rig_init(&r, pio_hz, C64TAPE_PAL_PHI2_HZ, C64TAPE_REALTIME, 2048, 20000);
+    c64tape_insert(&r.deck, &im.tap);
+    CHECK_EQ(c64tape_unattended_us(&r.deck), UINT32_MAX);  // not playing
+    c64tape_play(&r.deck);
+    const uint64_t step = pio_hz / 1000u;
+    uint64_t next = pio_hz / 4u;
+    unsigned blackouts = 0, dry = 0;
+    uint32_t most = 0, wait_most = 0;
+    while (r.deck.state == C64TAPE_PLAYING) {
+        c64tape_poll(&r.deck, 0);
+        if (r.deck.state != C64TAPE_PLAYING) {
+            break;
+        }
+        const uint32_t u = c64tape_unattended_us(&r.deck);
+        if (u != UINT32_MAX && u > most) {
+            most = u;
+        }
+        if (r.sim.cycle >= next && u >= blackout_us) {
+            // Nothing runs but the PIO and the DMA: no poll, no interrupt.
+            const uint32_t waited = (uint32_t)((r.sim.cycle - next) / (pio_hz / 1000000u));
+            if (waited > wait_most) {
+                wait_most = waited;
+            }
+            r.blackout = true;
+            if (sim_run(&r.sim, r.sim.cycle + (uint64_t)blackout_us * (pio_hz / 1000000u))) {
+                dry++;
+            }
+            r.blackout = false;
+            blackouts++;
+            next = r.sim.cycle + pio_hz / 3u;
+            continue;
+        }
+        if (sim_run(&r.sim, r.sim.cycle + step) && !r.deck.source_done) {
+            dry++;
+        }
+    }
+    CHECK_EQ(dry, 0);
+    CHECK_EQ(r.deck.underruns, 0);
+    CHECK(blackouts >= 10);
+    CHECK(most >= 300000);  // the KERNAL's format: about 0.4 s in the ring
+    double *iv = calloc(r.sim.nfalls, sizeof(double));
+    for (size_t i = 1; i < r.sim.nfalls; i++) {
+        iv[i - 1] = (double)(r.sim.falls[i] - r.sim.falls[i - 1]) * C64TAPE_PAL_PHI2_HZ / pio_hz;
+    }
+    kdec_t k;
+    CHECK_EQ(kdec_run(&k, iv, r.sim.nfalls - 1), 2);
+    CHECK_EQ(k.parity_errors, 0);
+    CHECK(!memcmp(k.data[0], hdr, 192));
+    CHECK(!memcmp(k.data[1], hdr, 192));
+    printf("blackouts: %u of %u ms with interrupts off, each after c64tape_unattended_us() allowed it "
+           "(waited up to %u ms, up to %u ms unattended): tape read, no gap\n",
+           blackouts, blackout_us / 1000u, wait_most / 1000u, most / 1000u);
+    // The answer is a lower bound wherever it is asked: a blackout of
+    // exactly that long never runs the ring dry.
+    c64tape_rewind(&r.deck);
+    c64tape_play(&r.deck);
+    unsigned exact = 0, polls = 0;
+    dry = 0;
+    while (r.deck.state == C64TAPE_PLAYING) {
+        c64tape_poll(&r.deck, 0);
+        if (r.deck.state != C64TAPE_PLAYING) {
+            break;
+        }
+        const uint32_t u = c64tape_unattended_us(&r.deck);
+        if (++polls % 5u == 0 && u != UINT32_MAX) {
+            r.blackout = true;
+            if (sim_run(&r.sim, r.sim.cycle + (uint64_t)u * (pio_hz / 1000000u))) {
+                dry++;
+            }
+            r.blackout = false;
+            exact++;
+        }
+        if (sim_run(&r.sim, r.sim.cycle + step) && !r.deck.source_done) {
+            dry++;
+        }
+    }
+    CHECK_EQ(dry, 0);
+    CHECK(exact >= 10);
+    printf("blackouts exactly as long as c64tape_unattended_us() said, at %u places: never dry\n", exact);
+    // Without asking: a blackout longer than the ring runs it dry.
+    c64tape_rewind(&r.deck);
+    c64tape_play(&r.deck);
+    rig_run(&r, r.sim.cycle + pio_hz / 2u, step);
+    r.blackout = true;
+    CHECK(sim_run(&r.sim, r.sim.cycle + pio_hz));
+    r.blackout = false;
+    free(iv);
+    rig_free(&r);
+    image_free(&im);
+}
+
 static void test_controls(void) {
     uint8_t d[2000];
     for (unsigned i = 0; i < sizeof(d); i++) {
@@ -691,6 +817,7 @@ int main(void) {
     test_kernal(C64TAPE_NTSC_PHI2_HZ, C64TAPE_REALTIME, 0, true);
     test_kernal(C64TAPE_NTSC_PHI2_HZ, C64TAPE_TARGET_CYCLES, 0, false);
     test_kernal(C64TAPE_PAL_PHI2_HZ, C64TAPE_REALTIME, 1, false);
+    test_blackout();
     test_controls();
     test_ring();
     test_truncated();

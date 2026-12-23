@@ -28,6 +28,7 @@ static struct {
     volatile uint32_t given;    // words handed to the DMA since start
     volatile bool running;
     uint32_t stopped_played;
+    spin_lock_t *lock;          // between the DMA interrupt and the deck, on either core
 } hw;
 
 uint32_t *c64tape_rp2350_ring(void) {
@@ -53,8 +54,8 @@ void c64tape_rp2350_default_config(c64tape_rp2350_config_t *cfg) {
     cfg->pin_motor = C64TAPE_PIN_MOTOR;
 }
 
-// Hands the words written since to the DMA, if it is idle. With
-// interrupts off on this core or from the DMA interrupt.
+// Hands the words written since to the DMA, if it is idle. With hw.lock
+// held: the DMA interrupt may run on the other core than the deck.
 static void give(void) {
     if (!hw.running || dma_channel_is_busy((uint)hw.dma)) {
         return;
@@ -76,7 +77,9 @@ static void dma_irq(void) {
     dma_irqn_acknowledge_channel(hw.cfg.dma_irq, (uint)hw.dma);
     // Nothing new: the state machine plays what is in its FIFO, then waits
     // at its first pull with the line released, until port_written().
+    const uint32_t irq = spin_lock_blocking(hw.lock);
     give();
+    spin_unlock(hw.lock, irq);
 }
 
 // Words the state machine has taken: given to the DMA, less what the DMA
@@ -92,7 +95,7 @@ static void release_rd(void) {
 
 static void port_stop(void *ctx) {
     (void)ctx;
-    const uint32_t irq = save_and_disable_interrupts();
+    const uint32_t irq = spin_lock_blocking(hw.lock);
     if (hw.running) {
         pio_sm_set_enabled(hw.pio, hw.sm, false);
         hw.stopped_played = taken();
@@ -106,7 +109,7 @@ static void port_stop(void *ctx) {
     pio_sm_restart(hw.pio, hw.sm);
     release_rd();
     pio_sm_exec(hw.pio, hw.sm, pio_encode_jmp(hw.offset));
-    restore_interrupts(irq);
+    spin_unlock(hw.lock, irq);
 }
 
 static void port_start(void *ctx) {
@@ -127,10 +130,15 @@ static void port_start(void *ctx) {
 static void port_written(void *ctx, uint32_t words) {
     (void)ctx;
     __dmb();  // the words are in RAM before the DMA may read them
-    const uint32_t irq = save_and_disable_interrupts();
+    const uint32_t irq = spin_lock_blocking(hw.lock);
     hw.written = words;
     give();
-    restore_interrupts(irq);
+    spin_unlock(hw.lock, irq);
+}
+
+static uint32_t port_given(void *ctx) {
+    (void)ctx;
+    return hw.given;
 }
 
 static uint32_t port_played(void *ctx) {
@@ -138,9 +146,9 @@ static uint32_t port_played(void *ctx) {
     if (!hw.running) {
         return hw.stopped_played;
     }
-    const uint32_t irq = save_and_disable_interrupts();
+    const uint32_t irq = spin_lock_blocking(hw.lock);
     const uint32_t n = taken();
-    restore_interrupts(irq);
+    spin_unlock(hw.lock, irq);
     return n;
 }
 
@@ -198,6 +206,13 @@ bool c64tape_rp2350_init(const c64tape_rp2350_config_t *cfg, c64tape_port_t *por
     } else {
         dma_channel_claim((uint)ch);
     }
+    const int lock = spin_lock_claim_unused(false);
+    if (lock < 0) {
+        dma_channel_unclaim((uint)ch);
+        pio_sm_unclaim(hw.pio, (uint)sm);
+        return false;
+    }
+    hw.lock = spin_lock_init((uint)lock);
     hw.sm = (uint)sm;
     hw.dma = ch;
     hw.offset = pio_add_program(hw.pio, &c64tape_program);
@@ -252,6 +267,7 @@ bool c64tape_rp2350_init(const c64tape_rp2350_config_t *cfg, c64tape_port_t *por
     port->sense_low = port_sense_low;
     port->sense_drive = port_sense_drive;
     port->motor_on = port_motor_on;
+    port->given = port_given;
     return true;
 }
 
