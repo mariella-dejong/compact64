@@ -11,7 +11,8 @@
 #
 # <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost,
 # clocksynth, keymap, ice40-loader, sdcard, romstore, supervisor,
-# supervisor-drive (the supervisor with the virtual drive, #99) or datasette.
+# supervisor-drive (the supervisor with the virtual drive, #99), datasette,
+# usbdisk or usbdisk-adafruit.
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
 # U1401_CHAR (u1401/rom_image.py; a stub or our own character set for those not set).
@@ -24,7 +25,9 @@
 # library Compact64Keys (#12).
 # sdcard builds the example of the Compact64Sd library, the supervisor's SD
 # card (#96); datasette the example of Compact64Tape, the virtual Datasette
-# (#101).
+# (#101); usbdisk the example of Compact64SdUsb, the card as a USB drive,
+# with Arduino-Pico's own USB stack, and usbdisk-adafruit the same with the
+# Adafruit TinyUSB stack.
 # romstore builds the example of the Compact64RomStore library, the ROM images
 # in U1401's EEPROM (#52).
 # supervisor and ice40-loader (the bench sketch that loads U301's
@@ -158,8 +161,17 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Tape/examples/datasette
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    usbdisk)
+        # Example of the SD card as a USB drive (#96).
+        sketch=$here/libraries/Compact64SdUsb/examples/usbdisk
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
+    usbdisk-adafruit)
+        sketch=$here/libraries/Compact64SdUsb/examples/usbdisk
+        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|romstore|supervisor|supervisor-drive|datasette [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|romstore|supervisor|supervisor-drive|datasette|usbdisk|usbdisk-adafruit [port]" >&2
         exit 2
         ;;
 esac
@@ -244,6 +256,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64RomStore" \
     --library "$here/libraries/Compact64Keys" \
     --library "$here/libraries/Compact64Tape" \
+    --library "$here/libraries/Compact64SdUsb" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then

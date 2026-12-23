@@ -21,8 +21,9 @@
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
 #                        generated register header matches the README
-#   (not published)      the example of the SD card library Compact64Sd
-#                        (#96), built so that the library compiles
+#   (not published)      the examples of the SD card libraries Compact64Sd
+#                        and Compact64SdUsb (#96), built so that the
+#                        libraries compile
 #   (not published)      the example of the ROM image store Compact64RomStore
 #                        (#52), built so that the library compiles; the store
 #                        has host tests (tools/romstore/test)
@@ -374,7 +375,8 @@ stages:
                       supervisor:rp2354b: supervisor:weact:
                       supervisor-drive:rp2354b: supervisor-drive:weact:
                       keymap:rp2354b: keymap:weact:
-                      datasette:rp2354b: datasette:weact:)
+                      datasette:rp2354b: datasette:weact:
+                      usbdisk:rp2354b: usbdisk:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
