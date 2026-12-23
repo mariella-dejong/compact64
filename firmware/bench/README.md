@@ -503,8 +503,9 @@ tools/bench/bench.py drive --mode cia --ex <port> --dut <port> --batches 1000 --
 
 `speeds` runs the batches at each speed and prints the errors of each check
 and the DUT's counters: `overruns` (cycles it lost), `missed` (it was too
-late for a read) and `lagging` (passes of its loop that ended after the next
-cycle had begun). `shmoo` takes its sample point from the
+late for a read), `lagging` (passes of its loop that ended after the next
+cycle had begun) and `early` (passes that ran the model's clock before the
+access, #247: most passes, when the loop is in time). `shmoo` takes its sample point from the
 rise of `PHI2` in CIA mode. `outputs` moves the sample point over the cycle
 after a change and prints how many changes the output pins do not show yet.
 `cal`, `trace` and `timings` are U1401 only.

@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "cia_core.h"
+#include "cia_pass.h"
 
 static uint32_t rng;
 
@@ -56,9 +57,10 @@ typedef struct {
     uint32_t levels;
     bool cnt_pin, sp_pin;  // as the loop last set them
     bool irq, pc;
-    bool cnt_prev, flag_prev;
+    uint32_t prev, cnt_sp;  // the last rise word, and CNT and SP as last set (cia_pass_edges())
     unsigned long first, late;  // writes before and after the clock
     unsigned long early, again; // clocks before the access, and ICR reads after them
+    unsigned long asked, why_cnt, why_flag, why_reload;  // passes that could go early, and why not
 } dut_t;
 
 static void dut_init(dut_t *d, cia_model_t model) {
@@ -70,20 +72,41 @@ static void dut_init(dut_t *d, cia_model_t model) {
     d->image[2] = cia_core_tod_word(&d->cia);
     d->image[1] = d->k.counters;
     d->image[3] = d->k.ctrl;
-    d->cnt_prev = d->flag_prev = true;
+    d->prev = EDGES;  // as cia_bus_run() starts
+    d->cnt_sp = d->k.sr_out;
     d->cnt_pin = d->sp_pin = true;
 }
 
+// The rise word as the rise sampler pushes it (GPIO0 to GPIO26): PHI2 high,
+// ~RESET high, CNT, SP and ~FLAG at their levels, and everything else as it
+// may be at the rise: the data bus, A0 to A3, R/~W and ~CS (not valid yet
+// at the rise), the controller pins and ~IRQ.
+static uint32_t rise_word(bool cnt, bool sp, bool flag) {
+    const uint32_t any = CIA_S_D | (0xFu << CIA_GPIO_A0) | (0x7Fu << 14) | (1u << CIA_GPIO_IRQ) | CIA_S_RW | CIA_S_CS;
+    return (rnd() & any & ~(uint32_t)CIA_S_RESET) | (1u << CIA_GPIO_PHI2) | CIA_S_RESET | (cnt ? CIA_S_CNT : 0) |
+           (sp ? CIA_S_SP : 0) | (flag ? CIA_S_FLAG : 0);
+}
+
 // One pass of the bus loop. access: -1 none, else the register. early: the
-// clock before the access where it may (cia_core_clock_first()), as the bus
-// loop runs it when it is in time.
-static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool cnt, bool sp, bool flag,
+// pass is in time, so the clock goes before the access where
+// cia_pass_tail() lets it, as in the bus loop. The edges come from the
+// rise words through cia_pass_edges(), as in the bus loop.
+static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool cnt_pin, bool sp, bool flag,
                       bool early) {
     d->irq = cia_core_irq(&d->k);
     d->pc = reg == CIA_PRB;
     unsigned chg = 0;
-    const bool rise = cnt && !d->cnt_prev;
-    early = early && cnt == d->cnt_prev && flag == d->flag_prev && cia_core_clock_first(&d->k);
+    uint32_t s = rise_word(cnt_pin, sp, flag);
+    const uint32_t edges = cia_pass_edges(&s, &d->prev, EDGES | EDGE_OTHER, d->cnt_sp);
+    const bool cnt = s & CIA_S_CNT;
+    const bool rise = edges & s & CIA_S_CNT;
+    if (early) {
+        d->asked++;
+        d->why_cnt += (edges & CIA_S_CNT) != 0;
+        d->why_flag += (edges & CIA_S_FLAG) != 0;
+        d->why_reload += !cia_core_no_reload(&d->k);
+    }
+    early = early && cia_pass_tail(false, edges, &d->k);
     const cia_core_before_t before = cia_core_before(&d->k);
     bool late = false;
     if (early) {
@@ -112,10 +135,10 @@ static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool c
         }
     }
     uint32_t step = 0;
-    if (cnt != d->cnt_prev) {
+    if (edges & CIA_S_CNT) {
         step = cia_core_cnt(&d->k, &d->cia, cnt, sp);
     }
-    if (d->flag_prev && !flag) {
+    if (edges & ~s & CIA_S_FLAG) {
         cia_core_flag(&d->k);
     }
     chg |= cia_core_clock(&d->k, &d->cia, step);
@@ -127,8 +150,6 @@ after_clock:
     if (tod) {
         chg |= cia_core_tod(&d->k, &d->cia);
     }
-    d->cnt_prev = cnt;
-    d->flag_prev = flag;
     if (chg & CIA_CORE_LEVELS) {
         d->levels = cia_core_levels(&d->k);
     }
@@ -136,6 +157,9 @@ after_clock:
         const bool drives = cia_core_serial_drives(&d->k);
         d->cnt_pin = !drives || (d->k.sr_out & CIA_CORE_CNT);
         d->sp_pin = !drives || (d->k.sr_out & CIA_CORE_SP);
+        // As show_serial_now(): the next pass takes CNT as set here.
+        d->prev |= cia_pass_own_cnt(&d->k);
+        d->cnt_sp = d->k.sr_out;
     }
     d->image[1] = d->k.counters;
     d->image[3] = d->k.ctrl;
@@ -170,6 +194,7 @@ int main(int argc, char **argv) {
     const unsigned seeds = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1000;
     const unsigned n = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 0) : 20000;
     unsigned long first = 0, late = 0, early = 0, again = 0;
+    unsigned long asked = 0, why_cnt = 0, why_flag = 0, why_reload = 0;
     unsigned long total = 0, underflows = 0, starts = 0, bytes = 0, alarms = 0;
     int failed = 0;
     for (unsigned seed = 1; seed <= seeds && !failed; seed++) {
@@ -225,8 +250,11 @@ int main(int argc, char **argv) {
                 }
             }
             // In half of the seeds both models see their own CNT, as on the
-            // board.
-            const bool cnt_in = cnt && ((seed & 8u) || r.cnt_out);
+            // board. While the CIA drives CNT (serial output) no one else
+            // pulls it low, as in a C64, and the line is its own: the bus
+            // loop takes it from what it set (cia_pass_own_cnt()).
+            const bool out = r.ta.cr & 0x40u;
+            const bool cnt_in = out ? r.cnt_out : cnt && ((seed & 8u) || r.cnt_out);
             r.cnt_in = cnt_in;
             r.flag_in = flag;
             r.sp_in = sp;
@@ -255,12 +283,24 @@ int main(int argc, char **argv) {
         late += d.late;
         early += d.early;
         again += d.again;
+        asked += d.asked;
+        why_cnt += d.why_cnt;
+        why_flag += d.why_flag;
+        why_reload += d.why_reload;
     }
     (void)starts;
     printf("core: %lu cycles, %lu underflows, %lu serial bytes, %lu cycles with an alarm\n", total, underflows, bytes,
            alarms);
     printf("core: %lu writes before the clock, %lu after it\n", first, late);
     printf("core: %lu clocks before the access, %lu of them with a read of ICR after it\n", early, again);
+    printf("core: of %lu passes in time, not first for a CNT edge %lu, a ~FLAG edge %lu, a reload %lu\n", asked,
+           why_cnt, why_flag, why_reload);
+    // The clock must go first in most passes that are in time (#250: on the
+    // bench it never did).
+    if (asked && early * 2u < asked) {
+        printf("core: FAIL: the clock went first in only %lu of %lu passes in time\n", early, asked);
+        failed = 1;
+    }
     printf(failed ? "core: FAIL\n" : "core: all cycles match the reference\n");
     return failed;
 }

@@ -76,10 +76,11 @@ static void print_stats() {
     const uint32_t tod_given = cia_bus_tod_given();
     const uint32_t tod_last = cia_bus_tod_last_us();
     restore_interrupts(irqs);
-    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu away=%lu tod_edges=%lu tod_last_us=%lu\n",
+    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu early=%lu away=%lu tod_edges=%lu tod_last_us=%lu\n",
                   (unsigned long)cia_bus_stats.cycles, (unsigned long)cia_bus_stats.resets,
                   (unsigned long)cia_bus_stats.overruns, (unsigned long)cia_bus_stats.missed,
-                  (unsigned long)cia_bus_stats.lagging, (unsigned long)cia_bus_stats.away, (unsigned long)tod_given,
+                  (unsigned long)cia_bus_stats.lagging, (unsigned long)cia_bus_stats.early,
+                  (unsigned long)cia_bus_stats.away, (unsigned long)tod_given,
                   (unsigned long)tod_last);
 }
 
@@ -96,7 +97,7 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "clear")) {
         cia_bus_clear_stats();
         Serial.println("ok");
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
     } else if (!strcmp(cmd, "trace")) {
         for (unsigned i = 0; i < CIA_BUS_TRACE_N; i++) {
             const uint32_t *const q = cia_bus_trace[i];
@@ -105,6 +106,25 @@ static void handle_command(char *line) {
                           (unsigned long)q[5], (unsigned long)q[6], (unsigned long)q[7], (unsigned long)q[8],
                           (unsigned long)q[9]);
         }
+        Serial.println("end");
+#elif CIA_BUS_TRACE == 2
+    } else if (!strcmp(cmd, "trace")) {
+        // The light trace (cia_bus.h), since the last `trace`.
+        static const char *const how[CIA_TR_BITS] = {"waited", "had_a",  "early", "waited_a", "icr_late",
+                                                     "found_a", "cnt",   "flag",  "reload"};
+        volatile cia_bus_count_t *const n = &cia_bus_count;
+        Serial.printf("trace passes=%lu", (unsigned long)n->passes);
+        for (unsigned i = 0; i < CIA_TR_BITS; i++) {
+            Serial.printf(" %s=%lu", how[i], (unsigned long)n->how[i]);
+        }
+        Serial.printf(" ready_min=%lu ready_max=%lu\n", (unsigned long)(n->ready_min == 0xFFFFFFFFu ? 0 : n->ready_min),
+                      (unsigned long)n->ready_max);
+        Serial.print("trace ready");
+        for (unsigned i = 0; i < CIA_BUS_COUNT_BINS; i++) {
+            Serial.printf(" %lu", (unsigned long)n->ready_hist[i]);
+        }
+        Serial.println();
+        cia_bus_count_clear();
         Serial.println("end");
 #endif
     } else if (!strcmp(cmd, "regs")) {

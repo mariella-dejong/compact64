@@ -7,6 +7,10 @@ the time of a pass goes, in clocks of the DUT (DWT cycle counts).
 
   passes.py trace.txt [--hz 300e6] [--worst 20]
 
+The file may hold several `trace` dumps (each ends with `end`): each is one
+batch, taken on its own (the DWT counts wrap every 14.3 s at 300 MHz), and
+the figures are over all of them.
+
 Times are from the PHI2 rise, as the pass that waited for its rise word saw
 it (CIA_TR_WAITED: the start is a few clocks after the rise); for a pass that
 did not wait (it was behind), the rise is that of the last pass that waited
@@ -20,14 +24,24 @@ import statistics
 import sys
 
 WAITED, HAD_A, EARLY, WAITED_A, ICR_LATE = 0x1, 0x2, 0x4, 0x8, 0x10
+FOUND_A, WHY_CNT, WHY_FLAG, WHY_RELOAD = 0x20, 0x40, 0x80, 0x100
+HOW_TAGS = ((WAITED, "waited"), (HAD_A, "had_a"), (EARLY, "early"), (WAITED_A, "waited_a"), (ICR_LATE, "icr_late"),
+            (FOUND_A, "found_a"), (WHY_CNT, "cnt"), (WHY_FLAG, "flag"), (WHY_RELOAD, "reload"))
 F_FELL, F_LEVELS, F_BEHIND, F_SERIAL, F_RELOAD = 1 << 27, 1 << 28, 1 << 29, 1 << 30, 1 << 31
 
 
 def read(path):
-    rows = []
+    """The batches of the file: lists of passes, in the order of the trace
+    (which is the order of the passes)."""
+    batches, rows = [], []
     with open(path, errors="replace") as f:
         for line in f:
             p = line.split()
+            if p and p[0] == "end":
+                if rows:
+                    batches.append(rows)
+                rows = []
+                continue
             if not p or p[0] != "tr" or len(p) < 8:
                 continue
             v = [int(p[1]), int(p[2]), int(p[3], 16)] + [int(x) for x in p[4:8]]
@@ -40,8 +54,9 @@ def read(path):
             if r["start"] == 0 and r["end"] == 0:
                 continue  # not written in this batch
             rows.append(r)
-    rows.sort(key=lambda r: r["start"])
-    return rows
+    if rows:
+        batches.append(rows)
+    return batches
 
 
 def wrap(x):
@@ -60,6 +75,8 @@ def cycle_of(rows):
     if not d:
         # Old format: the shortest gaps between starts are in-time passes.
         d = sorted(wrap(b["start"] - a["start"]) for a, b in zip(rows, rows[1:]))[: max(1, len(rows) // 2)]
+    if not d:
+        return None
     d = [x for x in d if x < 4 * statistics.median(d)]
     return statistics.median(d)
 
@@ -79,10 +96,12 @@ def place(rows, cycle):
 
 
 def rel(r, key):
+    """Clocks from the rise, signed: a pass that is behind starts before
+    its own cycle's rise is due."""
     v = r[key]
     if v is None or v == 0:
         return None
-    return wrap(v - r["rise"])
+    return diff(v, r["rise"])
 
 
 def summary(name, xs):
@@ -100,14 +119,21 @@ def main():
     ap.add_argument("--hz", type=float, default=300e6)
     ap.add_argument("--worst", type=int, default=15)
     args = ap.parse_args()
-    rows = read(args.trace)
-    if len(rows) < 3:
+    rows, cycles = [], []
+    for batch in read(args.trace):
+        cycle = cycle_of(batch) if len(batch) >= 3 else None
+        if cycle is None:
+            continue
+        place(batch, cycle)
+        rows += batch
+        cycles.append(cycle)
+    if not rows:
         print("too few passes in the trace")
         return 1
-    cycle = cycle_of(rows)
-    place(rows, cycle)
+    cycle = statistics.median(cycles)
     ns = 1e9 / args.hz
-    print(f"{len(rows)} passes; cycle {cycle:g} clocks ({cycle * ns:.0f} ns); times in clocks from the rise")
+    print(f"{len(rows)} passes in {len(cycles)} batches; cycle {cycle:g} clocks ({cycle * ns:.0f} ns); "
+          "times in clocks from the rise")
     new = rows[0]["how"] is not None
     groups = {"all": rows}
     if new:
@@ -115,6 +141,8 @@ def main():
         groups["clock first, ICR read after"] = [r for r in rows if r["how"] & ICR_LATE]
         groups["access first"] = [r for r in rows if not r["how"] & EARLY]
         groups["access word in at start"] = [r for r in rows if r["how"] & HAD_A]
+        groups["waited for the rise"] = [r for r in rows if r["how"] & WAITED]
+        groups["waited, access first"] = [r for r in rows if r["how"] & WAITED and not r["how"] & EARLY]
     groups["write (fell in pass)"] = [r for r in rows if r["flags"] & F_FELL]
     groups["behind at the end"] = [r for r in rows if r["flags"] & F_BEHIND]
     for g, rs in groups.items():
@@ -133,13 +161,15 @@ def main():
         print(summary("  end", [rel(r, "end") for r in rs]))
         print(summary("  ready to end", [diff(r["end"], r["ready"]) for r in rs]))
         print(summary("  length", [wrap(r["end"] - r["start"]) for r in rs]))
+        if new:
+            why = [(t, sum(1 for r in rs if r["how"] & b)) for b, t in HOW_TAGS[5:]]
+            print("  not clock first for: " + ", ".join(f"{t} {n}" for t, n in why))
     print(f"\nlongest {args.worst} passes (from the start):")
     for r in sorted(rows, key=lambda r: wrap(r["end"] - r["start"]), reverse=True)[: args.worst]:
         how = r["how"]
         tags = []
         if how is not None:
-            tags += [t for b, t in ((WAITED, "waited"), (HAD_A, "had_a"), (EARLY, "early"),
-                                    (WAITED_A, "waited_a"), (ICR_LATE, "icr_late")) if how & b]
+            tags += [t for b, t in HOW_TAGS if how & b]
         tags += [t for b, t in ((F_FELL, "fell"), (F_LEVELS, "levels"), (F_BEHIND, "behind"),
                                 (F_SERIAL, "serial"), (F_RELOAD, "reload")) if r["flags"] & b]
         cols = " ".join(f"{k}={rel(r, k)}" for k in ("start", "clock_begins", "a_in", "clock", "pins", "fall_wait",

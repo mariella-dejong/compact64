@@ -139,6 +139,7 @@ typedef struct {
     uint32_t overruns;  // checks that found cycle samples lost: the loop was too slow
     uint32_t missed;    // polls that found a read not driven (one or more): the loop was too late
     uint32_t lagging;   // passes that ended after the next cycle had begun
+    uint32_t early;     // passes that ran the model's clock before the access (#247)
     // Core 0: the longest time, in clocks, between two of its looks at the
     // port pins while PHI2 ran (cia_bus_watch_ports()), not counting the
     // look itself. Measured only in a build with CIA_BUS_AWAY 1, as the
@@ -167,13 +168,20 @@ extern volatile cia_bus_stats_t cia_bus_stats;
 void cia_bus_poll(void);
 void cia_bus_clear_stats(void);
 
-// Tuning build: a trace of the passes of one batch, about 20 clocks per
-// pass (DUT command `trace`; tools/cia/passes.py reads it). Per pass, DWT
-// cycle counts: [0] the start (the rise word taken), [1] the ready flag set,
-// [3] the model's clock done, [4] the pins, [5] the wait for the fall
-// begins, [6] the end, [7] the model's clock begins, [8] the access word in
-// hand; [2] the sample with the flags in bits 27 to 31, and [9] CIA_TR_*
-// below.
+// Tuning builds, DUT command `trace`:
+//
+// CIA_BUS_TRACE=1: a trace of the passes of one batch, about 20 clocks per
+// pass (tools/cia/passes.py reads it). Per pass, DWT cycle counts: [0] the
+// start (the rise word taken), [1] the ready flag set, [3] the model's clock
+// done, [4] the pins, [5] the wait for the fall begins, [6] the end, [7] the
+// model's clock begins, [8] the access word in hand; [2] the sample with the
+// flags in bits 27 to 31, and [9] CIA_TR_* below. It slows every pass, so at
+// 110 % hardly a pass is in time.
+//
+// CIA_BUS_TRACE=2, the light trace: per CIA_TR_* bit the passes that had it,
+// and for the passes that waited for their rise word (which start at the
+// rise) the ready flag's clock from the start, as min, max and a histogram
+// of 16-clock bins. A few clocks per pass. `trace` prints and clears it.
 #ifndef CIA_BUS_TRACE
 #define CIA_BUS_TRACE 0
 #endif
@@ -184,7 +192,23 @@ void cia_bus_clear_stats(void);
 #define CIA_TR_EARLY 0x4u      // the clock ran before the access
 #define CIA_TR_WAITED_A 0x8u   // and the pass then waited for the access word
 #define CIA_TR_ICR_LATE 0x10u  // a read of ICR after the clock (cia_core_read_icr_late())
+// What kept the clock from going first (each that holds, also in a pass
+// that had HAD_A):
+#define CIA_TR_FOUND_A 0x20u   // the access word was in by the decision
+#define CIA_TR_CNT 0x40u       // a CNT edge
+#define CIA_TR_FLAG 0x80u      // a ~FLAG edge
+#define CIA_TR_RELOAD 0x100u   // a timer reloads in this cycle (cia_core_no_reload())
+#define CIA_TR_BITS 9
 extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][CIA_BUS_TRACE_W];
+#define CIA_BUS_COUNT_BINS 24
+typedef struct {
+    uint32_t passes;
+    uint32_t how[CIA_TR_BITS];  // passes per CIA_TR_* bit, from bit 0
+    uint32_t ready_min, ready_max;
+    uint32_t ready_hist[CIA_BUS_COUNT_BINS];  // [i]: 16 i to 16 i + 15 clocks; the last, all above
+} cia_bus_count_t;
+extern volatile cia_bus_count_t cia_bus_count;
+void cia_bus_count_clear(void);
 
 // Tuning build: CIA_BUS_EARLY=0 runs the clock after the access, always
 // (as d4de1ce of #250 did).
