@@ -40,6 +40,24 @@ So every cycle costs about the same, whatever the timers do. `test/core.c`
 checks that both models do the same; change `cia6526.c` first, then
 `cia_core.h`.
 
+### Pass traces
+
+A tuning build of a controller with `DEFS=CIA_BUS_TRACE=1`
+(`firmware/build.sh`) records the cycle counts of every pass of the last
+batch; its `trace` command prints them as `tr` lines (the words are listed
+in `cia_bus.h`). `passes.py` reads such a log and shows, in clocks from the
+PHI2 rise, when the passes start, run the model's clock, get the access
+word, set the ready flag and end, for all passes and per kind (clock before
+or after the access, a read of ICR after the clock, writes, passes that end
+behind), and the longest passes:
+
+```sh
+python3 tools/cia/passes.py dut-trace.txt --hz 300e6
+```
+
+`DEFS="CIA_BUS_TRACE=1 CIA_BUS_EARLY=0"` builds the same with the clock
+always after the access, for comparison.
+
 ## Status
 
 - **6526 (default):** all 18 Lorenz programs pass.

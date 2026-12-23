@@ -34,6 +34,7 @@ void CIA_FN(cia_core_init)(cia_core_t *k, const cia_t *cia) {
     k->on_pb = 0;
     k->sr_in = 1;
     k->sr_out = CIA_CORE_CNT | CIA_CORE_SP;
+    k->fresh = 0;
     cia_core_ports(k, cia);
 }
 
