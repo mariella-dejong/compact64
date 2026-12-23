@@ -45,11 +45,36 @@ extern volatile uint32_t bus_aec_settle;
 #define BUS_TRACE_PINS 0
 #endif
 
+// Drive strength of D0 to D7 and COLORD0 to COLORD3 at start. The bench
+// build uses 2 mA with slow edges: faster ones glitched the address lines
+// that the watchers sample over the bench's ribbon cable (0.03 to 4 % wrong
+// VIC-II bytes), and the light load there makes these cost no measurable
+// time. The board build (U1401_BOARD) uses the README's 12 mA with fast
+// edges, for the C64 data bus and the VIC-II; set it from the prototype
+// (#158), at build time or over SWD (u1401_board.drive_* in u1401.ino).
+#ifndef U1401_BOARD
+#define U1401_BOARD 0
+#endif
+#ifndef U1401_DRIVE_MA
+#define U1401_DRIVE_MA (U1401_BOARD ? 12u : 2u)
+#endif
+#ifndef U1401_DRIVE_FAST
+#define U1401_DRIVE_FAST (U1401_BOARD ? 1 : 0)
+#endif
+
 // Rebuilds the tables derived from bus_ram and bus_rom (the VIC-II's view
 // of RAM, the character ROM table), after `fill`.
 void bus_rebuild_tables(void);
 
+// Sets up the pins, state machines and DMA. D0 to D7 and COLORD0 to
+// COLORD3 stay inputs until bus_set_drivers(true).
 void bus_init_pins(void);
+// Hands D0 to D7 and COLORD0 to COLORD3 to the PIO drivers (true), or makes
+// them plain inputs (false). Safe to call from core 0 while bus_run() runs.
+void bus_set_drivers(bool on);
+// Drive strength (2, 4, 8 or 12 mA, rounded down) and slew of the pins in
+// `mask`: bits 0 to 7 for D0 to D7, bits 8 to 11 for COLORD0 to COLORD3.
+void bus_set_drive(unsigned ma, bool fast, uint32_t mask);
 void bus_set_sync_bypass(bool on);
 void bus_run(void);  // never returns
 
