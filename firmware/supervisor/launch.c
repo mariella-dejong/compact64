@@ -32,6 +32,10 @@ enum {
 };
 #define NO_SIZE 0xFFFFu
 
+// The KERNAL's keyboard buffer (KEYD, 10 keys) and its count (NDX).
+#define KEYD 0x0277u
+#define NDX 0x00C6u
+
 #ifdef LAUNCHER_RSP_SIZE
 // Built with the generated launcher.h: the layout must be the same.
 _Static_assert(LAUNCHER_MB_REQ == LAUNCH_MB_REQ && LAUNCHER_MB_RSP == LAUNCH_MB_RSP &&
@@ -66,6 +70,8 @@ const char *launch_state_name(launch_state_t s) {
         return "commit";
     case LAUNCH_SERVE:
         return "serve";
+    case LAUNCH_TAPE:
+        return "tape";
     }
     return "unknown";
 }
@@ -77,6 +83,7 @@ void launch_default_config(launch_config_t *cfg) {
     cfg->commit_ms = 8000;
     cfg->start_ms = 3000;
     cfg->lock_ms = 200;
+    cfg->keys_ms = 3000;
 }
 
 void launch_init(launch_t *l, const launch_config_t *cfg) {
@@ -112,6 +119,7 @@ static void fail(launch_t *l, uint32_t now, const char *fmt, ...) {
     va_end(ap);
     set_error(l, "%s", text);
     l->failures++;
+    l->tape_keys = 0;
     logf_(l, "launch failed in=%s error=\"%s\"", launch_state_name(l->state), l->error_text);
     if (l->state == LAUNCH_RESET || l->state == LAUNCH_SENT || l->state == LAUNCH_COMMIT) {
         (void)ul_abort(l->cfg.link, l->session);
@@ -181,6 +189,48 @@ bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_onl
     l->sys = 0;
     l->is_launcher = false;
     return begin_run(l, now_ms);
+}
+
+// The keys for a .tap go into the keyboard buffer in a commit at READY
+// (mode none: nothing typed yet); their number follows in a RAW write once
+// that is done (launch_step, LAUNCH_COMMIT). Shift+RUN/STOP types the same.
+static bool begin_tape(launch_t *l, bool load_only, uint32_t now) {
+    static const char load_run[] = "LOAD\rRUN\r";
+    const size_t n = load_only ? 5u : sizeof(load_run) - 1u;
+    l->buf[0] = (uint8_t)KEYD;
+    l->buf[1] = (uint8_t)(KEYD >> 8);
+    memcpy(l->buf + 2, load_run, n);
+    l->len = (uint32_t)n + 2u;
+    l->mode = UL_MODE_NONE;
+    l->sys = 0;
+    l->is_launcher = false;
+    logf_(l, "launch tape keys=%s", load_only ? "load" : "load,run");
+    if (!begin_run(l, now)) {
+        return false;
+    }
+    l->tape_keys = (uint8_t)n;
+    return true;
+}
+
+static const char *insert_tape(launch_t *l, const char *path) {
+    if (!l->cfg.tape_insert || !l->cfg.tape_play) {
+        return "NO DATASETTE";
+    }
+    return l->cfg.tape_insert(l->cfg.ctx, path);
+}
+
+bool launch_run_tape(launch_t *l, const char *path, bool load_only, uint32_t now_ms) {
+    if (l->state != LAUNCH_IDLE && l->state != LAUNCH_SERVE) {
+        return false;
+    }
+    const char *err = insert_tape(l, path);
+    if (err) {
+        set_error(l, "%s", err);
+        l->failures++;
+        logf_(l, "launch tape %s: \"%s\"", path, l->error_text);
+        return false;
+    }
+    return begin_tape(l, load_only, now_ms);
 }
 
 bool launch_start_launcher(launch_t *l, uint32_t now_ms) {
@@ -569,7 +619,10 @@ static void answer(launch_t *l, uint8_t seq, unsigned from, unsigned to) {
 
 // An error answer: RSP_STATUS and RSP_TEXT; the page fields stay.
 static void answer_error(launch_t *l, uint8_t seq, const char *text) {
-    set_error(l, "%s", text);
+    // text may be l->error_text itself: snprintf must not read what it writes.
+    char copy[LAUNCH_TEXT_LEN + 1];
+    snprintf(copy, sizeof(copy), "%s", text);
+    set_error(l, "%s", copy);
     logf_(l, "launch request error \"%s\"", l->error_text);
     l->rsp[RSP_STATUS] = STATUS_ERROR;
     launch_petscii(l->rsp + RSP_TEXT, l->error_text, LAUNCH_TEXT_LEN);
@@ -700,6 +753,27 @@ static void request(launch_t *l, const uint8_t *req, uint32_t now) {
             answer_error(l, seq, "NO SUCH ENTRY");
             break;
         }
+        if (l->entries[arg].kind == KIND_TAP && !l->image[0]) {
+            // Into the Datasette (#100). No answer if it works: the C64 is
+            // reset and LOAD typed, as for a program.
+            char full[LAUNCH_PATH_MAX];
+            if (!join(full, sizeof(full), l->path, l->entries[arg].u.name)) {
+                answer_error(l, seq, "PATH TOO LONG");
+                break;
+            }
+            err = insert_tape(l, full);
+            if (err) {
+                set_error(l, "%s", err);
+                answer_error(l, seq, l->error_text);
+                break;
+            }
+            l->select = arg;
+            if (!begin_tape(l, cmd == CMD_LOAD, now)) {
+                enter(l, LAUNCH_SERVE, now);
+                answer_error(l, seq, l->error_text);
+            }
+            break;
+        }
         err = read_entry(l, arg);
         if (err) {
             answer_error(l, seq, err);
@@ -825,6 +899,15 @@ void launch_step(launch_t *l, uint32_t now) {
                     l->magic_seen = false;
                     l->served = false;
                     enter(l, LAUNCH_SERVE, now);
+                } else if (l->tape_keys) {
+                    // The keys are in the buffer: now their number.
+                    l->session = (uint8_t)(l->session + 1u ? l->session + 1u : 1u);
+                    ul_status_t st;
+                    if (ul_write_raw(l->cfg.link, l->session, NDX, &l->tape_keys, 1, &st) != UL_OK) {
+                        fail(l, now, "LINK ERROR");
+                        break;
+                    }
+                    enter(l, LAUNCH_TAPE, now);
                 } else {
                     enter(l, LAUNCH_IDLE, now);
                 }
@@ -843,12 +926,44 @@ void launch_step(launch_t *l, uint32_t now) {
     case LAUNCH_SERVE:
         serve(l, now);
         break;
+
+    case LAUNCH_TAPE: {
+        // PLAY once the editor has taken LOAD and Return: then BASIC's
+        // LOAD waits for it ("PRESS PLAY ON TAPE").
+        if (!l->cfg.c64_running(l->cfg.ctx)) {
+            fail(l, now, "RESET BEFORE LOAD");
+            break;
+        }
+        if (now - l->t_poll < l->cfg.poll_ms) {
+            break;
+        }
+        l->t_poll = now;
+        uint8_t ndx;
+        if (ul_peek(l->cfg.link, NDX, &ndx, 1) == UL_OK && ndx + 5u <= l->tape_keys) {
+            const char *err = l->cfg.tape_play(l->cfg.ctx);
+            if (err) {
+                fail(l, now, "%s", err);
+                break;
+            }
+            logf_(l, "launch tape play t_ms=%lu", (unsigned long)t);
+            l->tape_keys = 0;
+            enter(l, LAUNCH_IDLE, now);
+            break;
+        }
+        if (t > l->cfg.keys_ms) {
+            fail(l, now, "LOAD NOT TYPED");
+        }
+        break;
+    }
     }
 }
 
 bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load_only, uint32_t now_ms) {
     if (l->state != LAUNCH_IDLE && l->state != LAUNCH_SERVE) {
         return false;
+    }
+    if (!inner && c64media_kind(path) == C64MEDIA_TAP) {
+        return launch_run_tape(l, path, load_only, now_ms);
     }
     if (!lock(l)) {
         set_error(l, "CARD BUSY");

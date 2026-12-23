@@ -22,11 +22,20 @@
 // or `launch`, loads the 6502 launcher straight into the C64's RAM through
 // U1401 and serves its mailbox from the SD card.
 //
+// The virtual Datasette of #100 (tape.c, tape_hw.cpp): a .tap from the SD
+// card played into the cassette port. The launcher's RUN or LOAD on a .tap
+// puts it into the deck, resets the C64, types LOAD (and RUN) and presses
+// PLAY once BASIC is in LOAD; `tape <path>` puts it in and presses PLAY at
+// once, for a C64 that already waits at PRESS PLAY ON TAPE. The tape stops
+// (PLAY released) when the C64 is switched off or faults.
+//
 // USB serial commands: `status`, `log`, `reset` (soft reset), `restart`
 // (everything off and start again; also leaves a fault), `pal`, `ntsc`
 // (standard for the next start-up), `launch` (start the launcher), `run
 // <path>` and `load <path>` (a .prg straight into RAM, run or only
-// loaded; `run <image> <file>` for a file in a .d64 or .t64).
+// loaded; `run <image> <file>` for a file in a .d64 or .t64; for a .tap
+// the Datasette as from the launcher), `tape <path>` (insert and press
+// PLAY), `tape play`, `tape stop`, `tape eject`, `tape status`.
 
 #include <Compact64Clock.h>
 #include <Compact64Sd.h>
@@ -36,6 +45,7 @@
 #include "launch_hw.h"
 #include "startup.h"
 #include "sv_hw.h"
+#include "tape_hw.h"
 
 // The 6502 launcher (#97) as a C array, made by firmware/build.sh
 // (firmware/launcher/build.py) in the build's output folder.
@@ -70,6 +80,14 @@ static void lnch_keepalive(void *) {
     hw_watchdog_feed();
 }
 
+static const char *lnch_tape_insert(void *, const char *path) {
+    return sv_tape_insert(tape_hw(), path);
+}
+
+static const char *lnch_tape_play(void *) {
+    return sv_tape_play(tape_hw());
+}
+
 static void launch_setup() {
     launch_config_t cfg;
     launch_default_config(&cfg);
@@ -83,6 +101,11 @@ static void launch_setup() {
     cfg.launcher_len = LAUNCHER_SIZE;
     cfg.launcher_load = LAUNCHER_LOAD;
     launch_hw_init();
+    if (tape_hw_init(launch_hw_mount)) {
+        tape_hw_set_standard(sv.cfg.standard);
+        cfg.tape_insert = lnch_tape_insert;
+        cfg.tape_play = lnch_tape_play;
+    }
     launch_init(&lnch, &cfg);
 }
 
@@ -111,6 +134,50 @@ static void run_command(const char *args, bool load_only) {
     }
 }
 
+static void print_tape() {
+    if (!tape_hw()) {
+        hw_printf("tape state=none\n");
+        return;
+    }
+    char line[400];
+    sv_tape_status_line(tape_hw(), line, sizeof(line));
+    hw_printf("%s\n", line);
+}
+
+// `tape <path>|play|stop|eject|status` (#100).
+static void tape_command(const char *arg) {
+    sv_tape_t *t = tape_hw();
+    if (!t) {
+        hw_printf("error no Datasette\n");
+        return;
+    }
+    const char *err = nullptr;
+    if (!strcmp(arg, "status")) {
+        print_tape();
+        return;
+    } else if (!strcmp(arg, "stop")) {
+        sv_tape_stop(t);
+    } else if (!strcmp(arg, "eject")) {
+        if (!sv_tape_eject(t)) {
+            err = "CARD BUSY";
+        }
+    } else if (sv.state != SV_RUNNING) {
+        err = "C64 NOT RUNNING";
+    } else if (!strcmp(arg, "play")) {
+        err = sv_tape_play(t);
+    } else {
+        err = sv_tape_insert(t, arg);
+        if (!err) {
+            err = sv_tape_play(t);
+        }
+    }
+    if (err) {
+        hw_printf("error %s\n", err);
+    } else {
+        hw_printf("ok\n");
+    }
+}
+
 static void configure(int standard) {
     sv_config_t cfg;
     sv_default_config(&cfg);
@@ -134,6 +201,7 @@ static void handle_command(const char *line) {
     if (!strcmp(line, "status")) {
         print_status();
         print_launch();
+        print_tape();
     } else if (!strcmp(line, "launch")) {
         if (launch_start_launcher(&lnch, millis())) {
             hw_printf("ok\n");
@@ -144,6 +212,8 @@ static void handle_command(const char *line) {
         run_command(line + 4, false);
     } else if (!strncmp(line, "load ", 5)) {
         run_command(line + 5, true);
+    } else if (!strncmp(line, "tape ", 5)) {
+        tape_command(line + 5);
     } else if (!strcmp(line, "log")) {
         hw_print_log();
         hw_printf("end\n");
@@ -158,9 +228,10 @@ static void handle_command(const char *line) {
         sv.cfg.standard = s;
         sv.cfg.phi0_hz = hw_phi0_hz(s);
         hw_set_standard(s);
+        tape_hw_set_standard(s);
         hw_printf("ok\n");
     } else {
-        hw_printf("error commands: status log reset restart pal ntsc launch run load\n");
+        hw_printf("error commands: status log reset restart pal ntsc launch run load tape\n");
     }
 }
 
@@ -183,6 +254,13 @@ void loop() {
     launch_button(&lnch, sv.button && (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET), now);
     launch_step(&lnch, now);
     launch_hw_poll(now);
+    // #100: the deck reads the card and fills its ring; PLAY comes up when
+    // the C64 is switched off or faults (a soft reset keeps it down).
+    tape_hw_poll();
+    if (tape_hw() && tape_hw()->cfg.deck->state == C64TAPE_PLAYING && sv.state != SV_RUNNING &&
+        sv.state != SV_SOFT_RESET) {
+        sv_tape_stop(tape_hw());
+    }
 
     static char line[300];
     static size_t len = 0;

@@ -162,8 +162,10 @@ yet.
 cassette port (#101), as a Datasette would: the C64's own loader, or a
 turbo loader, reads them in real time. Its example `examples/datasette`
 (`build.sh datasette`) is controlled over USB serial. It has not run on
-hardware yet. The supervisor firmware (#48) builds it in only with
-`COMPACT64_DATASETTE=1` (`Compact64Tape.h`, default 0).
+hardware yet. The supervisor firmware builds it in (#100, see
+[supervisor/README.md](supervisor/README.md), "Virtual Datasette");
+`COMPACT64_DATASETTE=0` (`Compact64Tape.h`, default 1) leaves the cassette
+lines alone.
 
 - **Lines:** `CASS_RD` (GPIO24) and `CASS_SENSE` (GPIO25) are only ever
   pulled low or released. `CASS_MOTOR` (GPIO26) is read; `CASS_WRT`
@@ -215,8 +217,9 @@ hardware yet. The supervisor firmware (#48) builds it in only with
   turbo loaders, about 0.45 s with the KERNAL's format. Longer operations
   wait until the tape is stopped, or use a larger ring
   (`C64TAPE_RP2350_RING_LOG2`, 24 bytes of RAM per edge).
-- **Not yet:** recording (`CASS_WRT`), and the controls from the selection
-  UI (#97) or a hotkey.
+- **Not yet:** recording (`CASS_WRT`), and winding, rewinding or the
+  counter from the launcher (#97); the supervisor starts a tape from its
+  beginning.
 
 ## Continuous integration
 

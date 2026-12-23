@@ -7,6 +7,7 @@
 
 #include "hardware/i2c.h"
 #include "launch_hw.h"
+#include "tape_hw.h"
 
 // A chunk is 262 bytes, about 6.5 ms at 400 kHz; U1401 may stretch the
 // clock (#229 asks for a bound of 10 ms).
@@ -42,6 +43,7 @@ void launch_hw_init(void) {
 }
 
 static void unmount(void) {
+    tape_hw_card_gone();  // the Datasette's image is open on the card (#100)
     if (mounted) {
         f_unmount("");
         mounted = false;
