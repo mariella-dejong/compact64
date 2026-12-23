@@ -26,6 +26,9 @@
 // disk drive on the serial bus (#99, drive.cpp, on core 1), with the
 // commands `drive` (its counters), `drive <4-30>` (device number),
 // `drive off` and `drive bench` (timing of its code).
+//
+// `cold` makes a cold reset (#88). `pal`, `ntsc` and `drive <n>` are kept
+// in the settings in flash (#111, settings.c).
 
 #include <Compact64Clock.h>
 
@@ -34,6 +37,7 @@
 #include "startup.h"
 
 static sv_t sv;
+static sv_settings_t settings;
 
 #if SV_DRIVE
 #define SV_DRIVE_HELP " drive"
@@ -51,12 +55,42 @@ static void configure(int standard) {
 }
 
 static void print_status() {
+    int slot;
+    uint32_t seq;
+    hw_settings_info(&slot, &seq);
     hw_printf("status firmware=supervisor state=%s error=%d standard=%s phi0=%lu phi2=%lu "
-              "soft_resets=%lu ext_resets=%lu u301=%s usb_dropped=%lu t_ms=%lu\n",
-              sv_state_name(sv.state), (int)sv.error, c64clock_standard_name((c64clock_standard_t)sv.cfg.standard),
-              (unsigned long)sv.phi0_count, (unsigned long)sv.phi2_count, (unsigned long)sv.soft_resets,
-              (unsigned long)sv.ext_resets, sv.u301_loaded ? "loaded" : "not-loaded", (unsigned long)hw_usb_dropped(),
-              (unsigned long)millis());
+                  "soft_resets=%lu cold_resets=%lu ext_resets=%lu dip_restarts=%u u301=%s boot=%s "
+                  "settings_slot=%d settings_seq=%lu usb_dropped=%lu t_ms=%lu\n",
+                  sv_state_name(sv.state), (int)sv.error,
+                  c64clock_standard_name((c64clock_standard_t)sv.cfg.standard), (unsigned long)sv.phi0_count,
+                  (unsigned long)sv.phi2_count, (unsigned long)sv.soft_resets, (unsigned long)sv.cold_resets,
+                  (unsigned long)sv.ext_resets, sv.dip_restarts, sv.u301_loaded ? "loaded" : "not-loaded",
+                  sv_boot_reason_name(sv.boot_reason), slot, (unsigned long)seq, (unsigned long)hw_usb_dropped(), (unsigned long)millis());
+}
+
+// Stores the settings (#111). Writes only when the state machine allows it
+// (no rail failing) and, with the drive, between two commands on the bus:
+// the write stops core 1 for tens of milliseconds. Answers `ok`, or `ok`
+// with the reason it is not stored (the change still applies until the
+// next power-up).
+static void save_settings() {
+    const char *why = nullptr;
+    if (!sv_flash_write_allowed(&sv)) {
+        why = "state-or-power";
+    }
+#if SV_DRIVE
+    if (!why && !drive_idle()) {
+        why = "drive-busy";
+    }
+#endif
+    if (!why && hw_settings_save(&settings) < 0) {
+        why = "flash-error";
+    }
+    if (why) {
+        hw_printf("ok not-saved=%s\n", why);
+    } else {
+        hw_printf("ok\n");
+    }
 }
 
 static void handle_command(const char *line) {
@@ -69,6 +103,9 @@ static void handle_command(const char *line) {
     } else if (!strcmp(line, "reset")) {
         sv_request_reset(&sv);
         hw_printf("ok\n");
+    } else if (!strcmp(line, "cold")) {
+        sv_request_cold_reset(&sv);
+        hw_printf("ok\n");
     } else if (!strcmp(line, "restart")) {
         sv_request_restart(&sv);
         hw_printf("ok\n");
@@ -77,7 +114,8 @@ static void handle_command(const char *line) {
         sv.cfg.standard = s;
         sv.cfg.phi0_hz = hw_phi0_hz(s);
         hw_set_standard(s);
-        hw_printf("ok\n");
+        settings.standard = (uint8_t)s;
+        save_settings();
 #if SV_DRIVE
     } else if (!strcmp(line, "drive")) {
         drive_print_status();
@@ -85,29 +123,40 @@ static void handle_command(const char *line) {
         drive_bench();
     } else if (!strcmp(line, "drive off")) {
         drive_set_device(0);
-        hw_printf("ok\n");
+        settings.drive_device = 0;
+        save_settings();
     } else if (!strncmp(line, "drive ", 6)) {
         const int n = atoi(line + 6);
         if (n >= 4 && n <= 30) {
             drive_set_device((uint8_t)n);
-            hw_printf("ok\n");
+            settings.drive_device = (uint8_t)n;
+            save_settings();
         } else {
             hw_printf("error drive: device 4 to 30, or off\n");
         }
 #endif
     } else {
-        hw_printf("error commands: status log reset restart pal ntsc" SV_DRIVE_HELP "\n");
+        hw_printf("error commands: status log reset cold restart pal ntsc" SV_DRIVE_HELP "\n");
     }
 }
 
 void setup() {
     hw_init();  // first: the safe state
+    // #111: the newest good copy of the settings, or the defaults. Every
+    // start-up runs the full sequence, whatever ended the last one.
+    hw_settings_load(&settings);
+    if (settings.standard > 1) {
+        settings.standard = C64CLOCK_STANDARD_DEFAULT;
+    }
+    if (settings.drive_device != 0 && (settings.drive_device < 4 || settings.drive_device > 30)) {
+        settings.drive_device = 8;
+    }
 #if SV_DRIVE
-    drive_init();  // starts core 1
+    drive_init(settings.drive_device);  // starts core 1
 #endif
     Serial.begin(115200);
-    // TODO(#96, #156): the standard from the setting on the SD card.
-    configure(C64CLOCK_STANDARD_DEFAULT);
+    // TODO(#96, #156): a standard set on the SD card comes first.
+    configure(settings.standard);
     hw_watch_start(&sv);
     hw_watchdog_start();
 }

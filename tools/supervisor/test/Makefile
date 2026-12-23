@@ -5,7 +5,9 @@
 # - startup_test: the start-up state machine (firmware/supervisor/startup.c)
 #   against a model of the board;
 # - drive_test: the virtual drive (iec.c, dos.c, d64.c) against a model of
-#   the C64's KERNAL on the serial bus.
+#   the C64's KERNAL on the serial bus;
+# - settings_test: the settings in flash (settings.c), with the power cut
+#   at every point of a write.
 #   make        build and run the tests
 #   make V=1    also print the event log and the directory listing
 
@@ -15,12 +17,16 @@ CPPFLAGS += -I$(SV)
 
 DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c
 
-all: build/startup_test build/drive_test
+all: build/startup_test build/drive_test build/settings_test
 	./build/startup_test $(if $(V),-v)
 	./build/drive_test $(if $(V),-v)
+	./build/settings_test
 
 build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
+
+build/settings_test: settings_test.c $(SV)/settings.c $(SV)/settings.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ settings_test.c $(SV)/settings.c
 
 build/drive_test: drive_test.c $(DRIVE) $(DRIVE:.c=.h) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)

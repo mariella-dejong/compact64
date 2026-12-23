@@ -10,6 +10,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "settings.h"
 #include "startup.h"
 
 // The watchdog period. The longest step of the main loop is one attempt at
@@ -52,5 +53,12 @@ uint32_t hw_usb_dropped(void);
 
 // Prints the last event lines over USB serial.
 void hw_print_log(void);
+
+// The settings in flash (#111, settings.c): load at start (the defaults if
+// there is no good copy), save (0, or negative on an error; the caller
+// checks sv_flash_write_allowed() first), and where the copy in use is.
+void hw_settings_load(sv_settings_t *s);
+int hw_settings_save(const sv_settings_t *s);
+void hw_settings_info(int *slot, uint32_t *seq);
 
 #endif

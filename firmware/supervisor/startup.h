@@ -4,8 +4,10 @@
 // Start-up state machine of the supervisor (U1301, #48): it keeps every rail
 // except +3V3 off until the checks have passed, switches the system on in a
 // fixed order, releases ~RESET last, and switches everything off again when
-// a rail fails (#111). It also makes the soft reset (#88) and drives the
-// status LEDs (#55) and the heartbeat LED (#132).
+// a rail fails (#111), starting again by itself after a dip of the input.
+// It also makes the soft and the cold reset (#88), drives the status LEDs
+// (#55, with ACT shared with the virtual drive's activity) and the
+// heartbeat LED (#132), and says when the flash may be written (#111).
 //
 // Plain C without the Pico SDK: the hardware is behind sv_hw.h, so the same
 // code runs in the host tests (tools/supervisor/test). sv_step() is called
@@ -79,6 +81,22 @@ typedef enum {
     SV_STATE_COUNT,
 } sv_state_t;
 
+// Why the supervisor itself started, from the RP2350's reset status
+// (POWMAN CHIP_RESET); only logged and shown in `status`: every start-up
+// runs the same full sequence (#111).
+typedef enum {
+    SV_BOOT_UNKNOWN,
+    SV_BOOT_POWER_ON,   // power-on reset: +3V3 came up
+    SV_BOOT_BROWN_OUT,  // the core supply dropped below the brown-out level
+    SV_BOOT_RUN_PIN,    // RUN pulled low: the reset button SW1302
+    SV_BOOT_WATCHDOG,   // watchdog, also a software reboot
+    SV_BOOT_DEBUGGER,   // reset from SWD
+    SV_BOOT_GLITCH,     // supply glitch detector
+    SV_BOOT_REASON_COUNT,
+} sv_boot_reason_t;
+
+const char *sv_boot_reason_name(sv_boot_reason_t reason);
+
 // Error codes: two digits, shown on the ERR LED as two groups of flashes
 // (README). The first digit is the group.
 typedef enum {
@@ -122,6 +140,16 @@ typedef struct {
     uint32_t soft_reset_ms;           // soft reset pulse
     uint32_t debounce_ms;             // reset button
     unsigned clock_attempts;          // tries to program the clock synthesizer
+    // Cold reset (#88).
+    uint32_t cold_press_ms;           // the reset button held this long: cold reset
+    uint32_t clear_ram_timeout_ms;    // for U1401 to clear the RAM
+    // Power dips (#111).
+    uint32_t dip_min_run_ms;          // a rail lost after running this long: restart by itself
+    uint32_t dip_restart_ms;          // ... this long after the fault
+    unsigned dip_restarts_max;        // at most this often until a manual restart
+    uint32_t flash_quiet_ms;          // no flash writes this long after a rail dropped
+    // ACT LED (#55, #99).
+    uint32_t act_hold_ms;             // ACT stays on this long after activity
 } sv_config_t;
 
 // The rail watch (#48, #111). sv_watch_tick() samples PGOOD, CAN5V_PROBE
@@ -154,6 +182,23 @@ typedef struct {
     bool ext_reset;         // ~RESET seen low from another source
     uint32_t ext_resets;    // count of those
     uint32_t soft_resets;
+    uint32_t cold_resets;
+    bool cold_request;      // cold reset asked for (USB)
+    bool cold;              // this reset clears the RAM
+    uint8_t clear;          // RAM clearing: 0 not started, 1 busy, 2 done or given up
+    uint32_t t_clear;
+    sv_boot_reason_t boot_reason;
+    bool booted;            // the boot reason is logged
+    bool run_valid;         // t_run is the start of this run
+    uint32_t t_run;         // RUNNING reached after the last start-up
+    bool rail_dropped;      // a rail dropped while on, at t_rail_drop
+    uint32_t t_rail_drop;
+    bool restart_pending;   // restart by itself at t_restart (a power dip)
+    uint32_t t_restart;
+    unsigned dip_restarts;
+    uint32_t act_count;     // last value of sv_hw_activity()
+    uint32_t t_act;
+    bool act_seen;
     uint32_t phi0_count;    // last counts, over count_window_us
     uint32_t phi2_count;
     bool out[SV_OUT_COUNT]; // last levels set
@@ -173,8 +218,23 @@ void sv_watch_tick(sv_t *sv);
 
 // Soft reset of the running system, as the reset button does.
 void sv_request_reset(sv_t *sv);
+// Cold reset (#88): as the soft reset, and U1401 clears the RAM while
+// ~RESET is low.
+void sv_request_cold_reset(sv_t *sv);
 // Switch everything off and start again (also leaves SV_FAULT and SV_HELD).
 void sv_request_restart(sv_t *sv);
+
+// Whether the supervisor may start a write to its flash now (#111): only
+// in `running`, `held` or `fault`, not while a rail that should be up reads
+// low (the input is failing: CAN+5V goes first), and not within
+// flash_quiet_ms of a rail drop. A write that power cuts anyway is covered
+// by the two copies of settings.c.
+bool sv_flash_write_allowed(const sv_t *sv);
+
+// The levels for the fault handler (#132): everything off as in a fault,
+// ~RESET held, ERR on and the heartbeat steady on. The handler cannot run
+// the state machine, so it writes these directly.
+void sv_panic_levels(bool out[SV_OUT_COUNT]);
 
 const char *sv_state_name(sv_state_t state);
 
