@@ -8,9 +8,13 @@
 #include <Arduino.h>
 #include <Compact64Clock.h>
 
+#include <stdarg.h>
+
 #include "edge_count.pio.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/watchdog.h"
+#include "pico/time.h"
 #include "hw.h"
 #include "pins.h"
 #include "sv_hw.h"
@@ -93,10 +97,77 @@ uint32_t hw_phi0_hz(int standard) {
     return f ? f->phi0.hz : 0;
 }
 
+static repeating_timer_t watch_timer;
+
+static bool watch_cb(repeating_timer_t *t) {
+    sv_watch_tick(static_cast<sv_t *>(t->user_data));
+    return true;
+}
+
+void hw_watch_start(sv_t *sv) {
+    // A negative delay: from the start of one call to the next.
+    add_repeating_timer_us(-(int64_t)SV_WATCH_TICK_US, watch_cb, sv, &watch_timer);
+}
+
+void hw_watchdog_start(void) {
+    watchdog_enable(HW_WATCHDOG_MS, true);
+}
+
+void hw_watchdog_feed(void) {
+    watchdog_update();
+}
+
+#define USB_PIECE 128u
+static bool usb_stalled;
+static uint32_t usb_dropped;
+
+// Writes a whole line, or nothing.
+static void usb_line(const char *text, size_t n, uint32_t wait_ms) {
+    if (!Serial) {
+        return;  // no terminal open: nothing is lost
+    }
+    const uint32_t t0 = millis();
+    while (n) {
+        const int room = Serial.availableForWrite();
+        // A line longer than USB_PIECE goes out in pieces; arduino-pico's
+        // CDC transmit buffer holds 256 bytes.
+        const size_t need = n < USB_PIECE ? n : USB_PIECE;
+        if (room > 0 && (size_t)room >= need) {
+            const size_t w = Serial.write(reinterpret_cast<const uint8_t *>(text), need);
+            text += w;
+            n -= w;
+            usb_stalled = false;
+            if (w == need) {
+                continue;
+            }
+        }
+        if (usb_stalled || millis() - t0 >= wait_ms) {
+            usb_stalled = true;
+            usb_dropped++;
+            return;
+        }
+    }
+}
+
+void hw_printf(const char *fmt, ...) {
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    const int n = vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    if (n > 0) {
+        usb_line(line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1, HW_REPLY_WAIT_MS);
+    }
+}
+
+uint32_t hw_usb_dropped(void) {
+    return usb_dropped;
+}
+
 void hw_print_log(void) {
     const unsigned n = log_count < LOG_LINES ? log_count : LOG_LINES;
     for (unsigned i = 0; i < n; i++) {
-        Serial.printf("log %s\n", log_ring[(log_next + LOG_LINES - n + i) % LOG_LINES]);
+        hw_printf("log %s\n", log_ring[(log_next + LOG_LINES - n + i) % LOG_LINES]);
     }
 }
 
@@ -138,6 +209,7 @@ static void log_report(const char *what, c64clock_error_t e, const c64clock_repo
 }
 
 sv_result_t sv_hw_clock_program(int standard) {
+    hw_watchdog_feed();  // one attempt takes up to about 210 ms
     c64clock_report_t r;
     const c64clock_error_t e = c64clock_program(i2c0, (c64clock_standard_t)standard, &r);
     log_report("synth program", e, r);
@@ -180,8 +252,10 @@ void sv_hw_log(const char *line) {
     snprintf(log_ring[log_next], sizeof(log_ring[0]), "t=%lu %s", (unsigned long)millis(), line);
     log_next = (log_next + 1) % LOG_LINES;
     log_count++;
-    if (Serial) {
-        Serial.printf("event %s\n", line);
+    char out[128];
+    const int n = snprintf(out, sizeof(out), "event %s\n", line);
+    if (n > 0) {
+        usb_line(out, (size_t)n < sizeof(out) ? (size_t)n : sizeof(out) - 1, 0);
     }
 }
 

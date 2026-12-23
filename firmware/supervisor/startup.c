@@ -62,7 +62,28 @@ static void logf_(const char *fmt, ...) {
     sv_hw_log(line);
 }
 
+// The levels that switch the system on: never set while the rail watch
+// has tripped and sv_step() has not yet taken it (the interrupt can come in
+// the middle of a step).
+static bool switches_on(sv_out_t out, bool level) {
+    switch (out) {
+    case SV_OUT_RESET_HOLD:
+        return !level;
+    case SV_OUT_POWER_ON:
+    case SV_OUT_PLA_ENABLE:
+    case SV_OUT_RUN_U1401:
+    case SV_OUT_RUN_CIA1:
+    case SV_OUT_RUN_CIA2:
+        return level;
+    default:
+        return false;
+    }
+}
+
 static void set(sv_t *sv, sv_out_t out, bool level) {
+    if (sv->watch.tripped != SV_ERR_NONE && switches_on(out, level)) {
+        return;
+    }
     if (sv->out[out] != level) {
         sv->out[out] = level;
         sv_hw_set(out, level);
@@ -99,20 +120,58 @@ static bool any_rail_on(void) {
     return rail_up(SV_IN_PGOOD) || rail_up(SV_IN_CAN5V) || rail_up(SV_IN_9V);
 }
 
+static void watch_arm(sv_t *sv, bool on) {
+    sv->watch.armed = false;
+    for (unsigned i = 0; i < 3; i++) {
+        sv->watch.low[i] = 0;
+    }
+    sv->watch.tripped = SV_ERR_NONE;
+    sv->watch.armed = on;
+}
+
 // Everything off, in the order of #48 and #86: ~RESET low first, U301's
 // outputs off before the rails go, the controllers back into reset last.
+// The clock outputs go off over I2C after POWER_ON, so that a slave that
+// holds the bus cannot delay the rails; the inputs of U1201 to U1203
+// tolerate 3.3 V with CAN+5V off.
 static void shut_down(sv_t *sv) {
+    const bool clocks = sv->out[SV_OUT_POWER_ON];
     set(sv, SV_OUT_RESET_HOLD, true);
     set(sv, SV_OUT_PLA_ENABLE, false);
-    if (sv->out[SV_OUT_POWER_ON]) {
+    set(sv, SV_OUT_POWER_ON, false);
+    if (clocks) {
         (void)sv_hw_clock_outputs(false);
     }
-    set(sv, SV_OUT_POWER_ON, false);
     set(sv, SV_OUT_RUN_U1401, false);
     set(sv, SV_OUT_RUN_CIA1, false);
     set(sv, SV_OUT_RUN_CIA2, false);
     set(sv, SV_OUT_LED_ACT, false);
     sv->rails_on = false;
+    watch_arm(sv, false);
+}
+
+void sv_watch_tick(sv_t *sv) {
+    sv_watch_t *w = &sv->watch;
+    if (!w->armed || w->tripped != SV_ERR_NONE) {
+        return;
+    }
+    static const sv_in_t in[3] = {SV_IN_PGOOD, SV_IN_CAN5V, SV_IN_9V};
+    static const sv_error_t code[3] = {SV_ERR_PGOOD, SV_ERR_CAN5V, SV_ERR_9V};
+    for (unsigned i = 0; i < 3; i++) {
+        if (rail_up(in[i])) {
+            w->low[i] = 0;
+        } else if (++w->low[i] >= SV_WATCH_SAMPLES) {
+            // The order of shut_down(), without the I2C transfer.
+            sv_hw_set(SV_OUT_RESET_HOLD, true);
+            sv_hw_set(SV_OUT_PLA_ENABLE, false);
+            sv_hw_set(SV_OUT_POWER_ON, false);
+            sv_hw_set(SV_OUT_RUN_U1401, false);
+            sv_hw_set(SV_OUT_RUN_CIA1, false);
+            sv_hw_set(SV_OUT_RUN_CIA2, false);
+            w->tripped = code[i];
+            return;
+        }
+    }
 }
 
 static void fault(sv_t *sv, sv_error_t error, uint32_t now) {
@@ -344,6 +403,7 @@ static void step_state(sv_t *sv, uint32_t now) {
         }
         logf_("rails up after_ms=%lu", (unsigned long)(sv->t_mark - sv->t_power));
         sv->rails_on = true;
+        watch_arm(sv, true);
         // Q1301 has held ~RESET since boot; with +5V up it must read low.
         if (sv_hw_get(SV_IN_RESET_LINE)) {
             fault(sv, SV_ERR_RESET_NOT_LOW, now);
@@ -466,9 +526,9 @@ void sv_step(sv_t *sv) {
         enter(sv, SV_BOOT, now);
     }
     // #48, #111: once the rails are up, a rail that drops switches
-    // everything off.
+    // everything off. The timer interrupt has already done the urgent part.
     if (sv->rails_on) {
-        const sv_error_t missing = rail_missing();
+        const sv_error_t missing = sv->watch.tripped;
         if (missing != SV_ERR_NONE) {
             fault(sv, missing, now);
         }
