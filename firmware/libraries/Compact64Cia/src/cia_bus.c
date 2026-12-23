@@ -111,6 +111,10 @@ void cia_bus_init(void) {
     sm_config_set_clkdiv_int_frac8(&c, 1, 0);
     pio_sm_init(pio0, SM_RISE, off, &c);
 
+    // The board builds' gate (#276): nothing drives before core 0 opens it.
+    if (cia_bus_hold_lo | cia_bus_hold_hi) {
+        cia_bus_hold(true);
+    }
     pio_set_sm_mask_enabled(pio0, (1u << SM_READ) | (1u << SM_CYCLE) | (1u << SM_RISE), true);
 
     // The bus loop gets the bus fabric first.
@@ -390,6 +394,21 @@ void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void
         L.request = true;
     }
     restore_interrupts(irqs);
+}
+
+uint32_t __attribute__((noinline, section(".scratch_y.cia_passes"))) cia_bus_passes(void) {
+    return ((volatile loop_t *)&L)->passes;
+}
+
+uint32_t cia_bus_hold_lo, cia_bus_hold_hi;
+
+void cia_bus_hold(bool on) {
+    for (uint gpio = 0; gpio < 48; gpio++) {
+        const uint32_t m = gpio < 32 ? cia_bus_hold_lo >> gpio : cia_bus_hold_hi >> (gpio - 32);
+        if (m & 1u) {
+            gpio_set_oeover(gpio, on ? GPIO_OVERRIDE_LOW : GPIO_OVERRIDE_NORMAL);
+        }
+    }
 }
 
 void cia_bus_clear_stats(void) {

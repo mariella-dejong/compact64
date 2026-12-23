@@ -9,6 +9,7 @@
 #   make busrules only the bus rules of 6510 traffic (busrules.c)
 #   make matrix   only CIA 1's keyboard matrix (matrix.c)
 #   make drive    only the bench's fast loader (drive.c)
+#   make gate     only the board builds' driver gate (gate.c, #276)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
@@ -21,7 +22,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive
+all: unit lorenz core busrules matrix drive gate
 
 unit: build/unit
 	./build/unit
@@ -59,10 +60,16 @@ drive: build/drive
 build/drive: drive.c $(EX)/cia_drive.c $(EX)/cia_drive.h $(EX)/cia_cpu.c $(EX)/cia_cpu.h $(CHIPS)/m6502.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
 	$(CC) $(CPPFLAGS) -I$(EX) -I$(CHIPS) $(CFLAGS) -Wno-unused-parameter -o $@ drive.c $(EX)/cia_drive.c $(EX)/cia_cpu.c $(CIA)/cia6526.c -lm
 
+gate: build/gate
+	./build/gate
+
+build/gate: gate.c $(CIA)/cia_gate.c $(CIA)/cia_gate.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ gate.c $(CIA)/cia_gate.c
+
 build:
 	mkdir -p build
 
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive clean
+.PHONY: all unit lorenz core busrules matrix drive gate clean

@@ -42,6 +42,8 @@ trigger:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # The host test of the CIA driver gate.
+      - tools/cia/test/**
 
 pr:
   branches:
@@ -56,6 +58,8 @@ pr:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # The host test of the CIA driver gate.
+      - tools/cia/test/**
 
 pool:
   name: linux-x64
@@ -141,6 +145,12 @@ stages:
               # Frequencies table of the main board README (#156, #227).
               python3 tools/clock/si5351_check.py --quiet --check
             displayName: Check the generated clock synthesizer header
+
+          - bash: |
+              set -euo pipefail
+              # The CIA controllers' driver gate (#276), plain C on the host.
+              make -C tools/cia/test gate
+            displayName: Test the CIA driver gate
 
           - bash: |
               set -euo pipefail
