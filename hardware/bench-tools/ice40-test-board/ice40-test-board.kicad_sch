@@ -9,9 +9,10 @@
 		(date "2026-12-23")
 		(rev "v1.0.0")
 		(company "Copyright (c) 2026 Mariella de Jong and contributors")
-		(comment 1 "Licensed under the CERN-OHL-S-2.0")
-		(comment 2 "Bench tool for U301, the iCE40HX1K-VQ100 that replaces the PLA")
-		(comment 3 "Connectors and power")
+		(comment 1 "https://github.com/mariella-dejong/compact64")
+		(comment 2 "Licensed under the CERN-OHL-S-2.0")
+		(comment 3 "Bench tool for U301, the iCE40HX1K-VQ100 that replaces the PLA")
+		(comment 4 "Connectors and power")
 	)
 	(lib_symbols
 		(symbol "Connector:USB_C_Receptacle_USB2.0_14P"

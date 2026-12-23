@@ -9,9 +9,10 @@
 		(date "2026-12-23")
 		(rev "v1.0.0")
 		(company "Copyright (c) 2026 Mariella de Jong and contributors")
-		(comment 1 "Licensed under the CERN-OHL-S-2.0")
-		(comment 2 "Bench tool for U301, the iCE40HX1K-VQ100 that replaces the PLA")
-		(comment 3 "iCE40, configuration and measurement aids")
+		(comment 1 "https://github.com/mariella-dejong/compact64")
+		(comment 2 "Licensed under the CERN-OHL-S-2.0")
+		(comment 3 "Bench tool for U301, the iCE40HX1K-VQ100 that replaces the PLA")
+		(comment 4 "iCE40, configuration and measurement aids")
 	)
 	(lib_symbols
 		(symbol "74xx:74LS244"
@@ -5628,7 +5629,7 @@
 		)
 		(uuid "44dee0d5-f61d-5a83-a13d-79ae1617b7a7")
 	)
-	(text_box "Layout notes (no PCB yet):\n- Solid ground plane; every ground pin of J1 to J8 connected.\n- SPI lines from J7 short, with ground next to SPI_SCK (up to 25 MHz).\n- ~CAS (J3 pin 8) and ~CASRAM (J2 pin 9) short and of similar length\n  to U1, so the measured delay is the chip's.\n- 100 nF capacitors at their pins; U2 next to the VCC pins.\n- Silkscreen: \"Configuration\" and \"Exerciser\" at the headers with\n  the GPIO numbers, the JP1 positions, no repository URL."
+	(text_box "Layout notes (no PCB yet):\n- Solid ground plane; every ground pin of J1 to J8 connected.\n- SPI lines from J7 short, with ground next to SPI_SCK (up to 25 MHz).\n- ~CAS (J3 pin 8) and ~CASRAM (J2 pin 9) short and of similar length\n  to U1, so the measured delay is the chip's.\n- 100 nF capacitors at their pins; U2 next to the VCC pins.\n- Silkscreen: \"Configuration\" and \"Exerciser\" at the headers with\n  the GPIO numbers, and the JP1 positions."
 		(exclude_from_sim no)
 		(at 306.07 152.4 0)
 		(size 100.33 30.48)
