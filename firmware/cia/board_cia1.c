@@ -38,6 +38,12 @@
 const char board_name[] = "cia1";
 const unsigned board_heartbeat_gpio = 45;  // also in board.heartbeat_hi
 
+// D0 to D7, CNT, SP, ~IRQ, ~NMI, the port lines (GPIO28 to GPIO39, with
+// PA6, PA7 and ~LP) and USB_EN (U1502 is on +5V).
+const uint32_t board_gate_lo = (0xFFu << CIA_GPIO_D0) | (1u << CIA_GPIO_CNT) | (1u << CIA_GPIO_SP) |
+                               (1u << CIA_GPIO_IRQ) | (1u << CIA1_GPIO_NMI) | (0xFu << 28);
+const uint32_t board_gate_hi = 0xFFu | (1u << (CIA1_GPIO_USB_EN - 32));
+
 // All port lines are on GPIO28 to GPIO39: 12 bits side by side, from GPIO28
 // up (a line number here is the GPIO less 28). The tables turn port levels
 // into the lines to pull low and the lines into port bits, as the bits are
