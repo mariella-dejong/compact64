@@ -184,18 +184,20 @@ ice40_status_t ice40_load(const ice40_config_t *cfg, const uint8_t *image, size_
     clocks(cfg->spi, 8);
     gpio_put(cfg->ss, false);
 
-    // Step 5: the image.
+    // Step 5: the image, with SPI_SS held low.
     const uint32_t image_start = time_us_32();
     const bool sent = send_image(cfg->spi, image, len, r->spi_hz, &r->dma);
     r->image_us = time_us_32() - image_start;
-    gpio_put(cfg->ss, true);
     if (!sent) {
+        gpio_put(cfg->ss, true);
         return finish(cfg, r, ICE40_ERR_TIMEOUT, start);
     }
 
-    // Step 6: at least 100 clocks, then more until CDONE is high.
+    // Step 6: at least 100 clocks with SPI_SS still low, then SPI_SS high
+    // and CDONE must be high; more clocks until it is.
     clocks(cfg->spi, ICE40_CDONE_CLOCKS);
     r->cdone_clocks = ICE40_CDONE_CLOCKS;
+    gpio_put(cfg->ss, true);
     const uint32_t wait = time_us_32();
     while (!gpio_get(cfg->cdone)) {
         if (time_us_32() - wait > ICE40_CDONE_US) {
