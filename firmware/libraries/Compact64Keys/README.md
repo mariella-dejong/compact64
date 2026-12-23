@@ -24,21 +24,39 @@ has it:
 #include <Compact64Keys.h>
 
 static c64keys_t keys;
+static uint64_t accepted;  // the word board_set_keys() took last
 
 c64keys_init(&keys, C64KEYS_POSITIONAL);
 
 // For each report of a boot protocol keyboard (8 bytes):
 c64keys_boot_report(&keys, report);
-board_set_keys(c64keys_matrix(&keys));
-if (c64keys_take_restore(&keys)) {
-    board_restore();
-}
 // Send c64keys_leds(&keys) as the keyboard's LED output report when it changes.
 
 // When the keyboard is unplugged or stops responding:
 c64keys_unplug(&keys);
-board_set_keys(c64keys_matrix(&keys));  // 0: no key pressed
+
+// After every report and then about every millisecond, from the main loop:
+const uint64_t word = c64keys_step(&keys, time_us_32());
+if (word != accepted && board_set_keys(word)) {
+    accepted = word;
+}
+if (accepted == word && c64keys_take_restore(&keys)) {
+    board_restore();  // after the matrix with RUN/STOP is in
+}
 ```
+
+`c64keys_step()` gives the word to publish. It differs from
+`c64keys_matrix()`, the keys as they should be, only for a while after a
+change that moves a key and Shift together (see Shift handling). Then it
+takes the change in two words, each held for 40 ms (`C64KEYS_STAGE_US`, two
+frames at PAL), so that at least one whole KERNAL scan sees the first one.
+
+`board_set_keys()` refuses a word while core 1 has not taken the last one.
+The caller must then try again with the latest word from `c64keys_step()`
+and never drop it, or a release can be lost and a key stays down. For
+RUN/STOP+RESTORE, the matrix with RUN/STOP must be in before
+`board_restore()`, because the KERNAL's NMI handler looks for RUN/STOP at
+once.
 
 A keyboard in report protocol can hand over its keys in two ways. If its
 report descriptor gives an array of usages, call `c64keys_usages()` with the
@@ -46,9 +64,11 @@ modifier byte and that array. If it gives a bitmap (n-key rollover), call
 `c64keys_bitmap()`. Parsing the descriptor is the USB host's job.
 
 A report always gives every key that is down, so a lost or repeated report
-does no harm. A boot report with an error code (0x01 too many keys
+does no harm. A report with an error code (0x01 too many keys
 (ErrorRollOver), 0x02 POST fail, 0x03 undefined) in any slot keeps the keys
-of the last good report and takes only its modifier byte. This is what the
+of the last good report and takes only its modifier byte. This holds for
+boot reports and for the usage arrays of report protocol keyboards, which
+send 0x01 in every slot in the phantom state (HID 1.11, appendix C). This is what the
 HID specification asks for: such a report says that the keyboard cannot tell
 which keys are down.
 
@@ -194,11 +214,27 @@ with it gives a graphic character. So for each key the mapping says whether
 the PC's Shift keys and Shift Lock pass through ("as is"), are taken away
 ("no Shift") or whether right Shift is added ("Shift").
 
-The newest key held decides. With Shift and A held, pressing 2 gives `@`
-without Shift, and the KERNAL sees the A without Shift as well while the 2 is
-down. Releasing the 2 gives Shift and A again. That is the price of Shift
-being one line in the matrix for all keys together. When typing, keys
-overlap only briefly. The Commodore and CTRL keys always pass through.
+Each key's mapping is decided when it is pressed, with the Shift state of
+that moment, and stays while it is held. Releasing Shift a moment before
+the 2 keeps the `@`, and pressing Shift while `=` is held gives Shift with
+`=`, not `+`. A Shift change on its own never types anything, as on a C64:
+the KERNAL types a character only when the key changes.
+
+The newest key held decides the Shift rule. With Shift and A held, pressing 2
+gives `@` without Shift, and the KERNAL sees the A without Shift as well
+while the 2 is down. Releasing the 2 gives Shift and A again. That is the
+price of Shift being one line in the matrix for all keys together. When
+typing, keys overlap only briefly. The Commodore and CTRL keys always pass
+through.
+
+Shift changing together with a key would race with the KERNAL's scan. The
+KERNAL reads the columns one after the other, and if the word changed
+between the column with a Shift key and the column with the new key, it
+would decode the new key with the old Shift. It would not correct that in
+the next scan, because the key is the same. So `c64keys_step()` changes
+Shift first and the key 40 ms later on a press, and the key first and Shift
+40 ms later on a release. Two words in a row never differ in both. A key
+then reaches the C64 40 ms later than otherwise, which is two frames.
 
 ## Shift Lock
 

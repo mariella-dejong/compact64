@@ -243,12 +243,18 @@ static void test_symbolic_shift(void) {
     c64keys_init(&k, C64KEYS_SYMBOLIC);
     keys1(LSHIFT, 0x1F);
     CHECK(c64keys_matrix(&k) == B(AT), "Shift+2 is @ without Shift");
+    // The mapping is decided at the press (the review of #245): letting go
+    // of Shift before the key keeps the @.
     keys1(0, 0x1F);
-    CHECK(c64keys_matrix(&k) == B(2), "2 after Shift goes");
+    CHECK(c64keys_matrix(&k) == B(AT), "@ stays when Shift goes first");
+    keys1(0, 0);
     keys1(RSHIFT, 0x1F);
     CHECK(c64keys_matrix(&k) == B(AT), "right Shift+2 too");
     keys1(0, 0x34);
     CHECK(c64keys_matrix(&k) == (B(7) | B(RSHIFT)), "' is Shift+7");
+    keys1(LSHIFT, 0x34);
+    CHECK(c64keys_matrix(&k) == (B(7) | B(LSHIFT)), "Shift pressed while ' is held: still '");
+    keys1(LSHIFT, 0);
     keys1(LSHIFT, 0x34);
     CHECK(c64keys_matrix(&k) == (B(2) | B(LSHIFT)), "\" is Shift+2 with the PC's Shift");
     keys1(LSHIFT, 0x33);
@@ -256,7 +262,12 @@ static void test_symbolic_shift(void) {
     keys1(0, 0x2E);
     CHECK(c64keys_matrix(&k) == B(EQUAL), "=");
     keys1(LSHIFT, 0x2E);
+    CHECK(c64keys_matrix(&k) == (B(EQUAL) | B(LSHIFT)), "Shift pressed while = is held: = with Shift");
+    keys1(LSHIFT, 0);
+    keys1(LSHIFT, 0x2E);
     CHECK(c64keys_matrix(&k) == B(PLUS), "Shift+= is +");
+    keys1(0, 0x2E);
+    CHECK(c64keys_matrix(&k) == B(PLUS), "+ stays when Shift goes first");
     keys1(LSHIFT, 0x2F);
     CHECK(c64keys_matrix(&k) == B(LSHIFT), "{ has no C64 key: only Shift, which types nothing");
     keys1(LSHIFT, 0x04);
@@ -334,10 +345,18 @@ static void test_rollover(void) {
 
 static void test_list_and_bitmap(void) {
     c64keys_init(&k, C64KEYS_POSITIONAL);
-    const uint8_t list[10] = {0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x01, 0};
+    const uint8_t list[10] = {0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0, 0};
     c64keys_usages(&k, 0, list, sizeof(list));
     CHECK(c64keys_matrix(&k) == (B(A) | B(B) | B(C) | B(D) | B(E) | B(F) | B(G) | B(H)),
-          "a list of 8 keys, error code and 0 skipped");
+          "a list of 8 keys, 0 skipped");
+    // ErrorRollOver in every slot (the phantom state): the keys stay, and
+    // only the modifiers are taken, as in the boot protocol.
+    const uint8_t phantom[6] = {0x01, 0x01, 0x01, 0x01, 0x01, 0x01};
+    c64keys_usages(&k, LSHIFT, phantom, sizeof(phantom));
+    CHECK(c64keys_matrix(&k) == (B(A) | B(B) | B(C) | B(D) | B(E) | B(F) | B(G) | B(H) | B(LSHIFT)),
+          "a report protocol phantom state keeps the keys");
+    c64keys_usages(&k, 0, list, sizeof(list));
+    CHECK(k.n_down == 8, "and nothing is pressed again: %u held", k.n_down);
     uint8_t bitmap[32] = {0};
     bitmap[0x04 / 8] |= 1u << (0x04 % 8);
     bitmap[0xE1 / 8] |= 1u << (0xE1 % 8);
@@ -398,7 +417,87 @@ static void test_mode_switch(void) {
     CHECK(k.mode == C64KEYS_POSITIONAL && c64keys_leds(&k) == 0, "and back");
     keys1(0, 0x34);
     c64keys_set_mode(&k, C64KEYS_SYMBOLIC);
-    CHECK(c64keys_matrix(&k) == (B(7) | B(RSHIFT)), "set_mode recomputes held keys");
+    CHECK(c64keys_matrix(&k) == B(SEMICOLON), "a held key keeps its mapping through set_mode");
+    keys1(0, 0);
+    keys1(0, 0x34);
+    CHECK(c64keys_matrix(&k) == (B(7) | B(RSHIFT)), "the next press is symbolic");
+}
+
+// c64keys_step() (the review of #245): a change of the keys and of Shift
+// comes in two words, each held for a KERNAL scan.
+static uint32_t t_us;
+static uint64_t step(uint32_t dt) {
+    t_us += dt;
+    return c64keys_step(&k, t_us);
+}
+
+static void test_staging(void) {
+    c64keys_init(&k, C64KEYS_SYMBOLIC);
+    t_us = 1000;
+    keys1(LSHIFT, 0);
+    CHECK(step(0) == B(LSHIFT), "Shift alone: at once");
+    keys1(LSHIFT, 0x1F);
+    CHECK(step(1) == 0, "Shift+2: Shift goes first");
+    CHECK(c64keys_busy(&k), "busy");
+    CHECK(step(C64KEYS_STAGE_US - 10) == 0, "held for a scan");
+    CHECK(step(20) == B(AT), "then @");
+    CHECK(!c64keys_busy(&k), "done");
+    keys1(LSHIFT, 0);
+    CHECK(step(1) == 0, "2 released: the key goes first");
+    CHECK(step(C64KEYS_STAGE_US) == B(LSHIFT), "then Shift comes back");
+    keys1(0, 0);
+    CHECK(step(1) == 0, "Shift released: at once");
+    // Keys alone change at once, also several in a row.
+    keys1(0, 0x04);
+    CHECK(step(1) == B(A), "A at once");
+    report(0, 0x04, 0x05, 0, 0, 0, 0);
+    CHECK(step(1) == (B(A) | B(B)), "B at once");
+    keys1(0, 0);
+    CHECK(step(1) == 0, "released at once");
+    // Positional: Up held (right Shift + CRSR down), then A: right Shift goes
+    // before A comes.
+    c64keys_init(&k, C64KEYS_POSITIONAL);
+    keys1(0, 0x52);
+    CHECK(step(1) == B(RSHIFT), "Up: right Shift first");
+    CHECK(step(C64KEYS_STAGE_US) == (B(CRSR_DOWN) | B(RSHIFT)), "then CRSR down");
+    report(0, 0x52, 0x04, 0, 0, 0, 0);
+    CHECK(step(1) == B(CRSR_DOWN), "Up held, A pressed: Shift goes first");
+    CHECK(step(C64KEYS_STAGE_US) == (B(CRSR_DOWN) | B(A)), "then A");
+    // Unplugged: the word goes to no keys in steps too.
+    c64keys_unplug(&k);
+    CHECK(step(1) == 0, "unplugged: no keys");
+
+    // Whatever comes, two words in a row never differ in both the keys and
+    // Shift, so a change in the middle of a scan cannot mix them.
+    static const uint8_t pool[] = {0x1F, 0x34, 0x2E, 0x33, 0x2F, 0x04, 0x52, 0x50, 0x3B, 0x49, 0x4C, 0x2D};
+    unsigned seed = 12345, bad = 0, transitions = 0;
+    for (int mode = 0; mode < 2; mode++) {
+        c64keys_init(&k, mode ? C64KEYS_SYMBOLIC : C64KEYS_POSITIONAL);
+        uint64_t last = 0;
+        for (unsigned i = 0; i < 20000; i++) {
+            seed = seed * 1103515245u + 12345u;
+            const unsigned r = seed >> 16;
+            const uint8_t mods = (uint8_t)((r & 1 ? LSHIFT : 0) | (r & 2 ? RSHIFT : 0) | (r & 4 && r & 8 ? LCTRL : 0));
+            report(mods, r & 16 ? pool[(r >> 5) % sizeof(pool)] : 0, r & 32 && r & 64 ? pool[(r >> 9) % sizeof(pool)] : 0,
+                   0, 0, 0, 0);
+            for (unsigned j = 0; j < 1 + (r >> 12) % 4; j++) {
+                const uint64_t w = step((r >> 3) % 2 ? 1000 : 25000);
+                if (w != last) {
+                    transitions++;
+                    const uint64_t sh = B(LSHIFT) | B(RSHIFT);
+                    if ((w & ~sh) != (last & ~sh) && (w & sh) != (last & sh)) {
+                        bad++;
+                    }
+                    last = w;
+                }
+            }
+        }
+        for (unsigned j = 0; j < 4; j++) {
+            last = step(C64KEYS_STAGE_US);
+        }
+        CHECK(last == c64keys_matrix(&k), "mode %d: the word reaches the matrix", mode);
+    }
+    CHECK(bad == 0 && transitions > 1000, "%u of %u changes mixed keys and Shift", bad, transitions);
 }
 
 // The key word through CIA 1's matrix model, scanned as the KERNAL does: one
@@ -438,6 +537,7 @@ int main(void) {
         {"usage list and bitmap", test_list_and_bitmap},
         {"unplug", test_unplug},
         {"RESTORE", test_restore},
+        {"staged changes", test_staging},
         {"mapping switch", test_mode_switch},
         {"through the matrix", test_through_matrix},
     };

@@ -23,7 +23,17 @@
 // - symbolic: the character printed on a US PC key, Shift included, so that
 //   Shift+2 gives '@' and ' gives an apostrophe. Where the C64 needs another
 //   Shift state for that character, the library takes Shift away or adds it
-//   in the matrix for as long as that key is the newest one pressed.
+//   in the matrix for as long as that key is the newest one pressed. Each
+//   key's mapping is decided when it is pressed, with the Shift state of
+//   that moment: letting go of Shift before the key does not turn '@' into
+//   '2'. A Shift change on its own never types a key, as on a real C64.
+//
+// The KERNAL scans the matrix once a frame, column by column. A change of
+// the key and of Shift in the same word can land in the middle of a scan,
+// and the KERNAL then reads the new key with the old Shift. So the word
+// that goes to board_set_keys() comes from c64keys_step(), which takes such
+// a change in two steps, each held for C64KEYS_STAGE_US: Shift first and
+// then the key on a press, the key first and then Shift on a release.
 
 #ifndef C64KEYS_H
 #define C64KEYS_H
@@ -88,14 +98,25 @@ c64keys_map_t c64keys_lookup(c64keys_mode_t mode, uint8_t usage, bool pc_shift);
 
 #define C64KEYS_MAX_DOWN 32u  // keys held at once that count; more are ignored
 
+// How long c64keys_step() holds an intermediate word: two frames at PAL
+// (one KERNAL scan is a frame, 20 ms at PAL and 16.7 ms at NTSC), so that
+// at least one whole scan sees it.
+#define C64KEYS_STAGE_US 40000u
+
 typedef struct {
     c64keys_mode_t mode;
     uint8_t modifiers;                 // HID modifier byte
     uint8_t down[C64KEYS_MAX_DOWN];    // usages held, oldest first
+    c64keys_map_t map[C64KEYS_MAX_DOWN];  // their mappings, decided at the press
     uint8_t n_down;
     bool shift_lock;                   // latched
     bool restore_request;              // a RESTORE press not taken yet
-    uint64_t matrix;
+    uint64_t matrix;                   // the keys as they should be
+    // c64keys_step(): the word published last, and until when it is held.
+    uint64_t out;
+    bool holding;
+    uint32_t t_hold;
+    uint32_t stage_us;                 // C64KEYS_STAGE_US after c64keys_init()
 } c64keys_t;
 
 void c64keys_init(c64keys_t *k, c64keys_mode_t mode);
@@ -108,7 +129,10 @@ void c64keys_set_mode(c64keys_t *k, c64keys_mode_t mode);
 // change it, so check c64keys_take_restore() after every report.
 bool c64keys_boot_report(c64keys_t *k, const uint8_t report[8]);
 // A report protocol keyboard: the modifier byte and the usages that are
-// down, from a parsed report (any order; 0 and the error codes skipped).
+// down, from a parsed report (any order; 0 skipped). With an error code
+// 0x01 to 0x03 among them (phantom state, HID 1.11 appendix C), the keys of
+// the last good report stay and only the modifiers are taken, as for a
+// boot report.
 bool c64keys_usages(c64keys_t *k, uint8_t modifiers, const uint8_t *usages, size_t n);
 // A bitmap keyboard (n-key rollover): bit u of the bitmap is usage u.
 // Usages 0xE0 to 0xE7 in it count as modifiers, ORed with `modifiers`.
@@ -116,8 +140,17 @@ bool c64keys_bitmap(c64keys_t *k, uint8_t modifiers, const uint8_t *bitmap, size
 // The keyboard is gone: every key released, Shift Lock off.
 void c64keys_unplug(c64keys_t *k);
 
-// The keys for board_set_keys().
+// The keys as they should be, once every step is through.
 static inline uint64_t c64keys_matrix(const c64keys_t *k) { return k->matrix; }
+// The word to publish with board_set_keys() at now_us (a microsecond clock
+// that may wrap). Call it after every report and then regularly, every
+// millisecond or so, until it returns c64keys_matrix(): a staged change
+// comes in two words, each held for stage_us. If board_set_keys() refuses
+// a word, keep calling and publishing the latest one; never drop it, or a
+// release can be lost.
+uint64_t c64keys_step(c64keys_t *k, uint32_t now_us);
+// Whether c64keys_step() still has a change to make.
+static inline bool c64keys_busy(const c64keys_t *k) { return k->holding || k->out != k->matrix; }
 // True once for each press of the RESTORE key: call board_restore().
 bool c64keys_take_restore(c64keys_t *k);
 // The HID LED output report: Caps Lock (bit 1) = Shift Lock latched,

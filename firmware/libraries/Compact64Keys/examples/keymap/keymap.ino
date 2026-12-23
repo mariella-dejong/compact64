@@ -8,8 +8,10 @@
 // the CIA 1 matrix and a RESTORE request. `u` is an unplug, `m` switches the
 // mapping.
 //
+// It also prints each word that c64keys_step() publishes (`word ...`): a
+// change of a key and of Shift together comes as two words, 40 ms apart.
 // In the CIA 1 controller the reports come from the USB host instead, and
-// the key word goes to board_set_keys() (firmware/cia/board_cia1.c).
+// those words go to board_set_keys() (firmware/cia/board_cia1.c).
 
 #include <Compact64Keys.h>
 #include <stdlib.h>
@@ -38,6 +40,12 @@ void setup() {
 }
 
 void loop() {
+    static uint64_t published;
+    const uint64_t w = c64keys_step(&keys, time_us_32());
+    if (w != published) {
+        published = w;
+        Serial.printf("word %016llx\n", (unsigned long long)w);
+    }
     static char line[24];
     static size_t n;
     while (Serial.available()) {
