@@ -177,11 +177,18 @@ void loop() {
     static char line[300];
     static size_t len = 0;
     switch (c64sd_detect_update(&detect, c64sd_rp2350_card_in(), millis())) {
+    // Card start-up, f_mount and f_unmount are not covered by FatFs's own
+    // locking (c64sd_lock.h); the other FatFs calls below take the lock by
+    // themselves.
     case C64SD_DETECT_INSERTED:
+        c64sd_lock();
         mount();
+        c64sd_unlock();
         break;
     case C64SD_DETECT_REMOVED:
+        c64sd_lock();
         unmount();
+        c64sd_unlock();
         break;
     default:
         break;

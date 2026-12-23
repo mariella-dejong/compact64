@@ -107,6 +107,14 @@ yet.
   `video = NTSC` (#156). No card, no file, no line or a wrong value give
   PAL (`c64set.h`). `c64set_video_t` has the values of the clock library's
   `c64clock_standard_t` (PAL 0, NTSC 1).
+- **Both cores:** one lock guards the card, SPI0 and FatFs
+  (`c64sd_lock.h`). Every FatFs call takes it by itself and gives up with
+  `FR_TIMEOUT` after 1 s; card start-up, `f_mount` and `f_unmount` need it
+  held. It is recursive per core and never for interrupt handlers. A
+  time-critical loop, such as the virtual drive's bus loop on core 1 (#99),
+  uses `c64sd_lock_try()` and comes back later, or leaves the card work
+  (mounting an image) to core 0. With long file names FatFs needs about
+  1.1 KB of stack per call.
 - **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
   and `.g64`, and the status indicator (#55).
 

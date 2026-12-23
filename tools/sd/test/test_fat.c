@@ -6,13 +6,16 @@
 // (c64media.c) and the settings file, on FAT12, FAT16, FAT32 and exFAT
 // volumes that the test formats itself, on a RAM disk and on the card model.
 
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "c64media.h"
 #include "c64sd_card.h"
 #include "c64sd_disk.h"
+#include "c64sd_lock.h"
 #include "c64set.h"
 #include "card_model.h"
 #include "check.h"
@@ -359,6 +362,149 @@ static void test_ramdisk(BYTE fmt, uint32_t blocks, BYTE want_type, const char *
     free(rd.mem);
 }
 
+// ---- The SD card lock (c64sd_lock.h) ----------------------------------------------
+// Two threads stand in for the two cores. The tests are built with
+// C64SD_LOCK_TIMEOUT_MS 50.
+
+#define LOCK_FILE_SIZE 20000u
+
+typedef struct {
+    const char *path;
+    uint8_t seed;
+    unsigned rounds, bad, timeouts;
+} reader_t;
+
+static void pattern(uint8_t *p, size_t n, uint8_t seed) {
+    for (size_t i = 0; i < n; i++) {
+        p[i] = (uint8_t)(seed + i * 7u + (i >> 9));
+    }
+}
+
+static void *reader(void *arg) {
+    reader_t *r = arg;
+    static _Thread_local uint8_t want[LOCK_FILE_SIZE], got[LOCK_FILE_SIZE];
+    pattern(want, sizeof(want), r->seed);
+    for (unsigned i = 0; i < r->rounds; i++) {
+        FIL f;
+        UINT n = 0;
+        FRESULT res = f_open(&f, r->path, FA_READ);
+        if (res == FR_OK) {
+            // Odd sizes, so that reads go through the file's sector buffer.
+            for (UINT at = 0; res == FR_OK && at < sizeof(got); at += n) {
+                UINT step = sizeof(got) - at < 777u ? sizeof(got) - at : 777u;
+                res = f_read(&f, got + at, step, &n);
+                if (n == 0) {
+                    break;
+                }
+            }
+            if (f_close(&f) != FR_OK) {
+                r->bad++;
+            }
+        }
+        if (res == FR_TIMEOUT) {
+            r->timeouts++;
+        } else if (res != FR_OK || memcmp(want, got, sizeof(got))) {
+            r->bad++;
+        }
+        // And the directory, which goes through the volume's window.
+        FILINFO fi;
+        if (f_stat(r->path, &fi) != FR_OK || fi.fsize != LOCK_FILE_SIZE) {
+            r->bad++;
+        }
+    }
+    return NULL;
+}
+
+static volatile int holder_state;  // 1: holds the lock, 2: may let go
+
+static void *holder(void *arg) {
+    (void)arg;
+    c64sd_lock();
+    holder_state = 1;
+    while (holder_state != 2) {
+        const struct timespec t = {0, 1000000};
+        nanosleep(&t, NULL);
+    }
+    c64sd_unlock();
+    return NULL;
+}
+
+static double ms_since(const struct timespec *t0) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)(t.tv_sec - t0->tv_sec) * 1e3 + (double)(t.tv_nsec - t0->tv_nsec) / 1e6;
+}
+
+static void test_lock(void) {
+    static BYTE work[FF_MAX_SS * 8];
+    const uint32_t blocks = 64 * 2048;
+    ramdisk_t rd = {calloc(blocks, 512), blocks, 0};
+    c64sd_blockdev_t dev = {&rd, NULL, rd_read, rd_write, rd_blocks, false};
+    FATFS fs;
+    // Mounting is not covered by FatFs's own locking: hold the lock.
+    c64sd_lock();
+    c64sd_disk_attach(&dev);
+    const MKFS_PARM opt = {FM_FAT32, 0, 0, 0, 0};
+    CHECK_EQ(f_mkfs("", &opt, work, sizeof(work)), FR_OK);
+    CHECK_EQ(f_mount(&fs, "", 1), FR_OK);
+    // Recursive: FatFs takes it again inside.
+    static uint8_t data[LOCK_FILE_SIZE];
+    const char *names[2] = {"/first file with a long name.prg", "/second.d64"};
+    for (unsigned i = 0; i < 2; i++) {
+        FIL f;
+        UINT n;
+        pattern(data, sizeof(data), (uint8_t)(i * 100u + 1u));
+        CHECK_EQ(f_open(&f, names[i], FA_WRITE | FA_CREATE_ALWAYS), FR_OK);
+        CHECK_EQ(f_write(&f, data, sizeof(data), &n), FR_OK);
+        CHECK_EQ(n, sizeof(data));
+        CHECK_EQ(f_close(&f), FR_OK);
+    }
+    c64sd_unlock();
+    // Two "cores" reading through one FatFs volume at the same time.
+    reader_t r[2] = {{names[0], 1, 300, 0, 0}, {names[1], 101, 300, 0, 0}};
+    pthread_t t[2];
+    for (unsigned i = 0; i < 2; i++) {
+        CHECK_EQ(pthread_create(&t[i], NULL, reader, &r[i]), 0);
+    }
+    for (unsigned i = 0; i < 2; i++) {
+        pthread_join(t[i], NULL);
+        CHECK_EQ(r[i].bad, 0);
+        CHECK_EQ(r[i].timeouts, 0);
+    }
+    // The other "core" holds the lock: a try fails at once, and a FatFs
+    // call gives up after C64SD_LOCK_TIMEOUT_MS with FR_TIMEOUT.
+    pthread_t h;
+    holder_state = 0;
+    CHECK_EQ(pthread_create(&h, NULL, holder, NULL), 0);
+    while (holder_state != 1) {
+        const struct timespec ts = {0, 1000000};
+        nanosleep(&ts, NULL);
+    }
+    CHECK(!c64sd_lock_try());
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    FIL f;
+    CHECK_EQ(f_open(&f, names[0], FA_READ), FR_TIMEOUT);
+    const double waited = ms_since(&t0);
+    CHECK(waited >= C64SD_LOCK_TIMEOUT_MS - 1 && waited < C64SD_LOCK_TIMEOUT_MS + 500);
+    CHECK(!c64sd_lock_wait(10));
+    holder_state = 2;
+    pthread_join(h, NULL);
+    // Free again.
+    CHECK(c64sd_lock_try());
+    CHECK(c64sd_lock_try());
+    c64sd_unlock();
+    c64sd_unlock();
+    CHECK_EQ(f_open(&f, names[0], FA_READ), FR_OK);
+    CHECK_EQ(f_close(&f), FR_OK);
+    c64sd_lock();
+    CHECK_EQ(f_unmount(""), FR_OK);
+    c64sd_disk_attach(NULL);
+    c64sd_unlock();
+    printf("SD card lock: 2 x %u reads from two threads, try, timeout after %.0f ms\n", r[0].rounds, waited);
+    free(rd.mem);
+}
+
 // The whole stack: FatFs on the driver on the card model.
 static void test_card_volume(void) {
     static BYTE work[FF_MAX_SS * 8];
@@ -406,5 +552,6 @@ int main(void) {
     test_ramdisk(FM_FAT32, 64 * 2048, FS_FAT32, "FAT32 (64 MB)");
     test_ramdisk(FM_EXFAT, 64 * 2048, FS_EXFAT, "exFAT (64 MB)");
     test_card_volume();
+    test_lock();
     return check_report("test_fat");
 }
