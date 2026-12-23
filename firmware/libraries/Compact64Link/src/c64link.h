@@ -21,13 +21,21 @@
 //   0x02 VERSION   r   firmware version, major
 //   0x03 MINOR     r   firmware version, minor
 //   0x04 PROTOCOL  r   version of this register map, 1
-//   0x05 CAPS      r   bit 0: bulk load into RAM (#97); bit 1: USB keyboard (#12)
+//   0x05 CAPS      r   bit 0: bulk load into RAM (#97); bit 1: USB keyboard (#12);
+//                      bit 2: the launcher hotkey in EVENTS (#12, #97)
 //   0x06 STATUS    r   bit 0: ready (the bus loop runs); bit 1: PHI2 ran
 //                      since the last read of STATUS; bit 2: SETTINGS were
 //                      taken
 //   0x07 ERROR     r   the last error (LINK_ERR_*), 0 once read
 //   0x08 SETTINGS  rw  per unit. CIA: bit 0 NTSC (TOD reference 60 Hz,
 //                      #156), bit 1 8521 instead of 6526 (at the next start)
+//   0x09 EVENTS    rw  things that happened, each bit set by the firmware
+//                      (link_set_event()) and kept until the supervisor
+//                      writes a 1 to it (write 1 to clear; reads do not
+//                      clear it, so several readers and a lost read are
+//                      harmless). Bit 0: the launcher hotkey was pressed on
+//                      U1501's USB keyboard (#12, #97). Bits 1 to 7 are 0, so
+//                      0xFF means a firmware without this register.
 //   0x0F SCRATCH   rw  for tests of the link
 //   0x10 CYCLES    r   0x10 to 0x13: PHI2 cycles so far, little endian, taken
 //                      when 0x10 is read (0 on U1401, which does not count them)
@@ -77,6 +85,7 @@ extern "C" {
 #define LINK_REG_STATUS 0x06
 #define LINK_REG_ERROR 0x07
 #define LINK_REG_SETTINGS 0x08
+#define LINK_REG_EVENTS 0x09
 #define LINK_REG_SCRATCH 0x0F
 #define LINK_REG_CYCLES 0x10
 #define LINK_REG_SINK_OK 0x18
@@ -92,11 +101,13 @@ extern "C" {
 #define LINK_UNIT_U1601 3
 #define LINK_CAPS_BULK_LOAD 0x01u
 #define LINK_CAPS_USB_KEYBOARD 0x02u
+#define LINK_CAPS_HOTKEY 0x04u
 #define LINK_STATUS_READY 0x01u
 #define LINK_STATUS_PHI2 0x02u
 #define LINK_STATUS_TAKEN 0x04u
 #define LINK_SETTINGS_NTSC 0x01u
 #define LINK_SETTINGS_8521 0x02u
+#define LINK_EVENT_HOTKEY 0x01u  // the launcher hotkey (firmware/cia/launch_hotkey.h)
 
 #define LINK_ERR_UNKNOWN 1    // write to a register that does not exist
 #define LINK_ERR_READ_ONLY 2  // write to a register that cannot be written
@@ -138,6 +149,9 @@ void link_service(void);
 extern volatile bool link_busy;  // in a transaction: call link_service()
 
 void link_set_status(uint8_t bits, bool on);
+// Sets bits of EVENTS (LINK_EVENT_*); the supervisor clears them. From
+// core 0, also with the I2C0 interrupt on.
+void link_set_event(uint8_t bits);
 // Core 0: true once after the supervisor wrote SETTINGS, with the value.
 // The caller sets LINK_STATUS_TAKEN when it has applied it.
 bool link_settings(uint8_t *v);

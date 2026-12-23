@@ -36,6 +36,8 @@ trigger:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # The host test of the link and the launcher hotkey.
+      - tools/link/**
 
 pr:
   branches:
@@ -48,6 +50,8 @@ pr:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # The host test of the link and the launcher hotkey.
+      - tools/link/**
 
 pool:
   name: linux-x64
@@ -126,6 +130,11 @@ stages:
               done
               exit "${STALE}"
             displayName: Check the generated PIO headers
+
+          - bash: |
+              set -euo pipefail
+              make -C tools/link/test
+            displayName: Test the link and the launcher hotkey on the host
 
           - bash: |
               set -euo pipefail
