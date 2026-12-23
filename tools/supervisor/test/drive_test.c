@@ -43,6 +43,8 @@ static uint8_t *sec(unsigned t, unsigned s) { return disk + d64_offset(t, s); }
 
 static unsigned reads;  // sectors read by the drive
 static unsigned reads_pending;  // ... while a CD: was pending: must stay 0
+static unsigned reads_held;     // ... while the DOS was held for a flash write: must stay 0
+static iec_t iec;
 static bool mount_pending(void);
 
 static int img_read(void *ctx, unsigned t, unsigned s, uint8_t *buf) {
@@ -54,6 +56,9 @@ static int img_read(void *ctx, unsigned t, unsigned s, uint8_t *buf) {
     reads++;
     if (mount_pending()) {
         reads_pending++;
+    }
+    if (iec.hold_dos) {
+        reads_held++;
     }
     return 0;
 }
@@ -203,7 +208,6 @@ static uint32_t now;
 static uint8_t c64;   // the C64's pulls: IEC_ATN, IEC_CLK, IEC_DATA
 static uint8_t dev;   // the device's pulls
 static dos_t dos;
-static iec_t iec;
 static iec_timing_t timing;
 static unsigned dev_poll = 1;  // the device is called every dev_poll us
 static bool badlines;
@@ -246,8 +250,15 @@ static char mount_seen[DOS_NAME_MAX];
 
 static bool mount_pending(void) { return dos.mount_pending; }
 
+// A flash write on core 0 (#111): the DOS is held for hold_us of every
+// hold_every_us (0: never).
+static unsigned hold_every_us, hold_us;
+
 static void tick(void) {
     now++;
+    if (hold_every_us) {
+        iec.hold_dos = now % hold_every_us < hold_us;
+    }
     if (now % dev_poll == 0) {
         const uint8_t before = dev;
         dev = iec_step(&iec, now, bus());
@@ -703,6 +714,8 @@ static void setup(uint8_t device) {
     timing = iec_timing_default;
     rise_us = 0;
     no_frame_ack = false;
+    hold_every_us = hold_us = 0;
+    reads_held = 0;
     mount_delay_us = mount_wait = mount_calls = 0;
     reads_pending = 0;
     dev_poll = 1;
@@ -1053,6 +1066,38 @@ static void t_frame_ack(void) {
     CHECK(iec.stats.frame_errors == 1, "frame errors %u after the LOAD", (unsigned)iec.stats.frame_errors);
 }
 
+// Flash writes on core 0 (the review of #243): core 1 goes on, but calls
+// nothing of the DOS, which is in flash. The C64 waits for the held line.
+// Here the DOS is held for 40 ms of every 100 ms, the time of a sector
+// erase, through LOADs, a directory, a missing device and the command
+// channel.
+static void t_flash_hold(void) {
+    setup(8);
+    hold_every_us = 100000;
+    hold_us = 40000;
+    int r = k_load(8, "GAME", true);
+    CHECK(r == K_OK && loaded(game, sizeof(game), 0xC000), "LOAD\"GAME\" through the holds: error %d", r);
+    r = k_load(8, "$", false);
+    CHECK(r == K_OK, "LOAD\"$\" through the holds: error %d", r);
+    r = k_load(9, "$", false);
+    CHECK(r == K_NOT_PRESENT, "device 9: error %d, expected 5", r);
+    st = 0;
+    CHECK(k_command(8, "XYZ") == K_OK, "PRINT#15 through the holds");
+    expect_status(8, "31,SYNTAX ERROR,00,00\r");
+    r = k_load(8, "TWO", true);
+    CHECK(r == K_OK && loaded(two, sizeof(two), 0x3000), "LOAD\"TWO\": error %d", r);
+    CHECK(reads_held == 0, "%u sectors read while the DOS was held", reads_held);
+    CHECK(iec.stats.frame_errors == 0, "frame errors %u", (unsigned)iec.stats.frame_errors);
+    CHECK(!hung, "a wait hung");
+    // A hold much longer than the C64's 1 ms ATN window, from its start
+    // (the model's waits give up at 200 ms, the KERNAL's do not).
+    hold_every_us = 1000000;
+    hold_us = 150000;
+    cpu(hold_every_us - now % hold_every_us);
+    r = k_load(8, "HELLO", false);
+    CHECK(r == K_OK && loaded(hello, sizeof(hello), 0x0801), "LOAD in a 300 ms hold: error %d", r);
+}
+
 static void t_save(void) {
     setup(8);
     for (unsigned i = 0; i < 100; i++) {
@@ -1159,6 +1204,7 @@ int main(int argc, char **argv) {
         {"command channel", t_command_channel},
         {"CD: changes the image", t_change_image},
         {"frame acknowledge", t_frame_ack},
+        {"DOS held for a flash write", t_flash_hold},
         {"SAVE on a read-only image", t_save},
         {"timing", t_timing},
         {"bad lines", t_badlines},

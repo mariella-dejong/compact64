@@ -34,6 +34,7 @@
 
 #include "drive.h"
 #include "hw.h"
+#include "sv_hw.h"
 #include "startup.h"
 
 static sv_t sv;
@@ -59,30 +60,27 @@ static void print_status() {
     uint32_t seq;
     hw_settings_info(&slot, &seq);
     hw_printf("status firmware=supervisor state=%s error=%d standard=%s phi0=%lu phi2=%lu "
-                  "soft_resets=%lu cold_resets=%lu ext_resets=%lu dip_restarts=%u u301=%s boot=%s "
-                  "settings_slot=%d settings_seq=%lu usb_dropped=%lu t_ms=%lu\n",
-                  sv_state_name(sv.state), (int)sv.error,
-                  c64clock_standard_name((c64clock_standard_t)sv.cfg.standard), (unsigned long)sv.phi0_count,
-                  (unsigned long)sv.phi2_count, (unsigned long)sv.soft_resets, (unsigned long)sv.cold_resets,
-                  (unsigned long)sv.ext_resets, sv.dip_restarts, sv.u301_loaded ? "loaded" : "not-loaded",
-                  sv_boot_reason_name(sv.boot_reason), slot, (unsigned long)seq, (unsigned long)hw_usb_dropped(), (unsigned long)millis());
+              "soft_resets=%lu cold_resets=%lu ext_resets=%lu dip_restarts=%u u301=%s boot=%s "
+              "settings_slot=%d settings_seq=%lu usb_dropped=%lu t_ms=%lu\n",
+              sv_state_name(sv.state), (int)sv.error,
+              c64clock_standard_name((c64clock_standard_t)sv.cfg.standard), (unsigned long)sv.phi0_count,
+              (unsigned long)sv.phi2_count, (unsigned long)sv.soft_resets, (unsigned long)sv.cold_resets,
+              (unsigned long)sv.ext_resets, sv.dip_restarts, sv.u301_loaded ? "loaded" : "not-loaded",
+              sv_boot_reason_name(sv.boot_reason), slot, (unsigned long)seq, (unsigned long)hw_usb_dropped(),
+              (unsigned long)millis());
 }
 
 // Stores the settings (#111). Writes only when the state machine allows it
-// (no rail failing) and, with the drive, between two commands on the bus:
-// the write stops core 1 for tens of milliseconds. Answers `ok`, or `ok`
-// with the reason it is not stored (the change still applies until the
-// next power-up).
+// (no rail failing). The virtual drive goes on during the write; a bus
+// transfer at that moment pauses for up to the erase time (README, Power
+// loss). TODO(#100, #96): once the Datasette and USB mass storage are
+// linked in, also wait until they are idle, as their interrupts stop
+// during the write.
 static void save_settings() {
     const char *why = nullptr;
     if (!sv_flash_write_allowed(&sv)) {
         why = "state-or-power";
     }
-#if SV_DRIVE
-    if (!why && !drive_idle()) {
-        why = "drive-busy";
-    }
-#endif
     if (!why && hw_settings_save(&settings) < 0) {
         why = "flash-error";
     }
@@ -166,6 +164,11 @@ void loop() {
     sv_step(&sv);
 #if SV_DRIVE
     drive_poll();  // CD: from the C64, on this core (no mounter yet: #96)
+    static bool core1_logged;
+    if (!core1_logged && hw_core1_faulted()) {
+        core1_logged = true;
+        sv_hw_log("fault on core 1: the virtual drive stopped");
+    }
 #endif
 
     static char line[32];
