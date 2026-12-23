@@ -15,13 +15,29 @@
 extern "C" {
 #endif
 
-// Counters of the accesses core 1 serves, written by core 1 only. Reads
-// served by the state machines are not counted.
+// Where the VIC-II bank comes from (#241, an option for a decision; build
+// with DEFS=BUS_BANK_SOURCE=n):
+//   0  the ~VA14 and ~VA15 pins, which CIA 2 (U1601) drives (the default)
+//   1  the 6510's writes to CIA 2's PRA and DDRA ($DD00 and $DD02 and their
+//      mirrors up to $DDFF), which U1401 sees on the bus: the bank is ready
+//      when PHI2 falls at the end of the write, whatever the pull-ups do
+//   2  the pins, as 0, and the writes worked out as 1, to compare them
+// Modes 1 and 2 count the writes and the mismatches with the pins (stats).
+#ifndef BUS_BANK_SOURCE
+#define BUS_BANK_SOURCE 0
+#endif
+
+// Counters of the accesses core 1 serves, written by core 1 only, except
+// bank_fixes. Reads served by the state machines are not counted.
 typedef struct {
     uint32_t ram_write;
     uint32_t rom_read;     // BASIC and KERNAL
     uint32_t color_read;
     uint32_t color_write;
+    // BUS_BANK_SOURCE 1 and 2:
+    uint32_t bank_writes;    // writes to CIA 2's PRA or DDRA
+    uint32_t bank_mismatch;  // ... at which the pins did not show the bank worked out before it
+    uint32_t bank_fixes;     // CIA 2 resets seen on the pins (bus_bank_poll(), core 0)
 } bus_stats_t;
 
 extern volatile bus_stats_t bus_stats;
@@ -52,6 +68,17 @@ void bus_rebuild_tables(void);
 void bus_init_pins(void);
 void bus_set_sync_bypass(bool on);
 void bus_run(void);  // never returns
+
+// BUS_BANK_SOURCE 1 and 2, core 0, as often as it can: U1401 does not see
+// ~RESET, and a reset CIA 2 releases ~VA14 and ~VA15 (PRA and DDRA 0, bank
+// 0) without a write. When both lines have been high for BUS_BANK_RESET_US
+// without a write to port A while the bank worked out from the writes is
+// another, this takes it as such a reset.
+#define BUS_BANK_RESET_US 20u
+void bus_bank_poll(void);
+// BUS_BANK_SOURCE 1 and 2, core 0: CIA 2's port A as after a reset, for
+// `fill` (the bench's exerciser starts its own the same way).
+void bus_bank_reset(void);
 
 #ifdef __cplusplus
 }
