@@ -126,8 +126,10 @@ static bool parse_run(const char *arg, uint8_t *mask) {
     return m != 0;
 }
 
-// `bringup` and its options (#256). They take effect at the next start-up
-// (`restart`), except the repeat mode, which acts at once.
+// `bringup` and its options (#256). The state machine reads them as it
+// goes: from the next start-up on (`restart`), or for the rest of the one
+// in progress if it has not passed that step yet. The repeat mode acts at
+// once.
 static void handle_bringup(const char *arg) {
     sv_config_t *c = &sv.cfg;
     if (!*arg) {
@@ -203,18 +205,30 @@ static void print_status() {
 // loss). TODO(#100, #96): once the Datasette and USB mass storage are
 // linked in, also wait until they are idle, as their interrupts stop
 // during the write.
+// A change that could not be written in the state or power of the moment
+// (the repeat mode of #256 never reaches `running`, `held` or `fault` with
+// a short on time) is written later, from loop(), once the same rules allow
+// it.
+static bool settings_pending = false;
+
 static void save_settings() {
-    const char *why = nullptr;
     if (!sv_flash_write_allowed(&sv)) {
-        why = "state-or-power";
+        settings_pending = true;
+        hw_printf("ok later=state-or-power\n");
+        return;
     }
-    if (!why && hw_settings_save(&settings) < 0) {
-        why = "flash-error";
-    }
-    if (why) {
-        hw_printf("ok not-saved=%s\n", why);
+    settings_pending = false;
+    if (hw_settings_save(&settings) < 0) {
+        hw_printf("ok not-saved=flash-error\n");
     } else {
         hw_printf("ok\n");
+    }
+}
+
+static void save_settings_pending() {
+    if (settings_pending && sv_flash_write_allowed(&sv)) {
+        settings_pending = false;
+        sv_hw_log(hw_settings_save(&settings) < 0 ? "settings not saved: flash error" : "settings saved");
     }
 }
 
@@ -294,6 +308,7 @@ void setup() {
 void loop() {
     hw_watchdog_feed();
     sv_step(&sv);
+    save_settings_pending();
 #if SV_DRIVE
     drive_poll();  // CD: from the C64, on this core (no mounter yet: #96)
     static bool core1_logged;

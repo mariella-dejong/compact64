@@ -221,6 +221,13 @@ static void fault(sv_t *sv, sv_error_t error, uint32_t now) {
     shut_down(sv);
     sv->error = error;
     logf_("fault code=%d in=%s t_ms=%lu", (int)error, sv_state_name(sv->state), (unsigned long)now);
+    if (sv->cfg.repeat_on_ms) {
+        // A fault ends the repeat mode (#256): the start-up after it (reset
+        // button, restart, a dip restart) is a normal one, and GPIO32 is
+        // the heartbeat again.
+        sv->cfg.repeat_on_ms = 0;
+        logf_("repeat ended by fault code=%d after n=%lu", (int)error, (unsigned long)sv->repeats);
+    }
     enter(sv, SV_FAULT, now);
 }
 
@@ -753,7 +760,7 @@ void sv_step(sv_t *sv) {
         }
     }
     // Repeat mode (#256): each power-up lasts repeat_on_ms from POWER_ON,
-    // whatever state it has reached. A fault ends the repeat as usual.
+    // whatever state it has reached. A fault ends the repeat mode (fault()).
     if (sv->cfg.repeat_on_ms && sv->out[SV_OUT_POWER_ON] && sv->state != SV_FAULT &&
         now - sv->t_power >= sv->cfg.repeat_on_ms) {
         shut_down(sv);

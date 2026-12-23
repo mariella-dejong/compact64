@@ -250,8 +250,10 @@ is built to lose power at any moment.
 - **When it writes:** only on a USB command. It writes only in `running`,
   `held` or `fault`, only while no rail that should be up reads low, not
   within 1 s of a rail drop (`sv_flash_write_allowed()`). If a write is not
-  allowed, the change still applies until the next power-up, and the
-  answer says `ok not-saved=<reason>`.
+  allowed, the change applies at once and is written later, from the main
+  loop, as soon as the same rules allow it (the log says `settings saved`);
+  the answer is then `ok later=state-or-power`. A flash error answers `ok
+  not-saved=flash-error`.
 - **What a write stops:** while the flash erases or programs, nothing may
   run from it.
   - Core 0 runs with its interrupts off for the sector erase: about 45 ms,
@@ -299,8 +301,15 @@ For the first boards, which are brought up one part at a time (the staged
 plan on #158). All are off by default, and the normal start-up is then
 unchanged. `bringup` lists them, and `status` adds the same `bringup ...`
 line whenever one is on, as a reminder. They are kept in flash, except the
-repeat mode, and take effect at the next start-up (`restart`), except the
-repeat mode, which acts at once.
+repeat mode. The start-up reads them as it goes, so a change acts from the
+next start-up on (`restart`), or for the rest of the one in progress if it
+has not passed that step yet; the repeat mode acts at once. `bringup` and
+`status` show the options as set, which after a change can differ from
+what the start-up in progress used (`bringup run none` while running
+leaves the `RUN` lines high until the next start-up). During the repeat
+mode, with a short on time, the state machine never reaches `running`,
+`held` or `fault`, so a change is written once it does, for example after
+`bringup off` (see "Settings in flash" above).
 
 | Command | What it does | Use it for |
 | ------- | ------------ | ---------- |
@@ -308,7 +317,7 @@ repeat mode, which acts at once.
 | `bringup phi2 skip` (`check`) | no `PHI2` check: no code 23. With `PHI0` skipped but `PHI2` checked, `PHI2` is checked against the standard's frequency instead of the `PHI0` count | the 6510 not fitted |
 | `bringup run <lines>` | the `RUN` lines that go high: `all` (the default), `none`, or a list of `u1401`, `cia1`, `cia2` such as `u1401,cia1`. Only those controllers are asked for readiness (#229) and versions (#53), and the ROM check (#52) needs U1401 | stages with only some of the controllers flashed |
 | `bringup hold on` (`off`) | stop in `held` instead of releasing `~RESET`: rails and clocks on, `PLA_ENABLE` as usual | measuring with the 6510 held in reset |
-| `bringup repeat <on_ms> <off_ms>` | the repeat mode: each start-up is cut `on_ms` (20 to 60000) after `POWER_ON` rose, whatever state it has reached; everything goes off as in a fault, and `boot` follows `off_ms` (100 to 60000) later. GPIO32 (D1301) is then the scope trigger: it rises just before `POWER_ON` and falls with it. A fault ends the repeat mode as usual, and so does the reset button during the off time. Not kept in flash; `bringup repeat off` ends it | the analog scope, which cannot store a single power-up |
+| `bringup repeat <on_ms> <off_ms>` | the repeat mode: each start-up is cut `on_ms` (20 to 60000) after `POWER_ON` rose, whatever state it has reached; everything goes off as in a fault, and `boot` follows `off_ms` (100 to 60000) later. GPIO32 (D1301) is then the scope trigger: it rises just before `POWER_ON` and falls with it. A fault ends the repeat mode, so that the start-up after it (reset button, `restart`) is a normal one; so does the reset button during the off time. Not kept in flash; `bringup repeat off` ends it | the analog scope, which cannot store a single power-up |
 | `bringup off` | all options back to their defaults, the repeat mode off | |
 
 The `RUN` lines always go high only once the rails are up, whatever the
