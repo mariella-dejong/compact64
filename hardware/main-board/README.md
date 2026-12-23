@@ -2171,7 +2171,10 @@ the C64 chips are not.
 - In reset, all bus pins of U1401 are inputs with the internal pull-down on,
   so they do not feed the unpowered chips.
 - Once it runs, the firmware must keep all bus pins as inputs until the
-  rails are up, and turn the pull-downs off then (see below).
+  rails are up. The board build (#258, firmware/README.md) does so: it drives
+  D0 to D7 and `COLORD0` to `COLORD3` only while `~CAS` runs. It turns the
+  pull-downs off at start (RP2350 erratum E9); an input without a pull-down
+  cannot feed the unpowered chips either.
 - U1402's inputs tolerate signals from unpowered chips; its outputs only go
   to U1401.
 
