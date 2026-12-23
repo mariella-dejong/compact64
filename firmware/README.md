@@ -24,6 +24,7 @@ contains the Pico SDK.
 | `libraries/Compact64Tape/` | The supervisor's virtual Datasette (#101): plays `.tap` images into the cassette port, see [Virtual Datasette](#virtual-datasette); host tests in [`tools/tape`](../tools/tape/README.md) |
 | `libraries/Compact64SdUsb/` | The SD card as a USB drive for a PC (#96), next to the USB serial console, see [SD card as a USB drive](#sd-card-as-a-usb-drive) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
+| `bringup-rom/` | The bring-up ROM (#259), a diagnostic 6502 program of our own in place of the KERNAL for the first boards, see [bringup-rom/README.md](bringup-rom/README.md) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
@@ -649,7 +650,9 @@ A third job, `launcher`, builds the C64-side launcher (#97) with `ca65` and
 [launcher/README.md](launcher/README.md#building). cc65 has no Linux
 binaries, so the job builds the two tools from the release's source archive
 (checked against its SHA-256) once per agent and keeps them in the agent's
-tools directory; this needs a C compiler and `make` on the agent.
+tools directory; this needs a C compiler and `make` on the agent. The same
+job builds and tests the bring-up ROM (#259, `firmware/bringup-rom/test`) and
+publishes its two images as the artifact `bringup-rom`.
 
 ### Setting it up in Azure DevOps
 

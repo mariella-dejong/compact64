@@ -58,6 +58,11 @@
 #                        launcher.h that the supervisor firmware embeds,
 #                        built with a pinned cc65 and tested on the host by
 #                        the launcher job; the build job waits for it
+#                        the launcher job
+#   bringup-rom          the bring-up ROM (#259): the 8 KB image for the KERNAL
+#                        area and its 4 KB character set, for U1401's board
+#                        build; built and tested by the launcher job with the
+#                        same cc65
 #
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
@@ -607,7 +612,7 @@ stages:
             condition: always()
 
       - job: launcher
-        displayName: Build and test the launcher
+        displayName: Build and test the launcher and the bring-up ROM
         steps:
           - checkout: self
             displayName: Checkout repository
@@ -652,6 +657,13 @@ stages:
 
           - bash: |
               set -euo pipefail
+              make -C firmware/bringup-rom/test
+            displayName: Build the bring-up ROM and test it
+            env:
+              CC65: $(CC65)
+
+          - bash: |
+              set -euo pipefail
               V="$(Build.BuildNumber)"
               B=firmware/launcher/test/build
               D="$(Build.ArtifactStagingDirectory)/launcher"
@@ -682,6 +694,39 @@ stages:
               publishLocation: pipeline
 
           - bash: |
-              rm -rf "$(Build.ArtifactStagingDirectory)/launcher" firmware/launcher/test/build
+              set -euo pipefail
+              V="$(Build.BuildNumber)"
+              B=firmware/bringup-rom/test/build
+              D="$(Build.ArtifactStagingDirectory)/bringup-rom"
+              rm -rf "${D}"
+              mkdir -p "${D}"
+              for f in bringup-kernal.bin bringup-char.bin bringup.h bringup.map; do
+                cp "${B}/${f}" "${D}/${f%.*}-${V}.${f##*.}"
+              done
+              cd "${D}"
+              {
+                echo "Compact 64 bring-up ROM ${V}"
+                echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
+                echo "cc65 ${CC65_VERSION}"
+                echo
+                echo "The bring-up ROM (#259): bringup-kernal is the 8 KB image for the KERNAL"
+                echo "area, bringup-char the 4 KB character ROM image. For U1401's board build:"
+                echo "U1401_KERNAL=<bringup-kernal> U1401_CHAR=<bringup-char> firmware/build.sh u1401-board."
+                echo "See firmware/bringup-rom/README.md."
+              } > BUILD_INFO.txt
+              sha256sum ./* > SHA256SUMS
+              ls -la
+            displayName: Collect the bring-up ROM
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish bringup-rom
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/bringup-rom'
+              artifact: bringup-rom
+              publishLocation: pipeline
+
+          - bash: |
+              rm -rf "$(Build.ArtifactStagingDirectory)/launcher" firmware/launcher/test/build \
+                "$(Build.ArtifactStagingDirectory)/bringup-rom" firmware/bringup-rom/test/build
             displayName: Clean up build folders
             condition: always()
