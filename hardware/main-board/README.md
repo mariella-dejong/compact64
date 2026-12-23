@@ -772,7 +772,7 @@ One PLL feeds all three outputs, so the clocks stay locked to each other:
 | | PLL | Colour clock (CLK0) | Dot clock (CLK1) | Buck converter sync (CLK2) |
 | --- | --- | --- | --- | --- |
 | NTSC | 801.818 MHz (25 MHz x (32 + 4/55)) | PLL / 56 = 14.31818 MHz | PLL / 98 = 8.181818 MHz | PLL / 224 / 8 = 447.4 kHz |
-| PAL | 851.255 MHz (25 MHz x (34 + 3137/62500)) | PLL / 48 = 17.734475 MHz | PLL / 108 = 7.881984 MHz | PLL / 240 / 8 = 443.4 kHz |
+| PAL | 851.255 MHz (25 MHz x (34 + 3137/62500)) | PLL / 48 = 17.734475 MHz | PLL / 108 = 7.881989 MHz | PLL / 240 / 8 = 443.4 kHz |
 
 - **Exact ratios:** the PLL stays within its 600 MHz to 900 MHz range, and
   both multipliers are exact fractions, so the only frequency error is that
@@ -863,9 +863,9 @@ needed.
 | Ref | Sheet | Net (pin 1) | PAL | NTSC |
 | --- | ----- | ----------- | --- | ---- |
 | TP502 | `VIC-II, HF Module Replacement and AV out` | `COLOR_CLK`, at U504 pin 21 | 17.734475 MHz | 14.31818 MHz |
-| TP503 | `VIC-II, HF Module Replacement and AV out` | `DOT_CLOCK_IN`, at U504 pin 22 | 7.881984 MHz | 8.181818 MHz |
-| TP501 | `VIC-II, HF Module Replacement and AV out` | `PHI0_IN`, the 6510 side of FB501 | 985.248 kHz | 1.022727 MHz |
-| TP201 | `CPU, Cassette and Expansion Port` | `PHI2`, the 6510's clock output to the bus | 985.248 kHz | 1.022727 MHz |
+| TP503 | `VIC-II, HF Module Replacement and AV out` | `DOT_CLOCK_IN`, at U504 pin 22 | 7.881989 MHz | 8.181818 MHz |
+| TP501 | `VIC-II, HF Module Replacement and AV out` | `PHI0_IN`, the 6510 side of FB501 | 985.249 kHz | 1.022727 MHz |
+| TP201 | `CPU, Cassette and Expansion Port` | `PHI2`, the 6510's clock output to the bus | 985.249 kHz | 1.022727 MHz |
 | TP614 | `Power Supply` | `SYNC_CLK_IN`, the buck converter sync after FB1201 | 443.4 kHz | 447.4 kHz |
 
 Pin 2 of each header is GND.
@@ -890,6 +890,12 @@ Pin 2 of each header is GND.
 - After power-up, and before `POWER_ON`, write the register set for PAL (or
   NTSC, on a board with an 8562) with the outputs disabled. That is about
   50 register writes.
+- The [Frequencies](#frequencies) table above is the source of the register
+  values. [`tools/clock/si5351_check.py`](../../tools/clock/si5351_check.py)
+  computes them from it with the formulas of Skyworks AN619, prints the
+  register map in write order, and checks the PLL and divider limits, the
+  exact frequencies and ratios, and every clock frequency in the tables of
+  this section (#227). Run it after changing the table.
 - Keep the outputs' disable state at low (register 24 = 0x00, the Si5351
   default), not high impedance. Otherwise the buffer inputs float while
   `CAN+5V` comes up. If the MS5351M turns out to behave differently, add
