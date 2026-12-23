@@ -74,7 +74,8 @@ def build(out):
         fail("no u301.bin: set U301_BIN to a u301.bin (for example from the "
              "pipeline's u301-configuration artifact), or OSS_CAD_SUITE to "
              "an OSS CAD Suite to build it (firmware/README.md)")
-    work = out / "u301"
+    # out is the folder of u301_image.h; the bitstream build gets its own.
+    work = out / "ice40-build"
     env = dict(os.environ, OUT=str(work))
     run = subprocess.run([str(CPLD / "ice40" / "build.sh")], env=env,
                          capture_output=True, text=True)
