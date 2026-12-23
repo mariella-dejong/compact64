@@ -167,13 +167,30 @@ extern volatile cia_bus_stats_t cia_bus_stats;
 void cia_bus_poll(void);
 void cia_bus_clear_stats(void);
 
-// Tuning build: a trace of the passes of one batch, about 10 clocks per
-// pass (DUT command `trace`).
+// Tuning build: a trace of the passes of one batch, about 20 clocks per
+// pass (DUT command `trace`; tools/cia/passes.py reads it). Per pass, DWT
+// cycle counts: [0] the start (the rise word taken), [1] the ready flag set,
+// [3] the model's clock done, [4] the pins, [5] the wait for the fall
+// begins, [6] the end, [7] the model's clock begins, [8] the access word in
+// hand; [2] the sample with the flags in bits 27 to 31, and [9] CIA_TR_*
+// below.
 #ifndef CIA_BUS_TRACE
 #define CIA_BUS_TRACE 0
 #endif
 #define CIA_BUS_TRACE_N 600
-extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][7];
+#define CIA_BUS_TRACE_W 10
+#define CIA_TR_WAITED 0x1u     // the pass waited for its rise word: [0] is just after the rise
+#define CIA_TR_HAD_A 0x2u      // the access word was in already when it began (behind)
+#define CIA_TR_EARLY 0x4u      // the clock ran before the access
+#define CIA_TR_WAITED_A 0x8u   // and the pass then waited for the access word
+#define CIA_TR_ICR_LATE 0x10u  // a read of ICR after the clock (cia_core_read_icr_late())
+extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][CIA_BUS_TRACE_W];
+
+// Tuning build: CIA_BUS_EARLY=0 runs the clock after the access, always
+// (as d4de1ce of #250 did).
+#ifndef CIA_BUS_EARLY
+#define CIA_BUS_EARLY 1
+#endif
 
 // Core 0: the board's pins() or outputs() give other results from now on
 // (CIA 1: the keys of its matrix changed): refresh() takes it up at the end

@@ -23,7 +23,7 @@
 // stays in the cia_t, whose timers and interrupt fields are not used, but
 // for the copies that cia_tod_tick() and the TOD writes look at.
 //
-// Per cycle, in this order (but see cia_core_before_clock()): one access at most (cia_core_read_effects(), or
+// Per cycle, in this order (but see cia_core_clock_first()): one access at most (cia_core_read_effects(), or
 // a write that cia_core_write_first() names: cia_core_write()), the CNT and
 // ~FLAG edges (cia_core_cnt(), cia_core_flag()), cia_core_clock(), any other
 // write (cia_core_write_late(), with cia_core_before() from before the
@@ -60,6 +60,7 @@ typedef struct {
     uint32_t on_pb;     // RELOAD of the timers shown on PB6, PB7 (PBON)
     uint32_t sr_in;     // the bits shifted in so far, below a 1
     uint32_t sr_out;    // output mode: CIA_CORE_CNT, CIA_CORE_SP, CIA_CORE_SR_*
+    uint32_t fresh;     // the ICR flags the last cia_core_clock() set (cia_core_read_icr_late())
 } cia_core_t;
 
 // More bits in pipes: what the next clock has to do besides the timers.
@@ -161,11 +162,15 @@ CIA_INLINE void cia_core_check(cia_core_t *k) {
 
 // Whether a timer's counter is 0 when the clock looks for an underflow.
 // p: its half of the pipes, shift: where its half is.
-CIA_INLINE bool cia_core_at_0(const cia_core_t *k, uint32_t p, unsigned shift) {
+CIA_INLINE bool cia_core_at_0_of(uint32_t counters, uint32_t latches, uint32_t p, unsigned shift) {
     if (p & CIA_P_RELOAD) {
-        return !((k->latches >> shift) & 0xFFFFu);
+        return !((latches >> shift) & 0xFFFFu);
     }
-    return ((k->counters >> shift) & 0xFFFFu) <= ((p & CIA_P_COUNT3) ? 1u : 0u);
+    return ((counters >> shift) & 0xFFFFu) <= ((p & CIA_P_COUNT3) ? 1u : 0u);
+}
+
+CIA_INLINE bool cia_core_at_0(const cia_core_t *k, uint32_t p, unsigned shift) {
+    return cia_core_at_0_of(k->counters, k->latches, p, shift);
 }
 
 // A write. Its data comes at the end of the cycle, so nearly always the
@@ -178,25 +183,30 @@ CIA_INLINE bool cia_core_at_0(const cia_core_t *k, uint32_t p, unsigned shift) {
 // - to the control register of a timer at 0 that may count a CNT edge, or an
 //   underflow of timer A.
 // rise: a rising CNT edge in this cycle.
-CIA_INLINE bool cia_core_write_first(const cia_core_t *k, unsigned reg, bool rise) {
-    const uint32_t p = k->pipes;
+// cia_core_write_first() for a core with these pipes and counters.
+CIA_INLINE bool cia_core_write_first_of(uint32_t p, uint32_t counters, uint32_t latches, unsigned reg, bool rise) {
     switch (reg) {
     case CIA_TALO:
-        return (p & CIA_P_RELOAD) && !(k->latches & 0xFF00u);
+        return (p & CIA_P_RELOAD) && !(latches & 0xFF00u);
     case CIA_TAHI:
-        return (p & CIA_P_RELOAD) && !(k->latches & 0xFFu);
+        return (p & CIA_P_RELOAD) && !(latches & 0xFFu);
     case CIA_TBLO:
-        return (p & CIA_CORE_B(CIA_P_RELOAD)) && !(k->latches & 0xFF000000u);
+        return (p & CIA_CORE_B(CIA_P_RELOAD)) && !(latches & 0xFF000000u);
     case CIA_TBHI:
-        return (p & CIA_CORE_B(CIA_P_RELOAD)) && !(k->latches & 0xFF0000u);
+        return (p & CIA_CORE_B(CIA_P_RELOAD)) && !(latches & 0xFF0000u);
     case CIA_CRA:
         // COUNT2: counts anyway.
-        return rise && !(p & CIA_P_COUNT2) && cia_core_at_0(k, p, 0);
+        return rise && !(p & CIA_P_COUNT2) && cia_core_at_0_of(counters, latches, p, 0);
     case CIA_CRB:
-        return (rise || (p & CIA_P_RELOAD)) && !(p & CIA_CORE_B(CIA_P_COUNT2)) && cia_core_at_0(k, p >> 16, 16);
+        return (rise || (p & CIA_P_RELOAD)) && !(p & CIA_CORE_B(CIA_P_COUNT2)) &&
+               cia_core_at_0_of(counters, latches, p >> 16, 16);
     default:
         return false;
     }
+}
+
+CIA_INLINE bool cia_core_write_first(const cia_core_t *k, unsigned reg, bool rise) {
+    return cia_core_write_first_of(k->pipes, k->counters, k->latches, reg, rise);
 }
 
 // The write before the edges and the clock, for the registers that
@@ -511,6 +521,7 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
     uint32_t n = k->feed | ((p & CIA_CORE_BOTH(CIA_P_COUNT2 | CIA_P_FLOAD)) << 1) | step;
     uint32_t c = cia_core_count(k->counters, (p >> 1) & CIA_CORE_BOTH(1u));
     unsigned chg = 0;
+    uint32_t fresh = 0;
     bool check = false;
     if (p & (CIA_CORE_BOTH(CIA_P_RELOAD) | CIA_CORE_P_SERIAL | CIA_CORE_P_IRQ | CIA_CORE_P_CHECK)) {
         // The reload lasts into the cycle after the underflow. Timer B may
@@ -536,7 +547,7 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
         c = cia_core_load_a(c, k->latches);
         n = (n & ~(uint32_t)CIA_P_COUNT3) | CIA_P_RELOAD;
         k->toggles ^= CIA_P_RELOAD;
-        k->ctrl |= CIA_CORE_ICR(CIA_INT_TA);
+        fresh = CIA_CORE_ICR(CIA_INT_TA);
         if ((k->feed | p) & CIA_P_ONESHOT0) {
             k->ctrl &= ~CIA_CORE_CRA(0x01);
             k->feed &= ~(uint32_t)CIA_P_COUNT2;
@@ -547,7 +558,7 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
             k->sr_out = cia_core_shift_out(k->sr_out);
             chg = CIA_CORE_SERIAL;
             if (!(k->sr_out & CIA_CORE_SR_LEFT)) {
-                k->ctrl |= CIA_CORE_ICR(CIA_INT_SP);
+                fresh |= CIA_CORE_ICR(CIA_INT_SP);
                 if (cia->sdr_full) {
                     n |= CIA_CORE_P_SERIAL;
                 }
@@ -559,7 +570,7 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
         c = cia_core_load_b(c, k->latches);
         n = (n & ~CIA_CORE_B(CIA_P_COUNT3)) | CIA_CORE_B(CIA_P_RELOAD);
         k->toggles ^= CIA_CORE_B(CIA_P_RELOAD);
-        k->ctrl |= CIA_CORE_ICR(CIA_INT_TB);
+        fresh |= CIA_CORE_ICR(CIA_INT_TB);
         if ((k->feed | p) & CIA_CORE_B(CIA_P_ONESHOT0)) {
             k->ctrl &= ~CIA_CORE_CRB(0x01);
             k->feed &= ~CIA_CORE_B(CIA_P_COUNT2);
@@ -578,6 +589,8 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
             n &= ~CIA_CORE_B(CIA_P_COUNT3);
         }
     }
+    k->ctrl |= fresh;
+    k->fresh = fresh;
     // ICR bit 7: one cycle after the source (6526), or with it (8521).
     if (check && (k->ctrl & k->mask) && !(k->ctrl & CIA_CORE_IRQ)) {
         if (k->irq_now) {
@@ -597,53 +610,33 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
     return chg;
 }
 
-// The clock before the access (the bus loop starts at the PHI2 rise, before
-// it knows the access, #247): in a cycle without a CNT or ~FLAG edge,
-// cia_core_clock() may run first, after cia_core_save(). Only a read of ICR,
-// and a write that cia_core_write_first() may name (to a timer's latch or
-// control register), have to come before the clock: then the caller puts
-// the core back (cia_core_restore()) and runs the cycle in the order above.
-// Every other access can follow the clock: the effects of a read (TOD only)
-// have nothing to do with it, and a write goes late (cia_core_write_late(),
-// with cia_core_saved_before()).
-typedef struct {
-    uint32_t counters, pipes, feed, ctrl, b_counts, toggles, sr_out;  // all that the clock changes
-    bool sdr_full;
-} cia_core_saved_t;
-
-CIA_INLINE void cia_core_save(cia_core_saved_t *v, const cia_core_t *k, const cia_t *cia) {
-    v->counters = k->counters;
-    v->pipes = k->pipes;
-    v->feed = k->feed;
-    v->ctrl = k->ctrl;
-    v->b_counts = k->b_counts;
-    v->toggles = k->toggles;
-    v->sr_out = k->sr_out;
-    v->sdr_full = cia->sdr_full;
+// The clock before the access (#247): the bus loop starts on a cycle at the
+// PHI2 rise, but learns its access only later. In most cycles the access
+// can follow cia_core_clock(): if the cycle has
+// no CNT or ~FLAG edge and no timer reloads in it (cia_core_clock_first()),
+// - a write goes late anyway (cia_core_write_late(), with cia_core_before()
+//   from before the clock): cia_core_write_first() names a write only in a
+//   cycle with a reload or a rising CNT edge;
+// - the effects of a read of TOD have nothing to do with the clock;
+// - a read of ICR takes cia_core_read_icr_late().
+CIA_INLINE bool cia_core_clock_first(const cia_core_t *k) {
+    return !(k->pipes & CIA_CORE_BOTH(CIA_P_RELOAD));
 }
 
-CIA_INLINE void cia_core_restore(cia_core_t *k, cia_t *cia, const cia_core_saved_t *v) {
-    k->counters = v->counters;
-    k->pipes = v->pipes;
-    k->feed = v->feed;
-    k->ctrl = v->ctrl;
-    k->b_counts = v->b_counts;
-    k->toggles = v->toggles;
-    k->sr_out = v->sr_out;
-    cia->sdr_full = v->sdr_full;
-}
-
-CIA_INLINE bool cia_core_before_clock(unsigned reg, bool write) {
-    if (!write) {
-        return reg == CIA_ICR;
+// A read of ICR after cia_core_clock(), with the result of the read before
+// it (cia_core_read_effects() and then the clock): the flags that the clock
+// set stay, and they alone may start the interrupt.
+CIA_INLINE void cia_core_read_icr_late(cia_core_t *k) {
+    const uint32_t fresh = k->fresh;
+    k->ctrl = (k->ctrl & ~CIA_CORE_ICR(0xFF)) | fresh;
+    k->pipes &= ~CIA_CORE_P_IRQ;
+    if (fresh & k->mask) {  // a flag is set only with an underflow, which checks
+        if (k->irq_now) {
+            k->ctrl |= CIA_CORE_IRQ;
+        } else {
+            k->pipes |= CIA_CORE_P_IRQ;
+        }
     }
-    return (reg >= CIA_TALO && reg <= CIA_TBHI) || reg == CIA_CRA || reg == CIA_CRB;
-}
-
-// cia_core_before() as it was at cia_core_save().
-CIA_INLINE cia_core_before_t cia_core_saved_before(const cia_core_saved_t *v) {
-    const cia_core_before_t b = {v->pipes, v->ctrl, v->sr_out};
-    return b;
 }
 
 // Output mode: the CIA drives CNT and SP, as CIA_CORE_CNT and CIA_CORE_SP in
