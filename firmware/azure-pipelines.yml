@@ -83,7 +83,7 @@ trigger:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
-      # The host test of the supervisor's link (Compact64Link).
+      # The host test of the link and the launcher hotkey.
       - tools/link/**
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
@@ -118,7 +118,7 @@ pr:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
-      # The host test of the supervisor's link (Compact64Link).
+      # The host test of the link and the launcher hotkey.
       - tools/link/**
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
@@ -285,7 +285,7 @@ stages:
           - bash: |
               set -euo pipefail
               make -C tools/link/test
-            displayName: Test the supervisor's link on the host
+            displayName: Test the link and the launcher hotkey on the host
 
           - bash: |
               set -euo pipefail
