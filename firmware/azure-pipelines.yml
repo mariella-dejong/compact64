@@ -26,7 +26,7 @@
 # was turned on by mistake.
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` on PATH.
+# `python3` on PATH, and a C compiler (`cc`) and `make` for the host tests.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -41,6 +41,8 @@ trigger:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Host test of the iCE40 loader (Compact64Ice40).
+      - tools/ice40/**
 
 pr:
   branches:
@@ -53,6 +55,8 @@ pr:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Host test of the iCE40 loader (Compact64Ice40).
+      - tools/ice40/**
 
 pool:
   name: linux-x64
@@ -131,6 +135,14 @@ stages:
               echo "u301.bin for the firmware: ${BIN}"
               echo "##vso[task.setvariable variable=U301_BIN]${BIN}"
             displayName: Check u301.bin
+
+          - bash: |
+              set -euo pipefail
+              # The loader's slave SPI sequence against a model of the iCE40,
+              # with the u301.bin that the firmware embeds.
+              make -C tools/ice40/test U301_BIN="${U301_BIN}"
+              make -C tools/ice40/test clean
+            displayName: Host test of the iCE40 loader
 
           - bash: |
               set -euo pipefail
