@@ -10,7 +10,9 @@
 #                                                        example /dev/ttyACM0
 #
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
-# or U1601 (#182).
+# or U1601 (#182). cia1-usbhost builds CIA 1 with the USB host for the
+# keyboard (#228); it has no USB serial, so its upload needs the board in
+# its bootloader (the `bootsel` command, bench/README.md).
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -69,8 +71,16 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         unit=${1#cia}
         ;;
+    cia1-usbhost)
+        # CIA 1 with TinyUSB's host stack on its USB port, for the keyboard
+        # (#228); its console is a UART (cia/usb_host.h).
+        sketch=$here/cia
+        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
+        unit=1
+        flags="-DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1"
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2 [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|cia1-usbhost [port]" >&2
         exit 2
         ;;
 esac

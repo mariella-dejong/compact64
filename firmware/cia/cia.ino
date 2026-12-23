@@ -6,7 +6,8 @@
 // model and bus interface of the Compact64Cia library (#182).
 //
 // This first version is the bench build for #182: it starts at once and
-// reports over USB serial. CIA 1 takes the keys of its matrix from there
+// reports over USB serial (or, built with CIA_USB_HOST for CIA 1, #228,
+// over a UART through the exerciser, as the USB port is a host). CIA 1 takes the keys of its matrix from there
 // too (`keys`), and RESTORE presses (`restore`), until the USB keyboard
 // (#12). On the board the controller has no USB serial
 // (U1501's USB port is the keyboard host); the link to the supervisor (I2C)
@@ -30,6 +31,20 @@
 #include "hardware/structs/sio.h"
 #include "hardware/structs/qmi.h"
 #include "hardware/vreg.h"
+#include "pico/bootrom.h"
+#include "usb_host.h"
+
+#if CIA_USB_HOST
+// CIA 1 with the USB host (#228): the USB port is the keyboard's, so the
+// bench's console is a UART through the exerciser (its `dut` command), on
+// GPIO42 (TX) and GPIO43 (RX), which U1501 leaves free on the board too.
+#include <Adafruit_TinyUSB.h>
+#define CONSOLE Serial2
+#define CONSOLE_TX 42
+#define CONSOLE_RX 43
+#else
+#define CONSOLE Serial
+#endif
 
 C64BUS_CORE_VOLTAGE()
 
@@ -61,13 +76,22 @@ static void start_tod(unsigned hz) {
     cia_bus_tod_rate(hz);
 }
 
+// The USB port: the console (serial), or the keyboard's host, on or not yet.
+static const char *usb_mode() {
+#if CIA_USB_HOST
+    return usb_host_running() ? "host" : "host-off";
+#else
+    return "serial";
+#endif
+}
+
 static void print_info() {
-    Serial.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s\n", board_name,
+    CONSOLE.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s usb=%s\n", board_name,
                   BENCH ? "bench" : "board",
                   (unsigned long)rp2040.f_cpu(), (unsigned)vreg_get_voltage(), (unsigned long)qmi_hw->m[0].timing,
                   model == CIA_MODEL_6526 ? "6526" : "8521", tod_hz ? (tod_hz == 50 ? "50" : "60") : "pin",
                   tod_hz ? "hz" : "", cia_bus_irq_push_pull ? "pp" : "od",
-                  cia_bus_serial_push_pull ? "pp" : "od");
+                  cia_bus_serial_push_pull ? "pp" : "od", usb_mode());
 }
 
 static void print_stats() {
@@ -76,7 +100,7 @@ static void print_stats() {
     const uint32_t tod_given = cia_bus_tod_given();
     const uint32_t tod_last = cia_bus_tod_last_us();
     restore_interrupts(irqs);
-    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu away=%lu tod_edges=%lu tod_last_us=%lu\n",
+    CONSOLE.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu away=%lu tod_edges=%lu tod_last_us=%lu\n",
                   (unsigned long)cia_bus_stats.cycles, (unsigned long)cia_bus_stats.resets,
                   (unsigned long)cia_bus_stats.overruns, (unsigned long)cia_bus_stats.missed,
                   (unsigned long)cia_bus_stats.lagging, (unsigned long)cia_bus_stats.away, (unsigned long)tod_given,
@@ -95,42 +119,42 @@ static void handle_command(char *line) {
         print_stats();
     } else if (!strcmp(cmd, "clear")) {
         cia_bus_clear_stats();
-        Serial.println("ok");
+        CONSOLE.println("ok");
 #if CIA_BUS_TRACE
     } else if (!strcmp(cmd, "trace")) {
         for (unsigned i = 0; i < CIA_BUS_TRACE_N; i++) {
             const uint32_t *const q = cia_bus_trace[i];
-            Serial.printf("tr %lu %lu %08lx %lu %lu %lu %lu\n", (unsigned long)q[0], (unsigned long)q[1],
+            CONSOLE.printf("tr %lu %lu %08lx %lu %lu %lu %lu\n", (unsigned long)q[0], (unsigned long)q[1],
                           (unsigned long)q[2], (unsigned long)q[3], (unsigned long)q[4], (unsigned long)q[5],
                           (unsigned long)q[6]);
         }
-        Serial.println("end");
+        CONSOLE.println("end");
 #endif
     } else if (!strcmp(cmd, "regs")) {
         uint32_t image[4];
         if (!core1_ready || !cia_bus_image(image)) {
-            Serial.println("error no PHI2");
+            CONSOLE.println("error no PHI2");
             return;
         }
-        Serial.print("regs");
+        CONSOLE.print("regs");
         for (unsigned r = 0; r < 16; r++) {
-            Serial.printf(" %02lx", (unsigned long)((image[r >> 2] >> (8 * (r & 3))) & 0xFF));
+            CONSOLE.printf(" %02lx", (unsigned long)((image[r >> 2] >> (8 * (r & 3))) & 0xFF));
         }
-        Serial.println();
+        CONSOLE.println();
     } else if (!strcmp(cmd, "tod") && arg) {
         const unsigned hz = !strcmp(arg, "pin") ? 0 : strtoul(arg, nullptr, 0);
         if (hz == 0 || hz == 50 || hz == 60) {
             start_tod(hz);
-            Serial.println("ok");
+            CONSOLE.println("ok");
         } else {
-            Serial.println("error tod 50|60|pin");
+            CONSOLE.println("error tod 50|60|pin");
         }
     } else if (!strcmp(cmd, "irq") && arg) {
         cia_bus_irq_push_pull = !strcmp(arg, "pp");
-        Serial.println("ok");
+        CONSOLE.println("ok");
     } else if (!strcmp(cmd, "serial") && arg) {
         cia_bus_serial_push_pull = !strcmp(arg, "pp");
-        Serial.println("ok");
+        CONSOLE.println("ok");
     } else if (!strcmp(cmd, "watch") && arg) {
         // watch RUN_US [POLL_US]: how long core 0 watches the port pins
         // while PHI2 runs before it serves the serial port (0: until PHI2
@@ -140,11 +164,48 @@ static void handle_command(char *line) {
         if (poll) {
             cia_bus_poll_run_us = strtoul(poll, nullptr, 0);
         }
-        Serial.printf("watch run_us=%lu poll_us=%lu\n", (unsigned long)watch_run_us,
+        CONSOLE.printf("watch run_us=%lu poll_us=%lu\n", (unsigned long)watch_run_us,
                       (unsigned long)cia_bus_poll_run_us);
+    } else if (!strcmp(cmd, "bootsel")) {
+        // To the USB bootloader, for the next upload: the only way in when
+        // the USB port is a host.
+        CONSOLE.println("ok");
+        CONSOLE.flush();
+        delay(10);
+        reset_usb_boot(0, 0);
+#if CIA_USB_HOST
+    } else if (!strcmp(cmd, "usb")) {
+        // usb: what the host stack did; usb on: start it; usb poll US: how
+        // often the watcher serves it; usb load CLOCKS [EVERY]: a stand-in
+        // for a keyboard's work; usb clear: the counters.
+        const char *v1 = strtok(nullptr, " \t");
+        if (arg && !strcmp(arg, "on")) {
+            usb_host_start();
+        } else if (arg && !strcmp(arg, "poll") && v1) {
+            cia_bus_hook_us = strtoul(v1, nullptr, 0);
+        } else if (arg && !strcmp(arg, "load") && v1) {
+            const char *v2 = strtok(nullptr, " \t");
+            usb_host_load(strtoul(v1, nullptr, 0), v2 ? strtoul(v2, nullptr, 0) : 1);
+        } else if (arg && !strcmp(arg, "clear")) {
+            usb_host_clear();
+        } else if (arg && !strcmp(arg, "time")) {
+            uint32_t hi;
+            const uint32_t lo = usb_host_time(&hi);
+            uint32_t t[6];
+            usb_host_time_stack(t);
+            CONSOLE.printf("usb time hook_min=%lu hook_max=%lu ready=%lu,%lu task=%lu,%lu irq=%lu,%lu\n",
+                           (unsigned long)lo, (unsigned long)hi, (unsigned long)t[0], (unsigned long)t[1],
+                           (unsigned long)t[2], (unsigned long)t[3], (unsigned long)t[4], (unsigned long)t[5]);
+            return;
+        } else if (arg) {
+            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|clear]");
+            return;
+        }
+        usb_host_report(CONSOLE);
+#endif
     } else if (!strcmp(cmd, "sync") && arg) {
         cia_bus_set_sync_bypass(!strcmp(arg, "bypass"));
-        Serial.println("ok");
+        CONSOLE.println("ok");
 #if CIA_UNIT == 1
     } else if (!strcmp(cmd, "keys")) {
         // The test source of the keyboard matrix until the USB keyboard
@@ -152,16 +213,19 @@ static void handle_command(char *line) {
         // as they are.
         if (arg) {
             if (!board_set_keys(strtoull(arg, nullptr, 16))) {
-                Serial.println("error the last keys wait for PHI2");
+                CONSOLE.println("error the last keys wait for PHI2");
                 return;
             }
         }
-        Serial.printf("keys %016llx\n", (unsigned long long)board_keys());
+        CONSOLE.printf("keys %016llx\n", (unsigned long long)board_keys());
     } else if (!strcmp(cmd, "restore")) {
-        Serial.println(board_restore() ? "ok" : "error ~NMI low");
+        CONSOLE.println(board_restore() ? "ok" : "error ~NMI low");
 #endif
     } else {
-        Serial.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] sync bypass|normal"
+        CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] sync bypass|normal bootsel"
+#if CIA_USB_HOST
+                       " usb [on|poll US|load CLOCKS [EVERY]|clear]"
+#endif
 #if CIA_UNIT == 1
                        " keys [hex] restore"
 #endif
@@ -170,7 +234,11 @@ static void handle_command(char *line) {
 }
 
 void setup() {
-    Serial.begin(115200);
+#if CIA_USB_HOST
+    CONSOLE.setTX(CONSOLE_TX);
+    CONSOLE.setRX(CONSOLE_RX);
+#endif
+    CONSOLE.begin(115200);
     gpio_init(board_heartbeat_gpio);
     gpio_set_dir(board_heartbeat_gpio, GPIO_OUT);
     start_tod(tod_hz);
@@ -183,15 +251,32 @@ void loop() {
     if (core1_ready) {
         cia_bus_watch_ports(&board, 100000, watch_run_us);
     }
-    while (Serial.available()) {
-        const int c = Serial.read();
+#if CIA_USB_HOST
+    usb_host_task();
+#if BENCH
+    // Without a word on the console in the first two minutes (the UART or
+    // the exerciser's relay does not work), off to the USB bootloader, so
+    // that the bench can upload again without a press of BOOTSEL.
+    static bool heard = false;
+    if (!heard && millis() > 120000) {
+        reset_usb_boot(0, 0);
+    }
+#endif
+#endif
+    while (CONSOLE.available()) {
+        const int c = CONSOLE.read();
+#if CIA_USB_HOST && BENCH
+        heard = true;
+#endif
         if (c == '\n' || c == '\r') {
             line[len] = '\0';
             if (len) {
                 handle_command(line);
             }
             len = 0;
-        } else if (len < sizeof(line) - 1) {
+        } else if (len < sizeof(line) - 1 && c >= ' ' && c <= '~') {
+            // Printable only: a UART console (CIA_USB_HOST) sees a stray
+            // character when the exerciser starts its end.
             line[len++] = (char)c;
         }
     }
