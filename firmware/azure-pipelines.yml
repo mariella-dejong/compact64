@@ -5,6 +5,9 @@
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
+#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct;
+#                        its start-up state machine is tested on the host
+#                        first (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -83,6 +86,8 @@ trigger:
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # Host tests of the supervisor's start-up state machine.
+      - tools/supervisor/**
 
 pr:
   branches:
@@ -108,6 +113,8 @@ pr:
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # Host tests of the supervisor's start-up state machine.
+      - tools/supervisor/**
 
 pool:
   name: linux-x64
@@ -225,6 +232,7 @@ stages:
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
                          firmware/libraries/Compact64Tape/src/c64tape.pio; do
+                         firmware/supervisor/edge_count.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2
@@ -266,6 +274,17 @@ stages:
 
           - bash: |
               set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
+              fi
+              # The supervisor's start-up state machine against a model of
+              # the board (#48); a few seconds.
+              make -C tools/supervisor/test
+            displayName: Run the host tests
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
               # build.sh target:board:clock in MHz (empty: the sketch's own)
@@ -279,7 +298,8 @@ stages:
                       sdcard:rp2354b: sdcard:weact:
                       datasette:rp2354b: datasette:weact:
                       sdcard:rp2354b: sdcard:weact:
-                      usbdisk:rp2354b: usbdisk:weact:)
+                      usbdisk:rp2354b: usbdisk:weact:
+                      supervisor:rp2354b: supervisor:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
@@ -312,7 +332,9 @@ stages:
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
                       weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
                       rp2354b/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-rp2354b-150mhz
-                      weact/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-weact-150mhz)
+                      weact/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-weact-150mhz
+                      rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
+                      weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
@@ -330,6 +352,7 @@ stages:
               U301_SHA256=$(sha256sum "$(U301_BIN)" | cut -d' ' -f1)
               U301_FROM=$(head -n 1 "$(dirname "$(U301_BIN)")/BUILD_INFO.txt")
               for d in u1401-firmware cia-firmware exerciser-firmware ice40-loader-firmware; do
+              for d in u1401-firmware cia-firmware exerciser-firmware supervisor-firmware; do
                 (
                   cd "$(OUT_DIR)/${d}"
                   {
@@ -376,6 +399,10 @@ stages:
             inputs:
               targetPath: '$(OUT_DIR)/ice40-loader-firmware'
               artifact: ice40-loader-firmware
+            displayName: Publish supervisor-firmware
+            inputs:
+              targetPath: '$(OUT_DIR)/supervisor-firmware'
+              artifact: supervisor-firmware
               publishLocation: pipeline
 
           - bash: |

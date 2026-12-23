@@ -1110,8 +1110,11 @@ Pin 2 of each header is GND.
   default), not high impedance. Otherwise the buffer inputs float while
   `CAN+5V` comes up. If the MS5351M turns out to behave differently, add
   10k pull-downs at the buffer inputs.
-- Enable the outputs once `CAN+5V` is up, before the controllers and the
-  6510 are released, as part of the start-up order of #48.
+- Enable the outputs once `CAN+5V` is up, before the 6510 is released, as
+  part of the start-up order of #48. The supervisor firmware does this after
+  the rails are up and while `~RESET` is still low, and then counts `PHI0`
+  and `PHI2` (#50); the controllers already run by then, see the
+  [supervisor firmware](../../firmware/supervisor/README.md#start-up-sequence).
 - Report a failure to talk to the synthesizer: the board cannot run without
   its clocks.
 - Without supervisor firmware, an external I2C master on J1306 can write
@@ -1381,9 +1384,14 @@ GPIO1 ── R1315 4.7k ─── ~RESET                  (read back)
   RAM and ROM controller (U1401) does not see `~RESET`, so the RAM contents
   survive a soft reset, as on the original C64.
 - **Firmware (#88):** GPIO0 is a push-pull output, high for reset. GPIO1 is
-  an input with the internal pull-up and pull-down off. The power-on reset
-  sequence, the pulse length and what triggers a soft reset are defined in
-  #88.
+  an input with the internal pull-up and pull-down off. The firmware drives
+  GPIO0 high from its start, before `POWER_ON`, and releases it at least
+  500 ms after `POWER_ON` (the old power-on pulse), once the rails, the clocks
+  and U301 are up; it checks on GPIO1 that the line is low while held and high
+  after the release. A soft reset holds `~RESET` low for 500 ms; the reset
+  button and a USB command trigger it. Resets from other sources are only
+  logged. See the
+  [supervisor firmware](../../firmware/supervisor/README.md#reset-button-and-other-resets-88).
 
 | Ref | Part | LCSC | Package |
 | --- | ---- | ---- | ------- |
@@ -1423,9 +1431,10 @@ reset through Q1301, the same way as its other resets, see
   the supervisor itself, see [Circuit](#circuit-1); the case button only
   resets the C64.
 - **Firmware (#88):** GPIO15 is an input with the internal pull-up and
-  pull-down off. The debounce time, the reset pulse length and what the
-  button does while the rails are off (ignore it, or switch the system on)
-  are defined in #88.
+  pull-down off. A press that is stable for 20 ms gives a soft reset of
+  500 ms while the system runs. After a failed start-up, with the rails
+  off, it starts a new attempt; during the start-up it does nothing. See the
+  [supervisor firmware](../../firmware/supervisor/README.md#reset-button-and-other-resets-88).
 
 | Ref | Part | LCSC | Package |
 | --- | ---- | ---- | ------- |
@@ -1454,7 +1463,10 @@ connector J203 (CN10 on the original board) is gone: its LED was lit from
 | ERR | Amber | GPIO22 through R1326 (220 Ohm) | Error or failed start-up |
 
 The patterns of RDY, ACT and ERR (steady, blinking, codes) are defined by
-the firmware (#55).
+the firmware (#55), see the
+[supervisor firmware](../../firmware/supervisor/README.md#status-leds-55):
+RDY blinks during the start-up and is on while the C64 runs; after a failed
+start-up ERR flashes a two-digit error code.
 
 - **PWR in hardware:** `+5V` only comes up after the supervisor's firmware
   switches the rails on (#47), so a power LED on `+5V` would stay dark
@@ -2138,11 +2150,15 @@ The supervisor (U1301) programs and controls the controller:
   the controller's flash over SWD; this also works on a blank chip.
 - **Link:** both microcontrollers share I2C0 on GPIO40 and GPIO41.
 
-Intended start-up order, for the firmware: the supervisor releases `RUN`
-while the other rails are still off; the controller loads the ROM images
-from the EEPROM (which is on `+3V3`) and reports over I2C that it is ready;
-only then does the supervisor turn on the other rails. The 6510 then starts
-with its memory already in place.
+Start-up order, for the firmware: the supervisor turns on the other rails
+first and releases `RUN` only once they are up, with `~RESET` still held
+low. The controller then loads the ROM images from the EEPROM (which is on
+`+3V3`) and reports over I2C that it is ready, and only then does the
+supervisor release `~RESET`. The 6510 then starts with its memory already
+in place. Releasing `RUN` before the rails would let a controller that
+drives a pin too early, such as `COLORD0` to `COLORD3`, feed current into
+the unpowered VIC-II; the rule below still holds as a second line of
+defence.
 
 ### Power and back-feeding
 
