@@ -54,7 +54,14 @@ firmware/build.sh supervisor-drive          # ... with the virtual drive (#99)
 make -C tools/supervisor/test               # its start-up, drive and settings, on the host
 make -C tools/supervisor/test               # its start-up, on the host
 BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
+FREQ=300 BOARD=weact firmware/build.sh cia1-usbhost  # CIA 1 with the USB keyboard host (#228)
 ```
+
+`cia1-usbhost` uses the core's "Adafruit TinyUSB Host (native)" USB stack:
+the USB port is a host, so the build has no USB serial (its bench console
+and uploads are in [bench/README.md](bench/README.md), CIA 1's USB host).
+The pipeline does not build it yet, as the Adafruit TinyUSB library itself
+compiles with warnings.
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
