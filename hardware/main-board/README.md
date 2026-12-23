@@ -772,7 +772,7 @@ One PLL feeds all three outputs, so the clocks stay locked to each other:
 | | PLL | Colour clock (CLK0) | Dot clock (CLK1) | Buck converter sync (CLK2) |
 | --- | --- | --- | --- | --- |
 | NTSC | 801.818 MHz (25 MHz x (32 + 4/55)) | PLL / 56 = 14.31818 MHz | PLL / 98 = 8.181818 MHz | PLL / 224 / 8 = 447.4 kHz |
-| PAL | 851.255 MHz (25 MHz x (34 + 3137/62500)) | PLL / 48 = 17.734475 MHz | PLL / 108 = 7.881984 MHz | PLL / 240 / 8 = 443.4 kHz |
+| PAL | 851.255 MHz (25 MHz x (34 + 3137/62500)) | PLL / 48 = 17.734475 MHz | PLL / 108 = 7.881989 MHz | PLL / 240 / 8 = 443.4 kHz |
 
 - **Exact ratios:** the PLL stays within its 600 MHz to 900 MHz range, and
   both multipliers are exact fractions, so the only frequency error is that
@@ -863,9 +863,9 @@ needed.
 | Ref | Sheet | Net (pin 1) | PAL | NTSC |
 | --- | ----- | ----------- | --- | ---- |
 | TP502 | `VIC-II, HF Module Replacement and AV out` | `COLOR_CLK`, at U504 pin 21 | 17.734475 MHz | 14.31818 MHz |
-| TP503 | `VIC-II, HF Module Replacement and AV out` | `DOT_CLOCK_IN`, at U504 pin 22 | 7.881984 MHz | 8.181818 MHz |
-| TP501 | `VIC-II, HF Module Replacement and AV out` | `PHI0_IN`, the 6510 side of FB501 | 985.248 kHz | 1.022727 MHz |
-| TP201 | `CPU, Cassette and Expansion Port` | `PHI2`, the 6510's clock output to the bus | 985.248 kHz | 1.022727 MHz |
+| TP503 | `VIC-II, HF Module Replacement and AV out` | `DOT_CLOCK_IN`, at U504 pin 22 | 7.881989 MHz | 8.181818 MHz |
+| TP501 | `VIC-II, HF Module Replacement and AV out` | `PHI0_IN`, the 6510 side of FB501 | 985.249 kHz | 1.022727 MHz |
+| TP201 | `CPU, Cassette and Expansion Port` | `PHI2`, the 6510's clock output to the bus | 985.249 kHz | 1.022727 MHz |
 | TP614 | `Power Supply` | `SYNC_CLK_IN`, the buck converter sync after FB1201 | 443.4 kHz | 447.4 kHz |
 
 Pin 2 of each header is GND.
@@ -890,12 +890,25 @@ Pin 2 of each header is GND.
 - After power-up, and before `POWER_ON`, write the register set for PAL (or
   NTSC, on a board with an 8562) with the outputs disabled. That is about
   50 register writes.
+- The [Frequencies](#frequencies) table above is the source of the register
+  values. [`tools/clock/si5351_check.py`](../../tools/clock/si5351_check.py)
+  computes them from it with the formulas of Skyworks AN619, prints the
+  register map in write order, and checks the PLL and divider limits, the
+  exact frequencies and ratios, and every clock frequency in the tables of
+  this section (#227). It also generates the register header of the
+  supervisor's clock synthesizer library,
+  [`firmware/libraries/Compact64Clock`](../../firmware/libraries/Compact64Clock)
+  (#156, see the [firmware README](../../firmware/README.md#clock-synthesizer)).
+  After changing the table, run it with `--header`.
 - Keep the outputs' disable state at low (register 24 = 0x00, the Si5351
   default), not high impedance. Otherwise the buffer inputs float while
   `CAN+5V` comes up. If the MS5351M turns out to behave differently, add
   10k pull-downs at the buffer inputs.
-- Enable the outputs once `CAN+5V` is up, before the controllers and the
-  6510 are released, as part of the start-up order of #48.
+- Enable the outputs once `CAN+5V` is up, before the 6510 is released, as
+  part of the start-up order of #48. The supervisor firmware does this after
+  the rails are up and while `~RESET` is still low, and then counts `PHI0`
+  and `PHI2` (#50); the controllers already run by then, see the
+  [supervisor firmware](../../firmware/supervisor/README.md#start-up-sequence).
 - Report a failure to talk to the synthesizer: the board cannot run without
   its clocks.
 - Without supervisor firmware, an external I2C master on J1306 can write
@@ -1165,9 +1178,14 @@ GPIO1 ── R1315 4.7k ─── ~RESET                  (read back)
   RAM and ROM controller (U1401) does not see `~RESET`, so the RAM contents
   survive a soft reset, as on the original C64.
 - **Firmware (#88):** GPIO0 is a push-pull output, high for reset. GPIO1 is
-  an input with the internal pull-up and pull-down off. The power-on reset
-  sequence, the pulse length and what triggers a soft reset are defined in
-  #88.
+  an input with the internal pull-up and pull-down off. The firmware drives
+  GPIO0 high from its start, before `POWER_ON`, and releases it at least
+  500 ms after `POWER_ON` (the old power-on pulse), once the rails, the clocks
+  and U301 are up; it checks on GPIO1 that the line is low while held and high
+  after the release. A soft reset holds `~RESET` low for 500 ms; the reset
+  button and a USB command trigger it. Resets from other sources are only
+  logged. See the
+  [supervisor firmware](../../firmware/supervisor/README.md#reset-button-and-other-resets-88).
 
 | Ref | Part | LCSC | Package |
 | --- | ---- | ---- | ------- |
@@ -1207,9 +1225,10 @@ reset through Q1301, the same way as its other resets, see
   the supervisor itself, see [Circuit](#circuit-1); the case button only
   resets the C64.
 - **Firmware (#88):** GPIO15 is an input with the internal pull-up and
-  pull-down off. The debounce time, the reset pulse length and what the
-  button does while the rails are off (ignore it, or switch the system on)
-  are defined in #88.
+  pull-down off. A press that is stable for 20 ms gives a soft reset of
+  500 ms while the system runs. After a failed start-up, with the rails
+  off, it starts a new attempt; during the start-up it does nothing. See the
+  [supervisor firmware](../../firmware/supervisor/README.md#reset-button-and-other-resets-88).
 
 | Ref | Part | LCSC | Package |
 | --- | ---- | ---- | ------- |
@@ -1238,7 +1257,10 @@ connector J203 (CN10 on the original board) is gone: its LED was lit from
 | ERR | Amber | GPIO22 through R1326 (220 Ohm) | Error or failed start-up |
 
 The patterns of RDY, ACT and ERR (steady, blinking, codes) are defined by
-the firmware (#55).
+the firmware (#55), see the
+[supervisor firmware](../../firmware/supervisor/README.md#status-leds-55):
+RDY blinks during the start-up and is on while the C64 runs; after a failed
+start-up ERR flashes a two-digit error code.
 
 - **PWR in hardware:** `+5V` only comes up after the supervisor's firmware
   switches the rails on (#47), so a power LED on `+5V` would stay dark
@@ -1463,6 +1485,12 @@ programs, disk images (`.d64`) and tape images (`.t64`, `.tap`) for the C64
   `+3V3` supply, card detect and CMD.
 - **Back-feeding:** the card and all its lines are on `+3V3`, like the
   supervisor itself, so they cannot feed the rails that are off.
+- **Firmware (#96):** the `Compact64Sd` library (`firmware/README.md`, SD
+  card) drives the card in SPI mode, at 400 kHz until it is ready and then
+  at 25 MHz, the default-speed limit of SPI mode. It takes `SD_DET` low as
+  "card in" and debounces it for 50 ms; check the polarity on the
+  prototype, it is one setting (`C64SD_DET_CARD_LEVEL`). Also check the
+  `CLK` edges through R1316 at 25 MHz.
 
 | Pin | Name | Net | U1301 |
 | --- | ---- | --- | ----- |
@@ -1894,20 +1922,24 @@ the user or replaced by images that are free of these rights.
 
 The supervisor (U1301) programs and controls the controller:
 
-- **Reset:** the supervisor's GPIO45 drives `RUN` through R1404 (1k). R1403
+- **Reset:** the supervisor's GPIO17 drives `RUN` through R1404 (1k). R1403
   (10k) pulls `RUN` to ground, so the controller stays in reset until the
   supervisor drives it high (about 3.0 V). With the supervisor in reset,
   `RUN` stays below 0.6 V.
-- **Programming:** the supervisor's GPIO46 and GPIO47 drive SWCLK and SWDIO
+- **Programming:** the supervisor's GPIO18 and GPIO19 drive SWCLK and SWDIO
   through R1405 and R1406 (33 Ohm). The supervisor writes the firmware to
   the controller's flash over SWD; this also works on a blank chip.
 - **Link:** both microcontrollers share I2C0 on GPIO40 and GPIO41.
 
-Intended start-up order, for the firmware: the supervisor releases `RUN`
-while the other rails are still off; the controller loads the ROM images
-from the EEPROM (which is on `+3V3`) and reports over I2C that it is ready;
-only then does the supervisor turn on the other rails. The 6510 then starts
-with its memory already in place.
+Start-up order, for the firmware: the supervisor turns on the other rails
+first and releases `RUN` only once they are up, with `~RESET` still held
+low. The controller then loads the ROM images from the EEPROM (which is on
+`+3V3`) and reports over I2C that it is ready, and only then does the
+supervisor release `~RESET`. The 6510 then starts with its memory already
+in place. Releasing `RUN` before the rails would let a controller that
+drives a pin too early, such as `COLORD0` to `COLORD3`, feed current into
+the unpowered VIC-II; the rule below still holds as a second line of
+defence.
 
 ### Power and back-feeding
 
@@ -2194,7 +2226,7 @@ and gates #89 and #83 had already freed.
 The supervisor (U1301) programs and controls the controller, the same way
 as the RAM and ROM controller:
 
-- **Reset:** the supervisor's GPIO44 drives `RUN` through R1502 (1k). R1504
+- **Reset:** the supervisor's GPIO16 drives `RUN` through R1502 (1k). R1504
   (10k) pulls `RUN` to ground, so the controller stays in reset until the
   supervisor drives it high.
 - **Programming:** the supervisor's GPIO42 and GPIO43 drive SWCLK and SWDIO

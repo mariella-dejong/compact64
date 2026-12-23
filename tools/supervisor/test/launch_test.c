@@ -1,0 +1,921 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// Host test of the supervisor's side of the launcher (#97):
+// firmware/supervisor/launch.c and u1401_load.c against a model of U1401's
+// load registers (the protocol of u1401_load.h, on a 64 KB RAM image), a
+// model of the C64's reset and boot, a stand-in for the 6502 launcher that
+// writes its requests into that RAM, and a FAT RAM disk with folders,
+// .prg, .d64, .t64 and .tap files (Compact64Sd, with the image builders of
+// tools/sd/test).
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "c64media.h"
+#include "c64sd_disk.h"
+#include "fatfs/ff.h"
+#include "images.h"
+#include "launch.h"
+#include "u1401_load.h"
+
+static int checks, failures;
+static bool verbose;
+
+#define CHECK(cond, ...)                                  \
+    do {                                                  \
+        checks++;                                         \
+        if (!(cond)) {                                    \
+            failures++;                                   \
+            printf("  FAIL %s:%d: ", __FILE__, __LINE__); \
+            printf(__VA_ARGS__);                          \
+            printf("\n");                                 \
+        }                                                 \
+    } while (0)
+
+// ---- Model of U1401 and the C64 ---------------------------------------------------
+
+static uint32_t now;
+
+static struct {
+    uint8_t ram[65536];
+    uint8_t stage[65536];
+    // Session
+    uint8_t state, session, error;
+    uint16_t base, next;
+    uint32_t len, t_chunk;
+    uint8_t mode;
+    uint16_t sys;
+    uint32_t t_commit;
+    uint16_t peek_addr;
+    uint8_t peek_n;
+    uint8_t seen_req;
+    bool started;
+    // The C64
+    bool running, ready;
+    uint32_t t_reset;
+    uint32_t boot_ms;      // reset to READY
+    unsigned resets;
+    char typed[16];        // what the commit typed into the keyboard buffer
+    // Faults
+    int corrupt_seq, drop_seq;  // once, -1: none
+    unsigned fail_at;           // fail transfer number n (0: none)
+    bool never_ready;
+    bool no_card;
+    // Records
+    unsigned transfers, chunks, chunks_before_run, raw_commits, commits;
+    uint16_t raw_base[8];
+    uint32_t raw_len[8];
+    bool raw_seq_last_ok;  // when RSP_SEQ was written, the rest was already there
+} m;
+
+static void model_reset(void) {
+    memset(&m, 0, sizeof(m));
+    m.running = true;
+    m.ready = true;
+    m.boot_ms = 300;
+    m.corrupt_seq = m.drop_seq = -1;
+}
+
+static void copy_in(void) {
+    for (uint32_t i = 0; i < m.len; i++) {
+        const uint32_t a = m.base + i;
+        if (a >= 2) {
+            m.ram[a] = m.stage[i];
+        }
+    }
+}
+
+static void type(const char *text) {
+    snprintf(m.typed, sizeof(m.typed), "%s", text);
+    const size_t n = strlen(text);
+    memcpy(&m.ram[0x0277], text, n);
+    m.ram[0xC6] = (uint8_t)n;
+}
+
+// The commit at READY, as the design comment on #97 describes it.
+static void commit_now(void) {
+    copy_in();
+    const uint32_t end = m.base + m.len;
+    m.ram[0xAE] = (uint8_t)end;
+    m.ram[0xAF] = (uint8_t)(end >> 8);
+    m.ram[0xBA] = 8;
+    switch (m.mode) {
+    case UL_MODE_BASIC:
+        m.ram[0x2D] = (uint8_t)end;
+        m.ram[0x2E] = (uint8_t)(end >> 8);
+        type("RUN\r");
+        break;
+    case UL_MODE_SYS: {
+        char t[12];
+        snprintf(t, sizeof(t), "SYS%u\r", m.sys);
+        type(t);
+        break;
+    }
+    case UL_MODE_AUTOSTART:
+        type("\r");
+        break;
+    default:
+        m.typed[0] = '\0';
+        break;
+    }
+    m.state = UL_STATE_COMMITTED;
+    m.started = m.mode != UL_MODE_NONE;
+    m.ready = !m.started;
+    m.commits++;
+}
+
+static void model_tick(void) {
+    if (!m.running && now - m.t_reset >= 30) {
+        m.running = true;  // ~RESET released
+    }
+    if (m.running && !m.ready && !m.started && !m.never_ready && now - m.t_reset >= m.boot_ms) {
+        m.ready = true;
+    }
+    if (m.state == UL_STATE_RECEIVING && now - m.t_chunk > 1000) {
+        m.state = UL_STATE_ERROR;
+        m.error = UL_E_TIMEOUT;
+    }
+    if (m.state == UL_STATE_WAITING) {
+        if (m.ready) {
+            commit_now();
+        } else if (now - m.t_commit > 5000) {
+            m.state = UL_STATE_ERROR;
+            m.error = UL_E_NO_READY;
+        }
+    }
+}
+
+static void c64_reset(void *ctx) {
+    (void)ctx;
+    m.running = false;
+    m.ready = false;
+    m.started = false;
+    m.t_reset = now;
+    m.resets++;
+}
+
+static bool c64_running(void *ctx) {
+    (void)ctx;
+    return m.running;
+}
+
+static void handle_cmd(const uint8_t *b, size_t n) {
+    if (n >= 7 && b[0] == UL_CMD_BEGIN) {
+        m.session = b[1];
+        m.base = (uint16_t)(b[2] | b[3] << 8);
+        m.len = b[4] | (uint32_t)b[5] << 8 | (uint32_t)b[6] << 16;
+        m.next = 0;
+        m.error = UL_E_NONE;
+        m.t_chunk = now;
+        m.state = (m.len == 0 || m.base + m.len > 0x10000u) ? UL_STATE_ERROR : UL_STATE_RECEIVING;
+        if (m.state == UL_STATE_ERROR) {
+            m.error = UL_E_RANGE;
+        }
+    } else if (n >= 9 && b[0] == UL_CMD_COMMIT) {
+        const uint32_t crc = b[5] | (uint32_t)b[6] << 8 | (uint32_t)b[7] << 16 | (uint32_t)b[8] << 24;
+        if (b[1] != m.session || m.state != UL_STATE_COMPLETE) {
+            m.state = UL_STATE_ERROR;
+            m.error = UL_E_COMMAND;
+        } else if (crc != ul_crc32(0, m.stage, m.len)) {
+            m.state = UL_STATE_ERROR;
+            m.error = UL_E_FILE_CRC;
+        } else {
+            m.mode = b[2];
+            m.sys = (uint16_t)(b[3] | b[4] << 8);
+            if (m.mode == UL_MODE_RAW) {
+                // The last of a page's writes must be RSP_SEQ alone.
+                if (m.base == LAUNCH_MB_RSP && m.len == 1) {
+                    m.raw_seq_last_ok = m.raw_commits > 0 && m.raw_base[(m.raw_commits - 1) % 8] > LAUNCH_MB_RSP;
+                }
+                m.raw_base[m.raw_commits % 8] = m.base;
+                m.raw_len[m.raw_commits % 8] = m.len;
+                m.raw_commits++;
+                copy_in();
+                m.state = UL_STATE_COMMITTED;
+            } else {
+                m.state = UL_STATE_WAITING;
+                m.t_commit = now;
+                model_tick();
+            }
+        }
+    } else if (n >= 2 && b[0] == UL_CMD_ABORT) {
+        if (b[1] == m.session) {
+            m.state = UL_STATE_IDLE;
+        }
+    }
+}
+
+static void handle_data(const uint8_t *b, size_t n) {
+    if (m.state != UL_STATE_RECEIVING || n < 6) {
+        return;
+    }
+    const uint16_t seq = (uint16_t)(b[0] | b[1] << 8);
+    const unsigned len = b[2] ? b[2] : 256u;
+    if (n != 5u + len) {
+        m.error = UL_E_CHUNK_CRC;
+        return;
+    }
+    if (ul_crc16(0xFFFFu, b, 3u + len) != (uint16_t)(b[3 + len] | b[4 + len] << 8)) {
+        m.error = UL_E_CHUNK_CRC;
+        return;
+    }
+    if (seq != m.next) {
+        m.error = UL_E_SEQUENCE;
+        return;
+    }
+    if ((uint32_t)seq * 256u + len > m.len) {
+        m.state = UL_STATE_ERROR;
+        m.error = UL_E_RANGE;
+        return;
+    }
+    memcpy(&m.stage[(uint32_t)seq * 256u], &b[3], len);
+    m.next++;
+    m.chunks++;
+    if (!m.running) {
+        m.chunks_before_run++;
+    }
+    m.error = UL_E_NONE;
+    m.t_chunk = now;
+    if ((uint32_t)m.next * 256u >= m.len) {
+        m.state = UL_STATE_COMPLETE;
+    }
+}
+
+static int link_write(void *ctx, uint8_t addr, const uint8_t *buf, size_t len) {
+    (void)ctx;
+    m.transfers++;
+    if (addr != UL_ADDR || (m.fail_at && m.transfers == m.fail_at) || len < 1) {
+        return -1;
+    }
+    switch (buf[0]) {
+    case UL_REG_CMD:
+        handle_cmd(buf + 1, len - 1);
+        break;
+    case UL_REG_DATA: {
+        const uint16_t seq = (uint16_t)(buf[1] | buf[2] << 8);
+        if (m.drop_seq >= 0 && seq == m.drop_seq) {
+            m.drop_seq = -1;
+            break;  // lost
+        }
+        uint8_t copy[UL_CHUNK + 8];
+        memcpy(copy, buf + 1, len - 1);
+        if (m.corrupt_seq >= 0 && seq == m.corrupt_seq) {
+            m.corrupt_seq = -1;
+            copy[10] ^= 0x04;  // a bit flipped on the wire
+        }
+        handle_data(copy, len - 1);
+        break;
+    }
+    case UL_REG_PEEK:
+        if (len >= 4) {
+            m.peek_addr = (uint16_t)(buf[1] | buf[2] << 8);
+            m.peek_n = buf[3];
+        }
+        break;
+    default:
+        break;
+    }
+    return 0;
+}
+
+static int link_write_read(void *ctx, uint8_t addr, const uint8_t *w, size_t wlen, uint8_t *r, size_t rlen) {
+    (void)ctx;
+    m.transfers++;
+    if (addr != UL_ADDR || (m.fail_at && m.transfers == m.fail_at) || wlen != 1) {
+        return -1;
+    }
+    if (w[0] == UL_REG_STATUS && rlen == UL_STATUS_LEN) {
+        uint8_t flags = 0;
+        if (m.ready) {
+            flags |= UL_FLAG_READY;
+        }
+        if (m.ram[0xCF00] != m.seen_req) {
+            flags |= UL_FLAG_REQUEST;
+            m.seen_req = m.ram[0xCF00];
+        }
+        if (!memcmp(&m.ram[0xCF04], "LNCH", 4)) {
+            flags |= UL_FLAG_LAUNCHER;
+        }
+        if (m.started) {
+            flags |= UL_FLAG_STARTED;
+        }
+        const uint8_t s[UL_STATUS_LEN] = {m.state, m.session, (uint8_t)m.next, (uint8_t)(m.next >> 8),
+                                          m.error, flags,     m.ram[0xCF00],   0};
+        memcpy(r, s, sizeof(s));
+        return 0;
+    }
+    if (w[0] == UL_REG_PEEK && rlen == m.peek_n) {
+        for (size_t i = 0; i < rlen; i++) {
+            r[i] = m.ram[(uint16_t)(m.peek_addr + i)];
+        }
+        return 0;
+    }
+    return -1;
+}
+
+static const ul_link_t link = {link_write, link_write_read, NULL, UL_ADDR};
+
+// ---- The card -----------------------------------------------------------------------
+
+typedef struct {
+    uint8_t *mem;
+    uint32_t blocks;
+} ramdisk_t;
+
+static bool rd_read(void *ctx, uint32_t lba, uint8_t *buf, uint32_t count) {
+    ramdisk_t *d = ctx;
+    if (lba + count > d->blocks) {
+        return false;
+    }
+    memcpy(buf, d->mem + 512u * lba, 512u * count);
+    return true;
+}
+
+static bool rd_write(void *ctx, uint32_t lba, const uint8_t *buf, uint32_t count) {
+    ramdisk_t *d = ctx;
+    if (lba + count > d->blocks) {
+        return false;
+    }
+    memcpy(d->mem + 512u * lba, buf, 512u * count);
+    return true;
+}
+
+static uint32_t rd_blocks(void *ctx) {
+    return ((ramdisk_t *)ctx)->blocks;
+}
+
+static FATFS fs;
+static ramdisk_t rd;
+static c64sd_blockdev_t dev;
+static unsigned mounts;
+
+static FRESULT mount(void *ctx) {
+    (void)ctx;
+    mounts++;
+    if (m.no_card) {
+        return FR_NOT_READY;
+    }
+    return FR_OK;
+}
+
+static void put(const char *path, const void *data, uint32_t len) {
+    FIL f;
+    UINT n;
+    FRESULT r = f_open(&f, path, FA_WRITE | FA_CREATE_ALWAYS);
+    if (r == FR_OK) {
+        r = f_write(&f, data, len, &n);
+        (void)f_close(&f);
+    }
+    if (r != FR_OK) {
+        printf("cannot write %s: %d\n", path, r);
+        exit(EXIT_FAILURE);
+    }
+}
+
+static uint8_t *basic_prg, *high_prg, *auto_prg;
+static uint32_t basic_len, high_len, auto_len;
+static uint8_t d64_files[3][3000];
+
+static void make_card(void) {
+    static BYTE work[FF_MAX_SS * 8];
+    rd.blocks = 16384;  // 8 MB
+    rd.mem = calloc(rd.blocks, 512);
+    dev = (c64sd_blockdev_t){&rd, NULL, rd_read, rd_write, rd_blocks, false};
+    c64sd_disk_attach(&dev);
+    const MKFS_PARM opt = {FM_FAT, 0, 0, 0, 0};
+    if (f_mkfs("", &opt, work, sizeof(work)) != FR_OK || f_mount(&fs, "", 1) != FR_OK) {
+        printf("cannot make the RAM disk\n");
+        exit(EXIT_FAILURE);
+    }
+    basic_prg = make_prg(0x0801, 5000, 1, &basic_len);
+    high_prg = make_prg(0xC000, 700, 2, &high_len);
+    auto_prg = make_prg(0x02A7, 2000, 3, &auto_len);
+    f_mkdir("/Games");
+    f_mkdir("/Games/More games");
+    f_mkdir("/Tools");
+    f_mkdir("/Big");
+    put("/zork.prg", basic_prg, basic_len);
+    put("/Games/Basic game.prg", basic_prg, basic_len);
+    put("/Games/high.PRG", high_prg, high_len);
+    put("/Games/autostart.prg", auto_prg, auto_len);
+    put("/Games/notes.txt", "hello", 5);
+    const uint8_t pulses[8] = {0x30, 0x30, 0x42, 0x42, 0x30, 0x56, 0x56, 0x30};
+    uint32_t tap_size;
+    uint8_t *tap = make_tap(1, pulses, sizeof(pulses), sizeof(pulses), &tap_size);
+    put("/Games/A_tape.tap", tap, tap_size);
+    free(tap);
+    // A .d64 with a BASIC program, a SEQ file and a program at $C000.
+    d64b_t b;
+    d64b_init(&b, 35, 0);
+    for (unsigned i = 0; i < 3; i++) {
+        fill(d64_files[i], sizeof(d64_files[i]), 50 + i);
+    }
+    d64_files[0][0] = 0x01;
+    d64_files[0][1] = 0x08;
+    d64_files[2][0] = 0x00;
+    d64_files[2][1] = 0xC0;
+    d64b_add(&b, "DISK GAME", 0x82, d64_files[0], 3000);
+    d64b_add(&b, "README", 0x81, d64_files[1], 600);
+    d64b_add(&b, "TOOL", 0x82, d64_files[2], 1200);
+    put("/Games/disk.d64", b.data, b.size);
+    free(b.data);
+    // A .t64 with two programs.
+    const t64_entry_t te[2] = {{"TAPE ONE", 0x0801, 900, 0, 1}, {"TAPE TWO", 0x1000, 400, 0, 1}};
+    uint32_t tsize;
+    uint8_t *t64 = make_t64(te, 2, 4, &tsize);
+    put("/Games/tape.t64", t64, tsize);
+    free(t64);
+    // A folder with more entries than a page, and more than are kept.
+    char name[64];
+    for (unsigned i = 0; i < 45; i++) {
+        snprintf(name, sizeof(name), "/Tools/tool %02u.prg", i);
+        put(name, high_prg, high_len);
+    }
+    for (unsigned i = 0; i < LAUNCH_MAX_ENTRIES + 20; i++) {
+        snprintf(name, sizeof(name), "/Big/f%04u.prg", i);
+        put(name, high_prg, 40);
+    }
+    // A name too long to keep.
+    char longname[160];
+    memset(longname, 'x', sizeof(longname));
+    memcpy(longname, "/Games/", 7);
+    strcpy(longname + 110, ".prg");
+    put(longname, high_prg, high_len);
+}
+
+// ---- The service ---------------------------------------------------------------------
+
+static launch_t l;
+static uint8_t fake_launcher[600];
+
+static void log_line(void *ctx, const char *line) {
+    (void)ctx;
+    if (verbose) {
+        printf("    t=%u %s\n", now, line);
+    }
+}
+
+static void service_reset(void) {
+    launch_config_t cfg;
+    launch_default_config(&cfg);
+    cfg.link = &link;
+    cfg.reset_c64 = c64_reset;
+    cfg.c64_running = c64_running;
+    cfg.mount = mount;
+    cfg.log = log_line;
+    cfg.launcher = fake_launcher;
+    cfg.launcher_len = sizeof(fake_launcher);
+    cfg.launcher_load = 0xC000;
+    launch_init(&l, &cfg);
+}
+
+static void run_ms(uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i++) {
+        model_tick();
+        launch_step(&l, now);
+        now++;
+    }
+}
+
+static bool run_until_state(launch_state_t s, uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i++) {
+        if (l.state == s) {
+            return true;
+        }
+        run_ms(1);
+    }
+    return l.state == s;
+}
+
+// ---- Tests of the load client -------------------------------------------------------
+
+static void test_crc(void) {
+    const uint8_t s[] = "123456789";
+    CHECK(ul_crc16(0xFFFFu, s, 9) == 0x29B1u, "CRC-16/CCITT-FALSE check value: %04x", ul_crc16(0xFFFFu, s, 9));
+    CHECK(ul_crc32(0, s, 9) == 0xCBF43926u, "CRC-32 check value: %08x", ul_crc32(0, s, 9));
+    CHECK(ul_crc32(ul_crc32(0, s, 4), s + 4, 5) == 0xCBF43926u, "CRC-32 in parts");
+}
+
+static void test_client(void) {
+    model_reset();
+    static uint8_t data[1000];
+    fill(data, sizeof(data), 9);
+    ul_status_t st;
+    CHECK(ul_write_raw(&link, 7, 0x4000, data, sizeof(data), &st) == UL_OK, "a raw write");
+    CHECK(!memcmp(&m.ram[0x4000], data, sizeof(data)) && st.state == UL_STATE_COMMITTED, "lands in RAM");
+    CHECK(m.chunks == 4, "in 4 chunks: %u", m.chunks);
+    // A wrong argument never reaches the bus.
+    CHECK(ul_begin(&link, 1, 0xFF00, 0x200) == UL_ERR_ARGS, "past $FFFF");
+    CHECK(ul_peek(&link, 0, data, 65) == UL_ERR_ARGS, "peek too long");
+    memcpy(&m.ram[0xFFF0], "0123456789abcdef", 16);
+    uint8_t p[16];
+    CHECK(ul_peek(&link, 0xFFF0, p, 16) == UL_OK && !memcmp(p, "0123456789abcdef", 16), "peek");
+    // A corrupted and a lost chunk are sent again.
+    model_reset();
+    static uint8_t big[20000];
+    fill(big, sizeof(big), 4);
+    m.corrupt_seq = 3;
+    m.drop_seq = 40;
+    CHECK(ul_write_raw(&link, 9, 0x2000, big, sizeof(big), &st) == UL_OK, "with a bad and a lost chunk");
+    CHECK(!memcmp(&m.ram[0x2000], big, sizeof(big)), "all of it right");
+    // A chunk that is always bad gives up after UL_RETRIES.
+    model_reset();
+    ul_send_t s;
+    CHECK(ul_send_start(&s, &link, 3, 0x1000, big, 5000) == UL_OK, "begin");
+    ul_result_t r = UL_PENDING;
+    for (unsigned i = 0; i < 200 && r == UL_PENDING; i++) {
+        m.corrupt_seq = 2;
+        r = ul_send_step(&s);
+    }
+    CHECK(r == UL_ERR_RETRIES, "a chunk that never arrives: %s", ul_result_name(r));
+    // Another session took over: refused.
+    model_reset();
+    CHECK(ul_send_start(&s, &link, 3, 0x1000, big, 5000) == UL_OK, "begin");
+    (void)ul_send_step(&s);
+    m.session = 99;
+    for (unsigned i = 0; i < 40 && r != UL_ERR_REFUSED; i++) {
+        r = ul_send_step(&s);
+    }
+    CHECK(r == UL_ERR_REFUSED, "another session: %s", ul_result_name(r));
+}
+
+// ---- Tests of the run flow -------------------------------------------------------------
+
+static void check_untouched(const uint8_t *before, const char *what) {
+    CHECK(!memcmp(before, m.ram, sizeof(m.ram)), "%s: the C64's RAM is untouched", what);
+}
+
+static void test_run(void) {
+    model_reset();
+    service_reset();
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now), "run a BASIC program");
+    CHECK(m.resets == 1, "the C64 is reset");
+    CHECK(run_until_state(LAUNCH_IDLE, 10000), "done: %s", launch_state_name(l.state));
+    CHECK(!memcmp(&m.ram[0x0801], basic_prg + 2, basic_len - 2), "the program is in RAM");
+    CHECK(!strcmp(m.typed, "RUN\r") && m.ram[0xC6] == 4, "RUN typed");
+    const uint16_t end = (uint16_t)(0x0801 + basic_len - 2);
+    CHECK(m.ram[0x2D] == (end & 0xFF) && m.ram[0x2E] == end >> 8, "VARTAB = end");
+    CHECK(m.chunks_before_run > 0, "sent while the C64 resets: %u of %u chunks", m.chunks_before_run, m.chunks);
+    CHECK(l.runs == 1 && l.failures == 0 && !l.error_text[0], "no error: %s", l.error_text);
+
+    // Start modes.
+    CHECK(launch_mode_for(0x0801, 0x2000, false) == UL_MODE_BASIC, "BASIC");
+    CHECK(launch_mode_for(0x02A7, 0x0400, false) == UL_MODE_AUTOSTART, "autostart over the vectors");
+    CHECK(launch_mode_for(0x0326, 0x0328, false) == UL_MODE_AUTOSTART, "autostart, CHROUT only");
+    CHECK(launch_mode_for(0x0334, 0x0400, false) == UL_MODE_NONE, "after the vectors");
+    CHECK(launch_mode_for(0xC000, 0xC100, false) == UL_MODE_NONE, "elsewhere: none");
+    CHECK(launch_mode_for(0x0801, 0x2000, true) == UL_MODE_NONE, "load only");
+
+    model_reset();
+    CHECK(launch_run_path(&l, "/Games/autostart.prg", NULL, false, now) && run_until_state(LAUNCH_IDLE, 10000),
+          "an autostart file");
+    CHECK(!strcmp(m.typed, "\r") && !memcmp(&m.ram[0x02A7], auto_prg + 2, auto_len - 2), "Return only");
+
+    model_reset();
+    CHECK(launch_run_path(&l, "/Games/disk.d64", "tool", false, now) && run_until_state(LAUNCH_IDLE, 10000),
+          "a file in a .d64, by name in any case");
+    CHECK(!memcmp(&m.ram[0xC000], d64_files[2] + 2, 1198) && m.typed[0] == '\0', "loaded, nothing typed");
+
+    model_reset();
+    CHECK(launch_run_path(&l, "/Games/tape.t64", "TAPE ONE", false, now) && run_until_state(LAUNCH_IDLE, 10000),
+          "a file in a .t64");
+    CHECK(!strcmp(m.typed, "RUN\r"), "RUN typed");
+
+    model_reset();
+    CHECK(!launch_run_path(&l, "/Games/disk.d64", "NOPE", false, now) && !strcmp(l.error_text, "NOT FOUND"),
+          "no such file in the image: %s", l.error_text);
+    CHECK(!launch_run_path(&l, "/missing.prg", NULL, false, now) && !strcmp(l.error_text, "NOT FOUND"),
+          "no such file: %s", l.error_text);
+    CHECK(m.resets == 0, "and no reset for those");
+
+    // Faults: nothing reaches the C64's RAM.
+    static uint8_t before[65536];
+    model_reset();
+    m.fail_at = 10;  // a chunk
+    memcpy(before, m.ram, sizeof(before));
+    const uint32_t failed = l.failures;
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now) && run_until_state(LAUNCH_IDLE, 10000),
+          "a link error");
+    CHECK(l.failures == failed + 1 && !strcmp(l.error_text, "LINK ERROR"), "reported: %s", l.error_text);
+    check_untouched(before, "link error");
+
+    model_reset();
+    m.never_ready = true;
+    memcpy(before, m.ram, sizeof(before));
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now) && run_until_state(LAUNCH_IDLE, 20000),
+          "BASIC never at READY");
+    CHECK(!strcmp(l.error_text, "LOAD: NO-READY"), "reported: %s", l.error_text);
+    check_untouched(before, "no READY");
+
+    model_reset();
+    m.corrupt_seq = 5;
+    m.drop_seq = 12;
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now) && run_until_state(LAUNCH_IDLE, 10000) &&
+              !l.error_text[0],
+          "a bad and a lost chunk are sent again: %s", l.error_text);
+    CHECK(!memcmp(&m.ram[0x0801], basic_prg + 2, basic_len - 2) && l.send.resends_total >= 1,
+          "and the program is right (%u resends)", l.send.resends_total);
+
+    model_reset();
+    m.no_card = true;
+    CHECK(!launch_run_path(&l, "/zork.prg", NULL, false, now) && !strcmp(l.error_text, "NO CARD"), "no card: %s",
+          l.error_text);
+
+    // A file past $FFFF.
+    static uint8_t past[0x300];
+    past[0] = 0x00;
+    past[1] = 0xFE;
+    CHECK(!launch_run_mem(&l, past, sizeof(past), false, now) && !strcmp(l.error_text, "FILE PAST $FFFF"),
+          "past $FFFF: %s", l.error_text);
+}
+
+// ---- Tests of the launcher service -------------------------------------------------------
+
+static uint8_t lseq;
+
+static void launcher_magic(bool on) {
+    memcpy(&m.ram[LAUNCH_MB_REQ + 4], on ? "LNCH" : "\0\0\0\0", 4);
+    m.ram[LAUNCH_MB_REQ + 8] = 1;
+}
+
+// The launcher: a request, then wait for its answer (RSP_SEQ).
+static bool ask(uint8_t cmd, uint16_t arg) {
+    lseq++;
+    m.ram[LAUNCH_MB_REQ + 1] = cmd;
+    m.ram[LAUNCH_MB_REQ + 2] = (uint8_t)arg;
+    m.ram[LAUNCH_MB_REQ + 3] = (uint8_t)(arg >> 8);
+    m.ram[LAUNCH_MB_REQ] = lseq;
+    for (unsigned i = 0; i < 500; i++) {
+        if (m.ram[LAUNCH_MB_RSP] == lseq) {
+            return true;
+        }
+        run_ms(1);
+    }
+    return false;
+}
+
+static unsigned r8(unsigned off) {
+    return m.ram[LAUNCH_MB_RSP + off];
+}
+static unsigned r16(unsigned off) {
+    return m.ram[LAUNCH_MB_RSP + off] | m.ram[LAUNCH_MB_RSP + off + 1] << 8;
+}
+
+static void text_at(unsigned addr, unsigned n, char *out) {
+    unsigned i = 0;
+    for (; i < n; i++) {
+        out[i] = (char)m.ram[addr + i];
+    }
+    while (i && out[i - 1] == ' ') {
+        i--;
+    }
+    out[i] = '\0';
+}
+
+static void title(char *out) {
+    text_at(LAUNCH_MB_RSP + 16, 32, out);
+}
+
+static void entry(unsigned i, char *name, unsigned *kind, unsigned *size) {
+    const unsigned a = LAUNCH_MB_RSP + 48 + 32 * i;
+    *kind = m.ram[a];
+    *size = m.ram[a + 2] | m.ram[a + 3] << 8;
+    text_at(a + 4, 28, name);
+}
+
+static int find(const char *want) {
+    char name[40];
+    unsigned kind, size;
+    for (unsigned i = 0; i < r8(6); i++) {
+        entry(i, name, &kind, &size);
+        if (!strcmp(name, want)) {
+            return (int)(r16(4) + i);
+        }
+    }
+    return -1;
+}
+
+static void start_launcher(void) {
+    // Junk from an earlier run in the mailbox areas.
+    memset(&m.ram[LAUNCH_MB_RSP], 0x55, 0x310);
+    launcher_magic(true);
+    m.ram[LAUNCH_MB_REQ] = 0x77;
+    CHECK(launch_start_launcher(&l, now), "start the launcher");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "it runs: %s %s", launch_state_name(l.state), l.error_text);
+    CHECK(!memcmp(&m.ram[0xC000], fake_launcher, sizeof(fake_launcher)), "the program is at $C000");
+    CHECK(!strcmp(m.typed, "SYS49152\r"), "SYS 49152 typed: %s", m.typed);
+    bool zero = true;
+    for (unsigned a = 0xC000 + sizeof(fake_launcher); a < LAUNCH_MB_REQ + 16; a++) {
+        zero = zero && m.ram[a] == 0;
+    }
+    CHECK(zero, "the answer and request areas are cleared");
+    // The launcher starts: its first sequence number follows RSP_SEQ.
+    lseq = m.ram[LAUNCH_MB_RSP];
+    launcher_magic(true);
+}
+
+static void test_launcher(void) {
+    model_reset();
+    service_reset();
+    fill(fake_launcher, sizeof(fake_launcher), 77);
+    start_launcher();
+
+    char t[40], name[40];
+    unsigned kind, size;
+    CHECK(ask(1, 0xFFFF), "LIST $FFFF answered");
+    CHECK(m.raw_seq_last_ok, "RSP_SEQ written last, alone");
+    title(t);
+    CHECK(r8(1) == 0 && !strcmp(t, "/") && r16(2) == 4 && r8(6) == 4 && r16(4) == 0 && r16(8) == 0,
+          "the root: status %u, \"%s\", total %u count %u", r8(1), t, r16(2), r8(6));
+    entry(0, name, &kind, &size);
+    CHECK(kind == 1 && !strcmp(name, "BIG") && size == 0xFFFF, "folders first, sorted: %s %u", name, kind);
+    entry(2, name, &kind, &size);
+    CHECK(kind == 1 && !strcmp(name, "TOOLS"), "TOOLS: %s", name);
+    entry(3, name, &kind, &size);
+    CHECK(kind == 5 && !strcmp(name, "ZORK.PRG") && size == (basic_len + 253) / 254, "then the files: %s %u %u", name,
+          kind, size);
+
+    // Into a folder.
+    const int games = find("GAMES");
+    CHECK(games == 1 && ask(2, (uint16_t)games), "OPEN GAMES");
+    title(t);
+    CHECK(r8(1) == 0 && !strcmp(t, "/GAMES"), "title %s", t);
+    CHECK(r16(2) == 7, "7 entries, without notes.txt and the long name: %u", r16(2));
+    entry(0, name, &kind, &size);
+    CHECK(kind == 1 && !strcmp(name, "MORE GAMES"), "subfolder first: %s", name);
+    CHECK(find("A" "\xA4" "TAPE.TAP") >= 0, "underscore as PETSCII $A4");
+    const int disk = find("DISK.D64"), tap = find("A\xA4TAPE.TAP"), high = find("HIGH.PRG");
+    CHECK(disk >= 0 && tap >= 0 && high >= 0, "the files are there");
+
+    // Errors keep the page.
+    const unsigned total = r16(2);
+    CHECK(ask(2, (uint16_t)high) && r8(1) == 1, "OPEN on a program is an error");
+    text_at(LAUNCH_MB_RSP + 16, 32, t);
+    CHECK(!strcmp(t, "NOT A FOLDER OR IMAGE") && r16(2) == total, "text \"%s\", page kept", t);
+    CHECK(ask(2, (uint16_t)tap) && r8(1) == 1, "OPEN on a .tap");
+    text_at(LAUNCH_MB_RSP + 16, 32, t);
+    CHECK(!strcmp(t, "TAP: USE THE DATASETTE"), "text \"%s\"", t);
+    CHECK(ask(4, (uint16_t)tap) && r8(1) == 1, "RUN on a .tap is an error too");
+    CHECK(ask(2, 999) && r8(1) == 1, "OPEN past the end");
+
+    // Into an image, and back.
+    CHECK(ask(2, (uint16_t)disk) && r8(1) == 0, "OPEN DISK.D64");
+    title(t);
+    CHECK(!strcmp(t, "/GAMES/DISK.D64") && r16(2) == 3, "\"%s\", %u files", t, r16(2));
+    entry(0, name, &kind, &size);
+    CHECK(kind == 5 && !strcmp(name, "DISK GAME") && size == 12, "in directory order: %s %u %u", name, kind, size);
+    entry(1, name, &kind, &size);
+    CHECK(kind == 6 && !strcmp(name, "README"), "a SEQ file: %s %u", name, kind);
+    CHECK(ask(2, 0) && r8(1) == 1, "no image in an image");
+    CHECK(ask(4, 1) && r8(1) == 1, "RUN a SEQ file is an error");
+    CHECK(ask(3, 0) && r8(1) == 0, "BACK");
+    title(t);
+    CHECK(!strcmp(t, "/GAMES") && r16(8) == (unsigned)disk, "back in /GAMES with the image selected: %u", r16(8));
+    const int tape = find("TAPE.T64");
+    CHECK(ask(2, (uint16_t)tape) && r16(2) == 2, "OPEN TAPE.T64: %u", r16(2));
+    entry(1, name, &kind, &size);
+    CHECK(!strcmp(name, "TAPE TWO"), "%s", name);
+    CHECK(ask(3, 0) && ask(3, 0), "BACK twice");
+    title(t);
+    CHECK(!strcmp(t, "/") && r16(8) == (unsigned)games, "the root, GAMES selected: %u", r16(8));
+    CHECK(ask(3, 0) && r8(1) == 0, "BACK at the root stays there");
+
+    // Paging.
+    CHECK(ask(2, 2) && r16(2) == 45 && r8(6) == 20, "TOOLS: 45 entries, a page of 20");
+    CHECK(ask(1, 20) && r16(4) == 20 && r8(6) == 20, "second page");
+    entry(0, name, &kind, &size);
+    CHECK(!strcmp(name, "TOOL 20.PRG"), "%s", name);
+    CHECK(ask(1, 40) && r16(4) == 40 && r8(6) == 5, "last page");
+    CHECK(ask(1, 300) && r16(4) == 40 && r8(6) == 5, "past the end: the last page");
+    CHECK(ask(3, 0) && ask(2, 0) && r16(2) == LAUNCH_MAX_ENTRIES, "BIG: kept %u", r16(2));
+    title(t);
+    CHECK(strstr(t, "(FIRST 512)") != NULL, "the title says so: %s", t);
+    CHECK(ask(3, 0), "back");
+
+    // No card, then the card again.
+    m.no_card = true;
+    l.listed = false;
+    CHECK(ask(1, 0) && r8(1) == 1, "no card");
+    text_at(LAUNCH_MB_RSP + 16, 32, t);
+    CHECK(!strcmp(t, "NO CARD"), "%s", t);
+    m.no_card = false;
+    CHECK(ask(1, 0) && r8(1) == 0, "the card again");
+
+    // A request that is written twice with the same sequence number is
+    // answered once.
+    const unsigned reqs = l.requests;
+    run_ms(200);
+    CHECK(l.requests == reqs, "no request without a new sequence number");
+
+    // Run a file of an image: reset, load, no answer.
+    CHECK(ask(2, (uint16_t)games), "into GAMES");
+    CHECK(ask(2, (uint16_t)disk), "into DISK.D64");
+    const unsigned resets = m.resets;
+    lseq++;
+    m.ram[LAUNCH_MB_REQ + 1] = 4;
+    m.ram[LAUNCH_MB_REQ + 2] = 0;
+    m.ram[LAUNCH_MB_REQ + 3] = 0;
+    m.ram[LAUNCH_MB_REQ] = lseq;
+    run_ms(100);
+    CHECK(m.resets == resets + 1, "RUN resets the C64");
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !l.error_text[0], "and loads: %s", l.error_text);
+    CHECK(!memcmp(&m.ram[0x0801], d64_files[0] + 2, 2998) && !strcmp(m.typed, "RUN\r"), "DISK GAME runs");
+    CHECK(m.ram[LAUNCH_MB_RSP] != lseq, "no answer to RUN");
+
+    // The next start opens where the user was.
+    start_launcher();
+    CHECK(ask(1, 0xFFFF), "LIST $FFFF");
+    title(t);
+    CHECK(!strcmp(t, "/GAMES/DISK.D64") && r16(8) == 0, "back in the image: %s", t);
+
+    // LOAD of the third file: start mode none.
+    lseq++;
+    m.ram[LAUNCH_MB_REQ + 1] = 5;
+    m.ram[LAUNCH_MB_REQ + 2] = 2;
+    m.ram[LAUNCH_MB_REQ + 3] = 0;
+    m.ram[LAUNCH_MB_REQ] = lseq;
+    CHECK(run_until_state(LAUNCH_RESET, 200) && run_until_state(LAUNCH_IDLE, 10000), "LOAD TOOL");
+    CHECK(m.typed[0] == '\0' && !memcmp(&m.ram[0xC000], d64_files[2] + 2, 1198), "loaded, nothing typed");
+
+    // QUIT ends the service.
+    start_launcher();
+    CHECK(ask(1, 0xFFFF), "running");
+    lseq++;
+    m.ram[LAUNCH_MB_REQ + 1] = 6;
+    m.ram[LAUNCH_MB_REQ] = lseq;
+    launcher_magic(false);
+    CHECK(run_until_state(LAUNCH_IDLE, 200), "QUIT: %s", launch_state_name(l.state));
+
+    // Magic gone without QUIT (the program was overwritten).
+    start_launcher();
+    CHECK(ask(1, 0xFFFF), "running");
+    launcher_magic(false);
+    CHECK(run_until_state(LAUNCH_IDLE, 200), "no magic: the launcher ended");
+
+    // A reset while it runs.
+    start_launcher();
+    c64_reset(NULL);
+    CHECK(run_until_state(LAUNCH_IDLE, 200), "a reset ends it");
+
+    // A launcher that never starts.
+    CHECK(launch_start_launcher(&l, now), "start");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "committed");
+    launcher_magic(false);
+    CHECK(run_until_state(LAUNCH_IDLE, 5000) && !strcmp(l.error_text, "LAUNCHER DID NOT START"), "%s",
+          l.error_text);
+
+    // A run is refused while another one is on its way.
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now), "a run");
+    CHECK(!launch_start_launcher(&l, now) && !launch_run_path(&l, "/zork.prg", NULL, false, now), "a second is refused");
+    CHECK(run_until_state(LAUNCH_IDLE, 10000), "done");
+}
+
+static void test_hotkey(void) {
+    model_reset();
+    service_reset();
+    for (unsigned i = 0; i < LAUNCH_HOTKEY_MS; i++) {
+        launch_button(&l, true, now);
+        run_ms(1);
+    }
+    CHECK(l.state == LAUNCH_IDLE && m.resets == 0, "held 1999 ms: nothing");
+    launch_button(&l, true, now);
+    CHECK(l.state == LAUNCH_RESET && m.resets == 1, "2 s: the launcher starts");
+    for (unsigned i = 0; i < 3000; i++) {
+        launch_button(&l, true, now);
+        run_ms(1);
+    }
+    CHECK(m.resets == 1, "once per press");
+    launch_button(&l, false, now);
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+}
+
+static void test_petscii(void) {
+    uint8_t out[12];
+    launch_petscii(out, "Ab_9\xc3\xa9~x", 10);
+    CHECK(!memcmp(out, "AB\xA4" "9?" "?X   ", 10), "letters, underscore, UTF-8, others: %.10s", out);
+}
+
+int main(int argc, char **argv) {
+    verbose = argc > 1 && !strcmp(argv[1], "-v");
+    make_card();
+    const struct {
+        const char *name;
+        void (*fn)(void);
+    } tests[] = {
+        {"CRC", test_crc},           {"load client", test_client}, {"run flow", test_run},
+        {"launcher service", test_launcher}, {"hotkey", test_hotkey},  {"PETSCII names", test_petscii},
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        const int before = failures;
+        printf("%s\n", tests[i].name);
+        tests[i].fn();
+        if (failures != before) {
+            printf("  %d failed\n", failures - before);
+        }
+    }
+    printf("%d checks, %d failed\n", checks, failures);
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

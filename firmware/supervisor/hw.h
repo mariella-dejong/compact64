@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// Set-up and helpers of the supervisor's hardware layer (hw.cpp), for the
+// sketch. The state machine itself only uses sv_hw.h.
+
+#ifndef SV_HW_BOARD_H
+#define SV_HW_BOARD_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "startup.h"
+
+// The watchdog period. The longest step of the main loop is one attempt at
+// programming the clock synthesizer, about 210 ms, and the watchdog is fed
+// before each.
+#define HW_WATCHDOG_MS 500u
+// How long a reply to a USB serial command waits for the host to take it.
+#define HW_REPLY_WAIT_MS 50u
+
+// Pins into the safe state, I2C0 for the clock synthesizer, the PIO edge
+// counter. Call first in setup().
+void hw_init(void);
+
+// The video standard for the clock synthesizer: 0 PAL, 1 NTSC.
+void hw_set_standard(int standard);
+int hw_standard(void);
+// The expected PHI0 of a standard, from Compact64Clock.
+uint32_t hw_phi0_hz(int standard);
+
+// Starts the rail watch: sv_watch_tick(sv) every SV_WATCH_TICK_US from a
+// timer interrupt on this core. Call after sv_init().
+void hw_watch_start(sv_t *sv);
+
+// Starts the hardware watchdog (HW_WATCHDOG_MS); a watchdog reset returns
+// GPIO2 to its reset state, which switches the rails off. Feed it once per
+// pass of the main loop.
+void hw_watchdog_start(void);
+void hw_watchdog_feed(void);
+
+// USB serial output that never blocks for long: a line goes out whole, if
+// the host takes it within HW_REPLY_WAIT_MS; otherwise it is dropped and
+// counted. Once a line has been dropped, the next ones are dropped at once
+// until the host reads again. Event lines (sv_hw_log) never wait.
+#if defined(__GNUC__)
+__attribute__((format(printf, 1, 2)))
+#endif
+void hw_printf(const char *fmt, ...);
+// Lines dropped because the host did not read.
+uint32_t hw_usb_dropped(void);
+
+// Prints the last event lines over USB serial.
+void hw_print_log(void);
+
+#endif
