@@ -24,8 +24,8 @@
 # enforce that. The condition on the stage below only catches a setting that
 # was turned on by mistake.
 #
-# Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` on PATH.
+# Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`,
+# `make` and a C compiler (`cc`) on PATH; the host tests fail without them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -145,8 +145,8 @@ stages:
           - bash: |
               set -euo pipefail
               if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
-                echo "##vso[task.logissue type=warning]No make or cc on this agent: host tests skipped"
-                exit 0
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
               fi
               # The clock synthesizer library against a model of the
               # synthesizer (#156); a second.

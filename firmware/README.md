@@ -116,8 +116,8 @@ library compiles; it has not run on hardware yet.
 the synthesizer on I2C0: both register sequences, the read-back with the bits
 a 10-pin part does not keep, a part that does not answer during its
 power-up, no lock, the lock time when reprogramming, and a slave that holds
-SDA low. The pipeline runs them too (it skips them with a warning on an
-agent without `make` or `cc`).
+SDA low. The pipeline runs them too; an agent without `make` or `cc` fails
+the build.
 
 ## Continuous integration
 
