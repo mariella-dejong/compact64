@@ -370,9 +370,11 @@ stages:
               set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
-              # build.sh target:board:clock in MHz (empty: the sketch's own)
+              # build.sh target:board:clock in MHz (empty: the sketch's own)[:DEFS,
+              # comma separated: a tuning build, compiled only, into a -tune folder]
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       u1401-board:rp2354b:300 u1401-board:weact:300
+                      u1401:weact:300:BUS_BANK_SOURCE=1
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
                       clocksynth:rp2354b: clocksynth:weact:
@@ -393,9 +395,9 @@ stages:
                       exerciser:rp2354b: exerciser:weact: instrument:weact:
                       clocksynth:rp2354b: clocksynth:weact:)
               for b in "${BUILDS[@]}"; do
-                IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
-                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
-                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
+                IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
+                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
+                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" DEFS="${DEFS//,/ }" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
                 echo "##[endgroup]"
               done
               # arduino-cli doesn't fail on warnings; we do.
