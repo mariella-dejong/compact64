@@ -26,6 +26,13 @@
 # sdcard builds the example of the Compact64Sd library, the supervisor's SD
 # card (#96); datasette the example of Compact64Tape, the virtual Datasette
 # (#101).
+# <sketch> is u1401, exerciser, cia1, cia2, sdcard, usbdisk or usbdisk-adafruit.
+# cia1 and cia2 build
+# the CIA controller firmware (firmware/cia) for U1501 or U1601 (#182).
+# sdcard builds the example of the Compact64Sd library, the supervisor's SD
+# card (#96); usbdisk the example of Compact64SdUsb, the card as a USB drive,
+# with Arduino-Pico's own USB stack, and usbdisk-adafruit the same with the
+# Adafruit TinyUSB stack.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -110,8 +117,17 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Tape/examples/datasette
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    usbdisk)
+        # Example of the SD card as a USB drive (#96).
+        sketch=$here/libraries/Compact64SdUsb/examples/usbdisk
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
+    usbdisk-adafruit)
+        sketch=$here/libraries/Compact64SdUsb/examples/usbdisk
+        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|ice40-loader|keymap|sdcard|datasette [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|ice40-loader|keymap|sdcard|datasette|usbdisk|usbdisk-adafruit [port]" >&2
         exit 2
         ;;
 esac
@@ -172,6 +188,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Keys" \
     --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64Tape" \
+    --library "$here/libraries/Compact64SdUsb" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then

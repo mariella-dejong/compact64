@@ -11,6 +11,8 @@
 #define R1_ILLEGAL 0x04
 #define R1_CRC 0x08
 #define TOKEN_START 0xfe
+#define TOKEN_MULTI 0xfc
+#define TOKEN_STOP 0xfd
 #define ACMD 0x80  // flag: send CMD55 first
 
 const char *c64sd_status_name(c64sd_status_t status) {
@@ -361,12 +363,68 @@ static c64sd_status_t write_one(c64sd_card_t *c, uint32_t lba, const uint8_t *bu
     return ready ? C64SD_OK : C64SD_ERR_TIMEOUT;
 }
 
+// CMD25 from lba; writes until count blocks are done or one fails. *done
+// gets the number of blocks the card accepted.
+static c64sd_status_t write_multi(c64sd_card_t *c, uint32_t lba, const uint8_t *buf, uint32_t count,
+                                  uint32_t *done) {
+    *done = 0;
+    const uint8_t r = command(c, 25, address(c, lba));
+    if (r != 0) {
+        deselect(c);
+        return r == 0xff ? C64SD_ERR_TIMEOUT : (r & R1_CRC) ? C64SD_ERR_CRC : C64SD_ERR_CMD;
+    }
+    xfer(c, 0xff);
+    c64sd_status_t s = C64SD_OK;
+    while (*done < count) {
+        const uint8_t *b = buf + 512u * *done;
+        const uint16_t crc = c64sd_crc16(b, 512);
+        const uint8_t tail[2] = {(uint8_t)(crc >> 8), (uint8_t)crc};
+        xfer(c, TOKEN_MULTI);
+        c->bus->write(c->bus->ctx, b, 512);
+        c->bus->write(c->bus->ctx, tail, 2);
+        const uint8_t resp = xfer(c, 0xff) & 0x1f;
+        if (resp != 0x05) {
+            s = resp == 0x0b ? C64SD_ERR_CRC : C64SD_ERR_DATA;
+            break;
+        }
+        if (!wait_ready(c, C64SD_WRITE_TIMEOUT_MS)) {
+            s = C64SD_ERR_TIMEOUT;
+            break;
+        }
+        (*done)++;
+    }
+    // The stop token, then the card is busy until it has programmed all.
+    xfer(c, TOKEN_STOP);
+    xfer(c, 0xff);
+    const bool ready = wait_ready(c, C64SD_WRITE_TIMEOUT_MS);
+    deselect(c);
+    if (s == C64SD_OK && !ready) {
+        s = C64SD_ERR_TIMEOUT;
+    }
+    return s;
+}
+
 c64sd_status_t c64sd_write(c64sd_card_t *card, uint32_t lba, const uint8_t *buf, uint32_t count) {
     c64sd_status_t s = check(card, lba, count);
-    for (uint32_t i = 0; s == C64SD_OK && i < count; i++) {
-        s = write_one(card, lba + i, buf + 512u * i);
+    while (s == C64SD_OK && count) {
+        uint32_t done = 0;
+        if (count == 1) {
+            s = write_one(card, lba, buf);
+            done = s == C64SD_OK;
+        } else {
+            s = write_multi(card, lba, buf, count, &done);
+        }
+        lba += done;
+        buf += 512u * done;
+        count -= done;
         if (s == C64SD_ERR_CRC) {
-            s = write_one(card, lba + i, buf + 512u * i);
+            // Once more, on its own.
+            s = write_one(card, lba, buf);
+            if (s == C64SD_OK) {
+                lba++;
+                buf += 512;
+                count--;
+            }
         }
     }
     return s;
