@@ -36,6 +36,14 @@
 # card (#96); usbdisk the example of Compact64SdUsb, the card as a USB drive,
 # with Arduino-Pico's own USB stack, and usbdisk-adafruit the same with the
 # Adafruit TinyUSB stack.
+# <sketch> is u1401, exerciser, cia1, cia2, clocksynth, supervisor or
+# ice40-loader. cia1 and cia2 build the CIA controller firmware
+# (firmware/cia) for U1501 or U1601 (#182). clocksynth builds the example of
+# the Compact64Clock library, which programs the clock synthesizer (#156).
+# supervisor and ice40-loader (the bench sketch that loads U301's
+# configuration into an iCE40, #86) embed u301.bin, which u301_image.py
+# takes from U301_BIN or builds with the OSS CAD Suite (OSS_CAD_SUITE), see
+# README.md.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -104,6 +112,10 @@ case ${1:-} in
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
         flags="-DSV_DRIVE=1"
+        # The supervisor U1301 (#46, #48), with u301.bin embedded (#86).
+        sketch=$here/supervisor
+        fqbn=$board,freq=${FREQ:-150}
+        u301=1
         ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.

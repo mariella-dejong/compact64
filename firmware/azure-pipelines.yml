@@ -8,7 +8,10 @@
 #   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct,
 #                        without and with the virtual drive (#99,
 #                        supervisor-drive); its start-up and the drive are
-#                        tested on the host first (tools/supervisor/test)
+#                        tested on the host first (tools/supervisor/test
+#                        with u301.bin embedded (#86); its start-up state
+#                        machine is tested on the host first
+#                        (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -89,6 +92,8 @@ trigger:
       - tools/sd/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host test of the iCE40 loader (Compact64Ice40).
+      - tools/ice40/**
 
 pr:
   branches:
@@ -116,6 +121,8 @@ pr:
       - tools/sd/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host test of the iCE40 loader (Compact64Ice40).
+      - tools/ice40/**
 
 pool:
   name: linux-x64
@@ -280,8 +287,9 @@ stages:
                 exit 1
               fi
               # The supervisor's start-up state machine against a model of
-              # the board (#48); a few seconds.
-              make -C tools/supervisor/test
+              # the board (#48), and loading U301 in it with the u301.bin
+              # that the firmware embeds (#257); a few seconds.
+              make -C tools/supervisor/test U301_BIN="${U301_BIN}"
             displayName: Run the host tests
 
           - bash: |
@@ -302,7 +310,9 @@ stages:
                       usbdisk:rp2354b: usbdisk:weact:
                       supervisor:rp2354b: supervisor:weact:
                       supervisor:rp2354b: supervisor:weact:
-                      supervisor-drive:rp2354b: supervisor-drive:weact:)
+                      supervisor-drive:rp2354b: supervisor-drive:weact:
+                      supervisor:rp2354b: supervisor:weact:
+                      ice40-loader:rp2354b: ice40-loader:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
@@ -339,7 +349,11 @@ stages:
                       rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
                       weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
                       rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-150mhz
-                      weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz)
+                      weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz
+                      rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
+                      weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
+                      rp2354b/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-rp2354b-150mhz
+                      weact/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-weact-150mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
@@ -358,13 +372,14 @@ stages:
               U301_FROM=$(head -n 1 "$(dirname "$(U301_BIN)")/BUILD_INFO.txt")
               for d in u1401-firmware cia-firmware exerciser-firmware ice40-loader-firmware; do
               for d in u1401-firmware cia-firmware exerciser-firmware supervisor-firmware; do
+              for d in u1401-firmware cia-firmware exerciser-firmware supervisor-firmware ice40-loader-firmware; do
                 (
                   cd "$(OUT_DIR)/${d}"
                   {
                     echo "Compact 64 ${d} ${V}"
                     echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
                     echo "Arduino-Pico ${CORE_VERSION}"
-                    if [ "${d}" = ice40-loader-firmware ]; then
+                    if [ "${d}" = ice40-loader-firmware ] || [ "${d}" = supervisor-firmware ]; then
                       echo "Embedded u301.bin: build ID ${U301_SHA256:0:16}, SHA-256 ${U301_SHA256}, from ${U301_FROM}"
                     fi
                     echo
@@ -408,6 +423,13 @@ stages:
             inputs:
               targetPath: '$(OUT_DIR)/supervisor-firmware'
               artifact: supervisor-firmware
+              publishLocation: pipeline
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish ice40-loader-firmware
+            inputs:
+              targetPath: '$(OUT_DIR)/ice40-loader-firmware'
+              artifact: ice40-loader-firmware
               publishLocation: pipeline
 
           - bash: |

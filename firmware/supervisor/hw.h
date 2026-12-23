@@ -63,5 +63,15 @@ void hw_print_log(void);
 void hw_settings_load(sv_settings_t *s);
 int hw_settings_save(const sv_settings_t *s);
 void hw_settings_info(int *slot, uint32_t *seq);
+// U301's loader (#86, #257), for `status`.
+typedef struct {
+    const char *build_id;     // of the embedded u301.bin: the first 16 hex digits of its SHA-256
+    bool cdone;               // now
+    uint32_t loads, failures; // since start
+    unsigned attempts_failed; // in the last load
+    uint32_t load_us;         // the last attempt
+    const char *status;       // of the last attempt, or "none"
+} hw_u301_info_t;
+void hw_u301_info(hw_u301_info_t *info);
 
 #endif

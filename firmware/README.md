@@ -51,6 +51,8 @@ BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
 firmware/build.sh supervisor                # the supervisor U1301
 firmware/build.sh supervisor-drive          # ... with the virtual drive (#99)
 make -C tools/supervisor/test               # its start-up, drive and settings, on the host
+make -C tools/supervisor/test               # its start-up, on the host
+BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
 ```
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
@@ -84,6 +86,10 @@ flash; then the CPU speed above, and open the sketch.
 folder of your sketchbook. For an RP2354B board select "Generic RP2350" with
 chip variant RP2350B and 2 MB flash; then the CPU speed above, and open the
 sketch. `ice40-loader` needs the generated `u301_image.h`, so build it with
+`libraries/Compact64Ice40` into the `libraries` folder of your sketchbook.
+For an RP2354B board select "Generic RP2350" with chip variant RP2350B and
+2 MB flash; then the CPU speed above, and open the sketch. `supervisor` and
+`ice40-loader` need the generated `u301_image.h`, so build them with
 `build.sh`.
 
 ## Loading U301
@@ -96,9 +102,9 @@ controllers run. The loader is the `Compact64Ice40` library
 15 ms for the 32,220 bytes, with a status, timing and retries. The header
 describes the sequence and where each wait comes from, and
 [`tools/ice40`](../tools/ice40/README.md) tests it on the host against a
-model of the iCE40's configuration port. The supervisor firmware itself does
-not exist yet; until then the bench sketch `bench/ice40-loader` uses the
-library.
+model of the iCE40's configuration port. The supervisor calls it in the
+`u301` step of its start-up (`supervisor/u301.c`, three attempts, code 31
+on failure), and the bench sketch `bench/ice40-loader` uses it on its own.
 
 **Where `u301.bin` comes from.** It is not in the repository
 ([Configuration file](../hardware/main-board/cpld/README.md#configuration-file)).
@@ -412,6 +418,16 @@ firmware build fails instead. It:
   `u1401-weact-300mhz-20261125.1.uf2`), a `BUILD_INFO.txt` with the commit
   (and, for the loader, the build ID of the embedded `u301.bin`), and
   `SHA256SUMS`.
+  300 MHz, the exerciser at 250 MHz, the supervisor, the clock synthesizer
+  example (`clocksynth`, not published) and the iCE40 loader at 150 MHz,
+  each for the RP2354B board and the WeAct board, with `CLEAN=1 build.sh`,
+  and fails on any compiler warning;
+- publishes five pipeline artifacts, `u1401-firmware`, `cia-firmware`,
+  `exerciser-firmware`, `supervisor-firmware` and `ice40-loader-firmware`:
+  the `.uf2` and `.elf` files named after the board, the clock and the build
+  number (for example `u1401-weact-300mhz-20261125.1.uf2`), a
+  `BUILD_INFO.txt` with the commit (and, for the supervisor and the loader,
+  the build ID of the embedded `u301.bin`), and `SHA256SUMS`.
 
 A second job, `cpld`, which also runs on changes to
 `hardware/main-board/cpld/`, builds U301's configuration file `u301.bin`
