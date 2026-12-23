@@ -22,6 +22,7 @@ contains the Pico SDK.
 | `libraries/Compact64SdUsb/` | The SD card as a USB drive for a PC (#96), next to the USB serial console, see [SD card as a USB drive](#sd-card-as-a-usb-drive) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
+| `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
@@ -66,6 +67,10 @@ compiles with warnings.
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).
+`LINK=0` builds `u1401`, `cia1` or `cia2` without the supervisor's I2C
+link (#229), for comparisons. (The CIA builds need `-DCIA_LINK=1
+-DCIA_WATCH_HOOK=1` for the link, as the library reads the second too;
+`build.sh` sets both.)
 The port may be a link such as `/dev/serial/by-id/...`. U1401 and the CIA
 controllers run at 150 MHz, the RP2350's rated speed, unless `FREQ` (in MHz)
 says otherwise; the bench needs about 300 (bench/README.md). The exerciser
@@ -89,6 +94,7 @@ folder of your sketchbook. For
 `libraries/Compact64Tape` into the `libraries` folder of your sketchbook. For
 `libraries/Compact64Cia`, `libraries/Compact64Sd` and
 `libraries/Compact64SdUsb` into the `libraries` folder of your sketchbook. For
+`libraries/Compact64Cia` and `libraries/Compact64Link` into the `libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 `libraries/Compact64Cia` and `libraries/Compact64Ice40` into the `libraries`

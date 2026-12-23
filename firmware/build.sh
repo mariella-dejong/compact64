@@ -63,6 +63,9 @@
 # FREQ sets the clock of U1401 and the CIA controllers in MHz (default 150,
 # the RP2350's rating; the Arduino core offers overclocks up to 300).
 #
+# LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
+# (#229), for comparisons.
+#
 # TRACE_PINS=1 builds U1401 with the trace pins (BUS_TRACE_PINS in
 # u1401/bus.h): GPIO44 and GPIO45 show where the bus loop is.
 #
@@ -97,6 +100,9 @@ case ${1:-} in
         # U1401 runs at the RP2350's rated 150 MHz (README, Timing).
         sketch=$here/u1401
         fqbn=$board,freq=${FREQ:-150}
+        if [ "${LINK:-1}" != 1 ]; then
+            flags="-DU1401_LINK=0"
+        fi
         ;;
     exerciser)
         # 250 MHz gives the exerciser 4 ns steps.
@@ -169,7 +175,7 @@ case ${1:-} in
         sketch=$here/cia
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
         unit=1
-        flags="-DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1"
+        flags="-DCIA_USB_HOST=1"
         ;;
     *)
         echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|ice40-loader|keymap|sdcard|datasette|usbdisk|usbdisk-adafruit|supervisor|supervisor-drive|cia1-usbhost [port]" >&2
@@ -178,12 +184,25 @@ case ${1:-} in
 esac
 
 out=$here/build/${BOARD:-rp2354b}/$1
+if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
+    out=$out-nolink
+fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
     out=$out-${FREQ}mhz
 fi
 extra=()
 if [ -n "${unit:-}" ]; then
     flags="$flags -DCIA_UNIT=$unit"
+    # The supervisor's I2C link (#229), served by the port pin watcher's
+    # hooks; LINK=0 builds the controller without it, for comparisons.
+    if [ "${LINK:-1}" = 1 ]; then
+        flags="$flags -DCIA_LINK=1 -DCIA_WATCH_HOOK=1"
+    else
+        out=$out-nolink
+        if [ "$1" = cia1-usbhost ]; then
+            flags="$flags -DCIA_WATCH_HOOK=1"
+        fi
+    fi
 fi
 # u301_image.h (u301.bin as a C array) goes into the output folder, not into
 # the repository.
@@ -246,6 +265,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64Tape" \
     --library "$here/libraries/Compact64SdUsb" \
+    --library "$here/libraries/Compact64Link" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then
