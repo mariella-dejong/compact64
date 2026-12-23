@@ -39,6 +39,8 @@ trigger:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Host tests of the virtual Datasette (Compact64Tape).
+      - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
 
@@ -53,6 +55,8 @@ pr:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Host tests of the virtual Datasette (Compact64Tape).
+      - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
 
@@ -119,6 +123,11 @@ stages:
               set -euo pipefail
               tools/sd/test/run.sh
             displayName: Host tests of the SD card library
+
+          - bash: |
+              set -euo pipefail
+              tools/tape/test/run.sh
+            displayName: Host tests of the virtual Datasette
 
           - bash: |
               set -euo pipefail
