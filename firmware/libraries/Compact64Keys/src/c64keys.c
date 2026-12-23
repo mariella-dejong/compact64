@@ -206,7 +206,7 @@ static void compute(c64keys_t *k) {
     }
     int last = -1;  // the shift rule of the newest key in the matrix
     for (unsigned i = 0; i < k->n_down; i++) {
-        const c64keys_map_t m = c64keys_lookup(k->mode, k->down[i], pc_shift);
+        const c64keys_map_t m = k->map[i];  // decided when it was pressed
         if (m.key < 64) {
             keys |= c64keys_bit(m.key);
             last = m.shift;
@@ -223,6 +223,7 @@ static void compute(c64keys_t *k) {
 void c64keys_init(c64keys_t *k, c64keys_mode_t mode) {
     memset(k, 0, sizeof(*k));
     k->mode = mode;
+    k->stage_us = C64KEYS_STAGE_US;
 }
 
 void c64keys_set_mode(c64keys_t *k, c64keys_mode_t mode) {
@@ -232,7 +233,16 @@ void c64keys_set_mode(c64keys_t *k, c64keys_mode_t mode) {
 
 void c64keys_unplug(c64keys_t *k) {
     const c64keys_mode_t mode = k->mode;
+    const uint64_t out = k->out;
+    const bool holding = k->holding;
+    const uint32_t t_hold = k->t_hold, stage_us = k->stage_us;
     c64keys_init(k, mode);
+    // The word on the matrix stays what it is until c64keys_step() takes
+    // it to no keys, in steps like any other change.
+    k->out = out;
+    k->holding = holding;
+    k->t_hold = t_hold;
+    k->stage_us = stage_us;
 }
 
 static bool held(const c64keys_t *k, uint8_t u) {
@@ -263,13 +273,23 @@ static void pressed(c64keys_t *k, uint8_t u) {
 
 bool c64keys_usages(c64keys_t *k, uint8_t modifiers, const uint8_t *usages, size_t n) {
     const uint64_t before = k->matrix;
-    // Keep the held keys that are still down, in their order, then add the
-    // new ones.
+    for (size_t j = 0; j < n; j++) {
+        if (is_error(usages[j])) {
+            // Too many keys or a fault: the keys of the last good report stay.
+            k->modifiers = modifiers;
+            compute(k);
+            return k->matrix != before;
+        }
+    }
+    // Keep the held keys that are still down, in their order and with
+    // their mappings, then add the new ones.
     uint8_t now[C64KEYS_MAX_DOWN];
+    c64keys_map_t now_map[C64KEYS_MAX_DOWN];
     unsigned m = 0;
     for (unsigned i = 0; i < k->n_down; i++) {
         for (size_t j = 0; j < n; j++) {
             if (usages[j] == k->down[i]) {
+                now_map[m] = k->map[i];
                 now[m++] = k->down[i];
                 break;
             }
@@ -279,20 +299,23 @@ bool c64keys_usages(c64keys_t *k, uint8_t modifiers, const uint8_t *usages, size
     const unsigned n_old = k->n_down;
     memcpy(old, k->down, n_old);
     memcpy(k->down, now, m);
+    memcpy(k->map, now_map, m * sizeof(now_map[0]));
     k->n_down = (uint8_t)m;
+    const bool pc_shift = (modifiers & 0x22u) != 0;  // at the time of the press
     for (size_t j = 0; j < n && k->n_down < C64KEYS_MAX_DOWN; j++) {
         const uint8_t u = usages[j];
-        if (u == 0 || is_error(u) || u >= 0xE0 || held(k, u)) {
+        if (u == 0 || u >= 0xE0 || held(k, u)) {
             continue;  // modifiers come in the modifier byte
         }
         bool was = false;
         for (unsigned i = 0; i < n_old; i++) {
             was |= old[i] == u;
         }
-        k->down[k->n_down++] = u;
         if (!was) {
-            pressed(k, u);
+            pressed(k, u);  // may switch the mode first: Scroll Lock maps to nothing
         }
+        k->map[k->n_down] = c64keys_lookup(k->mode, u, pc_shift);
+        k->down[k->n_down++] = u;
     }
     k->modifiers = modifiers;
     compute(k);
@@ -300,16 +323,43 @@ bool c64keys_usages(c64keys_t *k, uint8_t modifiers, const uint8_t *usages, size
 }
 
 bool c64keys_boot_report(c64keys_t *k, const uint8_t report[8]) {
-    for (unsigned i = 2; i < 8; i++) {
-        if (is_error(report[i])) {
-            // Too many keys or a fault: the keys of the last good report stay.
-            const uint64_t before = k->matrix;
-            k->modifiers = report[0];
-            compute(k);
-            return k->matrix != before;
+    return c64keys_usages(k, report[0], &report[2], 6);
+}
+
+#define SHIFTS (c64keys_bit(C64K_LSHIFT) | c64keys_bit(C64K_RSHIFT))
+
+// The next word on the way from `from` to `to`: `to` itself when only the
+// keys or only Shift change; otherwise the released keys go first (with the
+// old Shift), then Shift changes, then the new keys come.
+static uint64_t next_word(uint64_t from, uint64_t to) {
+    const uint64_t kf = from & ~SHIFTS, kt = to & ~SHIFTS;
+    const uint64_t sf = from & SHIFTS, st = to & SHIFTS;
+    if (kf == kt || sf == st) {
+        return to;
+    }
+    const uint64_t a = (kf & kt) | sf;  // keys released, nothing new
+    if (a != from) {
+        return a;
+    }
+    return (kf & kt) | st;  // Shift changed, nothing new yet
+}
+
+uint64_t c64keys_step(c64keys_t *k, uint32_t now_us) {
+    if (k->holding) {
+        if (now_us - k->t_hold < k->stage_us) {
+            return k->out;
+        }
+        k->holding = false;
+    }
+    if (k->out != k->matrix) {
+        const uint64_t w = next_word(k->out, k->matrix);
+        k->out = w;
+        if (w != k->matrix) {  // an intermediate word: held for a scan
+            k->holding = true;
+            k->t_hold = now_us;
         }
     }
-    return c64keys_usages(k, report[0], &report[2], 6);
+    return k->out;
 }
 
 bool c64keys_bitmap(c64keys_t *k, uint8_t modifiers, const uint8_t *bitmap, size_t bytes) {
