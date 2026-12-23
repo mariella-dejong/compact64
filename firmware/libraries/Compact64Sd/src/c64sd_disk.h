@@ -6,8 +6,8 @@
 // FatFs then reaches it through disk_read(), disk_write() and the other
 // functions of fatfs/diskio.h, which c64sd_disk.c implements.
 //
-// The same block device is what USB mass storage (#96, later) offers to a
-// PC while the card is not mounted; the two must never use it at once.
+// The same block device is what USB mass storage (c64msc.h, #96) offers to
+// a PC while the card is not mounted; the two never use it at once.
 
 #ifndef C64SD_DISK_H
 #define C64SD_DISK_H

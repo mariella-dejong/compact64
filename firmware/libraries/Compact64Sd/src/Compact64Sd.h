@@ -9,6 +9,7 @@
 
 #include "c64img.h"
 #include "c64media.h"
+#include "c64msc.h"
 #include "c64sd_card.h"
 #include "c64sd_detect.h"
 #include "c64sd_disk.h"
