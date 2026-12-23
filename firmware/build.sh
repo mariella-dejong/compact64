@@ -10,8 +10,8 @@
 #                                       /dev/ttyACM0
 #
 # <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost,
-# clocksynth, keymap, ice40-loader, sdcard, romstore, supervisor or supervisor-drive
-# (the supervisor with the virtual drive, #99).
+# clocksynth, keymap, ice40-loader, sdcard, romstore, supervisor,
+# supervisor-drive (the supervisor with the virtual drive, #99) or datasette.
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
 # U1401_CHAR (u1401/rom_image.py; a stub or our own character set for those not set).
@@ -23,7 +23,8 @@
 # synthesizer (#156). keymap builds the example of the USB keyboard mapping
 # library Compact64Keys (#12).
 # sdcard builds the example of the Compact64Sd library, the supervisor's SD
-# card (#96).
+# card (#96); datasette the example of Compact64Tape, the virtual Datasette
+# (#101).
 # romstore builds the example of the Compact64RomStore library, the ROM images
 # in U1401's EEPROM (#52).
 # supervisor and ice40-loader (the bench sketch that loads U301's
@@ -152,8 +153,13 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Keys/examples/keymap
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    datasette)
+        # Example of the virtual Datasette library (#101).
+        sketch=$here/libraries/Compact64Tape/examples/datasette
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|romstore|supervisor|supervisor-drive [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|romstore|supervisor|supervisor-drive|datasette [port]" >&2
         exit 2
         ;;
 esac
@@ -237,6 +243,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64RomStore" \
     --library "$here/libraries/Compact64Keys" \
+    --library "$here/libraries/Compact64Tape" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then
