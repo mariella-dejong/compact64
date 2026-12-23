@@ -22,7 +22,7 @@
 C64BUS_CORE_VOLTAGE()
 
 static volatile bool bus_ready = false;
-static volatile bool bus_ready_pins = false;  // core 1 has set up the pins and state machines
+static volatile bool bus_pins_ready = false;  // core 1 has set up the pins and state machines
 static uint32_t pattern_seed = 1;
 
 static void fill_memory(uint32_t seed) {
@@ -138,7 +138,7 @@ void loop() {
         }
     }
 #if BUS_BANK_SOURCE
-    if (bus_ready_pins) {
+    if (bus_pins_ready) {
         bus_bank_poll();  // a reset of CIA 2
     }
 #endif
@@ -159,7 +159,7 @@ void setup1() {
     }
     bus_init_pins();
     bus_set_sync_bypass(false);
-    bus_ready_pins = true;
+    bus_pins_ready = true;
 }
 
 void loop1() {
