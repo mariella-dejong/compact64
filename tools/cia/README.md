@@ -56,7 +56,30 @@ python3 tools/cia/passes.py dut-trace.txt --hz 300e6
 ```
 
 `DEFS="CIA_BUS_TRACE=1 CIA_BUS_EARLY=0"` builds the same with the clock
-always after the access, for comparison.
+always after the access, for comparison. A file with several `trace` dumps
+is read batch by batch.
+
+The trace takes about 20 clocks per pass, so at 110 % hardly a pass is in
+time. The light trace, `DEFS=CIA_BUS_TRACE=2`, takes a few: per pass it only
+counts what the pass did (`waited`, `had_a`, `early`, `waited_a`,
+`icr_late`) and, if the clock did not go first, every reason that held
+(`found_a`: the access word was in by the decision; `cnt`, `flag`: an edge;
+`reload`: a timer reloads), and for the passes that waited for their rise
+the clock of the ready flag from the start (min, max, and a histogram of
+16-clock bins). Its `trace` prints the counts since the last `trace`, and
+clears them:
+
+```text
+trace passes=... waited=... had_a=... early=... waited_a=... icr_late=... found_a=... cnt=... flag=... reload=... ready_min=... ready_max=...
+trace ready <24 counts: 0-15, 16-31, ... clocks, the last one 368 and more>
+end
+```
+
+`make -C tools/cia/test core` runs the decision itself (`cia_pass.h`: the
+edges from the rise words and whether the clock goes first) on rise words
+as the rise sampler pushes them, with random levels on the pins it does not
+look at, and fails if the clock goes first in less than half of the passes
+that are in time.
 
 ## Status
 

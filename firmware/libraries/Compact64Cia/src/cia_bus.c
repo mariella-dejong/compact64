@@ -11,6 +11,7 @@
 
 #include "cia_bus.pio.h"
 #include "cia_core.h"
+#include "cia_pass.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
 #include "hardware/structs/busctrl.h"
@@ -40,12 +41,28 @@
 #define DWT_CYCCNT (*(volatile uint32_t *)0xE0001004u)
 
 volatile cia_bus_stats_t cia_bus_stats;
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
 // Every pass of the last batch (from its reset on): start, ready, the
 // sample with, in bits 27 to 31, what the pass did (tuning only), the end of
 // the clock, the end of the pins, of TOD and of the pass.
 uint32_t cia_bus_trace[CIA_BUS_TRACE_N][CIA_BUS_TRACE_W];
 static uint32_t *tr_p = cia_bus_trace[0];
+#elif CIA_BUS_TRACE == 2
+volatile cia_bus_count_t cia_bus_count = {.ready_min = 0xFFFFFFFFu};
+
+// Core 0, after it printed them. A pass that ends meanwhile may be lost.
+void cia_bus_count_clear(void) {
+    volatile cia_bus_count_t *const n = &cia_bus_count;
+    n->passes = 0;
+    for (unsigned i = 0; i < CIA_TR_BITS; i++) {
+        n->how[i] = 0;
+    }
+    for (unsigned i = 0; i < CIA_BUS_COUNT_BINS; i++) {
+        n->ready_hist[i] = 0;
+    }
+    n->ready_min = 0xFFFFFFFFu;
+    n->ready_max = 0;
+}
 #endif
 static volatile uint32_t cia_bus_tod_edges;
 volatile bool cia_bus_tod_pin;
@@ -198,7 +215,7 @@ static void __not_in_flash_func(resync)(void) {
 // What the loop keeps besides the model's core. Core 0 only touches the
 // counters (which only count up), request and image_wanted.
 typedef struct {
-    uint32_t passes, lagging;
+    uint32_t passes, lagging, early;
     volatile bool request;  // from core 0: take_request()
     volatile bool image_wanted;
     bool in_reset, serial_drives;
@@ -313,13 +330,7 @@ static void __attribute__((noinline)) __not_in_flash_func(show_serial)(uint32_t 
     }
 }
 
-// Bits of the bus sample whose edges a pass looks at. One that the samples
-// never set stands for an edge that core 0 counted, or the end of a reset;
-// another, in prev only, for a change of CNT by the CIA itself in the last
-// cycle.
-#define EDGES (CIA_S_RESET | CIA_S_CNT | CIA_S_FLAG)
-#define EDGE_OTHER 0x80000000u
-#define EDGE_OWN_CNT 0x40000000u
+// EDGES, EDGE_OTHER and EDGE_OWN_CNT: cia_pass.h.
 
 // What follows from refresh().
 static void __not_in_flash_func(settle_board)(const cia_board_t *board) {
@@ -425,7 +436,7 @@ bool cia_bus_image(uint32_t out[4]) {
 // Core 0: adds what core 1 counted since the last call to cia_bus_stats.
 // In SCRATCH_Y, with its data, as cia_bus_watch_ports() calls it.
 void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void) {
-    static uint32_t __scratch_y("cia_poll_data") passes, lagging;
+    static uint32_t __scratch_y("cia_poll_data") passes, lagging, early;
     const uint32_t irqs = save_and_disable_interrupts();
     volatile cia_bus_stats_t *const st = &cia_bus_stats;
     volatile loop_t *const l = &L;
@@ -435,6 +446,9 @@ void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void
     v = l->lagging;
     st->lagging += v - lagging;
     lagging = v;
+    v = l->early;
+    st->early += v - early;
+    early = v;
     // The read driver's flag for a read it gave up on is sticky: one or more
     // since the last look.
     if (pio0->irq & (1u << CIA_PIO_IRQ_MISSED)) {
@@ -492,7 +506,7 @@ static void __attribute__((noinline)) __not_in_flash_func(port_a)(const cia_t *c
 // (cia_rise's rise word), before the access is known: that comes
 // CIA_BUS_SAMPLE_CLOCKS later (its access word, #247). Nearly always it runs
 // the model's clock at once, as before #247, and takes the access after it
-// (a short tail: cia_core_clock_first() says when the result is the same;
+// (a short tail: cia_core_no_reload() says when the result is the same;
 // a read of ICR then takes cia_core_read_icr_late()). In a cycle with a CNT
 // or ~FLAG edge or a timer reload, or when the access word is in already
 // (behind), the access comes first. Then it does all it can, waits for the
@@ -669,7 +683,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     cycle:;
 #if CIA_BUS_TRACE
         const uint32_t t_start = DWT_CYCCNT;
+#if CIA_BUS_TRACE == 1
         uint32_t t_clock0 = 0, t_a = 0;
+#endif
         if (have_a) {
             tr_how |= CIA_TR_HAD_A;
         }
@@ -686,14 +702,14 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
         }                                       \
     } while (0)
 
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
 #define TR_FLAG(x) (tr_flags |= (x))
 #else
 #define TR_FLAG(x) ((void)0)
 #endif
 #define show_serial_now()                                                   \
     do {                                                                    \
-        prev |= EDGE_OWN_CNT;                                               \
+        prev |= cia_pass_own_cnt(&k);                                       \
         TR_FLAG(1u << 30);                                                  \
         if (__builtin_expect(chg & CIA_CORE_SERIAL_DIR, 0)) {               \
             show_serial(k.sr_out, cia_core_serial_drives(&k));              \
@@ -704,7 +720,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
         chg &= ~(CIA_CORE_SERIAL | CIA_CORE_SERIAL_DIR);                    \
     } while (0)
 
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
         uint32_t t_clock = 0, t_pins = 0, t_tod = 0, *tr_q, tr_flags = 0;
 #endif
 #define set_outputs()                                               \
@@ -718,19 +734,13 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
 
         uint32_t levels_chg = 0;  // port output levels that change
         bool behind = false;      // the next cycle's rise is in: next
+        bool tail = false;        // the clock before the access (cia_pass_tail())
         bool fell = false;        // PHI2 has fallen: the cycle sampler's word is taken
         uint32_t next = 0, next_a = 0;
         bool next_have_a = false;
 
         // The inputs.
-        if (prev & EDGE_OWN_CNT) {
-            // The CIA's own CNT, which it may also count: as it was set in
-            // the last cycle, even if that was too late for this sample, or
-            // if the line rises slowly.
-            s = (s & ~(uint32_t)CIA_S_CNT) | (L.cnt_sp & CIA_S_CNT);
-        }
-        const uint32_t edges = (s ^ prev) & watch;
-        prev = s;
+        const uint32_t edges = cia_pass_edges(&s, &prev, watch, L.cnt_sp);
         if (__builtin_expect(edges != 0, 0)) {
             if (!(s & CIA_S_RESET)) {
                 reset(cia, &k, &board);
@@ -747,7 +757,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 prev = EDGES | EDGE_OTHER | (s & CIA_S_TOD_BENCH);
                 goto show;
             }
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
             if (L.in_reset) {
                 // Here and not in reset(): the exerciser ends a batch with
                 // a reset, which would overwrite the batch's passes.
@@ -761,14 +771,22 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
         if (!have_a && !(RISE_PIO->fstat & EMPTY_RISE)) {
             a = RISE_PIO->rxf[SM_RISE];
             have_a = true;
+#if CIA_BUS_TRACE
+            tr_how |= CIA_TR_FOUND_A;
+#endif
         }
         bool write = false;
         unsigned reg = 0;
         uint32_t step = 0;
-        // In time, and the access can follow the clock (cia_core_clock_first()):
+        // In time, and the access can follow the clock (cia_pass_tail()):
         // the clock at once, as before #247, and the access after it, when
         // its word is in (the tail below). Nearly every cycle.
-        const bool tail = CIA_BUS_EARLY && !have_a && !(edges & (CIA_S_CNT | CIA_S_FLAG)) && cia_core_clock_first(&k);
+        tail = CIA_BUS_EARLY && cia_pass_tail(have_a, edges, &k);
+#if CIA_BUS_TRACE
+        // Why not the tail: every reason that holds, not only the first.
+        tr_how |= ((edges & CIA_S_CNT) ? CIA_TR_CNT : 0) | ((edges & CIA_S_FLAG) ? CIA_TR_FLAG : 0) |
+                  (cia_core_no_reload(&k) ? 0 : CIA_TR_RELOAD);
+#endif
         if (__builtin_expect(tail, 1)) {
             L.before = cia_core_before(&k);  // in memory: the loop has no registers to spare
 #if CIA_BUS_TRACE
@@ -782,7 +800,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 a = RISE_PIO->rxf[SM_RISE];
                 have_a = true;
             }
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
             t_a = DWT_CYCCNT;
 #endif
             // Nearly always the model's clock goes before a write, so that
@@ -818,11 +836,11 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             }
         }
 
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
         t_clock0 = DWT_CYCCNT;
 #endif
         chg |= cia_core_clock(&k, cia, step);
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
         t_clock = DWT_CYCCNT;
         tr_flags |= (k.pipes & CIA_CORE_BOTH(CIA_P_RELOAD)) ? 1u << 31 : 0;
 #endif
@@ -837,7 +855,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             while (RISE_PIO->fstat & EMPTY_RISE) {
             }
             a = RISE_PIO->rxf[SM_RISE];
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
             t_a = DWT_CYCCNT;
 #endif
             reg = cia_s_reg(a);
@@ -893,7 +911,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 }
             }
         }
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
         t_pins = DWT_CYCCNT;
 #endif
         if (edges & (CIA_S_TOD_BENCH | EDGE_OTHER)) {
@@ -919,7 +937,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             }
         }
         if (!behind || !next_have_a || (next_a & (CIA_S_CS | CIA_S_RW)) == CIA_S_RW) {
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
             t_tod = DWT_CYCCNT;
 #endif
             if (!fell) {
@@ -968,7 +986,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             (void)pio->rxf[SM_CYCLE];  // in before the next rise
             show_irq_now();
         }
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
         {
             uint32_t *const q = tr_p;
             tr_q = q;
@@ -984,6 +1002,26 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             q[9] = tr_how;
             if (q != cia_bus_trace[CIA_BUS_TRACE_N - 1]) {
                 tr_p = q + CIA_BUS_TRACE_W;
+            }
+        }
+#elif CIA_BUS_TRACE == 2
+        {
+            // The light trace: counters only, a few clocks per pass.
+            const uint32_t ready = DWT_CYCCNT - t_start;
+            volatile cia_bus_count_t *const n = &cia_bus_count;
+            n->passes++;
+            for (uint32_t h = tr_how; h; h &= h - 1u) {
+                n->how[__builtin_ctz(h)]++;
+            }
+            if (tr_how & CIA_TR_WAITED) {
+                // From the rise: the passes that waited for it.
+                n->ready_hist[ready >= 16u * (CIA_BUS_COUNT_BINS - 1u) ? CIA_BUS_COUNT_BINS - 1u : ready / 16u]++;
+                if (ready < n->ready_min) {
+                    n->ready_min = ready;
+                }
+                if (ready > n->ready_max) {
+                    n->ready_max = ready;
+                }
             }
         }
 #endif
@@ -1018,11 +1056,12 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 }
             }
         }
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
         tr_q[6] = DWT_CYCCNT;
 #endif
         L.passes++;
         L.lagging += behind;
+        L.early += tail;
         if (__builtin_expect(L.request, 0)) {
             watch = take_request(cia, &board, k.counters, k.ctrl);
             prev |= EDGE_OTHER;  // a TOD edge

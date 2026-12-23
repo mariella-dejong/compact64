@@ -23,7 +23,7 @@
 // stays in the cia_t, whose timers and interrupt fields are not used, but
 // for the copies that cia_tod_tick() and the TOD writes look at.
 //
-// Per cycle, in this order (but see cia_core_clock_first()): one access at most (cia_core_read_effects(), or
+// Per cycle, in this order (but see cia_core_no_reload()): one access at most (cia_core_read_effects(), or
 // a write that cia_core_write_first() names: cia_core_write()), the CNT and
 // ~FLAG edges (cia_core_cnt(), cia_core_flag()), cia_core_clock(), any other
 // write (cia_core_write_late(), with cia_core_before() from before the
@@ -162,15 +162,11 @@ CIA_INLINE void cia_core_check(cia_core_t *k) {
 
 // Whether a timer's counter is 0 when the clock looks for an underflow.
 // p: its half of the pipes, shift: where its half is.
-CIA_INLINE bool cia_core_at_0_of(uint32_t counters, uint32_t latches, uint32_t p, unsigned shift) {
-    if (p & CIA_P_RELOAD) {
-        return !((latches >> shift) & 0xFFFFu);
-    }
-    return ((counters >> shift) & 0xFFFFu) <= ((p & CIA_P_COUNT3) ? 1u : 0u);
-}
-
 CIA_INLINE bool cia_core_at_0(const cia_core_t *k, uint32_t p, unsigned shift) {
-    return cia_core_at_0_of(k->counters, k->latches, p, shift);
+    if (p & CIA_P_RELOAD) {
+        return !((k->latches >> shift) & 0xFFFFu);
+    }
+    return ((k->counters >> shift) & 0xFFFFu) <= ((p & CIA_P_COUNT3) ? 1u : 0u);
 }
 
 // A write. Its data comes at the end of the cycle, so nearly always the
@@ -183,30 +179,25 @@ CIA_INLINE bool cia_core_at_0(const cia_core_t *k, uint32_t p, unsigned shift) {
 // - to the control register of a timer at 0 that may count a CNT edge, or an
 //   underflow of timer A.
 // rise: a rising CNT edge in this cycle.
-// cia_core_write_first() for a core with these pipes and counters.
-CIA_INLINE bool cia_core_write_first_of(uint32_t p, uint32_t counters, uint32_t latches, unsigned reg, bool rise) {
+CIA_INLINE bool cia_core_write_first(const cia_core_t *k, unsigned reg, bool rise) {
+    const uint32_t p = k->pipes;
     switch (reg) {
     case CIA_TALO:
-        return (p & CIA_P_RELOAD) && !(latches & 0xFF00u);
+        return (p & CIA_P_RELOAD) && !(k->latches & 0xFF00u);
     case CIA_TAHI:
-        return (p & CIA_P_RELOAD) && !(latches & 0xFFu);
+        return (p & CIA_P_RELOAD) && !(k->latches & 0xFFu);
     case CIA_TBLO:
-        return (p & CIA_CORE_B(CIA_P_RELOAD)) && !(latches & 0xFF000000u);
+        return (p & CIA_CORE_B(CIA_P_RELOAD)) && !(k->latches & 0xFF000000u);
     case CIA_TBHI:
-        return (p & CIA_CORE_B(CIA_P_RELOAD)) && !(latches & 0xFF0000u);
+        return (p & CIA_CORE_B(CIA_P_RELOAD)) && !(k->latches & 0xFF0000u);
     case CIA_CRA:
         // COUNT2: counts anyway.
-        return rise && !(p & CIA_P_COUNT2) && cia_core_at_0_of(counters, latches, p, 0);
+        return rise && !(p & CIA_P_COUNT2) && cia_core_at_0(k, p, 0);
     case CIA_CRB:
-        return (rise || (p & CIA_P_RELOAD)) && !(p & CIA_CORE_B(CIA_P_COUNT2)) &&
-               cia_core_at_0_of(counters, latches, p >> 16, 16);
+        return (rise || (p & CIA_P_RELOAD)) && !(p & CIA_CORE_B(CIA_P_COUNT2)) && cia_core_at_0(k, p >> 16, 16);
     default:
         return false;
     }
-}
-
-CIA_INLINE bool cia_core_write_first(const cia_core_t *k, unsigned reg, bool rise) {
-    return cia_core_write_first_of(k->pipes, k->counters, k->latches, reg, rise);
 }
 
 // The write before the edges and the clock, for the registers that
@@ -612,14 +603,16 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
 
 // The clock before the access (#247): the bus loop starts on a cycle at the
 // PHI2 rise, but learns its access only later. In most cycles the access
-// can follow cia_core_clock(): if the cycle has
-// no CNT or ~FLAG edge and no timer reloads in it (cia_core_clock_first()),
+// can follow cia_core_clock(): if the cycle has no CNT or ~FLAG edge (which
+// the caller checks: cia_pass_tail() in cia_pass.h) and no timer reloads in
+// it (cia_core_no_reload()),
 // - a write goes late anyway (cia_core_write_late(), with cia_core_before()
 //   from before the clock): cia_core_write_first() names a write only in a
 //   cycle with a reload or a rising CNT edge;
 // - the effects of a read of TOD have nothing to do with the clock;
 // - a read of ICR takes cia_core_read_icr_late().
-CIA_INLINE bool cia_core_clock_first(const cia_core_t *k) {
+// Only the reloads: on its own, not enough for the clock to go first.
+CIA_INLINE bool cia_core_no_reload(const cia_core_t *k) {
     return !(k->pipes & CIA_CORE_BOTH(CIA_P_RELOAD));
 }
 
