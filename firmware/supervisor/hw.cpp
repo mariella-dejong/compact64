@@ -463,7 +463,8 @@ sv_result_t sv_hw_u301_load(void) {
 
 // TODO(#229): ask U1401, U1501 and U1601 over I2C0 whether they are ready;
 // SV_PENDING until all are, *which = the first that is not.
-sv_result_t sv_hw_controllers_ready(unsigned *which) {
+sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
+    (void)run;
     *which = 0;
     return SV_SKIP;
 }
@@ -475,7 +476,8 @@ sv_result_t sv_hw_rom_check(unsigned *which) {
 }
 
 // TODO(#53): compare the controllers' firmware versions with the manifest.
-sv_result_t sv_hw_version_check(unsigned *which) {
+sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) {
+    (void)run;
     *which = 0;
     return SV_SKIP;
 }
