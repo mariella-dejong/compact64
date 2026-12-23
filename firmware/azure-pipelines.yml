@@ -212,6 +212,17 @@ stages:
 
           - bash: |
               set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
+              fi
+              # The clock synthesizer library against a model of the
+              # synthesizer (#156); a second.
+              make -C tools/clock/test
+            displayName: Test the clock synthesizer library on the host
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
               # build.sh target:board:clock in MHz (empty: the sketch's own)
