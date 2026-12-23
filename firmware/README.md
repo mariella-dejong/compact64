@@ -15,6 +15,7 @@ contains the Pico SDK.
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
+| `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
@@ -191,6 +192,15 @@ the artifact `u301-configuration`, see
 [Configuration file](../hardware/main-board/cpld/README.md#configuration-file).
 It downloads the release once per agent (about 690 MB, checked against its
 SHA-256) and keeps it in the agent's tools directory.
+
+A third job, `launcher`, builds the C64-side launcher (#97) with `ca65` and
+`ld65` from a pinned cc65 release, runs its host test
+(`firmware/launcher/test`) and publishes `launcher.prg` and the C header
+`launcher.h` for the supervisor as the artifact `launcher`, see
+[launcher/README.md](launcher/README.md#building). cc65 has no Linux
+binaries, so the job builds the two tools from the release's source archive
+(checked against its SHA-256) once per agent and keeps them in the agent's
+tools directory; this needs a C compiler and `make` on the agent.
 
 ### Setting it up in Azure DevOps
 
