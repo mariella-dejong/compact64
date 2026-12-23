@@ -19,42 +19,48 @@
 // -------- //
 
 #define cia_read_wrap_target 0
-#define cia_read_wrap 20
+#define cia_read_wrap 21
 #define cia_read_pio_version 1
+
+#define cia_read_offset_pre 0u
+#define cia_read_offset_pre2 1u
+#define cia_read_offset_post1 7u
+#define cia_read_offset_post2 9u
 
 static __pio_const uint16_t cia_read_program_instructions[] = {
             //     .wrap_target
-    0x2098, //  0: wait   1 gpio, 24
-    0xa0e0, //  1: mov    osr, pins
-    0x60c2, //  2: out    isr, 2
-    0x6042, //  3: out    y, 2
-    0x606d, //  4: out    null, 13
-    0x6021, //  5: out    x, 1
-    0x1f32, //  6: jmp    !x, 18                 [31]
-    0x6021, //  7: out    x, 1
-    0x1f52, //  8: jmp    x--, 18                [31]
-    0xa025, //  9: mov    x, status
-    0x0035, // 10: jmp    !x, 21
-    0x8090, // 11: mov    osr, rxfifo[y]
-    0xa046, // 12: mov    y, isr
-    0x0070, // 13: jmp    !y, 16
-    0x6068, // 14: out    null, 8
-    0x008d, // 15: jmp    y--, 13
-    0x6008, // 16: out    pins, 8
-    0xa06b, // 17: mov    pindirs, ~null
-    0x2018, // 18: wait   0 gpio, 24
-    0xa063, // 19: mov    pindirs, null
-    0xc040, // 20: irq    clear 0
+    0x3f98, //  0: wait   1 gpio, 24             [31]
+    0xa742, //  1: nop                           [7]
+    0xa0e0, //  2: mov    osr, pins
+    0x60c2, //  3: out    isr, 2
+    0x6042, //  4: out    y, 2
+    0x606d, //  5: out    null, 13
+    0x6021, //  6: out    x, 1
+    0x0b33, //  7: jmp    !x, 19                 [11]
+    0x6021, //  8: out    x, 1
+    0x0c53, //  9: jmp    x--, 19                [12]
+    0xa025, // 10: mov    x, status
+    0x0036, // 11: jmp    !x, 22
+    0x8090, // 12: mov    osr, rxfifo[y]
+    0xa046, // 13: mov    y, isr
+    0x0071, // 14: jmp    !y, 17
+    0x6068, // 15: out    null, 8
+    0x008e, // 16: jmp    y--, 14
+    0x6008, // 17: out    pins, 8
+    0xa06b, // 18: mov    pindirs, ~null
+    0x2018, // 19: wait   0 gpio, 24
+    0xa063, // 20: mov    pindirs, null
+    0xc040, // 21: irq    clear 0
             //     .wrap
-    0x00c9, // 21: jmp    pin, 9
-    0xc001, // 22: irq    nowait 1
-    0x0012, // 23: jmp    18
+    0x00ca, // 22: jmp    pin, 10
+    0xc001, // 23: irq    nowait 1
+    0x0013, // 24: jmp    19
 };
 
 #if !PICO_NO_HARDWARE
 static __pio_const struct pio_program cia_read_program = {
     .instructions = cia_read_program_instructions,
-    .length = 24,
+    .length = 25,
     .origin = -1,
     .pio_version = cia_read_pio_version,
 #if PICO_PIO_VERSION > 0
@@ -110,22 +116,26 @@ static inline pio_sm_config cia_cycle_program_get_default_config(uint offset) {
 // -------- //
 
 #define cia_rise_wrap_target 0
-#define cia_rise_wrap 3
+#define cia_rise_wrap 4
 #define cia_rise_pio_version 1
+
+#define cia_rise_offset_pre 0u
+#define cia_rise_offset_pre2 1u
 
 static __pio_const uint16_t cia_rise_program_instructions[] = {
             //     .wrap_target
-    0x2098, //  0: wait   1 gpio, 24
-    0xa0c0, //  1: mov    isr, pins
-    0x8000, //  2: push   noblock
-    0x2018, //  3: wait   0 gpio, 24
+    0x3f98, //  0: wait   1 gpio, 24             [31]
+    0xa742, //  1: nop                           [7]
+    0xa0c0, //  2: mov    isr, pins
+    0x8000, //  3: push   noblock
+    0x2018, //  4: wait   0 gpio, 24
             //     .wrap
 };
 
 #if !PICO_NO_HARDWARE
 static __pio_const struct pio_program cia_rise_program = {
     .instructions = cia_rise_program_instructions,
-    .length = 4,
+    .length = 5,
     .origin = -1,
     .pio_version = cia_rise_pio_version,
 #if PICO_PIO_VERSION > 0

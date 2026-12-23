@@ -25,7 +25,10 @@
 
 #define SM_READ 0u
 #define SM_CYCLE 1u
-#define SM_RISE 2u
+// The access sampler is on PIO2: with the delay before its sample (#247)
+// the three programs no longer fit into PIO0's 32 instructions.
+#define RISE_PIO pio2
+#define SM_RISE 0u
 #define EMPTY_CYCLE (1u << (PIO_FSTAT_RXEMPTY_LSB + SM_CYCLE))
 #define EMPTY_RISE (1u << (PIO_FSTAT_RXEMPTY_LSB + SM_RISE))
 
@@ -57,7 +60,29 @@ volatile bool cia_bus_serial_push_pull;
 void cia_bus_set_sync_bypass(bool on) {
     syscfg_hw->proc_in_sync_bypass = on ? BUS_INPUTS | 0xFFu : 0u;
     pio0->input_sync_bypass = on ? BUS_INPUTS | 0xFFu : 0u;
+    RISE_PIO->input_sync_bypass = on ? BUS_INPUTS : 0u;
+    // CIA 2's bank program on PIO1 samples the same inputs (and D0, D1).
+    pio1->input_sync_bypass = on ? BUS_INPUTS | 0xFFu : 0u;
 }
+
+_Static_assert(CIA_BUS_SAMPLE_CLOCKS >= 2 && CIA_BUS_SAMPLE_CLOCKS <= 64, "CIA_BUS_SAMPLE_CLOCKS: 2 to 64");
+
+// The delay field of a PIO instruction (bits 8 to 12; no side-set here).
+static uint16_t with_delay(uint16_t ins, uint32_t d) {
+    return (uint16_t)((ins & ~0x1F00u) | (d << 8));
+}
+
+void cia_bus_set_sample(uint16_t *ins, unsigned pre, unsigned pre2) {
+    // The wait and the instruction after it take a clock each.
+    const uint32_t d = CIA_BUS_SAMPLE_CLOCKS - 2u;
+    const uint32_t a = d > 31u ? 31u : d;
+    ins[pre] = with_delay(ins[pre], a);
+    ins[pre2] = with_delay(ins[pre2], d - a);
+}
+
+// The programs with the sample delays, in RAM, before they are loaded.
+static uint16_t read_ins[sizeof(cia_read_program_instructions) / sizeof(uint16_t)];
+static uint16_t rise_ins[sizeof(cia_rise_program_instructions) / sizeof(uint16_t)];
 
 void cia_bus_init(void) {
     // Every bus pin an input without pulls (erratum E9); D0 to D7 to PIO0,
@@ -77,9 +102,23 @@ void cia_bus_init(void) {
     gpio_put(CIA_GPIO_IRQ, false);
     gpio_set_dir(CIA_GPIO_IRQ, GPIO_IN);  // released; output enable pulls low
 
-    pio_claim_sm_mask(pio0, (1u << SM_READ) | (1u << SM_CYCLE) | (1u << SM_RISE));
+    pio_claim_sm_mask(pio0, (1u << SM_READ) | (1u << SM_CYCLE));
+    pio_claim_sm_mask(RISE_PIO, 1u << SM_RISE);
 
-    uint off = pio_add_program(pio0, &cia_read_program);
+    // cia_read: the sample CIA_BUS_SAMPLE_CLOCKS after the rise, and the
+    // image still taken 71 clocks after it, as before #247: `mov x, status`
+    // runs CIA_BUS_SAMPLE_CLOCKS + 8 clocks plus the delays at post1 and
+    // post2 after the wait sees PHI2 high.
+    memcpy(read_ins, cia_read_program_instructions, sizeof(read_ins));
+    cia_bus_set_sample(read_ins, cia_read_offset_pre, cia_read_offset_pre2);
+    {
+        const uint32_t post = CIA_BUS_SAMPLE_CLOCKS <= 63 ? 63u - CIA_BUS_SAMPLE_CLOCKS : 0u;
+        read_ins[cia_read_offset_post1] = with_delay(read_ins[cia_read_offset_post1], post / 2u);
+        read_ins[cia_read_offset_post2] = with_delay(read_ins[cia_read_offset_post2], post - post / 2u);
+    }
+    pio_program_t prog = cia_read_program;
+    prog.instructions = read_ins;
+    uint off = pio_add_program(pio0, &prog);
     pio_sm_config c = cia_read_program_get_default_config(off);
     sm_config_set_in_pins(&c, CIA_GPIO_A0);
     sm_config_set_in_pin_count(&c, CIA_GPIO_CS - CIA_GPIO_A0 + 1);
@@ -102,25 +141,35 @@ void cia_bus_init(void) {
     sm_config_set_clkdiv_int_frac8(&c, 1, 0);
     pio_sm_init(pio0, SM_CYCLE, off, &c);
 
-    off = pio_add_program(pio0, &cia_rise_program);
+    memcpy(rise_ins, cia_rise_program_instructions, sizeof(rise_ins));
+    cia_bus_set_sample(rise_ins, cia_rise_offset_pre, cia_rise_offset_pre2);
+    prog = cia_rise_program;
+    prog.instructions = rise_ins;
+    off = pio_add_program(RISE_PIO, &prog);
     c = cia_rise_program_get_default_config(off);
     sm_config_set_in_pins(&c, 0);
     sm_config_set_in_pin_count(&c, CIA_GPIO_CS + 1);
     sm_config_set_in_shift(&c, false, false, 32);
     sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
     sm_config_set_clkdiv_int_frac8(&c, 1, 0);
-    pio_sm_init(pio0, SM_RISE, off, &c);
+    pio_sm_init(RISE_PIO, SM_RISE, off, &c);
 
-    pio_set_sm_mask_enabled(pio0, (1u << SM_READ) | (1u << SM_CYCLE) | (1u << SM_RISE), true);
+    pio_set_sm_mask_enabled(pio0, (1u << SM_READ) | (1u << SM_CYCLE), true);
+    pio_sm_set_enabled(RISE_PIO, SM_RISE, true);
 
     // The bus loop gets the bus fabric first.
     busctrl_hw->priority = BUSCTRL_BUS_PRIORITY_PROC1_BITS;
 }
 
-#define STALL ((1u << (PIO_FDEBUG_RXSTALL_LSB + SM_CYCLE)) | (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_RISE)))
+#define STALL_CYCLE (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_CYCLE))
+#define STALL_RISE (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_RISE))
 
 // In step with the samplers: right after a PHI2 fall, with both FIFOs
-// empty, so that the next word is a rise and each rise has its fall.
+// empty, so that the next word is a rise and each rise has its fall. The
+// access sampler may still push a word just after the fall, if it started
+// with PHI2 high less than CIA_BUS_SAMPLE_CLOCKS before it (at the start):
+// so its FIFO is emptied that long after the fall (the SMs run at the
+// system clock), well before the next rise.
 static void __not_in_flash_func(resync)(void) {
     pio_hw_t *const pio = pio0;
     while (!(pio->fstat & EMPTY_CYCLE)) {
@@ -128,8 +177,9 @@ static void __not_in_flash_func(resync)(void) {
     }
     while (pio->fstat & EMPTY_CYCLE) {
     }
-    while (!(pio->fstat & EMPTY_RISE)) {
-        (void)pio->rxf[SM_RISE];
+    busy_wait_at_least_cycles(CIA_BUS_SAMPLE_CLOCKS + 8u);
+    while (!(RISE_PIO->fstat & EMPTY_RISE)) {
+        (void)RISE_PIO->rxf[SM_RISE];
     }
     while (!(pio->fstat & EMPTY_CYCLE)) {
         (void)pio->rxf[SM_CYCLE];
@@ -383,7 +433,7 @@ void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void
     }
     // So is the PIO's stall flag: one or more samples were lost.
     static bool __scratch_y("cia_poll_data") irq_pp, tod_pin;
-    if ((pio0->fdebug & STALL) || irq_pp != cia_bus_irq_push_pull || tod_pin != cia_bus_tod_pin) {
+    if ((pio0->fdebug & STALL_CYCLE) || (RISE_PIO->fdebug & STALL_RISE) || irq_pp != cia_bus_irq_push_pull || tod_pin != cia_bus_tod_pin) {
         irq_pp = cia_bus_irq_push_pull;
         tod_pin = cia_bus_tod_pin;
         __dmb();
@@ -428,10 +478,10 @@ static void __attribute__((noinline)) __not_in_flash_func(port_a)(const cia_t *c
     }
 }
 
-// One pass per cycle, the same for every cycle. It begins at the PHI2 rise
-// (cia_rise), when the access is known, does all it can, waits for the fall
-// (cia_cycle: the cycle's end, and a write's data), then shows the next
-// cycle's image and sets the ready flag: the read driver clears the flag at
+// One pass per cycle, the same for every cycle. It begins when the access
+// is known, CIA_BUS_SAMPLE_CLOCKS after the PHI2 rise (cia_rise, #247),
+// does all it can, waits for the fall (cia_cycle: the cycle's end, and a
+// write's data), then shows the next cycle's image and sets the ready flag: the read driver clears the flag at
 // the fall. In a cycle with a write the model's clock goes first, as nearly
 // always nothing in it depends on the data (cia_core_write_late()); only the
 // write itself and the pins are left for after the fall. TOD edges come after
@@ -583,13 +633,14 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     pio->irq = 1u << CIA_PIO_IRQ_MISSED;  // from before the loop
     pio->irq_force = 1u << CIA_PIO_IRQ_READY;
     resync();
-    pio->fdebug = STALL;
+    pio->fdebug = STALL_CYCLE;
+    RISE_PIO->fdebug = STALL_RISE;
 
     uint32_t chg = CIA_CORE_PORT_A;  // what is still to be shown or set
     for (;;) {
-        while (pio->fstat & EMPTY_RISE) {
+        while (RISE_PIO->fstat & EMPTY_RISE) {
         }
-        uint32_t s = pio->rxf[SM_RISE];
+        uint32_t s = RISE_PIO->rxf[SM_RISE];
     cycle:;
 #if CIA_BUS_TRACE
         const uint32_t t_start = DWT_CYCCNT;
@@ -765,9 +816,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             }
         }
 
-        behind = !(pio->fstat & EMPTY_RISE);
+        behind = !(RISE_PIO->fstat & EMPTY_RISE);
         if (behind) {
-            next = pio->rxf[SM_RISE];
+            next = RISE_PIO->rxf[SM_RISE];
         }
         if (!behind || (next & (CIA_S_CS | CIA_S_RW)) == CIA_S_RW) {
 #if CIA_BUS_TRACE
@@ -874,9 +925,10 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
         if (__builtin_expect(L.request, 0)) {
             watch = take_request(cia, &board, k.counters, k.ctrl);
             prev |= EDGE_OTHER;  // a TOD edge
-            if (pio->fdebug & STALL) {
+            if ((pio->fdebug & STALL_CYCLE) || (RISE_PIO->fdebug & STALL_RISE)) {
                 // Samples were lost.
-                pio->fdebug = STALL;
+                pio->fdebug = STALL_CYCLE;
+                RISE_PIO->fdebug = STALL_RISE;
                 cia_bus_stats.overruns++;
                 resync();
                 continue;

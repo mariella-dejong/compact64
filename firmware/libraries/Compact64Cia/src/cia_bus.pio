@@ -8,29 +8,48 @@
 
 .pio_version 1
 
+; The access. The 6510 drives A0 to A3 and R/~W only once AEC is high, and
+; ~CS comes from U301 after that: on the board ~CIA1 and ~CIA2 fall up to
+; about 114 ns after PHI2 rises (hardware/main-board/bus-timing.md, #247).
+; So the programs that need the access (cia_read, cia_rise here and
+; cia_bank on CIA 2) take their one sample of it CIA_BUS_SAMPLE_CLOCKS after
+; they see PHI2 high: the delays of the instructions at their labels `pre`
+; and `pre2` are set when the program is loaded (cia_bus_set_sample(), 40
+; clocks or 133 ns at 300 MHz). The PIO sees PHI2 and ~CS through the same
+; input synchroniser, so the sample shows the pins that many clocks after
+; the rise. ~CS stays low until AEC falls, after PHI0 falls.
+
 ; Read driver. The RX FIFO, used as four registers, holds the 16 CIA
 ; registers as the CPU prepared them for this cycle: entry n holds registers
 ; 4n to 4n + 3, register 4n in bits 0 to 7. IN base GPIO8, IN_COUNT 19:
 ; A0 to A3 in bits 0 to 3, R/~W in bit 17, ~CS in bit 18. OUT pins D0 to D7.
-; When PHI2 rises with ~CS low and R/~W high, drive the register that A0 to
+; With ~CS low and R/~W high in the sample, drive the register that A0 to
 ; A3 select until PHI2 falls. The CPU writes the image after the previous
 ; cycle and then sets interrupt flag 0 (CIA_PIO_IRQ_READY); a read waits for
 ; it, so the image only has to be ready by the 6510's data setup time, not
 ; when PHI2 rises. Without it by the time PHI2 falls, the read is not
 ; driven at all (never into the next cycle). The flag is cleared when PHI2
-; falls. jmp_pin PHI2; mov status: all ones while flag 0 is set.
+; falls. jmp_pin PHI2; mov status: all ones while flag 0 is set. A read
+; takes the image 71 clocks after it sees PHI2 high, whatever the sample
+; time: core 0 (cia_bus_watch_ports()) has until then to show port changes
+; (the delays at `post1` and `post2` are set with the sample time).
 .program cia_read
 .fifo txget
 .wrap_target
-    wait 1 gpio 24
-    mov osr, pins
+public pre:
+    wait 1 gpio 24 [31]     ; delays set at load time, see above
+public pre2:
+    nop [7]
+    mov osr, pins           ; the access
     out isr, 2              ; A1, A0: byte in the entry
     out y, 2                ; A3, A2: entry
     out null, 13
     out x, 1                ; R/~W
-    jmp !x done [31]        ; a write
+public post1:
+    jmp !x done [11]        ; a write
     out x, 1                ; ~CS
-    jmp x-- done [31]       ; not selected; a read waits 62 clocks in all, for core 0 (cia_bus_watch_ports())
+public post2:
+    jmp x-- done [12]       ; not selected; a read takes the image 71 clocks after the rise, for core 0
 read:
     mov x, status           ; the image of this cycle is written
     jmp !x not_ready
@@ -67,14 +86,17 @@ hold:
     push noblock
 .wrap
 
-; Rise sampler. When PHI2 rises, pushes one sample of GPIO0 to GPIO26
-; (IN_COUNT 27), taken when the read driver takes the address: A0 to A3,
-; R/~W, ~CS, CNT, SP, ~RESET and ~FLAG of this cycle's access. The CPU
-; starts on the cycle with it, half a cycle before PHI2 falls (only a write
-; also needs the cycle sampler's word, for its data).
+; Access sampler, on PIO2 (PIO0 has no room left). Pushes one sample of
+; GPIO0 to GPIO26 (IN_COUNT 27) per cycle, taken when the read driver takes
+; the access (see above): A0 to A3, R/~W, ~CS, CNT, SP, ~RESET and ~FLAG of
+; this cycle. The CPU starts on the cycle with it, before PHI2 falls (only a
+; write also needs the cycle sampler's word, for its data).
 .program cia_rise
 .wrap_target
-    wait 1 gpio 24
+public pre:
+    wait 1 gpio 24 [31]     ; delays set at load time, as for cia_read
+public pre2:
+    nop [7]
     mov isr, pins
     push noblock
     wait 0 gpio 24

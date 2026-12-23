@@ -104,6 +104,9 @@ typedef struct {
     int32_t cia_drive;    // CIA 2, 6510 traffic, cia_ports: percent of batches with a fast loader and a drive
                           //   on the serial bus (cia_drive.h); CLK and DATA in then follow the bus
     int32_t cia_bus_ns;   // ... ns from the end of a cycle to the C64's change on the bus (6526 T_PD and U1602)
+    int32_t cia_cs_at;    // ns after PHI2 rises at which ~CS falls (A0 to A3 and R/~W t_pla before), as on
+                          //   the board (#247); -1: as before, the address t_addr into phase 1
+    int32_t cia_cs_off;   // cia_cs_at >= 0: ns after PHI2 falls at which ~CS rises (negative: before it)
 } ex_params_t;
 
 typedef struct {

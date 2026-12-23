@@ -2,17 +2,18 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // Bus interface of the CIA controllers (U1501, U1601) on the RP2354B: the
-// 6510 reads and writes the 6526 model (cia6526.h) through two PIO state
+// 6510 reads and writes the 6526 model (cia6526.h) through three PIO state
 // machines, and core 1 steps the model once per PHI2 cycle.
 //
 //   PIO0 SM0 cia_read   drives D0 to D7 for a read, from a register image
 //                       the CPU writes into its RX FIFO registers
 //   PIO0 SM1 cia_cycle  pushes one sample of the bus pins per cycle, taken
 //                       just before PHI2 falls (a write's data)
-//   PIO0 SM2 cia_rise   pushes one sample per cycle when PHI2 rises: the
-//                       access (A0 to A3, R/~W, ~CS) and the other inputs
+//   PIO2 SM0 cia_rise   pushes one sample per cycle, CIA_BUS_SAMPLE_CLOCKS
+//                       after PHI2 rises: the access (A0 to A3, R/~W, ~CS)
+//                       and the other inputs
 //
-// Per cycle, core 1 starts when PHI2 rises: it applies the side effects of
+// Per cycle, core 1 starts when the access is known: it applies the side effects of
 // a read, or a write with the data from the fall, steps the model
 // (cia_core.h) and works out what PRA and PRB read (board->pins). Once
 // PHI2 has fallen it drives ~IRQ, writes the register image for the next
@@ -46,6 +47,20 @@ extern "C" {
 // PIO0 IRQ flag the read driver sets when it gives up on a read: the
 // loop's image was not ready by the fall (the read is not driven).
 #define CIA_PIO_IRQ_MISSED 1
+
+// When the access is sampled, in PIO clocks after PHI2 rises (2 to 64): on
+// the board ~CS can fall up to about 114 ns after the rise (#247,
+// hardware/main-board/bus-timing.md). 40 clocks are 133 ns at 300 MHz, the
+// clock of the CIA builds. 2 is about the sample at the rise of before #247.
+#ifndef CIA_BUS_SAMPLE_CLOCKS
+#define CIA_BUS_SAMPLE_CLOCKS 40
+#endif
+
+// Sets the delays of a program's instructions `pre` (a wait for PHI2 high)
+// and `pre2` (the one after it) so that the instruction after them samples
+// CIA_BUS_SAMPLE_CLOCKS after the wait sees PHI2 high. For a copy of the
+// program in RAM, before it is loaded; CIA 2's bank program uses it too.
+void cia_bus_set_sample(uint16_t *ins, unsigned pre, unsigned pre2);
 
 // Bits of the cycle sample (GPIO0 to GPIO26).
 #define CIA_S_D 0x000000FFu
