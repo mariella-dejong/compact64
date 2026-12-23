@@ -125,8 +125,8 @@ firmware build fails instead. It:
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
 - runs the host tests of the supervisor's start-up
-  (`make -C tools/supervisor/test`), and skips them with a warning on an
-  agent without `make` or `cc`;
+  (`make -C tools/supervisor/test`); an agent without `make` or `cc` fails
+  the build;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz, the supervisor and the clock synthesizer
   example (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
