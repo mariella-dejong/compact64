@@ -49,6 +49,7 @@ typedef struct {
     bool error_token;        // answer reads with an error token
     bool never_ready;
     bool stuck_busy;         // always answer 0x00 after a write
+    bool read_ahead;         // after a CMD18 past the end: data bytes, then OUT_OF_RANGE on CMD12
     // Bus
     uint32_t hz;
     uint64_t ns;             // simulated time, from the clocks
@@ -226,8 +227,16 @@ static void model_command(card_model_t *m) {
         m->multi = false;
         m->out_len = m->out_head = 0;
         model_put(m, 0xff);  // stuff byte
-        model_put(m, 0xff);
-        model_put(m, idle);
+        if (m->read_ahead && m->multi_lba >= m->blocks) {
+            // A card that read ahead past the last block: two more bytes
+            // of data, then R1 with the parameter error bit (OUT_OF_RANGE).
+            model_put(m, 0x12);
+            model_put(m, 0x34);
+            model_put(m, (uint8_t)(idle | 0x40));
+        } else {
+            model_put(m, 0xff);
+            model_put(m, idle);
+        }
         model_put(m, 0x00);  // busy
         break;
     case 24:

@@ -94,6 +94,17 @@ static void test_init(model_kind_t kind, uint32_t blocks, c64sd_type_t want) {
     CHECK_EQ(c64sd_read(&card, blocks - 1, in, 1), C64SD_OK);
     CHECK_EQ(c64sd_read(&card, blocks - 1, in, 2), C64SD_ERR_RANGE);
     CHECK_EQ(c64sd_read(&card, blocks, in, 1), C64SD_ERR_RANGE);
+    // A multi-block read that ends at the last block: a card that read
+    // ahead answers CMD12 with OUT_OF_RANGE after a few data bytes, and
+    // the blocks are still good (SD specification 4.3.3).
+    m.read_ahead = true;
+    CHECK_EQ(c64sd_write(&card, blocks - 3, out, 3), C64SD_OK);
+    memset(in, 0, sizeof(in));
+    CHECK_EQ(c64sd_read(&card, blocks - 3, in, 3), C64SD_OK);
+    CHECK(!memcmp(in, out, 3 * 512));
+    CHECK_EQ(c64sd_read(&card, 100, in, 9), C64SD_OK);
+    CHECK(!memcmp(in, out, sizeof(in)));
+    m.read_ahead = false;
     // A block with a bad CRC is read again; twice bad is an error.
     m.corrupt_reads = 1;
     CHECK_EQ(c64sd_read(&card, 100, in, 9), C64SD_OK);
