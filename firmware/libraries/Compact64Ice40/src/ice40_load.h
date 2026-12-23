@@ -18,16 +18,23 @@
 //      the HX1K in the data sheet, the technical note asks 1200 us for all
 //      devices; ICE40_CLEAR_US is 1200 us. CDONE must be low now.
 //   4. SPI_SS high, 8 dummy clocks, SPI_SS low.
-//   5. The whole image without a pause, most significant bit first. The
-//      iCE40 samples SPI_SI on the rising edge of SPI_SCK and the data
-//      changes on the falling edge: SPI mode 3 (CPOL 1, CPHA 1), at 1 to
-//      25 MHz (fMAX, write), clock high and low each at least 20 ns
-//      (tCCLKH, tCCLKL).
-//   6. SPI_SS high, at least 100 more clocks; CDONE must then be high. The
-//      loader goes on clocking for up to ICE40_CDONE_US if it is not, so
-//      that a slow pull-up on CDONE is not taken for a failure.
+//   5. The whole image without a pause, most significant bit first, with
+//      SPI_SS held low. The iCE40 samples SPI_SI on the rising edge of
+//      SPI_SCK and the data changes on the falling edge: SPI mode 3 (CPOL 1,
+//      CPHA 1), at 1 to 25 MHz (fMAX, write), clock high and low each at
+//      least 20 ns (tCCLKH, tCCLKL).
+//   6. At least 100 more clocks with SPI_SS still low, then SPI_SS high;
+//      CDONE must then be high. The loader goes on clocking for up to
+//      ICE40_CDONE_US if it is not, so that a slow pull-up on CDONE is not
+//      taken for a failure.
 //   7. At least 49 more clocks after CDONE is high (tDONE_IO): then the
 //      configuration pins become user I/O too.
+//
+// The note is not consistent about SPI_SS in step 6: figure 13.2 shows it
+// high during the 100 clocks, but table A.1 ("hold previous SPI_SS state,
+// no toggle") and the sample code of appendix A keep it low until the 100
+// clocks are sent and raise it before CDONE is read. The loader follows
+// appendix A.
 //
 // The image goes out by DMA from SPI hardware, so that the clock does not
 // stop while the processor handles an interrupt (step 5 asks for an
