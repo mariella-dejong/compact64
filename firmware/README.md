@@ -43,8 +43,10 @@ FREQ=300 BOARD=weact firmware/build.sh cia1-usbhost  # CIA 1 with the USB keyboa
 `cia1-usbhost` uses the core's "Adafruit TinyUSB Host (native)" USB stack:
 the USB port is a host, so the build has no USB serial (its bench console
 and uploads are in [bench/README.md](bench/README.md), CIA 1's USB host).
-The pipeline does not build it yet, as the Adafruit TinyUSB library itself
-compiles with warnings.
+The core's Adafruit TinyUSB library warns in its own sources and in a
+header (`cdc_host.h`). Our files include it only through
+`cia/tinyusb.h`, which turns that header's warning off around the include.
+The pipeline ignores the library's own warnings and fails on any other.
 
 **Launcher hotkey.** `cia1-usbhost` watches the USB keyboard for **Alt + F12**
 (either Alt key) and sets bit 0 of the link's `EVENTS` register (0x09,
@@ -104,9 +106,10 @@ agents, with arduino-pico 6.3.2. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - runs the host test of the launcher hotkey and the link's `EVENTS`
   register (`make -C tools/link/test`);
-- builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz and the exerciser at 250 MHz, each for the RP2354B board and the
-  WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
+- builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1`, `cia2` and
+  `cia1-usbhost`) at 300 MHz and the exerciser at 250 MHz, each for the
+  RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on
+  any compiler warning outside the core's Adafruit TinyUSB library;
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example

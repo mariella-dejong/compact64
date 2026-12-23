@@ -47,7 +47,7 @@
 // CIA 1 with the USB host (#228): the USB port is the keyboard's, so the
 // bench's console is a UART through the exerciser (its `dut` command), on
 // GPIO42 (TX) and GPIO43 (RX), which U1501 leaves free on the board too.
-#include <Adafruit_TinyUSB.h>
+#include "tinyusb.h"  // Adafruit_TinyUSB.h without its header warnings
 #define CONSOLE Serial2
 #define CONSOLE_TX 42
 #define CONSOLE_RX 43

@@ -22,7 +22,7 @@
 
 #if CIA_USB_HOST
 
-#include <Adafruit_TinyUSB.h>
+#include "tinyusb.h"  // Adafruit_TinyUSB.h without its header warnings
 #include <string.h>
 
 #include "c64cia_pins.h"
