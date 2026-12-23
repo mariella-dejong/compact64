@@ -1,0 +1,56 @@
+U301 timing, iCE40HX1K-VQ100, ~CASRAM delay chain of 15 LUTs, nextpnr seed 1
+Delays in ns from pin to pin of U301 (IceStorm model, I/O buffers included), min..max.
+Paths through the heartbeat counter are not included.
+
+Worst delay to each output, and the input it comes from:
+  aec_n_oe     8.69  from aec
+  n_aec        8.72  from aec
+  n_coloram   13.24  from a12
+  gr_w        11.99  from a12
+  n_charom    13.34  from a12
+  n_kernal    11.47  from aec
+  n_basic     10.94  from aec
+  n_casram    30.50  from aec
+  n_cia2      13.14  from a12
+  n_cia1      13.09  from a12
+  n_vic       12.35  from a12
+  n_roml      11.96  from a14
+  n_romh      11.67  from aec
+  n_io1       13.98  from a12
+  n_io2       13.95  from a12
+  n_sid       12.84  from a12
+  caec         8.97  from pla_enable
+  rdy          9.38  from pla_enable
+  n_buf_oe     8.12  from pla_enable
+  (n_casram: through the delay chain; its short paths are below.)
+
+Selected paths:
+  aec        -> aec_n_oe     6.92 ..   8.69
+  aec        -> n_aec        6.94 ..   8.72
+  ba         -> rdy          6.55 ..   8.18
+  n_dma      -> rdy          6.33 ..   7.87
+  aec        -> caec         6.48 ..   8.12
+  n_cas      -> gr_w         7.38 ..   9.26
+  pla_enable -> n_buf_oe     6.48 ..   8.12
+
+~CASRAM:
+  n_cas -> n_casram, through the chain:    19.66 ..  26.30
+  va4   -> n_casram, short path only:      9.10 ..  12.66
+  va5   -> n_casram, short path only:      9.18 ..  12.64
+  n_va14-> n_casram, short path only:      9.15 ..  11.67
+  aec   -> n_casram, short path only:      9.68 ..  13.67
+  a12   -> n_casram, short path only:     10.26 ..  13.55
+  a13   -> n_casram, short path only:      9.48 ..  13.49
+  a14   -> n_casram, short path only:      9.66 ..  13.53
+  a15   -> n_casram, short path only:      9.61 ..  13.48
+  r_w   -> n_casram, short path only:      9.12 ..  12.76
+  n_game-> n_casram, short path only:      9.12 ..  13.04
+  n_exrom-> n_casram, short path only:      9.19 ..  12.89
+  At the board, with U303 (1.5 to 6.0 ns): ~CAS -> ~CASRAM 21.2 .. 32.3 ns (requirement 20 .. 35)
+
+Utilisation (nextpnr):
+  ICESTORM_LC: 89/   1280     6%
+  SB_IO: 42/     72    58%
+  SB_GB: 1/      8    12%
+
+Built with: Yosys 0.72+34, nextpnr-0.11.1-218-g0989c9d4
