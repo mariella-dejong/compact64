@@ -184,7 +184,9 @@ def cmd_sweep(args):
             row[f"{name}_err"] = err
         rows.append(row)
         bad = {k: v[1] for k, v in checks.items() if v[1]}
-        print(f"{args.param}={value:<6} valid={row['valid']} errors={summary.get('errors')} {bad or ''}")
+        dut_text = " ".join(f"{k[4:]}={v}" for k, v in dut_columns(args, stats).items())
+        print(f"{args.param}={value:<6} valid={row['valid']} errors={summary.get('errors')} "
+              f"{dut_text} {bad or ''}".rstrip(), flush=True)
     write_csv(args.csv, rows)
 
 

@@ -62,12 +62,12 @@ static void start_tod(unsigned hz) {
 }
 
 static void print_info() {
-    Serial.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s\n", board_name,
+    Serial.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s sample=%u\n", board_name,
                   BENCH ? "bench" : "board",
                   (unsigned long)rp2040.f_cpu(), (unsigned)vreg_get_voltage(), (unsigned long)qmi_hw->m[0].timing,
                   model == CIA_MODEL_6526 ? "6526" : "8521", tod_hz ? (tod_hz == 50 ? "50" : "60") : "pin",
                   tod_hz ? "hz" : "", cia_bus_irq_push_pull ? "pp" : "od",
-                  cia_bus_serial_push_pull ? "pp" : "od");
+                  cia_bus_serial_push_pull ? "pp" : "od", (unsigned)CIA_BUS_SAMPLE_CLOCKS);
 }
 
 static void print_stats() {

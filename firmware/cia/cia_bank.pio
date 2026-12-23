@@ -10,9 +10,10 @@
 ; end of a write to PRA or DDRA, as a 6526's port does, so that the VIC-II's
 ; fetch in the next phi1 is from the new bank: U1401 needs the bank about
 ; 160 ns after the fall, and the bus loop on core 1 sets the port lines
-; hundreds of ns later. The access is known at the rise, as for cia_rise
-; (cia_bus.pio), so that little is left to do after the fall: D1 and D0 of
-; the write pick the entry of the RX FIFO, used as four registers, with the
+; hundreds of ns later. The access is sampled once ~CS is valid, as in
+; cia_rise (cia_bus.pio: CIA_BUS_SAMPLE_CLOCKS after PHI2 rises, set at load
+; time with the delays at `pre` and `pre2`, #247), so that little is left to
+; do after the fall: D1 and D0 of the write pick the entry of the RX FIFO, used as four registers, with the
 ; pin directions (1 pulls the line low) after the write: bits 0 and 1 for a
 ; write to PRA (DDRA and not D), bits 2 and 3 for one to DDRA (D and not
 ; PRA). The CPU keeps them up to date after every write to either and after
@@ -22,7 +23,10 @@
 .fifo txget
 .wrap_target
 top:
-    wait 1 gpio 24
+public pre:
+    wait 1 gpio 24 [31]     ; delays set at load time
+public pre2:
+    nop [7]
     mov osr, pins           ; the access
     out null, 8             ; D0 to D7: not valid yet
     out x, 1                ; A0

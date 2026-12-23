@@ -463,9 +463,29 @@ the firmware is; a released line is checked after `cia_settle`.
 | `cia_pin_setup` | 300 | ... ns before `PHI2` rises from which a read of PRA or PRB must show a change (T_PS) |
 | `cia_drive` | 0 | CIA 2, 6510 traffic, `cia_ports 1`: percent of batches with a fast loader and a drive on the serial bus (see above) |
 | `cia_bus_ns` | 1000 | ... ns from the end of a cycle in which CIA 2 changes its serial outputs to the change on CLK and DATA in |
+| `cia_cs_at` | 114 | ns after `PHI2` rises at which `~CS` falls, A0 to A3 and `R/~W` `t_pla` before it, as on the board (#247, see below); -1: as before #247, the address `t_addr` into the first half of the cycle and `~CS` `t_pla` later |
+| `cia_cs_off` | -14 | `cia_cs_at` 0 or more: ns after `PHI2` falls at which `~CS` rises again (negative: before the fall) |
 
 `half_ns`, `t_addr`, `t_pla`, `t_dv`, `t_dhold`, `t_setup`, `t_pre_start`,
-`t_pre_end`, `speed`, `cycles` and the sample mode work as in U1401 mode.
+`t_pre_end`, `speed`, `cycles` and the sample mode work as in U1401 mode
+(`t_addr` only with `cia_cs_at` -1).
+
+**`~CS` after the rise (#247):** on the board the 6510 drives its address
+only once AEC is high, and U301 decodes `~CIA1` and `~CIA2` from it, so
+`~CS` falls up to about 114 ns after `PHI2` rises (the worst case of
+`hardware/main-board/bus-timing.md`, #241), and rises again when AEC falls,
+up to about 14 ns before `PHI2` falls. In the first half of the cycle the
+VIC-II has the bus: A0 to A3 then carry its address and `R/~W` is high. The
+default `cia_cs_at` and `cia_cs_off` play that. Until #247 the bench set the
+address and `~CS` in the first half of the cycle, and the controllers took
+their one look at the access when `PHI2` rose. They now look
+`CIA_BUS_SAMPLE_CLOCKS` (40, 133 ns at 300 MHz) after the rise
+(`firmware/libraries/Compact64Cia/src/cia_bus.h`; the DUT's `info` shows it as
+`sample`), and still take the register image for a read 71 clocks after the
+rise, as core 0's port watcher expects. `bench.py sweep cia_cs_at` finds the
+latest `~CS` that still works; a build with
+`DEFS=CIA_BUS_SAMPLE_CLOCKS=2` looks at the rise, about as before, for a
+comparison: it should pass with `cia_cs_at` -1 and fail with the default.
 
 **Running:** give `bench.py` `--mode cia`:
 
@@ -614,8 +634,9 @@ board; the custom glue IC of later boards has quirks that this board does
 not need). The bus loop sets the port lines 400 to 600 ns after `PHI2`
 falls, too late for that fetch: U1401 needs the bank within about 160 ns
 (see step 9 of [Running](#running)). So a state machine on PIO1 sets
-`~VA14` and `~VA15` itself (`firmware/cia/cia_bank.pio`). At the rise it
-looks whether the access is a write to PRA or DDRA; when `PHI2` falls, D1
+`~VA14` and `~VA15` itself (`firmware/cia/cia_bank.pio`). After the rise,
+when the read driver looks at the access (#247), it looks whether it is a
+write to PRA or DDRA; when `PHI2` falls, D1
 and D0 of the write pick one of four words: the lines to pull low after the
 write. The bank lines then follow 50 ns after the fall, at 100 % and 110 %.
 These are falling edges. On the board the 4.7k pull-ups to +5V add about
