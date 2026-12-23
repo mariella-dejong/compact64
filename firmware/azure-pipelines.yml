@@ -12,6 +12,8 @@
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
 #                        generated register header matches the README
+#   (not published)      the example of the SD card library Compact64Sd
+#                        (#96), built so that the library compiles
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
@@ -47,6 +49,8 @@ trigger:
       - tools/clock/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
 
 pr:
   branches:
@@ -63,6 +67,8 @@ pr:
       - tools/clock/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
 
 pool:
   name: linux-x64
@@ -125,6 +131,11 @@ stages:
 
           - bash: |
               set -euo pipefail
+              tools/sd/test/run.sh
+            displayName: Host tests of the SD card library
+
+          - bash: |
+              set -euo pipefail
               # The Arduino tools don't run pioasm, so the generated headers are
               # in the repository. Check that they match their .pio sources.
               DATA_DIR=$(arduino-cli config get directories.data 2>/dev/null || echo "${HOME}/.arduino15")
@@ -170,7 +181,8 @@ stages:
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
                       clocksynth:rp2354b: clocksynth:weact:
-                      supervisor:rp2354b: supervisor:weact:)
+                      supervisor:rp2354b: supervisor:weact:
+                      sdcard:rp2354b: sdcard:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
