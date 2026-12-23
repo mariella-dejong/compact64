@@ -28,8 +28,7 @@
 # was turned on by mistake.
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`,
-# `make` and a C compiler (`cc`) on PATH. An agent without `make` or `cc`
-# skips the host tests with a warning, until the agent images have them.
+# `make` and a C compiler (`cc`) on PATH; the host tests fail without them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -154,8 +153,8 @@ stages:
           - bash: |
               set -euo pipefail
               if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
-                echo "##vso[task.logissue type=warning]No make or cc on this agent: host tests skipped"
-                exit 0
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
               fi
               # The supervisor's start-up state machine against a model of
               # the board (#48); a few seconds.
