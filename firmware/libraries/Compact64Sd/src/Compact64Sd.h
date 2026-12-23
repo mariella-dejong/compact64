@@ -12,6 +12,7 @@
 #include "c64sd_card.h"
 #include "c64sd_detect.h"
 #include "c64sd_disk.h"
+#include "c64sd_lock.h"
 #include "c64sd_rp2350.h"
 #include "c64set.h"
 #include "fatfs/ff.h"

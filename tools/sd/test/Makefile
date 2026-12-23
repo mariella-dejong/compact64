@@ -9,11 +9,11 @@
 LIB := ../../../firmware/libraries/Compact64Sd/src
 SAN ?= -fsanitize=address,undefined
 CFLAGS ?= -O1 -g
-CFLAGS += -std=c11 -Wall -Wextra -Werror $(SAN) -I$(LIB) -DC64SD_MKFS=1
+CFLAGS += -std=c11 -Wall -Wextra -Werror $(SAN) -I$(LIB) -DC64SD_MKFS=1 -DC64SD_LOCK_TIMEOUT_MS=50 -pthread
 OUT := build
 
 LIBSRC := $(LIB)/c64img.c $(LIB)/c64set.c $(LIB)/c64sd_detect.c $(LIB)/c64sd_card.c \
-          $(LIB)/c64sd_disk.c $(LIB)/c64media.c $(LIB)/fatfs/ff.c $(LIB)/fatfs/ffunicode.c
+          $(LIB)/c64sd_disk.c $(LIB)/c64sd_lock.c $(LIB)/c64media.c $(LIB)/fatfs/ff.c $(LIB)/fatfs/ffunicode.c
 HDRS := $(wildcard $(LIB)/*.h $(LIB)/fatfs/*.h) check.h images.h card_model.h
 
 all: test

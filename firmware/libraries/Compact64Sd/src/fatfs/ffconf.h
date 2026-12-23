@@ -6,7 +6,8 @@
 
 /* Compact 64 (#96): changed from the R0.16 defaults, see README.md in this
 /  folder: FF_USE_MKFS (only for the host tests), FF_USE_LABEL, FF_CODE_PAGE,
-/  FF_USE_LFN, FF_LFN_UNICODE, FF_FS_EXFAT, FF_FS_NORTC, FF_NORTC_YEAR. */
+/  FF_USE_LFN, FF_LFN_UNICODE, FF_FS_EXFAT, FF_FS_NORTC, FF_NORTC_YEAR,
+/  FF_FS_REENTRANT, FF_FS_TIMEOUT. */
 #ifndef C64SD_MKFS
 #define C64SD_MKFS	0
 #endif
@@ -120,7 +121,7 @@
 */
 
 
-#define FF_USE_LFN		1
+#define FF_USE_LFN		2
 #define FF_MAX_LFN		255
 /* The FF_USE_LFN switches the support for LFN (long file name).
 /
@@ -299,8 +300,11 @@
 /      lock control is independent of re-entrancy. */
 
 
-#define FF_FS_REENTRANT	0
-#define FF_FS_TIMEOUT	1000
+#define FF_FS_REENTRANT	1
+#ifndef C64SD_LOCK_TIMEOUT_MS
+#define C64SD_LOCK_TIMEOUT_MS	1000u	/* as in ../c64sd_lock.h */
+#endif
+#define FF_FS_TIMEOUT	C64SD_LOCK_TIMEOUT_MS	/* in ms (../c64sd_lock.c) */
 /* The option FF_FS_REENTRANT switches the re-entrancy (thread safe) of the FatFs
 /  module itself. Note that regardless of this option, file access to different
 /  volume is always re-entrant and volume control functions, f_mount(), f_mkfs()

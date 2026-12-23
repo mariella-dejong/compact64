@@ -17,14 +17,16 @@ its original layout and comments. The changes:
 | `FF_USE_MKFS` | 0 | `C64SD_MKFS`, default 0 | The host tests format their volumes (`-DC64SD_MKFS=1`); the firmware does not format cards |
 | `FF_USE_LABEL` | 0 | 1 | The volume label, for the selection UI (#97) |
 | `FF_CODE_PAGE` | 932 | 437 | Short names in the US code page, as PCs write them |
-| `FF_USE_LFN` | 0 | 1 | Long file names, in a static buffer (the supervisor uses the card from one task) |
+| `FF_USE_LFN` | 0 | 2 | Long file names, with the work buffer on the stack: about 1.1 KB per call ((`FF_MAX_LFN` + 1) x 2 bytes and 608 bytes for exFAT). FatFs refuses the static buffer with `FF_FS_REENTRANT` |
 | `FF_LFN_UNICODE` | 0 | 2 | File names in UTF-8 |
 | `FF_FS_EXFAT` | 0 | 1 | Cards over 32 GB come with exFAT (#96) |
 | `FF_FS_NORTC`, `FF_NORTC_YEAR` | 0, 2025 | 1, 2026 | The supervisor has no clock; written files get 2026-01-01 |
+| `FF_FS_REENTRANT`, `FF_FS_TIMEOUT` | 0, 1000 | 1, `C64SD_LOCK_TIMEOUT_MS` (1000 ms) | Both cores of the supervisor use the card (#99); every call takes the SD card lock of `../c64sd_lock.h` and returns `FR_TIMEOUT` after waiting this long |
 
 `ffsystem.c` (memory and mutex functions) and the example `diskio.c` are
-left out: neither is needed with this configuration, and the disk
-functions are in `../c64sd_disk.c`.
+left out: the mutex functions are in `../c64sd_lock.c`, no memory functions
+are needed with this configuration, and the disk functions are in
+`../c64sd_disk.c`.
 
 To update: fetch the new archive, copy the same files, carry the changes
 above over into the new `ffconf.h`, record the version and checksum here,
