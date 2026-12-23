@@ -1,0 +1,36 @@
+; SPDX-License-Identifier: Apache-2.0
+; SPDX-FileCopyrightText: 2026 Compact 64 contributors
+;
+; U301 mode of the exerciser (u301.c): one edge on one input of U301 and
+; four samples of 32 GPIOs after it, one per clock. PIO2, GPIO base 0 or 16.
+; OUT pins: the input under test (one pin). IN base: the GPIO base, 32
+; pins, autopush at 32 bits, without the input synchroniser.
+;
+; Generated header: pioasm -v 1 -o c-sdk u301.pio u301.pio.h (the Arduino
+; tools do not run pioasm; see firmware/README.md).
+;
+; Per trial the CPU pushes three words: the level after the edge (bit 0),
+; the clocks to hold the level before it, and k. The edge is at clock 0,
+; the samples at clocks k + 2 to k + 5.
+
+.pio_version 1
+
+.program u301_edge
+.wrap_target
+    pull block
+    mov y, osr              ; the level after the edge
+    mov pins, ~y            ; the level before it
+    pull block
+    mov x, osr
+settle:
+    jmp x-- settle
+    pull block
+    mov x, osr              ; k
+    mov pins, y             ; the edge: clock 0
+delay:
+    jmp x-- delay           ; clocks 1 to k + 1
+    in pins, 32             ; clock k + 2
+    in pins, 32
+    in pins, 32
+    in pins, 32             ; clock k + 5
+.wrap
