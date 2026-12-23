@@ -9,13 +9,15 @@
 //                       the CPU writes into its RX FIFO registers
 //   PIO0 SM1 cia_cycle  pushes one sample of the bus pins per cycle, taken
 //                       just before PHI2 falls (a write's data)
-//   PIO2 SM0 cia_rise   pushes one sample per cycle, CIA_BUS_SAMPLE_CLOCKS
-//                       after PHI2 rises: the access (A0 to A3, R/~W, ~CS)
-//                       and the other inputs
+//   PIO2 SM0 cia_rise   pushes two samples per cycle: one when PHI2 rises
+//                       (CNT, SP, ~RESET, ~FLAG, TOD), one
+//                       CIA_BUS_SAMPLE_CLOCKS after it (the access: A0 to
+//                       A3, R/~W, ~CS)
 //
-// Per cycle, core 1 starts when the access is known: it applies the side effects of
-// a read, or a write with the data from the fall, steps the model
-// (cia_core.h) and works out what PRA and PRB read (board->pins). Once
+// Per cycle, core 1 starts at the rise with the model's clock where the
+// access cannot change it, and when the access is known it applies the side
+// effects of a read, or a write with the data from the fall, steps the rest
+// of the model (cia_core.h) and works out what PRA and PRB read (board->pins). Once
 // PHI2 has fallen it drives ~IRQ, writes the register image for the next
 // cycle and sets the ready flag (the read driver clears it at the fall).
 // That has to be done before the 6510 latches the data of a read in the
@@ -51,7 +53,8 @@ extern "C" {
 // When the access is sampled, in PIO clocks after PHI2 rises (2 to 64): on
 // the board ~CS can fall up to about 114 ns after the rise (#247,
 // hardware/main-board/bus-timing.md). 40 clocks are 133 ns at 300 MHz, the
-// clock of the CIA builds. 2 is about the sample at the rise of before #247.
+// clock of the CIA builds. 2 is about the sample at the rise of before #247
+// (the bus loop then still gets the access 4 clocks after the rise).
 #ifndef CIA_BUS_SAMPLE_CLOCKS
 #define CIA_BUS_SAMPLE_CLOCKS 40
 #endif

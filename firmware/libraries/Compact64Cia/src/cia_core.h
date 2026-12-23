@@ -23,7 +23,7 @@
 // stays in the cia_t, whose timers and interrupt fields are not used, but
 // for the copies that cia_tod_tick() and the TOD writes look at.
 //
-// Per cycle, in this order: one access at most (cia_core_read_effects(), or
+// Per cycle, in this order (but see cia_core_before_clock()): one access at most (cia_core_read_effects(), or
 // a write that cia_core_write_first() names: cia_core_write()), the CNT and
 // ~FLAG edges (cia_core_cnt(), cia_core_flag()), cia_core_clock(), any other
 // write (cia_core_write_late(), with cia_core_before() from before the
@@ -595,6 +595,55 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
         chg |= CIA_CORE_LEVELS;
     }
     return chg;
+}
+
+// The clock before the access (the bus loop starts at the PHI2 rise, before
+// it knows the access, #247): in a cycle without a CNT or ~FLAG edge,
+// cia_core_clock() may run first, after cia_core_save(). Only a read of ICR,
+// and a write that cia_core_write_first() may name (to a timer's latch or
+// control register), have to come before the clock: then the caller puts
+// the core back (cia_core_restore()) and runs the cycle in the order above.
+// Every other access can follow the clock: the effects of a read (TOD only)
+// have nothing to do with it, and a write goes late (cia_core_write_late(),
+// with cia_core_saved_before()).
+typedef struct {
+    uint32_t counters, pipes, feed, ctrl, b_counts, toggles, sr_out;  // all that the clock changes
+    bool sdr_full;
+} cia_core_saved_t;
+
+CIA_INLINE void cia_core_save(cia_core_saved_t *v, const cia_core_t *k, const cia_t *cia) {
+    v->counters = k->counters;
+    v->pipes = k->pipes;
+    v->feed = k->feed;
+    v->ctrl = k->ctrl;
+    v->b_counts = k->b_counts;
+    v->toggles = k->toggles;
+    v->sr_out = k->sr_out;
+    v->sdr_full = cia->sdr_full;
+}
+
+CIA_INLINE void cia_core_restore(cia_core_t *k, cia_t *cia, const cia_core_saved_t *v) {
+    k->counters = v->counters;
+    k->pipes = v->pipes;
+    k->feed = v->feed;
+    k->ctrl = v->ctrl;
+    k->b_counts = v->b_counts;
+    k->toggles = v->toggles;
+    k->sr_out = v->sr_out;
+    cia->sdr_full = v->sdr_full;
+}
+
+CIA_INLINE bool cia_core_before_clock(unsigned reg, bool write) {
+    if (!write) {
+        return reg == CIA_ICR;
+    }
+    return (reg >= CIA_TALO && reg <= CIA_TBHI) || reg == CIA_CRA || reg == CIA_CRB;
+}
+
+// cia_core_before() as it was at cia_core_save().
+CIA_INLINE cia_core_before_t cia_core_saved_before(const cia_core_saved_t *v) {
+    const cia_core_before_t b = {v->pipes, v->ctrl, v->sr_out};
+    return b;
 }
 
 // Output mode: the CIA drives CNT and SP, as CIA_CORE_CNT and CIA_CORE_SP in

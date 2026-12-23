@@ -86,18 +86,24 @@ hold:
     push noblock
 .wrap
 
-; Access sampler, on PIO2 (PIO0 has no room left). Pushes one sample of
-; GPIO0 to GPIO26 (IN_COUNT 27) per cycle, taken when the read driver takes
-; the access (see above): A0 to A3, R/~W, ~CS, CNT, SP, ~RESET and ~FLAG of
-; this cycle. The CPU starts on the cycle with it, before PHI2 falls (only a
-; write also needs the cycle sampler's word, for its data).
+; Rise and access sampler, on PIO2 (PIO0 has no room left). Pushes two
+; samples of GPIO0 to GPIO26 (IN_COUNT 27) per cycle. The first right when
+; it sees PHI2 high: CNT, SP, ~RESET, ~FLAG and the TOD pin of this cycle
+; (A0 to A3, R/~W and ~CS are not valid yet). With it the CPU starts on the
+; cycle: on what does not need the access, as the model's clock. The second
+; when the read driver takes the access (see above; the first push and the
+; instruction before it take 4 clocks, so not sooner than that): A0 to A3,
+; R/~W and ~CS. Only a write also needs the cycle sampler's word, for its
+; data.
 .program cia_rise
 .wrap_target
+    wait 1 gpio 24
+    mov isr, pins           ; the rise word
 public pre:
-    wait 1 gpio 24 [31]     ; delays set at load time, as for cia_read
+    push noblock [31]       ; delays set at load time, as for cia_read
 public pre2:
     nop [7]
-    mov isr, pins
+    mov isr, pins           ; the access word
     push noblock
     wait 0 gpio 24
 .wrap
