@@ -329,16 +329,52 @@ static void test_handover(uint32_t ep) {
     CHECK_EQ(c64msc_read(&rig.msc, 0, 0, small, 64), -1);
     c64msc_allow(&rig.msc, true);
     CHECK_EQ(c64msc_poll(&rig.msc), C64MSC_USB);
+    CHECK(!c64msc_ready(&rig.msc, &att));
+    CHECK(att);
+
+    // Withdrawn while the PC has the volume mounted and prevents removal:
+    // the PC keeps it, however quiet, until it allows removal.
+    c64msc_prevent(&rig.msc, true);
+    c64msc_allow(&rig.msc, false);
+    CHECK_EQ(poll_for(5 * C64MSC_QUIET_MS), C64MSC_USB);
+    CHECK(c64msc_pc_holds(&rig.msc));
+    CHECK(c64msc_ready(&rig.msc, &att));
+    c64msc_prevent(&rig.msc, false);  // unmounted on the PC
+    CHECK(!c64msc_pc_holds(&rig.msc));
+    CHECK_EQ(poll_for(C64MSC_QUIET_MS + 50), C64MSC_FIRMWARE);
+    CHECK(rig.mounted);
+    c64msc_allow(&rig.msc, true);
+    CHECK_EQ(c64msc_poll(&rig.msc), C64MSC_USB);
+    CHECK(!c64msc_ready(&rig.msc, &att));
+    CHECK(!c64msc_pc_holds(&rig.msc));  // a new handover starts without the PC's prevent
+    // Taken back by the user although the PC prevents removal: at once,
+    // with what the PC has sent written out; the PC does not get it again
+    // until it is plugged in again.
+    c64msc_prevent(&rig.msc, true);
+    c64msc_allow(&rig.msc, false);
+    fill(small, 512, 6);
+    CHECK_EQ(c64msc_write(&rig.msc, 100001, 0, small, 512), 512);
+    c64msc_take_back(&rig.msc);
+    CHECK_EQ(c64msc_poll(&rig.msc), C64MSC_FIRMWARE);
+    CHECK(!c64msc_pc_holds(&rig.msc));
+    CHECK(!memcmp(rig.model.mem + 512u * 100001, small, 512));
+    fill(small, sizeof(small), 4);
+    c64msc_allow(&rig.msc, true);
+    CHECK_EQ(poll_for(100), C64MSC_FIRMWARE);
+    c64msc_host(&rig.msc, false);
+    CHECK_EQ(c64msc_poll(&rig.msc), C64MSC_FIRMWARE);
+    pc_attach();
+    CHECK_EQ(rig.msc.owner, C64MSC_USB);
 
     // The card comes out while the PC has it.
     c64msc_card(&rig.msc, NULL);
     CHECK_EQ(c64msc_poll(&rig.msc), C64MSC_NO_CARD);
     CHECK(!c64msc_ready(&rig.msc, &att));
-    CHECK_EQ(rig.acquires, 6);
+    CHECK_EQ(rig.acquires, 8);
     // In again: the firmware first, then the PC, with a new unit attention.
     c64msc_card(&rig.msc, &rig.dev);
     CHECK_EQ(c64msc_poll(&rig.msc), C64MSC_USB);
-    CHECK_EQ(rig.acquires, 7);
+    CHECK_EQ(rig.acquires, 9);
     CHECK(!c64msc_ready(&rig.msc, &att));
     CHECK(att);
     // Card out while the firmware has it: a forced release.
