@@ -1925,11 +1925,15 @@ The supervisor (U1301) programs and controls the controller:
   the controller's flash over SWD; this also works on a blank chip.
 - **Link:** both microcontrollers share I2C0 on GPIO40 and GPIO41.
 
-Intended start-up order, for the firmware: the supervisor releases `RUN`
-while the other rails are still off; the controller loads the ROM images
-from the EEPROM (which is on `+3V3`) and reports over I2C that it is ready;
-only then does the supervisor turn on the other rails. The 6510 then starts
-with its memory already in place.
+Start-up order, for the firmware: the supervisor turns on the other rails
+first and releases `RUN` only once they are up, with `~RESET` still held
+low. The controller then loads the ROM images from the EEPROM (which is on
+`+3V3`) and reports over I2C that it is ready, and only then does the
+supervisor release `~RESET`. The 6510 then starts with its memory already
+in place. Releasing `RUN` before the rails would let a controller that
+drives a pin too early, such as `COLORD0` to `COLORD3`, feed current into
+the unpowered VIC-II; the rule below still holds as a second line of
+defence.
 
 ### Power and back-feeding
 
