@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Compact 64 contributors
 #
 # Host tests of the supervisor's start-up state machine
-# (firmware/supervisor/startup.c) against a model of the board.
+# (firmware/supervisor/startup.c) against a model of the board, and of the
+# launcher's supervisor side (launch.c, u1401_load.c, #97).
 #   make        build and run the tests
 #   make V=1    also print the state machine's event log
 
@@ -10,11 +11,22 @@ SV := ../../../firmware/supervisor
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11
 CPPFLAGS += -I$(SV)
 
-all: build/startup_test
+SD := ../../../firmware/libraries/Compact64Sd/src
+SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $(SD)/c64sd_card.c \
+         $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
+
+all: build/startup_test build/launch_test
 	./build/startup_test $(if $(V),-v)
+	./build/launch_test $(if $(V),-v)
 
 build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
+
+# The launcher's supervisor side (#97): launch.c and u1401_load.c against a
+# model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).
+build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/u1401_load.c $(SV)/u1401_load.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
+		$(SV)/launch.c $(SV)/u1401_load.c $(SDSRC)
 
 build:
 	mkdir -p build
