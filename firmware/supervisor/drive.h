@@ -13,11 +13,6 @@
 #define SV_DRIVE 0
 #endif
 
-// The device number at power-on; `drive <n>` and "U0>" change it.
-#ifndef SV_DRIVE_DEVICE
-#define SV_DRIVE_DEVICE 8
-#endif
-
 #if SV_DRIVE
 
 #include <stdbool.h>
@@ -39,9 +34,9 @@
 //     the mounter has been called for a CD: (core 1 let go of the old
 //     image before it asked). Only then may core 0 free or overwrite it.
 
-// Core 0, in setup() after hw_init(): the bus inputs, the image, and core
-// 1's start.
-void drive_init(void);
+// Core 0, in setup() after hw_init(): the bus inputs, the image, the
+// device number (from the settings, #111), and core 1's start.
+void drive_init(uint8_t device);
 
 // Core 0: hands `img` to core 1 (NULL: no disk, "74,DRIVE NOT READY") and
 // waits at most timeout_ms for it to take it over between two bus steps.
@@ -72,6 +67,12 @@ const vd_image_t *drive_demo_image(void);
 
 // Device number 4 to 30, or 0 to switch the drive off (no answer on the bus).
 void drive_set_device(uint8_t device);
+
+// Bytes moved so far, for the ACT LED (sv_hw_activity()).
+uint32_t drive_activity(void);
+// Whether the drive is between commands: a flash write (which stops core 1
+// for tens of milliseconds) is safe for the bus then.
+bool drive_idle(void);
 
 // Prints the `drive bench` line: the time of a bus step and of the DOS's
 // longest calls, measured on core 0.

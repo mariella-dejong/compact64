@@ -132,7 +132,7 @@ const vd_image_t *drive_demo_image(void) { return &demo_image; }
 
 // ---- Core 0 side ----
 
-void drive_init(void) {
+void drive_init(uint8_t device) {
     // Inputs without pulls: the bus has its own 1k pull-ups. GPIO11 and
     // GPIO12 are outputs, low, since hw_init() (erratum E9).
     const uint pins[] = {SV_PIN_SER_ATN, SV_PIN_SER_CLK, SV_PIN_SER_DATA};
@@ -140,11 +140,11 @@ void drive_init(void) {
         gpio_init(pin);
         gpio_disable_pulls(pin);
     }
-    dos_reset(&dos, drive_demo_image(), SV_DRIVE_DEVICE);
+    dos_reset(&dos, drive_demo_image(), device);
     dos.can_mount = mounter != nullptr;
     iec_init(&iec, &dos, nullptr);
     char line[64];
-    snprintf(line, sizeof(line), "drive on, device %u, demo disk", (unsigned)SV_DRIVE_DEVICE);
+    snprintf(line, sizeof(line), "drive on, device %u, demo disk", (unsigned)device);
     sv_hw_log(line);
     ready = true;
 }
@@ -195,6 +195,10 @@ void drive_poll(void) {
 }
 
 void drive_set_device(uint8_t device) { device_request = device; }
+
+uint32_t drive_activity(void) { return iec.stats.rx + iec.stats.tx; }
+
+bool drive_idle(void) { return iec.mode == IEC_IDLE || iec.mode == IEC_TX_DONE; }
 
 void drive_print_status(void) {
     const iec_stats_t s = iec.stats;  // a copy; counters may be a step apart
