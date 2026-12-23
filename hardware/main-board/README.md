@@ -785,9 +785,9 @@ measure on the first prototype. The schematic changes it proposes are in
 - **Output capacitance and input shorts:** TI's LM340 datasheet needs no
   protection diode across a 78xx for up to 10 uF at the output. `+9V` has
   roughly 12 uF effective at 9 V (32 uF nominal), so #117 proposes an
-  optional diode from `+9V` to `9V_IN`. U801 needs none: the M7 diodes stop
-  C801 from discharging into `12V_IN_SW`, so U801's input cannot fall below
-  its output. At U501, R501 limits any reverse current to well under 100 mA.
+  optional diode from `+9V` to `9V_IN`. U801 needs none: its output
+  is only 5 V and is loaded, so a brief reverse bias stays small. At U501,
+  R501 limits any reverse current to well under 100 mA.
 
 **Start-up and sequencing:**
 
