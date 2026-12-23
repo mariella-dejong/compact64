@@ -28,14 +28,13 @@ extern "C" {
 
 // The image behind the drive. read_sector returns 0, or a negative number
 // for an error. The caller keeps the struct alive while it is mounted.
+// Changing the image ("CD:name") is not the image's business: the DOS asks
+// for it (dos_t.mount_pending) and core 0 does it (drive.h).
 typedef struct vd_image {
     void *ctx;
     int (*read_sector)(void *ctx, unsigned track, unsigned sector, uint8_t *buf256);
-    // Later (#96): writing (NULL: read-only, like a write-protected disk),
-    // and changing the image ("CD:name" on the command channel; NULL: not
-    // possible). mount returns 0 or a negative number.
+    // Later (#96): writing (NULL: read-only, like a write-protected disk).
     int (*write_sector)(void *ctx, unsigned track, unsigned sector, const uint8_t *buf256);
-    int (*mount)(void *ctx, const char *name);
 } vd_image_t;
 
 // File types in a directory entry (bits 0 to 2 of byte 2).

@@ -25,12 +25,18 @@ extern "C" {
 #define DOS_DIR_MAX (2u + 32u * (1u + 144u + 1u) + 2u)
 #define DOS_NAME_MAX 41u  // a file name with drive, pattern and ",P,R"
 
-typedef enum { DOS_CH_CLOSED, DOS_CH_FILE, DOS_CH_DIR } dos_ch_kind_t;
+typedef enum {
+    DOS_CH_CLOSED,
+    DOS_CH_FILE,
+    DOS_CH_DIR,
+    DOS_CH_WAIT,  // opened while a CD: was pending: opened once it is done
+} dos_ch_kind_t;
 
 typedef struct {
     dos_ch_kind_t kind;
     d64_file_t file;  // DOS_CH_FILE
     uint16_t pos;     // DOS_CH_DIR: next byte of the listing
+    char name[DOS_NAME_MAX];  // DOS_CH_WAIT: the name it was opened with
 } dos_channel_t;
 
 typedef enum { DOS_LISTEN_NONE, DOS_LISTEN_OPEN, DOS_LISTEN_DATA } dos_listen_t;
@@ -51,6 +57,15 @@ typedef struct {
     uint8_t dir[DOS_DIR_MAX];
     uint16_t dir_len;
     char last_file[17];  // for LOAD"*": the file loaded last
+    // CD:name (SD2IEC). The DOS does not mount anything itself: it lets go
+    // of the image (img = NULL) and sets mount_pending, and whoever runs it
+    // (drive.cpp: core 0, through a handshake) mounts the image and calls
+    // dos_mount_done(). Until then the command channel and the channels
+    // opened meanwhile answer DOS_PENDING: the bus holds CLK, and the C64
+    // waits for it without a timeout.
+    bool can_mount;      // an image changer is there; otherwise CD: is a syntax error
+    bool mount_pending;
+    char mount_name[DOS_NAME_MAX];
 } dos_t;
 
 typedef enum {
@@ -59,9 +74,15 @@ typedef enum {
     DOS_PENDING,  // not yet: ask again (for slow image sources)
 } dos_out_t;
 
-// Power-on or bus reset: channels closed, status "73,...".
+// Power-on or bus reset: channels closed, status "73,...", no CD: pending
+// (can_mount is cleared too: the caller sets it again).
 void dos_reset(dos_t *dos, const vd_image_t *img, uint8_t device);
 void dos_set_image(dos_t *dos, const vd_image_t *img);
+// The answer to mount_pending: `img` is the image to go on with (the new
+// one when `ok`; otherwise the old one, or NULL). The channels opened
+// meanwhile are opened now. Also valid when nothing is pending any more
+// (a bus reset came in between): it then only sets the image.
+void dos_mount_done(dos_t *dos, const vd_image_t *img, bool ok);
 
 // The bus layer, in the order it sees them. Under LISTEN: a secondary
 // address with OPEN (0xF0), data (0x60) or CLOSE (0xE0), then the data

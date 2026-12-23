@@ -5,6 +5,17 @@
 
 #include "iec.h"
 
+// The bus loop runs from RAM on the board, so that a miss in the XIP cache
+// (core 0's code and data compete for it) cannot eat into the 20 us
+// budget. The DOS stays in flash: it is called only at byte boundaries,
+// while the device holds CLK or DATA.
+#if defined(ARDUINO_ARCH_RP2040) || defined(PICO_ON_DEVICE)
+#include "pico.h"
+#define IEC_FAST(f) __not_in_flash_func(f)
+#else
+#define IEC_FAST(f) f
+#endif
+
 const iec_timing_t iec_timing_default = {
     .setup_us = 70,      // Ts typical
     .valid_us = 70,      // Tv: 60 or more for a talker; 70 leaves 10 us for late calls
@@ -47,6 +58,13 @@ enum {
 // clock level (the two lines go through separate gates of U1602).
 #define IEC_SKEW_US 2u
 
+// After the device releases DATA at the end of a byte, the line rises
+// through the 1k pull-ups into the cable, the TVS diodes and the drives'
+// inputs: tens to hundreds of nanoseconds. A low DATA counts as the
+// listener's acknowledge only this long after the release, so that the
+// device never takes its own pull for it.
+#define IEC_RELEASE_US 3u
+
 // A device that is not addressed by a LISTEN or TALK under ATN acknowledges
 // that byte, then lets go of the bus until ATN ends, as the 1541 does. So
 // if nobody has the number, the C64 finds DATA released at the secondary
@@ -82,12 +100,12 @@ void iec_init(iec_t *d, dos_t *dos, const iec_timing_t *t) {
     d->mode = IEC_IDLE;
 }
 
-static void go(iec_t *d, uint8_t state, uint32_t now) {
+static void IEC_FAST(go)(iec_t *d, uint8_t state, uint32_t now) {
     d->state = state;
     d->t0 = now;
 }
 
-static void command(iec_t *d, uint8_t b) {
+static void IEC_FAST(command)(iec_t *d, uint8_t b) {
     dos_t *dos = d->dos;
     if (b == 0x3F) {  // UNLISTEN
         if (d->listener) {
@@ -128,7 +146,7 @@ static void command(iec_t *d, uint8_t b) {
 }
 
 // The device has received a byte.
-static void received(iec_t *d) {
+static void IEC_FAST(received)(iec_t *d) {
     d->stats.rx++;
     if (d->eoi) {
         d->stats.eoi_rx++;
@@ -140,12 +158,12 @@ static void received(iec_t *d) {
     }
 }
 
-static void release_all(iec_t *d, iec_mode_t mode) {
+static void IEC_FAST(release_all)(iec_t *d, iec_mode_t mode) {
     d->pulls = 0;
     d->mode = mode;
 }
 
-static void atn_start(iec_t *d, uint32_t now) {
+static void IEC_FAST(atn_start)(iec_t *d, uint32_t now) {
     if (d->mode == IEC_TX && d->state != T_HOLD) {
         d->stats.aborts++;  // a byte cut off; the DOS sends it again
     }
@@ -157,7 +175,7 @@ static void atn_start(iec_t *d, uint32_t now) {
     go(d, R_ATN, now);
 }
 
-static void atn_end(iec_t *d, uint32_t now) {
+static void IEC_FAST(atn_end)(iec_t *d, uint32_t now) {
     if (d->listener) {
         d->mode = IEC_RX;
         d->pulls = IEC_DATA;
@@ -172,7 +190,7 @@ static void atn_end(iec_t *d, uint32_t now) {
 }
 
 // Receiving one byte; `low` as seen before this call's change.
-static void rx_step(iec_t *d, uint32_t now, uint8_t low) {
+static void IEC_FAST(rx_step)(iec_t *d, uint32_t now, uint8_t low) {
     const uint32_t dt = now - d->t0;
     switch (d->state) {
     case R_ATN:
@@ -237,7 +255,7 @@ static void rx_step(iec_t *d, uint32_t now, uint8_t low) {
     }
 }
 
-static void tx_step(iec_t *d, uint32_t now, uint8_t low) {
+static void IEC_FAST(tx_step)(iec_t *d, uint32_t now, uint8_t low) {
     const uint32_t dt = now - d->t0;
     switch (d->state) {
     case T_TURN:
@@ -314,7 +332,9 @@ static void tx_step(iec_t *d, uint32_t now, uint8_t low) {
         }
         break;
     case T_FRAME:
-        if (!(d->pulls & IEC_DATA) && (low & IEC_DATA)) {  // acknowledged
+        // Released at IEC_SKEW_US; a low DATA from IEC_SKEW_US + IEC_RELEASE_US
+        // on is the listener's.
+        if (!(d->pulls & IEC_DATA) && dt >= IEC_SKEW_US + IEC_RELEASE_US && (low & IEC_DATA)) {  // acknowledged
             d->stats.tx++;
             if (d->eoi) {
                 d->stats.eoi_tx++;
@@ -339,7 +359,7 @@ static void tx_step(iec_t *d, uint32_t now, uint8_t low) {
     }
 }
 
-uint8_t iec_step(iec_t *d, uint32_t now, uint8_t low) {
+uint8_t IEC_FAST(iec_step)(iec_t *d, uint32_t now, uint8_t low) {
     if (d->started && now - d->last_now > d->stats.gap_max_us) {
         d->stats.gap_max_us = now - d->last_now;
     }

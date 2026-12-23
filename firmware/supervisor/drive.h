@@ -20,22 +20,52 @@
 
 #if SV_DRIVE
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "d64.h"
 #include "iec.h"
 
+// Rules for the image source (#96), which runs on core 0:
+//   - Core 1 never touches the SD card. Everything that needs the card
+//     (mounting an image, reading a directory, later writing back) runs on
+//     core 0, under the SD card lock (c64sd_lock() of Compact64Sd, #96).
+//   - read_sector must return within about 100 us, as core 1 calls it in
+//     the middle of the bus handshake (README.md, Virtual drive): an image
+//     copied into RAM at mount time meets that, a read from the card does
+//     not.
+//   - An image handed to core 1 belongs to it until core 1 has let go of
+//     it: after drive_set_image() returned true with another image, or once
+//     the mounter has been called for a CD: (core 1 let go of the old
+//     image before it asked). Only then may core 0 free or overwrite it.
+
 // Core 0, in setup() after hw_init(): the bus inputs, the image, and core
 // 1's start.
 void drive_init(void);
 
-// The hook for the image source (#96): the SD card code mounts a .d64 and
-// hands it over here (NULL: no disk, "74,DRIVE NOT READY"). Called from
-// core 0; core 1 takes it over between two bus steps. read_sector must
-// return within about 100 us, as core 1 calls it in the middle of the bus
-// handshake (see README.md, Virtual drive): an image copied into RAM at
-// mount time meets that, a read from the SD card does not.
-void drive_set_image(const vd_image_t *img);
+// Core 0: hands `img` to core 1 (NULL: no disk, "74,DRIVE NOT READY") and
+// waits at most timeout_ms for it to take it over between two bus steps.
+// True: core 1 now uses `img` and no longer the previous image. False:
+// core 1 did not answer in time (stopped, or parked for a flash write);
+// the request stays, and the previous image must be kept.
+bool drive_set_image(const vd_image_t *img, uint32_t timeout_ms);
+
+// The image changer for CD:name on the command channel (#96), on core 0.
+// drive_poll() calls it from core 0's main loop, again and again while it
+// returns DRIVE_MOUNT_BUSY, so that a long copy from the SD card can be
+// split into steps of a few milliseconds (the watchdog, the rail watch and
+// USB need the loop to go on). `first` is true on the first call for a
+// name. It returns, in *img, the image to go on with: the new one with
+// DRIVE_MOUNT_OK; with DRIVE_MOUNT_FAILED the previous one if it is still
+// intact, or NULL. Without a mounter, CD: is a syntax error.
+typedef enum { DRIVE_MOUNT_BUSY, DRIVE_MOUNT_OK, DRIVE_MOUNT_FAILED } drive_mount_t;
+typedef drive_mount_t (*drive_mounter_t)(const char *name, bool first, const vd_image_t **img);
+// Core 0, before drive_init().
+void drive_set_mounter(drive_mounter_t fn);
+
+// Core 0, once per pass of the main loop: runs the mounter for a CD: that
+// core 1 asked for, and hands the result back to it.
+void drive_poll(void);
 // The built-in demo disk: one BASIC program, "HELLO". The image at start
 // until the SD card code is there.
 const vd_image_t *drive_demo_image(void);

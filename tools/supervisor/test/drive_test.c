@@ -42,6 +42,8 @@ static unsigned next_track = 1, next_sector = 0;
 static uint8_t *sec(unsigned t, unsigned s) { return disk + d64_offset(t, s); }
 
 static unsigned reads;  // sectors read by the drive
+static unsigned reads_pending;  // ... while a CD: was pending: must stay 0
+static bool mount_pending(void);
 
 static int img_read(void *ctx, unsigned t, unsigned s, uint8_t *buf) {
     long o = d64_offset(t, s);
@@ -50,10 +52,16 @@ static int img_read(void *ctx, unsigned t, unsigned s, uint8_t *buf) {
     }
     memcpy(buf, (uint8_t *)ctx + o, 256);
     reads++;
+    if (mount_pending()) {
+        reads_pending++;
+    }
     return 0;
 }
 
-static vd_image_t image = {disk, img_read, NULL, NULL};
+static vd_image_t image = {disk, img_read, NULL};
+// A second disk for CD:, made by make_other_disk().
+static uint8_t disk2[D64_SIZE];
+static vd_image_t image2 = {disk2, img_read, NULL};
 
 static void pad_name(uint8_t *dst, const char *name) {
     memset(dst, 0xA0, 16);
@@ -211,12 +219,50 @@ static uint32_t ack_t, tbb_min;        // the C64's frame handshake to the next 
 static bool ack_wait;
 static uint8_t prev_bus;
 
-static uint8_t bus(void) { return (uint8_t)(c64 | dev); }
+// A line the device releases reads low for rise_us more: the time it
+// takes to rise through the pull-ups into the cable (0: at once).
+static unsigned rise_us;
+static uint32_t dev_release_t[2];  // CLK, DATA
+
+static uint8_t lag(void) {
+    uint8_t l = 0;
+    if (rise_us && now - dev_release_t[0] < rise_us) {
+        l |= IEC_CLK;
+    }
+    if (rise_us && now - dev_release_t[1] < rise_us) {
+        l |= IEC_DATA;
+    }
+    return l;
+}
+
+static uint8_t bus(void) { return (uint8_t)(c64 | dev | lag()); }
+
+// The image changer on core 0, for CD: (drive.h): it answers mount_delay_us
+// after the request with mount_answer (0: there is none).
+static unsigned mount_delay_us, mount_wait, mount_calls;
+static const vd_image_t *mount_answer;
+static bool mount_answer_ok;
+static char mount_seen[DOS_NAME_MAX];
+
+static bool mount_pending(void) { return dos.mount_pending; }
 
 static void tick(void) {
     now++;
     if (now % dev_poll == 0) {
+        const uint8_t before = dev;
         dev = iec_step(&iec, now, bus());
+        if ((before & IEC_CLK) && !(dev & IEC_CLK)) {
+            dev_release_t[0] = now;
+        }
+        if ((before & IEC_DATA) && !(dev & IEC_DATA)) {
+            dev_release_t[1] = now;
+        }
+    }
+    if (dos.mount_pending && mount_delay_us && ++mount_wait >= mount_delay_us) {
+        mount_wait = 0;
+        mount_calls++;
+        memcpy(mount_seen, dos.mount_name, sizeof(mount_seen));
+        dos_mount_done(&dos, mount_answer, mount_answer_ok);
     }
     const uint8_t l = bus();
     if ((l & IEC_CLK) && !(prev_bus & IEC_CLK)) {  // CLK pulled
@@ -447,8 +493,10 @@ static void unlsn(void) {
     dlabye();
 }
 
-// ACPTR, with a hook to stop after `abort_bits` bits (8: never).
+// ACPTR, with a hook to stop after `abort_bits` bits (8: never), and one
+// to leave out the frame handshake (a listener that does not acknowledge).
 static unsigned abort_bits = 8;
+static bool no_frame_ack;
 
 static uint8_t acptr(void) {
     unsigned count = 0;
@@ -498,6 +546,9 @@ static uint8_t acptr(void) {
         }
     }
     meas_bits = false;
+    if (no_frame_ack) {
+        return v;
+    }
     cpu(10);  // JSR DATALO: the frame handshake
     c64 |= IEC_DATA;
     ack_t = now;
@@ -650,6 +701,10 @@ static int k_command(uint8_t fa, const char *cmd) {
 static void setup(uint8_t device) {
     memset(&timing, 0, sizeof(timing));
     timing = iec_timing_default;
+    rise_us = 0;
+    no_frame_ack = false;
+    mount_delay_us = mount_wait = mount_calls = 0;
+    reads_pending = 0;
     dev_poll = 1;
     badlines = false;
     dma_phase = 0;
@@ -913,6 +968,91 @@ static void t_command_channel(void) {
     clsei(8, 15);
 }
 
+static void make_other_disk(void) {
+    format("OTHER DISK", "65");
+    add_file("OTHER", 0x82, hello, sizeof(hello));
+    memcpy(disk2, disk, sizeof(disk2));
+    make_disk();
+}
+
+// CD: (the review of #239): the DOS lets go of the image and asks; core 0
+// mounts and answers later. Meanwhile the drive answers the bus and holds
+// CLK on the command channel and on files opened in the meantime.
+static void t_change_image(void) {
+    setup(8);
+    make_other_disk();
+    dos.can_mount = true;
+    mount_delay_us = 50000;
+    mount_answer = &image2;
+    mount_answer_ok = true;
+    st = 0;
+    CHECK(k_command(8, "CD:OTHER.D64") == K_OK, "PRINT#15,\"CD:OTHER.D64\"");
+    CHECK(dos.mount_pending && dos.img == NULL, "the DOS let go of the image: pending %d", dos.mount_pending);
+    const uint32_t t0 = now;
+    expect_status(8, "00, OK,00,00\r");
+    CHECK(now - t0 >= 40000, "the status came after the mount: %u us", (unsigned)(now - t0));
+    CHECK(mount_calls == 1 && !strcmp(mount_seen, "OTHER.D64"), "mounter called %u times with \"%s\"",
+          mount_calls, mount_seen);
+    int r = k_load(8, "OTHER", false);
+    CHECK(r == K_OK && loaded(hello, sizeof(hello), 0x0801), "LOAD\"OTHER\" from the new disk: error %d", r);
+    r = k_load(8, "GAME", false);
+    CHECK(r == K_NOT_FOUND, "GAME is not on the new disk: error %d", r);
+
+    // LOAD"*" straight after CD: waits for the new image.
+    mount_answer = &image;
+    CHECK(k_command(8, "CD:TEST.D64") == K_OK, "PRINT#15,\"CD:TEST.D64\"");
+    r = k_load(8, "*", false);
+    CHECK(r == K_OK && loaded(hello, sizeof(hello), 0x0801), "LOAD\"*\" after CD:: error %d", r);
+    CHECK(dos.img == &image, "back on the first disk");
+
+    // A CD: that fails: 62, and the image the mounter gives back.
+    mount_answer_ok = false;
+    CHECK(k_command(8, "CD:NONE.D64") == K_OK, "PRINT#15,\"CD:NONE.D64\"");
+    expect_status(8, "62,FILE NOT FOUND,00,00\r");
+    r = k_load(8, "GAME", true);
+    CHECK(r == K_OK && loaded(game, sizeof(game), 0xC000), "LOAD after a failed CD:: error %d", r);
+
+    // The bus goes on while a mount is pending: another device number gets
+    // DEVICE NOT PRESENT at once.
+    mount_answer_ok = true;
+    mount_delay_us = 150000;
+    CHECK(k_command(8, "CD:TEST.D64") == K_OK, "PRINT#15,\"CD:\" again");
+    const uint32_t t1 = now;
+    r = k_load(9, "$", false);
+    CHECK(r == K_NOT_PRESENT && dos.mount_pending, "device 9 during the mount: error %d, pending %d", r,
+          dos.mount_pending);
+    CHECK(now - t1 < 20000, "answered within %u us", (unsigned)(now - t1));
+    expect_status(8, "00, OK,00,00\r");
+    CHECK(reads_pending == 0, "%u sectors read while a mount was pending", reads_pending);
+    CHECK(!hung, "a wait hung");
+}
+
+// The listener's acknowledge at the end of a byte (the review of #239):
+// with a slow DATA line the device must not take its own pull for it.
+static void t_frame_ack(void) {
+    setup(8);
+    rise_us = 2;
+    st = 0;
+    CHECK(openi(8, 2, "GAME,P,R", 8) == K_OK, "OPEN 2,8,2");
+    uint8_t buf[4];
+    CHECK(get_bytes(buf, 2) == 2 && !memcmp(buf, game, 2), "two bytes with a slow line");
+    CHECK(iec.stats.frame_errors == 0, "frame errors %u", (unsigned)iec.stats.frame_errors);
+    // A byte that the C64 does not acknowledge: a frame error after 1 ms.
+    talk(8);
+    tksa(0x62);
+    no_frame_ack = true;
+    (void)acptr();
+    cpu(2000);
+    no_frame_ack = false;
+    CHECK(iec.stats.frame_errors == 1, "a byte without an acknowledge: frame errors %u",
+          (unsigned)iec.stats.frame_errors);
+    untlk();
+    clsei(8, 2);
+    const int r = k_load(8, "GAME", true);
+    CHECK(r == K_OK && loaded(game, sizeof(game), 0xC000), "LOAD with a slow line: error %d", r);
+    CHECK(iec.stats.frame_errors == 1, "frame errors %u after the LOAD", (unsigned)iec.stats.frame_errors);
+}
+
 static void t_save(void) {
     setup(8);
     for (unsigned i = 0; i < 100; i++) {
@@ -1017,6 +1157,8 @@ int main(int argc, char **argv) {
         {"EOI on 1-byte files", t_eoi},
         {"device number", t_device_number},
         {"command channel", t_command_channel},
+        {"CD: changes the image", t_change_image},
+        {"frame acknowledge", t_frame_ack},
         {"SAVE on a read-only image", t_save},
         {"timing", t_timing},
         {"bad lines", t_badlines},

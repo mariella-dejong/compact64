@@ -26,18 +26,31 @@
 #include "dos.h"
 #include "hardware/gpio.h"
 #include "hardware/structs/sio.h"
+#include "hardware/sync.h"
 #include "hardware/timer.h"
+#include "hw.h"
 #include "pins.h"
 #include "sv_hw.h"
 
 static dos_t dos;
 static iec_t iec;
 
-// Core 0 to core 1.
+// Core 0 to core 1. A request carries a sequence number; the other core
+// answers with the same number once it is done. __dmb() orders the data
+// before the number on the way there and after it on the way back.
 static volatile bool ready;
 static const vd_image_t *volatile image_request;
-static volatile bool image_requested;
+static volatile uint32_t image_seq, image_ack;  // drive_set_image()
 static volatile int device_request = -1;
+
+// CD: core 1 asks (mount_seq, with the name), core 0 answers (mount_done,
+// with the image to go on with).
+static char mount_name[DOS_NAME_MAX];
+static volatile uint32_t mount_seq, mount_done;
+static const vd_image_t *volatile mount_img;
+static volatile bool mount_ok;
+static volatile bool mount_posted;  // core 1: asked, no answer yet
+static drive_mounter_t mounter;
 
 // Core 1 to core 0.
 static volatile uint32_t loops, resets;
@@ -113,7 +126,7 @@ static int demo_read(void *ctx, unsigned track, unsigned sector, uint8_t *b) {
     return 0;
 }
 
-static const vd_image_t demo_image = {nullptr, demo_read, nullptr, nullptr};
+static const vd_image_t demo_image = {nullptr, demo_read, nullptr};
 
 const vd_image_t *drive_demo_image(void) { return &demo_image; }
 
@@ -128,6 +141,7 @@ void drive_init(void) {
         gpio_disable_pulls(pin);
     }
     dos_reset(&dos, drive_demo_image(), SV_DRIVE_DEVICE);
+    dos.can_mount = mounter != nullptr;
     iec_init(&iec, &dos, nullptr);
     char line[64];
     snprintf(line, sizeof(line), "drive on, device %u, demo disk", (unsigned)SV_DRIVE_DEVICE);
@@ -135,21 +149,61 @@ void drive_init(void) {
     ready = true;
 }
 
-void drive_set_image(const vd_image_t *img) {
+bool drive_set_image(const vd_image_t *img, uint32_t timeout_ms) {
     image_request = img;
-    image_requested = true;
+    __dmb();
+    const uint32_t seq = image_seq + 1;
+    image_seq = seq;
+    const uint32_t t0 = time_us_32();
+    while (image_ack != seq) {
+        if (time_us_32() - t0 >= timeout_ms * 1000u) {
+            return false;
+        }
+        tight_loop_contents();
+    }
+    __dmb();
+    return true;
+}
+
+void drive_set_mounter(drive_mounter_t fn) { mounter = fn; }
+
+void drive_poll(void) {
+    static uint32_t serving;
+    static bool first;
+    const uint32_t seq = mount_seq;
+    if (seq == mount_done || !mounter) {
+        return;
+    }
+    __dmb();  // the name, written before mount_seq
+    if (seq != serving) {
+        serving = seq;
+        first = true;
+    }
+    const vd_image_t *img = nullptr;
+    const drive_mount_t r = mounter(mount_name, first, &img);
+    first = false;
+    if (r == DRIVE_MOUNT_BUSY) {
+        return;  // again in the next pass of the loop
+    }
+    char line[80];
+    snprintf(line, sizeof(line), "drive cd %s %s", mount_name, r == DRIVE_MOUNT_OK ? "ok" : "failed");
+    sv_hw_log(line);
+    mount_img = img;
+    mount_ok = r == DRIVE_MOUNT_OK;
+    __dmb();
+    mount_done = seq;
 }
 
 void drive_set_device(uint8_t device) { device_request = device; }
 
 void drive_print_status(void) {
     const iec_stats_t s = iec.stats;  // a copy; counters may be a step apart
-    Serial.printf("drive device=%u mode=%s listener=%d talker=%d atn=%lu rx=%lu tx=%lu eoi_rx=%lu eoi_tx=%lu "
-                  "frame_errors=%lu aborts=%lu resets=%lu loops=%lu gap_max_us=%lu\n",
-                  (unsigned)dos.device, iec_mode_name(iec.mode), (int)iec.listener, (int)iec.talker,
-                  (unsigned long)s.atn, (unsigned long)s.rx, (unsigned long)s.tx, (unsigned long)s.eoi_rx,
-                  (unsigned long)s.eoi_tx, (unsigned long)s.frame_errors, (unsigned long)s.aborts,
-                  (unsigned long)resets, (unsigned long)loops, (unsigned long)s.gap_max_us);
+    hw_printf("drive device=%u mode=%s listener=%d talker=%d atn=%lu rx=%lu tx=%lu eoi_rx=%lu eoi_tx=%lu "
+              "frame_errors=%lu aborts=%lu resets=%lu loops=%lu gap_max_us=%lu cd=%s\n",
+              (unsigned)dos.device, iec_mode_name(iec.mode), (int)iec.listener, (int)iec.talker,
+              (unsigned long)s.atn, (unsigned long)s.rx, (unsigned long)s.tx, (unsigned long)s.eoi_rx,
+              (unsigned long)s.eoi_tx, (unsigned long)s.frame_errors, (unsigned long)s.aborts, (unsigned long)resets,
+              (unsigned long)loops, (unsigned long)s.gap_max_us, mount_posted ? "pending" : "idle");
 }
 
 // Timing on core 0, for the CPU budget (README.md, Virtual drive): an idle
@@ -177,8 +231,8 @@ void drive_bench(void) {
         dos_unlisten(&d);
         open_us[k] = time_us_32() - t0;
     }
-    Serial.printf("drive bench step_ns=%lu open_dir_us=%lu open_file_us=%lu\n",
-                  (unsigned long)(steps_us * 1000ull / n), (unsigned long)open_us[0], (unsigned long)open_us[1]);
+    hw_printf("drive bench step_ns=%lu open_dir_us=%lu open_file_us=%lu\n", (unsigned long)(steps_us * 1000ull / n),
+              (unsigned long)open_us[0], (unsigned long)open_us[1]);
 }
 
 // ---- Core 1 ----
@@ -189,11 +243,46 @@ void setup1() {
     }
 }
 
-void loop1() {
+// Requests between the cores, between two bus steps (also during a bus
+// reset, so that core 0 never waits for one).
+static void __not_in_flash_func(handshakes)(bool *mount_stale) {
+    const uint32_t iseq = image_seq;
+    if (iseq != image_ack) {
+        __dmb();
+        dos_set_image(&dos, image_request);
+        __dmb();
+        image_ack = iseq;
+    }
+    if (device_request >= 0) {
+        dos.device = (uint8_t)device_request;
+        device_request = -1;
+    }
+    if (mount_posted && mount_done == mount_seq) {
+        __dmb();
+        // An answer to a CD: from before a bus reset is dropped if a new CD:
+        // waits; core 0 is asked again, with the new name.
+        if (!(*mount_stale && dos.mount_pending)) {
+            dos_mount_done(&dos, mount_img, mount_ok);
+        }
+        mount_posted = false;
+        *mount_stale = false;
+    }
+    if (dos.mount_pending && !mount_posted) {
+        // dos.img is NULL from here on: core 1 has let go of the old image.
+        memcpy(mount_name, dos.mount_name, sizeof(mount_name));
+        __dmb();
+        mount_posted = true;
+        mount_seq = mount_seq + 1;
+    }
+}
+
+void __not_in_flash_func(loop1)() {
     const uint32_t out_mask = (1u << SV_PIN_SER_CLK_IN) | (1u << SV_PIN_SER_DATA_IN);
     bool in_reset = false;
+    bool mount_stale = false;
     for (;;) {
         const uint32_t in = sio_hw->gpio_in;
+        handshakes(&mount_stale);
         // ~RESET (GPIO1) resets the drive, as on a 1541.
         if (!(in & (1u << SV_PIN_RESET_LINE))) {
             if (!in_reset) {
@@ -202,20 +291,14 @@ void loop1() {
                 sio_hw->gpio_clr = out_mask;
                 const iec_stats_t keep = iec.stats;
                 dos_reset(&dos, dos.img, dos.device);
+                dos.can_mount = mounter != nullptr;
+                mount_stale = mount_posted;
                 iec_init(&iec, &dos, nullptr);
                 iec.stats = keep;
             }
             continue;
         }
         in_reset = false;
-        if (image_requested) {
-            image_requested = false;
-            dos_set_image(&dos, image_request);
-        }
-        if (device_request >= 0) {
-            dos.device = (uint8_t)device_request;
-            device_request = -1;
-        }
         // A line pulled low reads 0; iec.c wants a 1 for it.
         const uint8_t low = (uint8_t)(((in & (1u << SV_PIN_SER_ATN)) ? 0 : IEC_ATN) |
                                       ((in & (1u << SV_PIN_SER_CLK)) ? 0 : IEC_CLK) |
