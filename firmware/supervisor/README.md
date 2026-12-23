@@ -1,0 +1,152 @@
+# Supervisor firmware
+
+Firmware of the supervisor U1301 (RP2354B, #46). It keeps every rail
+except `+3V3` off until the start-up checks have passed, switches the
+system on in a fixed order, and releases `~RESET` last (#48). It makes the
+power-on reset and the soft reset (#88), shows the state on the LED module
+(#55) and blinks the heartbeat LED (#132). If a rail fails, it switches
+everything off (#111).
+
+| File | Contents |
+| ---- | -------- |
+| `supervisor.ino` | Set-up, main loop, USB serial commands |
+| `startup.c`, `startup.h` | The start-up state machine, in plain C |
+| `sv_hw.h` | The hardware interface of the state machine |
+| `hw.cpp`, `hw.h` | That interface on the board, and the hooks for the pieces that come later |
+| `pins.h` | The pins used, from the pin table in the main board README |
+| `edge_count.pio` | PIO edge counter for `PHI0` and `PHI2` (#50) |
+
+Build it with `firmware/build.sh supervisor` (150 MHz; see
+[../README.md](../README.md)). The state machine has no Pico SDK calls, so
+it also runs on the host against a model of the board:
+`make -C tools/supervisor/test` (`V=1` prints the event log). The pipeline
+does not run them, because its agents have no C compiler: run them before
+a pull request.
+
+Nothing of this has run on a board yet.
+
+## Start-up sequence
+
+| State | What happens | Leaves when | Fault |
+| ----- | ------------ | ----------- | ----- |
+| `boot` | Safe state: GPIO0 high (Q1301 holds `~RESET` low), `POWER_ON`, `PLA_ENABLE`, `PLA_RESET` and the three `RUN` lines low, LEDs off. The clock synthesizer's outputs are disabled, in case the supervisor was reset while they ran. GPIO11 and GPIO12 go low first of all (erratum E9) | at once | |
+| `rails-down` | Waits until `PGOOD`, `CAN5V_PROBE` and `9V_PROBE` all read low, and then 100 ms more. After a reset of the supervisor or a short dip, the rails may still be up (#111) | rails off for 100 ms | 11 if they are not off after 1 s |
+| `clock` | Programs the clock synthesizer for the standard (PAL by default) with its outputs disabled, waits for the PLL to lock and reads the registers back (Compact64Clock, #156). Two attempts | programmed | 21 |
+| `u301` | Loads U301's configuration (#86) and checks `CDONE`. This comes before the controllers run, so that they never see U301's unconfigured outputs. Then all three `RUN` lines go high together | loaded, or no loader yet | 31 |
+| `controllers` | With the rails still off: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the ROM image check (#52) and the version check (#53) | all passed | 41 to 43 after 2 s; 51 to 53; 44 to 46 |
+| `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301 | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
+| `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
+| `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON` | 500 ms | |
+| `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
+| `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is only logged | | rails: 12, 13, 14 |
+| `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61, 62 |
+| `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 could not be loaded because the loader of #86 is not there yet. A bring-up state | `restart` | rails |
+| `fault` | Everything off, the error code on the ERR LED | reset button or `restart`: back to `boot` | |
+
+The rails are watched from `power-up` on, in every state: if `PGOOD`,
+`CAN5V_PROBE` or `9V_PROBE` drops, the firmware switches everything off in
+the same pass of the main loop and shows code 12, 13 or 14.
+
+When the firmware switches off, it goes in this order (#48, #86): `~RESET`
+low, `PLA_ENABLE` low, the clock outputs disabled, `POWER_ON` low, then the
+three `RUN` lines low.
+
+### Timings
+
+They are in `sv_default_config()` in `startup.c`.
+
+| Setting | Value | Why |
+| ------- | ----- | --- |
+| Rails off at boot | within 1 s, then 100 ms more | the input switch turns off with a 4.8 ms time constant, and the rails' output capacitors then discharge into their loads |
+| Controllers ready | 2 s | generous, until #229 gives a figure; U1401 loads 20 KB of ROM images from its EEPROM |
+| Rails up | within 100 ms, then 10 ms stable | the input switch turns on with a 2.4 ms time constant, and the LM61440s soft-start in a few ms |
+| Clocks to counting | 10 ms | the VIC-II's first cycles |
+| Count window | 10 ms per clock | about 9850 edges at PAL, enough for 0.5 % |
+| Frequency tolerance | 0.5 % | PAL and NTSC are 3.8 % apart; the crystals are within 0.01 % |
+| `~RESET` after `POWER_ON` | at least 500 ms | the old power-on pulse of U20B (#88), for disk drives and cartridges |
+| `~RESET` release check | 10 ms | R201 (1k) pulls the line up in microseconds |
+| Soft reset pulse | 500 ms | the same as the power-on reset, so that every device on the line sees a full reset |
+| Button debounce | 20 ms | the level must be stable this long |
+
+## Status LEDs (#55)
+
+| State | RDY (white) | ERR (amber) | ACT (green) |
+| ----- | ----------- | ----------- | ----------- |
+| Start-up checks running | blinks at 2 Hz | off | on while the clock synthesizer is programmed, U301 is loaded and the controllers are asked |
+| Running | on | off | off (later: supervisor activity) |
+| Soft reset | on | off | off |
+| Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | off |
+| Start refused or switched off | off | error code | off |
+
+**Error code:** ERR flashes the first digit, pauses 1 s, flashes the second
+digit, then pauses 2 s, and repeats. A flash is 0.25 s on and 0.25 s off.
+Code 21 is two flashes, a pause, one flash.
+
+| Code | Meaning | Look at |
+| ---- | ------- | ------- |
+| 11 | A rail is on while `POWER_ON` is low | J1307 (rails on) fitted? The input switch Q604/Q605 |
+| 12 | `PGOOD`: `+5V` or `+3V3` not in regulation, did not come up or dropped | U701, U1001, a chip that shorts `+5V` |
+| 13 | `CAN+5V` (VIC-II) did not come up or dropped | the VIC-II socket U504 |
+| 14 | `+9V` (SID) did not come up or dropped | the SID socket U1701, U902 |
+| 21 | Clock synthesizer: no answer at 0x60, no lock, or wrong register values | Y1202, Y1201, the I2C bus |
+| 22 | No `PHI0`: the VIC-II is missing or not working | U504 |
+| 23 | No `PHI2`, or not at the `PHI0` frequency: the 6510 is missing or not working | U201 |
+| 24 | `PHI0` at the wrong frequency | the dot clock, the PAL/NTSC setting |
+| 31 | U301 not configured (`CDONE` low after loading) | U301, its SPI lines |
+| 41, 42, 43 | U1401, U1501 or U1601 did not report ready | that controller's firmware |
+| 44, 45, 46 | U1401, U1501 or U1601 runs outdated firmware (#53) | |
+| 51, 52, 53 | BASIC, KERNAL or character ROM image missing or invalid (#52) | the images in U1403 |
+| 61 | `~RESET` reads high while Q1301 should hold it low | Q1301, R1313, R1315 |
+| 62 | `~RESET` stays low after the release | J1309 (hold C64 reset) fitted? A device on the user port, serial bus or expansion port |
+
+The reset button (or `restart`) starts a new attempt from a fault. A chip
+that shorts its rail is then switched on again, which is why only the user
+can do this.
+
+## Heartbeat (#132)
+
+D1301 on GPIO32 (bring-up boards only) toggles from the main loop: about
+5 Hz while the start-up waits (and in `held` and `soft-reset`), about 1 Hz
+while running or showing a fault. A loop that hangs stops it.
+
+## Reset button and other resets (#88)
+
+- **Button (GPIO15):** an input without pulls (erratum E9). A press that
+  is stable for 20 ms gives one soft reset while running, and a new
+  start-up from a fault. During the start-up and in `held` it does nothing.
+- **USB:** `reset` gives the same soft reset.
+- **Other sources:** a low `~RESET` while the supervisor does not hold it
+  is logged (`ext_resets` in `status`), and nothing else happens.
+- **RAM:** U1401 does not see `~RESET`, so a soft reset keeps the RAM.
+
+## Not done yet
+
+Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
+(#48: the checks that are available):
+
+| Hook | Issue | Until then |
+| ---- | ----- | ---------- |
+| `sv_hw_u301_load()` | #86 (loader library in progress) | U301 stays unconfigured, so the start-up ends in `held` with `~RESET` low |
+| `sv_hw_controllers_ready()` | #229 | the controllers are not asked |
+| `sv_hw_rom_check()` | #52 | |
+| `sv_hw_version_check()` | #53 | |
+| PAL/NTSC setting | #96, #156 | PAL; `ntsc` over USB for the next `restart` |
+
+## USB serial commands
+
+| Command | Answer |
+| ------- | ------ |
+| `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft and external resets |
+| `log` | the last 32 event lines (the start-up runs before a terminal is open), then `end` |
+| `reset` | soft reset while running |
+| `restart` | everything off, then a new start-up |
+| `pal`, `ntsc` | the standard for the next start-up |
+
+The firmware also prints each event as an `event ...` line while a terminal
+is connected.
+
+## WeAct board
+
+`BOARD=weact` builds the same firmware with the same pins for a WeAct
+RP2350B board on the bench. On that board GPIO23 (ACT here) is the user
+button: do not press it, because the firmware drives the pin.

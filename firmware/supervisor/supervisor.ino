@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// Firmware of the supervisor U1301 (#46): the start-up sequence of #48, with
+// the soft reset of #88, the status LEDs of #55 and the heartbeat of #132.
+// The state machine is in startup.c (plain C, host tests in
+// tools/supervisor/test), the hardware in hw.cpp. README.md describes the
+// states, the timings and the LED patterns.
+//
+// Not there yet, as hooks in hw.cpp that return "skipped": loading U301
+// (#86), the controllers' readiness over I2C (#229), the ROM image check
+// (#52), the version check (#53). The PAL/NTSC setting from the SD card
+// (#96, #156) is not read yet: the standard is PAL, the default.
+//
+// USB serial commands: `status`, `log`, `reset` (soft reset), `restart`
+// (everything off and start again; also leaves a fault), `pal`, `ntsc`
+// (standard for the next start-up).
+
+#include <Compact64Clock.h>
+
+#include "hw.h"
+#include "startup.h"
+
+static sv_t sv;
+
+static void configure(int standard) {
+    sv_config_t cfg;
+    sv_default_config(&cfg);
+    cfg.standard = standard;
+    cfg.phi0_hz = hw_phi0_hz(standard);
+    hw_set_standard(standard);
+    sv_init(&sv, &cfg);
+}
+
+static void print_status() {
+    Serial.printf("status firmware=supervisor state=%s error=%d standard=%s phi0=%lu phi2=%lu "
+                  "soft_resets=%lu ext_resets=%lu u301=%s t_ms=%lu\n",
+                  sv_state_name(sv.state), (int)sv.error,
+                  c64clock_standard_name((c64clock_standard_t)sv.cfg.standard), (unsigned long)sv.phi0_count,
+                  (unsigned long)sv.phi2_count, (unsigned long)sv.soft_resets, (unsigned long)sv.ext_resets,
+                  sv.u301_loaded ? "loaded" : "not-loaded", (unsigned long)millis());
+}
+
+static void handle_command(const char *line) {
+    c64clock_standard_t s;
+    if (!strcmp(line, "status")) {
+        print_status();
+    } else if (!strcmp(line, "log")) {
+        hw_print_log();
+        Serial.println("end");
+    } else if (!strcmp(line, "reset")) {
+        sv_request_reset(&sv);
+        Serial.println("ok");
+    } else if (!strcmp(line, "restart")) {
+        sv_request_restart(&sv);
+        Serial.println("ok");
+    } else if (c64clock_parse_standard(line, &s)) {
+        // Takes effect at the next start-up (`restart`).
+        sv.cfg.standard = s;
+        sv.cfg.phi0_hz = hw_phi0_hz(s);
+        hw_set_standard(s);
+        Serial.println("ok");
+    } else {
+        Serial.println("error commands: status log reset restart pal ntsc");
+    }
+}
+
+void setup() {
+    hw_init();  // first: the safe state
+    Serial.begin(115200);
+    // TODO(#96, #156): the standard from the setting on the SD card.
+    configure(C64CLOCK_STANDARD_DEFAULT);
+}
+
+void loop() {
+    sv_step(&sv);
+
+    static char line[32];
+    static size_t len = 0;
+    while (Serial.available()) {
+        const int c = Serial.read();
+        if (c == '\n' || c == '\r') {
+            line[len] = '\0';
+            if (len) {
+                handle_command(line);
+            }
+            len = 0;
+        } else if (len < sizeof(line) - 1) {
+            line[len++] = (char)c;
+        }
+    }
+}

@@ -9,6 +9,7 @@ contains the Pico SDK.
 | ---- | -------- |
 | `u1401/` | RAM and ROM controller (U1401, #11). For now the bench build of #159 |
 | `cia/` | CIA controllers U1501 (CIA 1, #25) and U1601 (CIA 2, #68), one sketch for both. For now the bench build of #182 |
+| `supervisor/` | Supervisor U1301 (#46): the start-up sequence of #48, soft reset, status LEDs; see [supervisor/README.md](supervisor/README.md). Host tests in [`tools/supervisor/test`](../tools/supervisor/test) |
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
@@ -38,6 +39,8 @@ firmware/build.sh exerciser /dev/ttyACM0   # compile and upload
 BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 firmware/build.sh clocksynth                # the clock synthesizer example
+firmware/build.sh supervisor                # the supervisor U1301
+make -C tools/supervisor/test               # its start-up, on the host
 ```
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
@@ -63,7 +66,8 @@ an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 
 The PIO programs are in `u1401/bus.pio`, `bench/exerciser/exerciser.pio`,
-`libraries/Compact64Cia/src/cia_bus.pio` and `cia/cia_bank.pio`; the Arduino
+`libraries/Compact64Cia/src/cia_bus.pio`, `cia/cia_bank.pio` and
+`supervisor/edge_count.pio`; the Arduino
 tools do not assemble them, so the generated `.pio.h` files are in the
 repository. After changing a program, run the `pioasm` that comes with the
 core:
@@ -74,6 +78,7 @@ $pioasm -v 1 -o c-sdk firmware/u1401/bus.pio firmware/u1401/bus.pio.h
 $pioasm -v 1 -o c-sdk firmware/bench/exerciser/exerciser.pio firmware/bench/exerciser/exerciser.pio.h
 $pioasm -v 1 -o c-sdk firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/libraries/Compact64Cia/src/cia_bus.pio.h
 $pioasm -v 1 -o c-sdk firmware/cia/cia_bank.pio firmware/cia/cia_bank.pio.h
+$pioasm -v 1 -o c-sdk firmware/supervisor/edge_count.pio firmware/supervisor/edge_count.pio.h
 ```
 
 ## Clock synthesizer
@@ -113,17 +118,19 @@ header generator (`tools/clock`), on the self-hosted `linux-x64` agents, with
 arduino-pico 6.3.2. A change to the main board README does not start it,
 because that would run the whole firmware build for every hardware change. If
 a change to the README's clock table makes the header stale, the next
-firmware build fails instead. It:
+firmware build fails instead. The agents have no C compiler, so the host
+tests (`make -C tools/supervisor/test` and the others under `tools/`) are
+not run there: run them before a pull request. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz, the exerciser at 250 MHz and the clock synthesizer example
-  (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
+  300 MHz, the exerciser at 250 MHz, the supervisor and the clock synthesizer
+  example (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
   WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
-- publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
-  `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
+- publishes four pipeline artifacts, `u1401-firmware`, `cia-firmware`,
+  `exerciser-firmware` and `supervisor-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example
   `u1401-weact-300mhz-20261125.1.uf2`), a `BUILD_INFO.txt` with the commit,
   and `SHA256SUMS`.
