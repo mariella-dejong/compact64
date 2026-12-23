@@ -217,8 +217,9 @@ ul_result_t ul_write_raw(const ul_link_t *l, uint8_t session, uint16_t addr, con
     if (ul_commit(l, session, UL_MODE_RAW, 0, s.crc32) != UL_OK) {
         return UL_ERR_LINK;
     }
-    // U1401 copies a RAW commit in its handler, before it answers again.
-    for (unsigned i = 0; i < 4; i++) {
+    // U1401 checks and copies a RAW commit in its main loop, right after
+    // the write (well under 1 ms for a page): WAITING until then.
+    for (unsigned i = 0; i < UL_RAW_POLLS; i++) {
         ul_status_t st;
         if (ul_read_status(l, &st) != UL_OK) {
             return UL_ERR_LINK;
@@ -229,7 +230,7 @@ ul_result_t ul_write_raw(const ul_link_t *l, uint8_t session, uint16_t addr, con
         if (st.session == session && st.state == UL_STATE_COMMITTED) {
             return UL_OK;
         }
-        if (st.state == UL_STATE_ERROR) {
+        if (st.state != UL_STATE_WAITING || st.session != session) {
             return UL_ERR_REFUSED;
         }
     }
