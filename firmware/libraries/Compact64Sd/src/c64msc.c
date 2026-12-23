@@ -105,11 +105,22 @@ void c64msc_host(c64msc_t *m, bool attached) {
     if (attached != m->host) {
         m->host = attached;
         m->host_ejected = false;  // a new connection may take the card again
+        m->prevent = false;
     }
 }
 
 void c64msc_allow(c64msc_t *m, bool allowed) {
     m->allowed = allowed;
+}
+
+void c64msc_take_back(c64msc_t *m) {
+    if (m->owner == C64MSC_USB || m->owner == C64MSC_TO_USB) {
+        m->host_ejected = true;  // as if the PC had ejected it
+    }
+}
+
+bool c64msc_pc_holds(const c64msc_t *m) {
+    return m->owner == C64MSC_USB && !m->allowed && m->prevent && m->host && !m->host_ejected;
 }
 
 // The firmware gets the card (back).
@@ -164,6 +175,7 @@ c64msc_owner_t c64msc_poll(c64msc_t *m) {
         }
         if (m->hooks.release(m->hooks.ctx, false)) {
             lock(m);
+            m->prevent = false;
             m->rcount = 0;
             m->wcount = m->wfill = 0;
             m->write_failed = false;
@@ -176,10 +188,13 @@ c64msc_owner_t c64msc_poll(c64msc_t *m) {
         break;
     case C64MSC_USB:
         if (!want_usb) {
-            // Ejected or unplugged: at once. Not allowed any more: once the
-            // PC has been quiet for a while.
+            // Ejected, unplugged or taken back: at once. Not allowed any
+            // more: once the PC no longer prevents removal and has been
+            // quiet for a while. A PC that has the volume mounted keeps
+            // file system data in its cache and prevents removal; taking
+            // the card then would corrupt the volume.
             const bool quiet = now(m) - m->last_io >= C64MSC_QUIET_MS;
-            if (!m->host || m->host_ejected || !m->dev || quiet) {
+            if (!m->host || m->host_ejected || !m->dev || (quiet && !m->prevent)) {
                 to_firmware(m);
                 m->handovers++;
             }

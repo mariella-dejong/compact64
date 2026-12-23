@@ -21,13 +21,20 @@
 //     poll, and the PC sees "no medium" in the meantime. Once released, the
 //     PC sees a new medium (unit attention) and reads it.
 //   - Handing back: when the PC ejects the drive (START STOP UNIT), when
-//     it is unplugged (VBUS or the USB configuration goes), or when the
+//     it is unplugged (VBUS or the USB configuration goes), when the
 //     firmware no longer allows it (c64msc_allow(false), for example when
-//     the C64 is switched on). For the last one the core waits until the
-//     PC has not read or written for C64MSC_QUIET_MS, so that a copy is not
-//     cut off; the PC then sees the medium go away. Everything written is
-//     on the card before the firmware gets it back (acquire hook: f_mount,
-//     resume).
+//     the C64 is switched on), or when the user takes it back
+//     (c64msc_take_back()). For c64msc_allow(false) the core waits until
+//     the PC allows medium removal (PREVENT ALLOW MEDIUM REMOVAL: Linux,
+//     for one, prevents it while the volume is mounted, because it keeps
+//     file system data in its cache) and has not read or written for
+//     C64MSC_QUIET_MS, so that neither the PC's cache nor a copy is cut
+//     off; the PC then sees the medium go away. While it waits,
+//     c64msc_pc_holds() is true: tell the user to eject the drive on the
+//     PC. c64msc_take_back() does not wait: it is the same as pulling a
+//     USB stick, for an explicit user action only. Everything the PC has
+//     sent is on the card before the firmware gets it back (acquire hook:
+//     f_mount, resume).
 //   - Card out: whoever had it loses it; writes not yet on the card are lost.
 //
 // The PC's reads and writes come from the USB stack (an interrupt on the
@@ -98,7 +105,8 @@ typedef struct {
     const c64sd_blockdev_t *dev;      // the card in use
     const c64sd_blockdev_t *new_dev;  // the card as last reported (NULL: none)
     bool card_changed;
-    bool host, allowed, prevent;
+    bool host, allowed;
+    volatile bool prevent;          // set from the USB side
     volatile bool host_ejected;     // set from the USB side
     volatile bool unit_attention;   // tell the PC the medium changed, once
     uint32_t last_io, last_write;
@@ -124,7 +132,16 @@ void c64msc_card(c64msc_t *m, const c64sd_blockdev_t *dev);
 // A PC is attached: VBUS is there and the USB device is configured.
 void c64msc_host(c64msc_t *m, bool attached);
 // Whether the firmware lets the PC have the card at all (default: yes).
+// With false the card comes back once the PC allows removal and is quiet.
 void c64msc_allow(c64msc_t *m, bool allowed);
+// Takes the card back from the PC now, whatever the PC says, as if it had
+// ejected it (it gets the card again when plugged in again). Data the PC
+// still has in its cache is lost: only on an explicit user action.
+void c64msc_take_back(c64msc_t *m);
+// The firmware has withdrawn the card (c64msc_allow(false)), but the PC
+// keeps it mounted (it prevents medium removal): the user should eject the
+// drive on the PC, or take it back with c64msc_take_back().
+bool c64msc_pc_holds(const c64msc_t *m);
 // Runs the changes of owner and the delayed write; call it often from the
 // main loop. Returns the owner.
 c64msc_owner_t c64msc_poll(c64msc_t *m);
@@ -145,7 +162,8 @@ int32_t c64msc_write(c64msc_t *m, uint32_t lba, uint32_t offset, const void *buf
 bool c64msc_flush(c64msc_t *m);
 // START STOP UNIT: load_eject with start false is an eject.
 void c64msc_start_stop(c64msc_t *m, bool start, bool load_eject);
-// PREVENT ALLOW MEDIUM REMOVAL (recorded for the status only).
+// PREVENT ALLOW MEDIUM REMOVAL: while removal is prevented,
+// c64msc_allow(false) does not take the card from the PC.
 void c64msc_prevent(c64msc_t *m, bool prevent);
 
 #ifdef __cplusplus
