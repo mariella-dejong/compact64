@@ -5,8 +5,9 @@
 //
 // Core 1 runs the bus loop and never stops; core 0 watches the port pins
 // for as long as PHI2 runs, with interrupts held (cia_bus_watch_ports()).
-// So the host stack is not run from its interrupt: the watcher calls
-// usb_hook() every cia_bus_hook_us (1 ms by default), and the hook calls
+// So the host stack is not run from its interrupt: the watcher calls the
+// sketch's hook every cia_bus_hook_us (1 ms by default), which calls
+// usb_host_hook(), and that calls
 // the controller's interrupt handler itself when the controller has
 // something (usb_hw->ints), then TinyUSB's task while it has work. The
 // controller does most of the work in hardware: it sends the frames and
@@ -67,7 +68,7 @@ static uint32_t __scratch_y("usb_host_data") load_clocks, load_every, load_n;
 // made the watcher's longest absence 135 clocks instead of 72.
 #define USB_IRQ_BIT (1u << (USBCTRL_IRQ % 32))
 
-static void __attribute__((noinline, section(".scratch_y.usb_hook"))) usb_hook(void) {
+void __attribute__((noinline, section(".scratch_y.usb_hook"))) usb_host_hook(void) {
     st.calls++;
     const bool irq = nvic_hw->ispr[USBCTRL_IRQ / 32] & USB_IRQ_BIT;
     if (running && (irq || busy)) {
@@ -115,7 +116,6 @@ static void __attribute__((noinline, section(".scratch_y.usb_hook"))) usb_hook(v
 static void hook_on(void) {
     DEMCR |= 1u << 24;  // TRCENA: core 0's cycle counter
     DWT_CTRL |= 1u;     // CYCCNTENA
-    cia_bus_watch_hook = usb_hook;
 }
 
 void usb_host_start(void) {
@@ -159,7 +159,7 @@ uint32_t usb_host_time(uint32_t *max_out) {
     const uint32_t irqs = save_and_disable_interrupts();
     for (unsigned i = 0; i < 100; i++) {
         const uint32_t c0 = DWT_CYCCNT;
-        usb_hook();
+        usb_host_hook();
         const uint32_t c = DWT_CYCCNT - c0;
         lo = c < lo ? c : lo;
         hi = c > hi ? c : hi;
