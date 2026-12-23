@@ -16,8 +16,9 @@ BOARD=weact firmware/build.sh instrument /dev/ttyACM0   # build and flash, 300 M
 ```
 
 It runs at 300 MHz and 1.20 V (`c64bus_clock.h`), for 300 MS/s in the
-sampler. Core 1 makes the measurements from RAM with interrupts off. Core 0
-handles USB.
+sampler. Core 1 makes the measurements from RAM with interrupts off: the
+three measurement functions are kept out of line in RAM, and their loops call
+nothing in flash. Core 0 handles USB.
 
 ## Pins
 
@@ -60,7 +61,10 @@ ADC 5, 6 and 7 (the default) to keep all sampler inputs free.
   depend on the crystal. That is the check for the exact clock ratios, for
   example PHI0 = colour clock / 18 on PAL. The 16-bit counters are read
   often enough for inputs up to well above the 17.7 MHz colour clock; check
-  high frequencies against the test output.
+  high frequencies against the test output. The gate stops on the first
+  look at the timer after it ends, up to about 0.3 µs late. That is about
+  0.3 ppm of a 1 s gate, 3 ppm at 100 ms and 300 ppm at 1 ms, so use gates
+  of 100 ms or more for results in ppm.
 - **Sampler:** one sample every `div` system clocks, so 3.33 ns at
   `div=1`. 16 inputs give up to 163840 samples (546 µs at 300 MS/s), 8 inputs
   up to 327680. The inputs pass the RP2350's two-flip-flop synchronizer, so
@@ -68,10 +72,20 @@ ADC 5, 6 and 7 (the default) to keep all sampler inputs free.
   places an edge within one sample step. The `delay` command repeats a
   capture many times. The sample clock is not locked to the board under
   test, so the edges fall at random phases of it, and the mean resolves the
-  delay to a fraction of a step. Its standard error is printed. The trigger
-  starts the capture two to three clocks after the edge, so a delay is
-  always measured between two edges inside the capture, never from the
-  trigger.
+  delay to a fraction of a step. Its standard error is printed. This holds
+  at `div=1` only: the capture starts on the first system clock after the
+  trigger, so at a larger `div` the phase moves the samples by at most one
+  clock, not by a whole step, and the mean can be off by up to a step. The
+  host script warns then. The trigger starts the capture two to three clocks
+  after the edge, so a delay is always measured between two edges inside
+  the capture, never from the trigger.
+- **Delay range:** between two inputs, `delay` takes the `to` edge nearest
+  the `from` edge, before or after it, so a delay can be zero or negative.
+  By default it looks within half the `from` input's period, measured in
+  the same capture; `--window-ns` narrows that, for signals where a nearer
+  edge of another cycle could be taken. On one input (`--from 0:rise --to
+  0:fall`), it is the next edge after the `from` edge: a pulse width or a
+  period.
 - **Recorder:** 12-bit conversions, at up to 500 kS/s for all channels
   together, in round robin. The channels of one frame are converted one
   after the other, 2 µs apart at full speed. The reference is the board's
@@ -93,11 +107,21 @@ line reports a wrong argument.
 | `cap` | `width` 8 or 16 (16), `div` (1), `samples` (the buffer), `trig` `none` `rise` `fall` `high` `low` `pattern` (none), `ch` trigger input (0), `pmask` and `pvalue` for `pattern`, `mask` inputs to report (0xffff), `max` lines (100000), `timeout_ms` (1000) | `cap width=… rate_hz=… samples=… timeout=… stall=… first=…`, a `t <sample> <value>` line per change, `end transitions=… truncated=…` |
 | `rec` | `ch` up to three ADC channels, ascending (5,6,7), `rate` conversions per second (500000), `frames` (the buffer), `pre` frames before the trigger (a tenth), `trig` `none` `rise` `fall` `gpio_rise` `gpio_fall` (none), `tchan` index in `ch` (0) and `level` 0 to 4095 (2048) for `rise` and `fall`, `dch` sampler input for the `gpio_` triggers (0), `every` (1), `timeout_ms` (10000) | `rec ch=… rate_hz=… frame_hz=… frames=… triggered=… overflow=… errors=…`, an `a <frame> <codes>` line per frame (frame 0 is the trigger), `end` |
 
-`stall=1` means that the DMA did not keep up and samples are missing. Use a
-larger `div` or 8 inputs. A `pattern` trigger is checked by core 1 in a
+`stall=1` means that the DMA did not keep up during the capture and samples
+are missing. Use a larger `div` or 8 inputs. The state machine runs on for a
+few clocks after the last sample until it is stopped; a stall then loses
+nothing and is not reported. `timeout_ms` is the wait for the trigger; the
+firmware adds the capture's own time (samples × `div` system clocks), and
+the host script waits that long plus 30 s for the output. A `pattern` trigger is checked by core 1 in a
 loop, so it starts the capture some 20 to 50 ns after the pattern appears.
 The edge and level triggers start it in the PIO, within three clocks. The
 sync output (GPIO24) goes high with the first sample, as a scope trigger.
+
+The recorder's trigger compares every frame with the frame before, also in
+the part before the trigger (`pre`), and fires from frame `pre` on. An edge
+in the part before the trigger is not taken as the trigger. A `gpio_rise` or
+`gpio_fall` trigger turns its pin's digital input on, also on GPIO40 and
+GPIO41 after a recording on ADC 0 or 1.
 
 ## Self-test
 

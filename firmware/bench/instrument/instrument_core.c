@@ -8,11 +8,6 @@ void inst_counter_start(inst_counter_t *c, uint16_t raw) {
     c->total = 0;
 }
 
-void inst_counter_update(inst_counter_t *c, uint16_t raw) {
-    c->total += (uint16_t)(raw - c->last);
-    c->last = raw;
-}
-
 uint64_t inst_hz_milli(uint64_t count, uint64_t gate_us) {
     if (!gate_us) {
         return 0;

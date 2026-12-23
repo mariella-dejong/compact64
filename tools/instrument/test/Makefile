@@ -13,7 +13,7 @@ OUT := build
 .PHONY: test clean
 test: $(OUT)/test_core
 	$(OUT)/test_core
-	python3 -I test_instrument.py
+	python3 -I -B test_instrument.py
 
 $(OUT)/test_core: test_core.c $(FW)/instrument_core.c $(FW)/instrument_core.h
 	@mkdir -p $(OUT)
