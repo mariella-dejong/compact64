@@ -46,6 +46,15 @@ and uploads are in [bench/README.md](bench/README.md), CIA 1's USB host).
 The pipeline does not build it yet, as the Adafruit TinyUSB library itself
 compiles with warnings.
 
+**Launcher hotkey.** `cia1-usbhost` watches the USB keyboard for **Alt + F12**
+(either Alt key) and sets bit 0 of the link's `EVENTS` register (0x09,
+`c64link.h`). The supervisor polls that register, starts the launcher (#97),
+and clears the bit by writing a 1 to it. Neither key gives a C64 key in the
+key mapping of #12, so no C64 program can see the hotkey or type anything
+with it. `firmware/cia/launch_hotkey.h` has the exact rule, and
+`tools/link/test` is its host test. The `usb` console line counts the
+presses as `hotkeys=`.
+
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).
@@ -93,6 +102,8 @@ exerciser uses (`tools/cia/third_party/chips`), on the self-hosted `linux-x64`
 agents, with arduino-pico 6.3.2. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
+- runs the host test of the launcher hotkey and the link's `EVENTS`
+  register (`make -C tools/link/test`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz and the exerciser at 250 MHz, each for the RP2354B board and the
   WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;

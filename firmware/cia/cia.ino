@@ -314,6 +314,9 @@ void setup() {
     lc.unit = CIA_UNIT == 1 ? LINK_UNIT_U1501 : LINK_UNIT_U1601;
     lc.version = CIA_VERSION_MAJOR;
     lc.minor = CIA_VERSION_MINOR;
+#if CIA_USB_HOST
+    lc.caps = LINK_CAPS_HOTKEY;  // the launcher hotkey in EVENTS (launch_hotkey.h)
+#endif
     lc.cycles = link_cycles;
     link_start(&lc);
     cia_bus_fast_low_hi = 1u << (LINK_GPIO_SCL - 32);
