@@ -265,7 +265,9 @@ c64clock_error_t c64clock_set_outputs(i2c_inst_t *i2c, bool on, c64clock_report_
     if (e != C64CLOCK_OK) {
         return recover_after(i2c, fail(report, e, C64CLOCK_REG_OUTPUT_ENABLE));
     }
-    if (got != value) {
+    // Only the enables of CLK0 to CLK2: the 10-pin part has no CLK3 to
+    // CLK7, and may not keep their bits.
+    if ((got & C64CLOCK_OUTPUT_ENABLE_MASK) != (value & C64CLOCK_OUTPUT_ENABLE_MASK)) {
         report->mismatches = 1;
         report->expected = value;
         report->got = got;

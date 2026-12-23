@@ -84,11 +84,14 @@ synthesizer Y1202 (MS5351M) at 0x60 on I2C0, GPIO40 and GPIO41 (#76, #156):
 - `c64clock_program()` writes the register set of a standard with the
   outputs disabled, in AN619's order (outputs off and powered down, PLL,
   multisynths, outputs powered up, PLL reset 0xAC), waits for the PLL to lock
-  and reads every configuration register back. Registers 22, 23 and 24 are
-  compared only in the bits the 10-pin part has: not the power-down of CLK6
-  and CLK7 (bit 7 of 22 and 23) or the disable state of CLK3 (bits 7:6 of
-  24), which the MS5351M may not keep. `c64clock_set_outputs()` enables the
-  outputs later, once `CAN+5V` is up (#48). Errors (no answer, bus held low,
+  and reads every configuration register back. Only the bits that do
+  something on the 10-pin part are compared: not the bits of CLK3 to CLK7
+  (bit 7 of 22 and 23, bits 7:6 of 24), not reserved bits (15, 28, 44, 52,
+  60, 165 to 167, 183), which the MS5351M may not keep; the masks are in
+  `tools/clock/si5351_check.py` and still need a register dump of the real
+  part (#158). `c64clock_set_outputs()` enables the outputs later, once
+  `CAN+5V` is up (#48), and reads back only the enables of CLK0 to CLK2
+  (bits 2:0 of register 3). Errors (no answer, bus held low,
   no lock, a register that reads back wrong) come back as a code and a
   report with the register concerned.
 - `c64clock_bus_init()` clears the bus first (nine clocks on SCL and a
