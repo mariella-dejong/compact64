@@ -15,8 +15,10 @@ configuration port that checks the rules of Lattice FPGA-TN-02001 and
 FPGA-DS-02029 while the loader drives the pins: SPI mode 3 and MSB first at
 1 to 25 MHz, `CRESET_B` low for at least 200 ns with `SPI_SS` low when it
 rises, no clock in the 1200 us after that, at least 8 dummy clocks with
-`SPI_SS` high, the image byte for byte with `SPI_SS` low, then `SPI_SS` high,
-at least 100 clocks before `CDONE` is read and at least 49 after it is high.
+`SPI_SS` high, the image byte for byte with `SPI_SS` low, at least 100 more
+clocks with `SPI_SS` still low, then `SPI_SS` high before `CDONE` is read
+(the order of the note's appendix A), and at least 49 clocks after `CDONE` is
+high.
 It runs a good load at the default clock, at 25 MHz and at 1 MHz, and the
 failures: an image the iCE40 rejects, a corrupted image, `CDONE` stuck high,
 a slow `CDONE`, no free DMA channel, bad arguments and retries.
