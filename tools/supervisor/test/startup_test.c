@@ -836,6 +836,26 @@ static void test_bringup_repeat(void) {
     CHECK(sv.state == SV_FAULT && b.power_ups == 1, "stays in fault: %s, %u power-ups", sv_state_name(sv.state),
           b.power_ups);
     safe_off("repeat mode fault");
+    CHECK(sv.cfg.repeat_on_ms == 0, "the fault ended the repeat mode: %lu", (unsigned long)sv.cfg.repeat_on_ms);
+    {
+        // The heartbeat blinks again while the fault shows (README, LEDs).
+        const unsigned h = b.toggles[SV_OUT_HEARTBEAT];
+        run(3000);
+        CHECK(b.toggles[SV_OUT_HEARTBEAT] - h >= 5, "heartbeat in fault: %u toggles in 3 s",
+              b.toggles[SV_OUT_HEARTBEAT] - h);
+    }
+    // Recovered with the reset button, the board stays on (review of #263).
+    b.vic = true;
+    b.button = true;
+    run(30);
+    b.button = false;
+    CHECK(run_until(SV_RUNNING, 3000), "a normal start after the fault: %s", sv_state_name(sv.state));
+    {
+        const unsigned n = b.power_ups;
+        run(4000);
+        CHECK(sv.state == SV_RUNNING && b.power_ups == n, "and it stays on: %s, %u more power-ups",
+              sv_state_name(sv.state), b.power_ups - n);
+    }
     // A short on time (20 ms) cuts the start-up before PLA_ENABLE and the
     // release of ~RESET, for the rail ramps alone.
     board_reset();
