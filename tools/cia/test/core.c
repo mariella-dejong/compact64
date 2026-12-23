@@ -58,6 +58,7 @@ typedef struct {
     bool irq, pc;
     bool cnt_prev, flag_prev;
     unsigned long first, late;  // writes before and after the clock
+    unsigned long early, again; // clocks before the access, and those run again
 } dut_t;
 
 static void dut_init(dut_t *d, cia_model_t model) {
@@ -73,18 +74,34 @@ static void dut_init(dut_t *d, cia_model_t model) {
     d->cnt_pin = d->sp_pin = true;
 }
 
-// One pass of the bus loop. access: -1 none, else the register.
-static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool cnt, bool sp, bool flag) {
+// One pass of the bus loop. access: -1 none, else the register. early: the
+// clock before the access where it may (cia_core_before_clock()), as the bus
+// loop runs it when it is in time.
+static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool cnt, bool sp, bool flag,
+                      bool early) {
     d->irq = cia_core_irq(&d->k);
     d->pc = reg == CIA_PRB;
     unsigned chg = 0;
     const bool rise = cnt && !d->cnt_prev;
-    const cia_core_before_t before = cia_core_before(&d->k);
+    early = early && cnt == d->cnt_prev && flag == d->flag_prev;
+    cia_core_saved_t saved;
+    cia_core_save(&saved, &d->k, &d->cia);
+    const cia_core_before_t before = cia_core_saved_before(&saved);
+    unsigned chg_clock = 0;
+    if (early) {
+        chg_clock = cia_core_clock(&d->k, &d->cia, 0);
+        d->early++;
+        if (reg >= 0 && cia_core_before_clock((unsigned)reg, write)) {
+            cia_core_restore(&d->k, &d->cia, &saved);
+            early = false;
+            d->again++;
+        }
+    }
     bool late = false;
     if (reg >= 0 && !write) {
         chg = cia_core_read_effects(&d->k, &d->cia, (unsigned)reg);
     } else if (reg >= 0) {
-        late = !cia_core_write_first(&d->k, (unsigned)reg, rise);
+        late = early || !cia_core_write_first(&d->k, (unsigned)reg, rise);
         if (!late) {
             chg = cia_core_write(&d->k, &d->cia, (unsigned)reg, v, cnt);
             d->first++;
@@ -97,7 +114,11 @@ static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool c
     if (d->flag_prev && !flag) {
         cia_core_flag(&d->k);
     }
-    chg |= cia_core_clock(&d->k, &d->cia, step);
+    if (early) {
+        chg |= chg_clock;
+    } else {
+        chg |= cia_core_clock(&d->k, &d->cia, step);
+    }
     if (late) {
         chg |= cia_core_write_late(&d->k, &d->cia, &before, (unsigned)reg, v, cnt, rise, sp);
         d->late++;
@@ -147,7 +168,7 @@ static int compare(const dut_t *d, const cia_t *r, unsigned seed, unsigned cycle
 int main(int argc, char **argv) {
     const unsigned seeds = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1000;
     const unsigned n = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 0) : 20000;
-    unsigned long first = 0, late = 0;
+    unsigned long first = 0, late = 0, early = 0, again = 0;
     unsigned long total = 0, underflows = 0, starts = 0, bytes = 0, alarms = 0;
     int failed = 0;
     for (unsigned seed = 1; seed <= seeds && !failed; seed++) {
@@ -220,7 +241,8 @@ int main(int argc, char **argv) {
             }
             const uint8_t icr = r.icr;
             cia_clock(&r);
-            dut_cycle(&d, reg, write, v, tod, cnt_in, sp, flag);
+            // Every other cycle with the clock first where it may.
+            dut_cycle(&d, reg, write, v, tod, cnt_in, sp, flag, ((seed + c) & 1u) != 0);
             underflows += r.ta.underflow + r.tb.underflow;
             starts += r.irq_out && !r.irq_prev;
             bytes += (r.icr & ~icr & CIA_INT_SP) != 0;
@@ -230,11 +252,14 @@ int main(int argc, char **argv) {
         }
         first += d.first;
         late += d.late;
+        early += d.early;
+        again += d.again;
     }
     (void)starts;
     printf("core: %lu cycles, %lu underflows, %lu serial bytes, %lu cycles with an alarm\n", total, underflows, bytes,
            alarms);
     printf("core: %lu writes before the clock, %lu after it\n", first, late);
+    printf("core: %lu clocks before the access, %lu of them run again after it\n", early, again);
     printf(failed ? "core: FAIL\n" : "core: all cycles match the reference\n");
     return failed;
 }
