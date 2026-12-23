@@ -658,7 +658,7 @@ alone, the rising edges of `~VA14` and `~VA15` not at all.
 
 `mode u301` tests the iCE40HX1K that replaces the PLA, U15, U27 and U8B as
 U301 (#219, HDL in `hardware/main-board/cpld`, #220), on its test board
-(leporidae-ca/development-boards#29; schematic in development-boards PR #30).
+(#271, `hardware/bench-tools/ice40-test-board/`).
 The exerciser drives U301's 21 inputs and `~CAS`, reads its 19 outputs, the
 heartbeat and `PLA_ENABLE`, and compares the outputs with the reference model
 of `hardware/main-board/cpld/test/ref_u301.py`, ported to C
@@ -672,9 +672,8 @@ The test board's exerciser header (J1 to J4) is the bench cable set, GPIOn
 to GPIOn, as for the other DUTs, with the four grounds of J4. Do not connect
 `3V3` or `VBUS`. The configuration board (`ice40-loader`, on J5 to J8) loads
 the iCE40 and drives `PLA_ENABLE`. The map is the "Exerciser header" of
-development-boards#29; `exerciser/u301.c` has it, and it must match the
-board as built (it matches the netlist of development-boards PR #30 at
-3e8bf5a):
+#271; `exerciser/u301.c` has it, and it must match the board's schematic
+and the board as built:
 
 | GPIO | Signal | Direction | GPIO | Signal | Direction |
 | ---- | ------ | --------- | ---- | ------ | --------- |
@@ -693,9 +692,8 @@ board as built (it matches the netlist of development-boards PR #30 at
 | 16 to 23 | `A8` to `A15` | to the iCE40 | 45 | heartbeat | from the iCE40 |
 | | | | 47 | `~CAS` | to the iCE40 |
 
-GPIO7, 34, 42, 43, 44 and 46 are open on the board. On the board `~CAS` and
-`~CASRAM` run through the fitted bypasses (R9, R11 and R12); with U4
-(74LVC244A) fitted instead, the delays below include U4.
+GPIO7, 34, 42, 43, 44 and 46 are open on the board. If the board puts a
+buffer in the path of `~CAS` or `~CASRAM`, the delays below include it.
 
 The exerciser starts in U1401 mode and then drives GPIO8 to GPIO35, 46 and 47,
 where the iCE40 drives GPIO8 to GPIO15, GPIO24 to GPIO28 and GPIO32. So that

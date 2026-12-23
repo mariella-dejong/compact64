@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // U301 mode of the exerciser (#225): tests the iCE40 that replaces the PLA
-// on its test board (leporidae-ca/development-boards#29). The exerciser
+// on its test board (#271, hardware/bench-tools/ice40-test-board). The exerciser
 // drives U301's 21 inputs and reads its outputs over the bench cables, GPIOn
 // to GPIOn, and compares them with the reference model (u301_ref.h):
 //

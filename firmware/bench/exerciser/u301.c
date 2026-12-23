@@ -8,7 +8,7 @@
 
 #include <string.h>
 
-// The "Exerciser header" of leporidae-ca/development-boards#29. Where the
+// The "Exerciser header" of #271 (the iCE40 test board). Where the
 // bench already had a GPIO for a signal (c64bus_pins.h), it is the same.
 const uint8_t u301_in_gpio[U301_N_INPUTS] = {
     [U301_N_CAS] = 47,    [U301_N_LORAM] = 3, [U301_N_HIRAM] = 2, [U301_N_CHAREN] = 4, [U301_N_VA14] = 33,
