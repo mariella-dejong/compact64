@@ -46,10 +46,10 @@ if (accepted == word && c64keys_take_restore(&keys)) {
 ```
 
 `c64keys_step()` gives the word to publish. It differs from
-`c64keys_matrix()`, the keys as they should be, only for a while after a
-change that moves a key and Shift together (see Shift handling). Then it
-takes the change in two words, each held for 40 ms (`C64KEYS_STAGE_US`, two
-frames at PAL), so that at least one whole KERNAL scan sees the first one.
+`c64keys_matrix()`, the keys as they should be, for a while after some
+changes (`c64keys_busy()`): it changes a key and Shift one after the other,
+10 ms apart (`C64KEYS_STAGE_US`, see Shift handling), and keeps every key down
+for at least 25 ms (`C64KEYS_HOLD_US`), however short the tap.
 
 `board_set_keys()` refuses a word while core 1 has not taken the last one.
 The caller must then try again with the latest word from `c64keys_step()`
@@ -232,9 +232,26 @@ KERNAL reads the columns one after the other, and if the word changed
 between the column with a Shift key and the column with the new key, it
 would decode the new key with the old Shift. It would not correct that in
 the next scan, because the key is the same. So `c64keys_step()` changes
-Shift first and the key 40 ms later on a press, and the key first and Shift
-40 ms later on a release. Two words in a row never differ in both. A key
-then reaches the C64 40 ms later than otherwise, which is two frames.
+Shift first and the key 10 ms later on a press, and the key first and Shift
+10 ms later on a release. Two words in a row never differ in both. The KERNAL
+takes the key and Shift from the same scan, so this time only has to be longer
+than one scan. A scan takes about 1.3 ms, by the instructions of the KERNAL's
+routine, and somewhat longer with bad lines. A key then reaches the C64 10 ms
+later than otherwise.
+
+### Short taps
+
+The KERNAL scans 60 times a second, at PAL and at NTSC, and misses a key that
+goes down and up between two scans. So `c64keys_step()` keeps every key down
+for at least 25 ms: more than the 16.7 ms between two scans, or the 20 ms of a
+PAL frame for a program that scans once a frame, plus one scan. A key that is
+held longer is released at once. The changes that come meanwhile follow in
+their order (up to 16 of them), so a quick tap is not lost while Shift
+goes first. `tools/keys/test` taps every key against a model of the scan, at
+every phase, with taps from 1 ms up.
+
+A program that spreads one scan over more than 10 ms could still see the wrong
+Shift; none is known.
 
 ## Shift Lock
 

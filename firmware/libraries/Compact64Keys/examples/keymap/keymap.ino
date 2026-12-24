@@ -9,7 +9,7 @@
 // mapping.
 //
 // It also prints each word that c64keys_step() publishes (`word ...`): a
-// change of a key and of Shift together comes as two words, 40 ms apart.
+// change of a key and of Shift together comes as two words, 10 ms apart.
 // In the CIA 1 controller the reports come from the USB host instead, and
 // those words go to board_set_keys() (firmware/cia/board_cia1.c).
 
