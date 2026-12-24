@@ -31,6 +31,8 @@
 
 #include <Compact64Bus.h>
 #include <Compact64Cia.h>
+#include <c64fault.h>
+#include <c64heartbeat.h>
 
 #include "board.h"
 #include "hardware/structs/sio.h"
@@ -61,6 +63,10 @@
 #endif
 
 C64BUS_CORE_VOLTAGE()
+
+// A fault of either core: the heartbeat LED steady on (#132). Core 0 alone
+// leaves the registers working, but the port pins stand still.
+C64_FAULT_HANDLER(board_heartbeat_gpio)
 
 static cia_t __scratch_x("cia") cia;  // core 1's own bank: its instruction fetches do not get in the way
 static volatile bool core1_ready = false;
@@ -299,6 +305,11 @@ static void handle_command(char *line) {
         }
         CONSOLE.printf("watch run_us=%lu poll_us=%lu\n", (unsigned long)watch_run_us,
                       (unsigned long)cia_bus_poll_run_us);
+    } else if (!strcmp(cmd, "fault")) {
+        // Tests the fault handler: core 0 stops, until RUN goes low.
+        CONSOLE.println("ok");
+        CONSOLE.flush();
+        __builtin_trap();
     } else if (!strcmp(cmd, "bootsel")) {
         // To the USB bootloader, for the next upload: the only way in when
         // the USB port is a host.
@@ -390,7 +401,7 @@ static void handle_command(char *line) {
         CONSOLE.println(board_restore() ? "ok" : "error ~NMI low");
 #endif
     } else {
-        CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] gate [auto|open|closed] sync bypass|normal bootsel"
+        CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] gate [auto|open|closed] sync bypass|normal fault bootsel"
 #if CIA_USB_HOST
                        " usb [on|poll US|load CLOCKS [EVERY]|clear]"
 #endif
@@ -433,6 +444,26 @@ void setup() {
 #endif
 }
 
+// The watcher blinks the heartbeat slowly while it runs, and it only comes
+// back while PHI2 stands still (or, on the bench, after watch_run_us). Then
+// this blinks it fast: waiting for the clocks (#132). The watcher's own
+// toggle every 500 ms cuts one of the flashes short; its code stays as it
+// is, as its timing counts.
+static void waiting_beat() {
+    static uint32_t passes, t_beat;
+    static bool level;
+    const uint32_t p = cia_bus_passes();
+    const uint32_t now = millis();
+    if (p != passes) {
+        passes = p;
+        t_beat = now;
+    } else if (now - t_beat >= c64_heartbeat_half_ms(true)) {
+        t_beat = now;
+        level = !level;
+        gpio_put(board_heartbeat_gpio, level);
+    }
+}
+
 void loop() {
     static char line[96];
     static size_t len = 0;
@@ -458,6 +489,7 @@ void loop() {
         }
         cia_bus_watch_ports(&board, gate_auto ? CIA_GATE_WINDOW_US : 100000, run_us);
         gate_poll();
+        waiting_beat();
     }
 #if CIA_USB_HOST
     usb_host_task();

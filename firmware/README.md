@@ -12,7 +12,7 @@ contains the Pico SDK.
 | `supervisor/` | Supervisor U1301 (#46): the start-up sequence of #48, soft and cold reset, status LEDs, settings in flash that survive a power loss (#111), and the virtual drive on the serial bus (#99, off by default); see [supervisor/README.md](supervisor/README.md). Host tests in [`tools/supervisor/test`](../tools/supervisor/test) |
 | `bench/instrument/` | Bench instrument for the bring-up (#254): frequency counter, logic sampler and ADC recorder on a WeAct RP2350B, see [bench/instrument/README.md](bench/instrument/README.md); host side in [`tools/instrument`](../tools/instrument) |
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
-| `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
+| `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map, the test patterns, and the [heartbeat LEDs](#heartbeat-leds) |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
 | `libraries/Compact64Load/` | U1401's side of the direct RAM load (#97) on the link's registers 0x20 to 0x23, see [Direct RAM load](#direct-ram-load); host tests in [`tools/load`](../tools/load/test/test_load.c) |
@@ -276,6 +276,35 @@ structure at a fixed symbol (see the next section):
 The access counters are in `bus_stats` (`u1401/bus.h`). The serial commands
 of the bench build stay in the board build: on the board they are unused,
 on the bench they are the way in. `drive` goes through `u1401_board` as well.
+
+## Heartbeat LEDs
+
+Each controller blinks its own LED on the main board (D1301, D1401, D1502
+and D1603; main board README, Heartbeat LEDs), with the same patterns (#132,
+`libraries/Compact64Bus/src/c64heartbeat.h`):
+
+| Pattern | Meaning |
+| ------- | ------- |
+| Off | No firmware, held in reset (`RUN` low), or hung with the LED off |
+| Blinks about once a second | Running |
+| Blinks fast, about 5 times a second | Running, and waiting |
+| Steady on | The fault handler, or hung with the LED on |
+
+- **Supervisor:** waits during the start-up, in `held` and during a reset.
+  More in [supervisor/README.md](supervisor/README.md#heartbeat-132).
+- **U1401** waits while there is no `~CAS`: the rails are off, or the
+  VIC-II is missing or has no clock.
+- **U1501 and U1601** wait while `PHI2` stands still: the rails are off, or
+  the VIC-II or the 6510 is missing. Now and then one flash is cut short.
+- **U301** has no firmware. Its LED D301 blinks about once a second while
+  `~CAS` runs, and stands still without it.
+- **From the main loop:** the LED is toggled there and not by a timer, so a
+  loop that hangs stops it.
+- **Fault handler** (`c64fault.h`): a HardFault or the SDK's `panic()`, on
+  either core. Only the core that faulted stops. If that is core 0, core 1
+  goes on serving the bus, so the C64 may still run, without the I2C link,
+  the port pins of the CIAs and U1401's driver gate. The `fault` command
+  over the console provokes one on core 0.
 
 ## Debug probe and OpenOCD
 

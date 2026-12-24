@@ -26,7 +26,8 @@
 SV := ../../../firmware/supervisor
 ICE40 := ../../../firmware/libraries/Compact64Ice40/src
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11
-CPPFLAGS += -I$(SV)
+CPPFLAGS += -I$(SV) -I../../../firmware/libraries/Compact64Bus/src
+HEARTBEAT := ../../../firmware/libraries/Compact64Bus/src/c64heartbeat.h
 LINK := ../../../firmware/libraries/Compact64Link/src
 
 DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c
@@ -45,7 +46,7 @@ all: build/startup_test build/drive_test build/settings_test build/controllers_t
 	./build/launch_test $(if $(V),-v)
 	./build/tape_test $(if $(V),-v)
 
-build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h | build
+build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h $(HEARTBEAT) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
 
 build/settings_test: settings_test.c $(SV)/settings.c $(SV)/settings.h | build
