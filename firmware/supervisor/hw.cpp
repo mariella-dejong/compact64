@@ -435,6 +435,19 @@ void hw_print_log(void) {
     }
 }
 
+static const char *check_result(sv_result_t r) {
+    return r == SV_PASS ? "ok" : "failed";
+}
+
+void hw_ask_controllers(uint8_t run) {
+    unsigned which;
+    sleep_ms(CT_POLL_MS);  // ct_ready() would give an older answer
+    const sv_result_t ready = ct_ready(&controllers_link, run, millis(), &which);
+    const sv_result_t versions = ct_versions(&controllers_link, run, &which);
+    const char *const roms = run & SV_RUN_U1401 ? check_result(ct_roms(&controllers_link, &which)) : "not-asked";
+    hw_printf("controllers ready=%s versions=%s roms=%s\n", check_result(ready), check_result(versions), roms);
+}
+
 extern "C" {
 
 sv_boot_reason_t sv_hw_boot_reason(void) {
