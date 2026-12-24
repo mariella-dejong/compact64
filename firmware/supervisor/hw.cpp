@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // The supervisor's hardware for the start-up state machine (sv_hw.h): its
-// pins (pins.h), the clock synthesizer (Compact64Clock), a PIO edge counter
-// for PHI0 and PHI2, and the hooks for the pieces that come later.
+// pins (pins.h), the clock synthesizer (Compact64Clock), U301's loader
+// (Compact64Ice40, u301.c), a PIO edge counter for PHI0 and PHI2, and the
+// hooks for the pieces that come later.
 
 #include <Arduino.h>
 #include <Compact64Clock.h>
+#include <Compact64Ice40.h>
 
 #include <stdarg.h>
 
@@ -18,6 +20,15 @@
 #include "hw.h"
 #include "pins.h"
 #include "sv_hw.h"
+#include "u301.h"
+
+// u301.bin as a C array, made by firmware/build.sh (u301_image.py) in the
+// build's output folder; it is not in the repository (#93).
+#if __has_include("u301_image.h")
+#include "u301_image.h"
+#else
+#error "u301_image.h is missing: build with firmware/build.sh supervisor, which makes it (firmware/README.md)"
+#endif
 
 // In the order of sv_out_t and sv_in_t (startup.h).
 static const uint8_t out_pins[] = {
@@ -223,11 +234,26 @@ sv_result_t sv_hw_clock_outputs(bool on) {
     return e == C64CLOCK_OK ? SV_PASS : SV_FAIL;
 }
 
-// TODO(#86): load u301.bin over SPI1 with the loader library of #86 (three
-// attempts, CDONE high, PLA_RESET kept high afterwards).
+// U301 (#86, #257): the embedded u301.bin over SPI1, up to three attempts
+// of about 15 ms each. On success PLA_RESET stays high.
+static const ice40_config_t u301_cfg = ICE40_CONFIG_U301;
+static sv_u301_t u301;
+
 sv_result_t sv_hw_u301_load(void) {
-    return SV_SKIP;
+    static_assert(ICE40_U301_GPIO_CRESET == SV_PIN_PLA_RESET && ICE40_U301_GPIO_CDONE == SV_PIN_PLA_CDONE &&
+                      ICE40_U301_GPIO_ENABLE == SV_PIN_PLA_ENABLE,
+                  "the loader's pins are the supervisor's");
+    hw_watchdog_feed();  // three attempts take about 50 ms
+    const sv_result_t r = sv_u301_load(&u301, &u301_cfg, u301_image, U301_IMAGE_SIZE);
+    const ice40_result_t *l = &u301.last;
+    char line[120];
+    snprintf(line, sizeof(line), "u301 load %s attempts_failed=%u spi_hz=%lu dma=%d total_us=%lu cdone=%d build=%s",
+             ice40_status_name(l->status), u301.failed, (unsigned long)l->spi_hz, l->dma ? 1 : 0,
+             (unsigned long)l->total_us, ice40_cdone(&u301_cfg) ? 1 : 0, U301_BUILD_ID);
+    sv_hw_log(line);
+    return r;
 }
+
 
 // TODO(#229): ask U1401, U1501 and U1601 over I2C0 whether they are ready;
 // SV_PENDING until all are, *which = the first that is not.
@@ -260,3 +286,14 @@ void sv_hw_log(const char *line) {
 }
 
 }  // extern "C"
+
+// For `status` (hw.h).
+void hw_u301_info(hw_u301_info_t *info) {
+    info->build_id = U301_BUILD_ID;
+    info->cdone = ice40_cdone(&u301_cfg);
+    info->loads = u301.loads;
+    info->failures = u301.failures;
+    info->attempts_failed = u301.failed;
+    info->load_us = u301.last.total_us;
+    info->status = u301.loads ? ice40_status_name(u301.last.status) : "none";
+}

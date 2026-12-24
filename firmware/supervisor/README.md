@@ -14,13 +14,20 @@ everything off (#111).
 | `sv_hw.h` | The hardware interface of the state machine |
 | `hw.cpp`, `hw.h` | That interface on the board, and the hooks for the pieces that come later |
 | `pins.h` | The pins used, from the pin table in the main board README |
+| `u301.c`, `u301.h` | Loading U301 with Compact64Ice40, in plain C (#86, #257) |
 | `edge_count.pio` | PIO edge counter for `PHI0` and `PHI2` (#50) |
 
 Build it with `firmware/build.sh supervisor` (150 MHz; see
-[../README.md](../README.md)). The state machine has no Pico SDK calls, so
+[../README.md](../README.md)). The build embeds `u301.bin`, so it needs
+`U301_BIN` or the OSS CAD Suite (Loading U301 in that README). The state machine has no Pico SDK calls, so
 it also runs on the host against a model of the board:
-`make -C tools/supervisor/test` (`V=1` prints the event log). The pipeline
-runs those tests before it builds the firmware.
+`make -C tools/supervisor/test` (`V=1` prints the event log). The same
+make runs `u301_test`: `u301.c` and the real loader against a model of
+U301's configuration port, on their own and inside the start-up (a
+rejected image, retries, `CDONE` stuck high, code 31 with nothing switched
+on). `U301_BIN=<u301.bin>` loads a real file instead of a made-up one. The
+pipeline runs those tests, with the `u301.bin` it embeds, before it builds
+the firmware.
 
 Nothing of this has run on a board yet.
 
@@ -31,7 +38,7 @@ Nothing of this has run on a board yet.
 | `boot` | Safe state: GPIO0 high (Q1301 holds `~RESET` low), `POWER_ON`, `PLA_ENABLE`, `PLA_RESET` and the three `RUN` lines low, LEDs off. The clock synthesizer's outputs are disabled, in case the supervisor was reset while they ran. GPIO11 and GPIO12 go low first of all (erratum E9) | at once | |
 | `rails-down` | Waits until `PGOOD`, `CAN5V_PROBE` and `9V_PROBE` all read low, and then 100 ms more. After a reset of the supervisor or a short dip, the rails may still be up (#111) | rails off for 100 ms | 11 if they are not off after 1 s |
 | `clock` | Programs the clock synthesizer for the standard (PAL by default) with its outputs disabled, waits for the PLL to lock and reads the registers back (Compact64Clock, #156). Two attempts | programmed | 21 |
-| `u301` | Loads U301's configuration (#86) and checks `CDONE`. This comes before the controllers run, so that they never see U301's unconfigured outputs | loaded, or no loader yet | 31 |
+| `u301` | Loads the embedded `u301.bin` into U301 over SPI1 (Compact64Ice40, #86): up to three attempts of about 15 ms, each from the reset, then `CDONE` must read high. This comes before the controllers run, so that they never see U301's unconfigured outputs. After a failure `PLA_RESET` stays low, so U301 stays unconfigured | loaded | 31 |
 | `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
 | `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the ROM image check (#52) and the version check (#53) | all passed | 41 to 43 after 2 s; 51 to 53; 44 to 46 |
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
@@ -39,7 +46,7 @@ Nothing of this has run on a board yet.
 | `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
 | `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is only logged | | rails: 12, 13, 14 |
 | `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61, 62 |
-| `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 could not be loaded because the loader of #86 is not there yet. A bring-up state | `restart` | rails |
+| `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 is not configured (a loader that reports "skipped", as in the host tests). A bring-up state | `restart` | rails |
 | `fault` | Everything off, the error code on the ERR LED | reset button or `restart`: back to `boot` | |
 
 The rails are watched from `power-up` on, in every state, from a timer
@@ -145,7 +152,6 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 
 | Hook | Issue | Until then |
 | ---- | ----- | ---------- |
-| `sv_hw_u301_load()` | #86 (loader library in progress) | U301 stays unconfigured, so the start-up ends in `held` with `~RESET` low |
 | `sv_hw_controllers_ready()` | #229 | the controllers are not asked |
 | `sv_hw_rom_check()` | #52 | |
 | `sv_hw_version_check()` | #53 | |
@@ -155,7 +161,7 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 
 | Command | Answer |
 | ------- | ------ |
-| `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft and external resets, USB lines dropped |
+| `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft and external resets, USB lines dropped; then a `status u301` line: the build ID of the embedded `u301.bin`, `CDONE` now, the result and time of the last attempt, the failed attempts of the last load, and loads and failures since start |
 | `log` | the last 32 event lines (the start-up runs before a terminal is open), then `end` |
 | `reset` | soft reset while running |
 | `restart` | everything off, then a new start-up |
