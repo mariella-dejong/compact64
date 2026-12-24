@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // Stand-ins for the Pico SDK, the Arduino core and TinyUSB's host stack, as
-// far as firmware/cia/usb_host.cpp and board_restore.c use them. usbhost.cpp has the model
-// behind them.
+// far as the files of firmware/cia that the tests build use them. usbhost.cpp and
+// keyboard.cpp have the models behind them.
 
 #ifndef USBHOST_SIM_H
 #define USBHOST_SIM_H
@@ -13,6 +13,8 @@
 #include <stdint.h>
 
 #define __scratch_y(group)
+#define __not_in_flash_func(name) name
+#define __force_inline inline __attribute__((always_inline))
 
 // ---- Arduino ----------------------------------------------------------------
 
@@ -40,12 +42,18 @@ extern usb_hw_t sim_usb;
 
 uint32_t time_us_32(void);
 void gpio_put(unsigned gpio, bool value);
+#define GPIO_OUT true
+inline void gpio_init(unsigned) {}
+inline void gpio_set_dir(unsigned, bool) {}
+inline void gpio_disable_pulls(unsigned) {}
+void panic(const char *text) __attribute__((noreturn));
 uint32_t save_and_disable_interrupts(void);
 void restore_interrupts(uint32_t status);
 
 // SIO, as far as board_restore.c uses it: a write to an output enable
 // register takes effect at once, in the model.
 void sim_oe(uint32_t pins, bool on);
+void sim_oe_hi(uint32_t pins, bool on);
 uint32_t sim_in(void);
 struct sio_hw_t {
     struct {
@@ -57,6 +65,13 @@ struct sio_hw_t {
     struct {
         void operator=(uint32_t pins) { sim_oe(pins, false); }
     } gpio_oe_clr;
+    // GPIO32 up (board_cia1.c).
+    struct {
+        void operator=(uint32_t pins) { sim_oe_hi(pins, true); }
+    } gpio_hi_oe_set;
+    struct {
+        void operator=(uint32_t pins) { sim_oe_hi(pins, false); }
+    } gpio_hi_oe_clr;
 };
 extern sio_hw_t sim_sio;
 #define sio_hw (&sim_sio)

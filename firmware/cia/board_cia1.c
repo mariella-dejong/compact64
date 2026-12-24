@@ -18,8 +18,8 @@
 // that, and would hold the line low for good. They do read as on the
 // original board.
 //
-// The keys come from board_set_keys(): the bench's serial link for now, the
-// USB keyboard later (#12). Its RESTORE key works already (#92).
+// The keys come from the USB keyboard (#12, usb_keys.c), in steps, or from the
+// bench's serial link, at once (board_set_keys()).
 
 #include "board.h"
 
@@ -53,6 +53,8 @@ static uint16_t bits_lo[16], bits_hi[256];  // by GPIO28 to GPIO31, GPIO32 to GP
 static cia_matrix_t matrix[2];
 static const cia_matrix_t *matrix_now = &matrix[0];
 static volatile unsigned matrix_next;
+static cia_matrix_build_t matrix_build;  // of the one not in use, for board_keys_step()
+static bool matrix_building;
 
 // The line of port bit `bit` (PA0 to PA7, PB0 to PB7), or -1 without a pin.
 static int line_of(unsigned bit) {
@@ -166,16 +168,34 @@ static uint32_t __not_in_flash_func(refresh)(void) {
     return matrix_now->keyed;
 }
 
-bool board_set_keys(uint64_t keys) {
+bool board_keys_begin(uint64_t keys) {
     // Only once core 1 has taken up the last change may the other matrix be
     // set up: it may be in use until then.
     if (cia_bus_board_pending()) {
         return false;
     }
-    const unsigned next = matrix_next ^ 1u;
-    cia_matrix_set(&matrix[next], keys);
-    matrix_next = next;
-    cia_bus_board_changed();
+    cia_matrix_begin(&matrix[matrix_next ^ 1u], &matrix_build, keys);
+    matrix_building = true;
+    return true;
+}
+
+bool board_keys_step(void) {
+    if (matrix_building && cia_matrix_step(&matrix[matrix_next ^ 1u], &matrix_build)) {
+        matrix_building = false;
+        matrix_next = matrix_next ^ 1u;
+        cia_bus_board_changed();  // core 1 takes all of it at once
+    }
+    return !matrix_building;
+}
+
+bool board_keys_ready(void) { return !cia_bus_board_pending(); }
+
+bool board_set_keys(uint64_t keys) {
+    if (!board_keys_begin(keys)) {
+        return false;
+    }
+    while (!board_keys_step()) {
+    }
     return true;
 }
 

@@ -28,6 +28,10 @@
 // its group is held low. cia_matrix_set() works out the groups and puts them
 // in two tables, so that cia_matrix_resolve() takes two loads and no loop.
 // That runs in the CIA's bus loop.
+//
+// Working them out takes tens of microseconds. cia_matrix_begin() and
+// cia_matrix_step() do it in short steps, for core 0 next to the port pin
+// watcher (the USB keyboard, #12).
 
 #ifndef CIA_MATRIX_H
 #define CIA_MATRIX_H
@@ -51,6 +55,18 @@ typedef struct {
 static inline uint64_t cia_matrix_key(unsigned col, unsigned row) { return 1ull << (8u * col + row); }
 
 void cia_matrix_set(cia_matrix_t *m, uint64_t keys);
+
+// The same in CIA_MATRIX_STEPS steps: one row's keys or CIA_MATRIX_SETS
+// entries of both tables each. cia_matrix_step() returns true with the last
+// one; until then *m must not be in use.
+#define CIA_MATRIX_SETS 8u
+#define CIA_MATRIX_STEPS (8u + 256u / CIA_MATRIX_SETS)
+typedef struct {
+    uint16_t group[16];  // the lines joined to each line, itself included
+    unsigned step;
+} cia_matrix_build_t;
+void cia_matrix_begin(cia_matrix_t *m, cia_matrix_build_t *b, uint64_t keys);
+bool cia_matrix_step(cia_matrix_t *m, cia_matrix_build_t *b);
 
 // The lines with the keys: `lines` holds what pulls them low from outside the
 // matrix (outputs, joysticks; 0 = low), PA in bits 0 to 7 and PB in bits 8
