@@ -8,14 +8,21 @@
 // controller's interrupt. The hook must take every step, wherever PHI2
 // starts between them, and must stop asking when nothing goes on.
 //
+// After an error in the stack, a panic() or a failed assert() that would
+// stop the firmware, the hook must release the keys and start the stack
+// again. The linker's --wrap leads both to usb_host.cpp, as in the firmware.
+//
 // And RESTORE (#92): from a keyboard's reports to the pulse on ~NMI, in
 // steps of 1 us, as the watcher calls the hook. The hook and the pulse are
 // the firmware's own code (watch_hook.h, board_restore.c), with the pin in
 // the model.
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "sim.h"
 #include "usb_host.h"
@@ -65,6 +72,17 @@ static struct {
     uint32_t work_us;     // what the task takes for a report
 } usb;
 
+// What outlives a device, and what an error leaves behind.
+static bool stack_on;         // between tusb_init() and tusb_deinit()
+static bool usb_irq_on;       // the USB interrupt is on in the NVIC
+static uint32_t t_power;      // when USB_EN last changed
+static uint32_t power_off;    // the shortest time without power
+static uint32_t claimed = 0x00FFFFFFu;  // the spin locks: eight are free
+static spin_lock_t locks[NUM_SPIN_LOCKS];
+static int own_locks[4];      // the queues' two, then usbh's and the controller's
+static uint32_t core = 0, exception = 0;
+static enum { FAIL_NOTHING, FAIL_TASK_PANIC, FAIL_TASK_ASSERT, FAIL_IRQ_PANIC, FAIL_INIT, FAIL_DEINIT } fail;
+
 static bool nmi_low;
 // A loop that waits with interrupts off sees the clock go on. The release
 // of ~NMI follows soon after the pull, so its code is in the cache by then.
@@ -79,24 +97,112 @@ uint32_t save_and_disable_interrupts(void) {
     return was;
 }
 void restore_interrupts(uint32_t status) { irqs_off = status; }
-static bool usb_en;
-void gpio_put(unsigned gpio, bool on) {
-    if (gpio == CIA1_GPIO_USB_EN) {
-        usb_en = on;
-    }
+static char line[1024];  // what the console gets
+void Print::printf(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    const size_t n = strlen(line);
+    vsnprintf(line + n, sizeof(line) - n, format, args);
+    va_end(args);
 }
-void Print::printf(const char *, ...) {}
 void Print::println(const char *) {}
 bool tuh_hid_receive_report(uint8_t, uint8_t) { return true; }
 static uint8_t itf_protocol = HID_ITF_PROTOCOL_KEYBOARD, protocol = HID_PROTOCOL_BOOT;
 uint8_t tuh_hid_interface_protocol(uint8_t, uint8_t) { return itf_protocol; }
 uint8_t tuh_hid_get_protocol(uint8_t, uint8_t) { return protocol; }
-// Weak in TinyUSB too.
-__attribute__((weak)) void tuh_event_hook_cb(uint8_t, uint32_t, bool) {}
+uint32_t get_core_num(void) { return core; }
+uint32_t __get_current_exception(void) { return exception; }
+void irq_set_enabled(unsigned num, bool enabled) {
+    if (num == USBCTRL_IRQ) {
+        usb_irq_on = enabled;
+    }
+}
 
+spin_lock_t *spin_lock_instance(unsigned num) { return &locks[num]; }
+void spin_unlock_unsafe(spin_lock_t *lock) { *lock = 0; }
+bool spin_lock_is_claimed(unsigned num) { return claimed & (1u << num); }
+void spin_lock_unclaim(unsigned num) {
+    if (!spin_lock_is_claimed(num)) {
+        wrong_writes++;
+    }
+    claimed &= ~(1u << num);
+}
+static int claim_lock(void) {
+    for (unsigned i = 0; i < NUM_SPIN_LOCKS; i++) {
+        if (!spin_lock_is_claimed(i)) {
+            claimed |= 1u << i;
+            return (int)i;
+        }
+    }
+    panic("No spinlocks are available");
+}
+// critical_section_enter_blocking() and critical_section_exit().
+static bool section_irqs;
+static void enter(int lock) {
+    if (locks[lock]) {
+        printf("  FAIL waits forever for a spin lock\n");
+        fflush(stdout);
+        _exit(1);
+    }
+    section_irqs = save_and_disable_interrupts();
+    locks[lock] = 1;
+}
+static void leave(int lock) {
+    locks[lock] = 0;
+    restore_interrupts(section_irqs);
+}
+
+// As TinyUSB 0.20.1: an init claims four spin locks, and a deinit gives only
+// the two of its queues back. An init while the stack runs does nothing.
 bool tusb_init(uint8_t, const tusb_rhport_init_t *) {
+    if (stack_on) {
+        return true;
+    }
+    for (int &lock : own_locks) {
+        lock = claim_lock();
+    }
+    if (fail == FAIL_INIT) {
+        panic("init");
+    }
+    stack_on = usb_irq_on = true;
+    sim_usb = {};
     usb.initialised = true;
+    usb.event = usb.enumerating = usb.timed = usb.transfer = usb.report = false;
     return true;
+}
+
+bool tusb_deinit(uint8_t) {
+    usb_irq_on = false;
+    sim_usb = {};
+    stack_on = false;
+    if (fail == FAIL_DEINIT) {
+        panic("deinit");
+    }
+    if (usb.mounts) {
+        enter(own_locks[3]);  // hcd_device_close()
+        leave(own_locks[3]);
+        tuh_hid_umount_cb(1, usb.instance);
+    }
+    spin_lock_unclaim((unsigned)own_locks[0]);
+    spin_lock_unclaim((unsigned)own_locks[1]);
+    return true;
+}
+
+// USB_EN. An attached keyboard starts anew when the power comes back.
+static bool usb_en;
+void gpio_put(unsigned gpio, bool on) {
+    if (gpio != CIA1_GPIO_USB_EN) {
+        wrong_writes++;
+    } else if (on != usb_en) {
+        if (on && now_us - t_power < power_off) {
+            power_off = now_us - t_power;
+        }
+        usb_en = on;
+        t_power = now_us;
+        if (on && stack_on && usb.attached) {
+            sim_usb.ints |= 1;
+        }
+    }
 }
 
 static void controller(void) {
@@ -108,16 +214,25 @@ static void controller(void) {
     // hook clears it through icpr.
     sim_nvic.ispr[0] &= ~sim_nvic.icpr[0];
     sim_nvic.icpr[0] = 0;
+    sim_usb.ints |= sim_usb.intf;
     if (sim_usb.ints) {
         sim_nvic.ispr[0] |= 1u << USBCTRL_IRQ;
     }
 }
 
 void hcd_int_handler(uint8_t, bool) {
-    if (sim_usb.ints) {
-        sim_usb.ints = 0;
+    if (sim_usb.ints & ~USB_INTF_ERROR_DATA_SEQ_BITS) {
         usb.event = true;
-        tuh_event_hook_cb(0, 0, true);
+    }
+    if (fail == FAIL_IRQ_PANIC) {
+        fail = FAIL_NOTHING;
+        enter(own_locks[3]);
+        panic("buf_ctrl @ 0x%lX already available", 0x50100080ul);
+    }
+    const uint32_t ints = sim_usb.ints;
+    sim_usb.ints = 0;
+    if (ints & USB_INTF_ERROR_DATA_SEQ_BITS) {
+        panic("Data Seq Error \n");
     }
 }
 
@@ -140,6 +255,15 @@ static void start_step(void) {
 
 void tuh_task_ext(uint32_t, bool) {
     usb.task_calls++;
+    if (fail == FAIL_TASK_PANIC || fail == FAIL_TASK_ASSERT) {
+        const bool assertion = fail == FAIL_TASK_ASSERT;
+        fail = FAIL_NOTHING;
+        enter(own_locks[3]);
+        if (assertion) {
+            __assert_func("hcd_rp2040.c", 563, "hcd_edpt_open", "int_idx < USB_HOST_INTERRUPT_ENDPOINTS");
+        }
+        panic("buf_ctrl @ 0x%lX already available", 0x50100080ul);
+    }
     if (usb.timed && (int32_t)(now_us - usb.due) >= 0) {
         usb.timed = false;
         usb.step++;
@@ -206,20 +330,18 @@ static void attach(void) {
     sim_usb.ints |= 1;
 }
 
-// The bus stands still: the interrupt runs when it comes, and loop() calls
-// usb_host_task() after each return of the watcher (at most 100 ms). The
-// watcher calls the hook in between.
+// The bus stands still: loop() calls usb_host_task() after each return of the
+// watcher (at most 100 ms). The watcher calls the hook in between. The USB
+// interrupt must be off: a panic in it could not be caught.
 static void bus_idle(uint32_t us, bool loop_last) {
     const uint32_t end = now_us + us;
     while (now_us != end) {
         tick();
         controller();
-        const bool irq = sim_nvic.ispr[0] != 0;
-        if (irq) {
-            hcd_int_handler(0, true);
-            sim_nvic.ispr[0] = 0;
+        if (usb_irq_on) {
+            wrong_writes++;
         }
-        if (irq || ticks % 1000 == 0) {
+        if (ticks % 1000 == 0) {
             if (now_us != end || loop_last) {
                 usb_host_task();
             }
@@ -422,7 +544,7 @@ static void test_restore(void) {
     nmi_check(0, "not a boot keyboard");
 }
 
-// ---- The start on the board -----------------------------------------------------
+// ---- The board's watcher ---------------------------------------------------------
 
 // The watcher returns after idle_us without PHI2, and after run_us with it.
 const cia_board_t board = {};
@@ -435,6 +557,152 @@ void cia_bus_watch_ports(const cia_board_t *, uint32_t idle_us, uint32_t run_us)
     passes += (uint32_t)((uint64_t)us * phi2_rate / 1000);
     now_us += us + 3;
 }
+
+// ---- Errors of the host stack -------------------------------------------------
+
+static unsigned long stat(const char *name) {
+    Print out;
+    line[0] = '\0';
+    usb_host_report(out);
+    char key[32];
+    snprintf(key, sizeof(key), " %s=", name);
+    const char *const p = strstr(line, key);
+    return p ? strtoul(p + strlen(key), nullptr, 10) : ~0ul;
+}
+
+// The stack is back, with everything in its place.
+static void check_back(unsigned long restarts, const char *what) {
+    check(stat("restarts") == restarts, what, stat("restarts"));
+    check(strstr(line, "usb host=on "), "the host runs again", 0);
+    check(stack_on && usb_en && !usb_irq_on, "the stack, the power, and no interrupt", 0);
+    check(!irqs_off, "the interrupts are as before", 0);
+    check(__builtin_popcount(claimed) == 24 + 4, "no spin lock is lost", claimed);
+    for (unsigned i = 0; i < NUM_SPIN_LOCKS; i++) {
+        check(!locks[i], "no spin lock is taken", i);
+    }
+    check(!wrong_writes, "nothing else is written", wrong_writes);
+}
+
+static void test_error(int kind, bool phi2) {
+    static const char *const NAMES[] = {"Data_Seq_Error", "buf_ctrl_@_0x%lX_already", "hcd_edpt_open"};
+    const unsigned long errors = stat("errors"), restarts = stat("restarts");
+    const unsigned mounts = usb.mounts;
+    void (*const run)(uint32_t) = phi2 ? bus_runs_fine : [](uint32_t us) { bus_idle(us, true); };
+
+    report(0, KEY_A, 0, 5000);
+    check(matrix_keys != 0, "a key is down", 0);
+    power_off = ~0u;
+    if (kind == 0) {
+        usb_host_error();
+    } else {
+        fail = kind == 1 ? FAIL_TASK_PANIC : kind == 2 ? FAIL_TASK_ASSERT : FAIL_IRQ_PANIC;
+        sim_usb.ints |= 1;
+    }
+    // Every call of the hook comes back; the keys go once they were down for
+    // as long as a short tap.
+    run(30000);
+    check(stat("errors") == errors + 1, "the error is counted", stat("errors"));
+    check(strstr(line, NAMES[kind == 3 ? 1 : kind]), "and named", (uint32_t)kind);
+    check(matrix_keys == 0, "the keys are released", 0);
+    check(!usb_en && !stack_on, "the port is off", 0);
+    check(!irqs_off, "the interrupts are as before the call", 0);
+    run(450000);
+    check(!usb_en, "for long enough", 0);
+    usb_host_error();  // nothing to do now
+    run(1000000);
+    check(power_off >= 500000 && power_off < 510000, "the port was off for 0.5 s", power_off);
+    check(usb.mounts == mounts + 1, "the keyboard enumerates again", usb.mounts);
+    check_back(restarts + 1, "one restart");
+    check(stat("errors") == errors + 1, "one error", stat("errors"));
+    report(0, KEY_A, 0, 30000);
+    check(matrix_keys != 0, "and its keys work", 0);
+    report(0, 0, 0, 5000);
+    check(matrix_keys == 0, "up again", 0);
+}
+
+// In a process of its own: exit code 42 is the real panic().
+static int in_child(int (*run)(void)) {
+    fflush(stdout);
+    const pid_t pid = fork();
+    if (!pid) {
+        const int code = run();
+        fflush(stdout);
+        _exit(code);
+    }
+    int status = 0;
+    waitpid(pid, &status, 0);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+// The restart fails: the port stays off, and the hook goes on without it.
+static int restart_fails(void) {
+    const int before = failures;
+    report(0, KEY_A, 0, 5000);
+    usb_host_error();
+    bus_runs_fine(1000000);
+    usb_host_start();
+    bus_idle(1000000, true);
+    check(matrix_keys == 0, "the keys are released", 0);
+    check(!usb_en && !usb_host_running() && usb_host_failed() && !irqs_off, "the host stays off", 0);
+    stat("errors");
+    check(strstr(line, "usb host=failed "), "and says so", 0);
+    // The board's watcher does not come back for it again.
+    phi2_rate = 985;
+    board_watch(&board, 0);
+    check(stays && !usb_en, "the watcher goes on", 0);
+    return failures != before;
+}
+
+static void test_errors(void) {
+    reset();
+    bus_runs(2000000);
+    attach();
+    bus_runs(1000000);
+    check(usb.mounts == 1, "a keyboard is attached", usb.mounts);
+    // More often than there are spare spin locks.
+    for (unsigned round = 0; round < 12; round++) {
+        for (int kind = 0; kind < 4; kind++) {
+            test_error(kind, round % 3 != 2);
+        }
+    }
+
+    // At any time in the enumeration that follows an error.
+    for (uint32_t us = 0; us < 300000; us += 700) {
+        const unsigned long restarts = stat("restarts");
+        usb_host_error();
+        bus_runs(501000 + us / 100 * 100);
+        const unsigned mounts = usb.mounts;
+        if (us / 700 % 2 && stack_on) {
+            fail = FAIL_TASK_PANIC;
+            sim_usb.ints |= 1;
+        } else {
+            usb_host_error();
+        }
+        bus_runs(2500000);
+        check(usb.mounts > mounts, "an error in the enumeration", us);
+        // The first ones come before the stack is up again: no second error.
+        check_back(restarts + (us < 4000 ? stat("restarts") - restarts : 2), "two restarts");
+    }
+
+    // RESTORE goes on through a restart.
+    nmi_clear();
+    report(0, PAGE_UP, 0, 1500);
+    usb_host_error();
+    bus_runs_fine(1000000);
+    nmi_check(1, "RESTORE and then an error");
+
+    // Not TinyUSB's: a panic outside its calls, and one of core 1 or of an
+    // interrupt while core 0 is in one. These stop the program as before.
+    check(in_child([] { panic("elsewhere, as expected"); return 0; }) == 42, "a panic elsewhere", 0);
+    check(in_child([] { __assert_func("a.c", 1, "elsewhere", "as expected"); return 0; }) == 42, "an assert elsewhere", 0);
+    check(in_child([] { core = 1; usb_host_error(); bus_runs(5000); return 0; }) == 42, "a panic on core 1", 0);
+    check(in_child([] { exception = 16; usb_host_error(); bus_runs(5000); return 0; }) == 42, "a panic in an interrupt", 0);
+
+    check(in_child([] { fail = FAIL_DEINIT; return restart_fails(); }) == 0, "the stack does not come down", 0);
+    check(in_child([] { fail = FAIL_INIT; return restart_fails(); }) == 0, "the stack does not come up", 0);
+}
+
+// ---- The start on the board -----------------------------------------------------
 
 static void test_start(void) {
     // Without PHI2 the 5 V rails may be off: no USB_EN. Nor with noise on it.
@@ -457,6 +725,7 @@ static void test_start(void) {
 }
 
 int main(void) {
+    alarm(300);  // an error that is not caught right may end in a loop
     // The cycle counter's registers (DEMCR, DWT), at their own addresses.
     void *const ppb = mmap((void *)0xE0000000u, 0x10000, PROT_READ | PROT_WRITE,
                            MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
@@ -513,6 +782,7 @@ int main(void) {
     check(usb.ready_calls == asked, "the hook does not ask after an idle bus", usb.ready_calls - asked);
 
     test_restore();
+    test_errors();
 
     printf("usbhost: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

@@ -81,6 +81,18 @@ mapping: positional by default, symbolic after Scroll Lock.
 - The keyboard's LEDs do not show Shift Lock or the mapping yet, and the
   port's overcurrent flag is not read yet.
 
+**USB errors.** TinyUSB answers some errors on the bus, such as a wrong data
+sequence bit, with a `panic()` that would stop the port pins, so the joysticks
+too. `build.sh` links `panic()` and failed asserts through `cia/usb_host.cpp`
+(`--wrap`). When one comes from TinyUSB, the firmware releases all USB keys,
+turns the keyboard port off for 0.5 s, resets the USB controller and starts
+the host again, and the keyboards enumerate anew, with their Shift Lock and
+mapping at the start values. A keyboard with constant errors goes through this
+again and again, about once a second. If the host cannot start again, the
+port stays off until the next reset, and everything else goes on. The `usb`
+line has `errors=`, `restarts=` and `error=`, the last message. A keyboard
+that stops answering without an error is not noticed.
+
 **RESTORE.** **Page Up** on the USB keyboard is RESTORE (#92): one pulse of
 about 20 us on `~NMI` per press, however long the key is held
 (`cia/restore.h`, host tests in `tools/cia/test`). The pulse waits until the
