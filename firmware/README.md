@@ -55,10 +55,33 @@ The warnings that remain, all in the library's own code, are listed in
 place in the library, for example from one of its macros that we use, is not
 hidden. A new version of the core needs a new list (`--update`).
 
-**RESTORE.** In `cia1-usbhost`, **Page Up** on the USB keyboard is RESTORE
-(#92): one pulse of about 20 us on `~NMI` per press, however long the key is
-held (`firmware/cia/restore.h`, host tests in `tools/cia/test`). The other
-C64 keys do not reach the matrix yet (#12).
+**USB keyboard.** `cia1-usbhost` puts the keys of the USB keyboard in CIA 1's
+keyboard matrix (#12, `cia/usb_keys.c`). The
+[README of Compact64Keys](libraries/Compact64Keys/README.md) has the key
+mapping: positional by default, symbolic after Scroll Lock.
+
+- The matrix model adds the ghosting and the joysticks (`cia_matrix.h`), so a
+  program sees the same as with the original keyboard and its wiring.
+- Several keyboards share the matrix (the host stack takes one hub with up to
+  four devices; not tried yet). A key is up when it is up on all of them.
+  Each keyboard has its own Shift Lock and mapping. Unplugging one releases
+  its keys.
+- If too many keys are down for a report (a keyboard then sends only error
+  codes), the last good keys stay until the next good report.
+- The firmware adds at most about 2.1 ms from a report to the matrix, plus 40
+  ms if one report changes Shift together with a key, or if the C64 needs Shift
+  for the key, as for cursor up (see the library's README). How often the
+  keyboard sends reports comes on top.
+- The board build turns the keyboard port on at its start. On the bench, the
+  console's `usb on` does, as the port is on the PC there.
+- The keyboard's LEDs do not show Shift Lock or the mapping yet, and the
+  port's overcurrent flag is not read yet.
+
+**RESTORE.** **Page Up** on the USB keyboard is RESTORE (#92): one pulse of
+about 20 us on `~NMI` per press, however long the key is held
+(`cia/restore.h`, host tests in `tools/cia/test`). The pulse waits until the
+keys of the same report are in the matrix, for at most 0.1 s, so the KERNAL
+finds RUN/STOP (Esc) for RUN/STOP + RESTORE.
 
 **Launcher hotkey.** `cia1-usbhost` watches the USB keyboard for **Alt + F12**
 (either Alt key) and sets bit 0 of the link's `EVENTS` register (0x09,

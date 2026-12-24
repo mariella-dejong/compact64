@@ -32,6 +32,14 @@ void board_init(void);
 // changes, while the last keys still wait for that cycle (no PHI2).
 bool board_set_keys(uint64_t keys);
 uint64_t board_keys(void);
+// The same in short steps, for the port pin watcher's hook:
+// board_keys_begin(), false as above, and then board_keys_step() until it
+// returns true: core 1 has the keys from the end of the next cycle on. Another
+// begin, or board_set_keys(), in between starts over.
+bool board_keys_begin(uint64_t keys);
+bool board_keys_step(void);
+// Core 1 has taken up the last keys.
+bool board_keys_ready(void);
 // Core 0, CIA 1: RESTORE, a pulse on ~NMI for each press (restore.h). A
 // press only asks for it. The turns make it: the first one pulls ~NMI low,
 // the first one after 20 us releases it. A turn returns in how many

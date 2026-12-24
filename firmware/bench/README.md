@@ -493,8 +493,8 @@ rise of `PHI2` in CIA mode. `outputs` moves the sample point over the cycle
 after a change and prints how many changes the output pins do not show yet.
 `cal`, `trace` and `timings` are U1401 only.
 
-**CIA 1's keyboard matrix (#183):** the controller takes its keys from its
-serial link until the USB keyboard exists (#12): `keys <hex>`, 16 hex digits,
+**CIA 1's keyboard matrix (#183):** besides the USB keyboard (#12, see CIA 1's
+USB host below), the controller takes keys from its serial link: `keys <hex>`, 16 hex digits,
 bit 8 * column + row (column c on PA bit c, row r on PB bit r; RETURN is
 `0000000000000002`), takes effect at the end of the next cycle; `keys` alone
 prints them. `restore` pulls `~NMI` (GPIO27) low for 20 us, unless it is low
@@ -655,10 +655,16 @@ interrupts still held. It also runs the task for a second after the stack
 last had work, because an enumeration has timed steps without an interrupt;
 that includes work that began while `PHI2` stood still. The controller polls a keyboard's interrupt
 endpoint and retries its NAKs in hardware, so the CPU only works on attach,
-the enumeration and each report. The matrix gets no keys from it yet
-(#12).
+the enumeration and each report.
 
-RESTORE does work (#92): Page Up on the keyboard gives one pulse on `~NMI`
+The keys of the reports go to the matrix (#12, `cia/usb_keys.c`). The report
+only notes them. The hook's next call works out the matrix word, and 40 calls
+after that, 2 us or more apart, each set up a part of the matrix tables (an
+estimated 200 to 350 clocks each, from the instructions; not measured). The
+last one hands them to core 1 at once, which takes them at the end of a
+cycle. `keys` in the `usb` line counts the changes.
+
+RESTORE (#92): Page Up on the keyboard gives one pulse on `~NMI`
 per press. Core 0 does not wait for the pulse, as it does for the console's
 `restore`: one call of the hook pulls `~NMI` low and asks for the next call
 20 us later, which releases it, and the port pins are served in between.
@@ -681,8 +687,14 @@ task runs, the clocks of the calls that had work, reports, the last
 report), `usb on` (keyboard port power and the host stack), `usb poll US`
 (the hook's period), `usb load CLOCKS [EVERY]` (core 0 also stays away for
 CLOCKS clocks in every EVERY-th call of the hook: a stand-in for a
-keyboard's reports), `usb clear`, `usb time` (clocks of the hook and of
-TinyUSB's calls with nothing to do).
+keyboard's reports), `usb rekey US` (sets the matrix up again every US
+microseconds with the same keys, so with all the work of a change but no
+effect on the batches; 0 stops it), `usb report INSTANCE HEX` (a boot
+protocol report, 8 bytes, as if a keyboard had sent it; the host stack is not
+involved), `usb unplug INSTANCE` (that keyboard goes away), `usb clear`, `usb
+time` (clocks of the hook and of TinyUSB's calls with nothing to do). For
+example, `dut usb report 0 0000040000000000` presses A, and `dut keys` then
+prints `0000000000000400`.
 
 Measured at 300 MHz and 1.20 V with `DEFS=CIA_BUS_AWAY=1`, no device on the
 DUT's USB port (it stays plugged into the PC, which is a host too, so

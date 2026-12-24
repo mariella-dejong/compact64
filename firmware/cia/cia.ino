@@ -8,8 +8,8 @@
 // This first version is the bench build for #182: it starts at once and
 // reports over USB serial (or, built with CIA_USB_HOST for CIA 1, #228,
 // over a UART through the exerciser, as the USB port is a host). CIA 1 takes the keys of its matrix from there
-// too (`keys`), until the USB keyboard has the matrix (#12), and RESTORE
-// presses (`restore`), which the USB keyboard also gives (#92). On the board the controller has no USB serial
+// too (`keys`), and RESTORE presses (`restore`), besides the USB keyboard
+// (#12, #92). On the board the controller has no USB serial
 // (U1501's USB port is the keyboard host); the link to the supervisor (I2C)
 // and the rule that every pin stays released until the rails are up come
 // later (#48).
@@ -216,7 +216,10 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "usb")) {
         // usb: what the host stack did; usb on: start it; usb poll US: how
         // often the watcher serves it; usb load CLOCKS [EVERY]: a stand-in
-        // for a keyboard's work; usb clear: the counters.
+        // for a keyboard's work; usb rekey US: sets the matrix up again
+        // with the same keys (0: stops); usb report INSTANCE HEX: a boot
+        // report as from a keyboard (plugged in with the first one), without
+        // the host stack; usb unplug INSTANCE; usb clear: the counters.
         const char *v1 = strtok(nullptr, " \t");
         if (arg && !strcmp(arg, "on")) {
             usb_host_start();
@@ -225,6 +228,30 @@ static void handle_command(char *line) {
         } else if (arg && !strcmp(arg, "load") && v1) {
             const char *v2 = strtok(nullptr, " \t");
             usb_host_load(strtoul(v1, nullptr, 0), v2 ? strtoul(v2, nullptr, 0) : 1);
+        } else if (arg && !strcmp(arg, "rekey") && v1) {
+            usb_keys_rekey(strtoul(v1, nullptr, 0));
+        } else if (arg && !strcmp(arg, "report") && v1) {
+            const char *hex = strtok(nullptr, " \t");
+            const unsigned instance = strtoul(v1, nullptr, 0);
+            if (!hex || strlen(hex) != 16 || instance >= USB_KEYS_INSTANCES) {
+                CONSOLE.println("error usb report INSTANCE and 16 hex digits");
+                return;
+            }
+            if (!usb_keys_plugged(instance)) {
+                usb_keys_plug(instance);
+            }
+            const uint64_t v = strtoull(hex, nullptr, 16);
+            uint8_t report[8];
+            for (unsigned i = 0; i < 8; i++) {
+                report[i] = (uint8_t)(v >> (56 - 8 * i));
+            }
+            usb_keys_report(instance, report);
+            CONSOLE.println("ok");
+            return;
+        } else if (arg && !strcmp(arg, "unplug") && v1) {
+            usb_keys_unplug(strtoul(v1, nullptr, 0));
+            CONSOLE.println("ok");
+            return;
         } else if (arg && !strcmp(arg, "clear")) {
             usb_host_clear();
         } else if (arg && !strcmp(arg, "time")) {
@@ -237,7 +264,7 @@ static void handle_command(char *line) {
                            (unsigned long)t[2], (unsigned long)t[3], (unsigned long)t[4], (unsigned long)t[5]);
             return;
         } else if (arg) {
-            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|clear]");
+            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time]");
             return;
         }
         usb_host_report(CONSOLE);
@@ -265,9 +292,9 @@ static void handle_command(char *line) {
         CONSOLE.println("ok");
 #if CIA_UNIT == 1
     } else if (!strcmp(cmd, "keys")) {
-        // The test source of the keyboard matrix until the USB keyboard
-        // (#12): 16 hex digits, bit 8 * column + row; without one, the keys
-        // as they are.
+        // A test source of the keyboard matrix: 16 hex digits, bit 8 *
+        // column + row; without one, the keys as they are. The next change
+        // on a USB keyboard replaces them.
         if (arg) {
             if (!board_set_keys(strtoull(arg, nullptr, 16))) {
                 CONSOLE.println("error the last keys wait for PHI2");
@@ -287,7 +314,7 @@ static void handle_command(char *line) {
     } else {
         CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] sync bypass|normal bootsel"
 #if CIA_USB_HOST
-                       " usb [on|poll US|load CLOCKS [EVERY]|clear] restore key"
+                       " usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time] restore key"
 #endif
 #if CIA_LINK
                        " link [clear|off|on]"
@@ -315,7 +342,7 @@ void setup() {
     lc.version = CIA_VERSION_MAJOR;
     lc.minor = CIA_VERSION_MINOR;
 #if CIA_USB_HOST
-    lc.caps = LINK_CAPS_HOTKEY;  // the launcher hotkey in EVENTS (launch_hotkey.h)
+    lc.caps = LINK_CAPS_USB_KEYBOARD | LINK_CAPS_HOTKEY;  // the hotkey in EVENTS (launch_hotkey.h)
 #endif
     lc.settings = LINK_SETTINGS_NTSC;
     lc.cycles = cia_bus_passes;  // in SCRATCH_Y, as the watcher
@@ -333,6 +360,12 @@ void loop() {
     static size_t len = 0;
 
     if (core1_ready) {
+#if CIA_USB_HOST && !BENCH
+        // The keyboard port, once board_init() has set up its pins, and
+        // before the watcher, which does not return while PHI2 runs. On the
+        // bench `usb on` starts it: the port is on the PC there.
+        usb_host_start();
+#endif
 #if CIA_LINK
         static bool told = false;
         if (!told) {
