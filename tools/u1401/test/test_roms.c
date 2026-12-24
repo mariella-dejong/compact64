@@ -62,6 +62,12 @@ int main(void) {
     }
     CHECK(u1401_roms_read(&r, LINK_ROMS_LEN) == 0xFF && u1401_roms_read(&r, 1000) == 0xFF, "past the end");
 
+    // Writes to the block registers.
+    for (unsigned reg = LINK_REG_BULK_FIRST; reg <= LINK_REG_BULK_LAST; reg++) {
+        const uint8_t e = u1401_block_error((uint8_t)reg);
+        CHECK(e == (reg == LINK_REG_ROMS ? LINK_ERR_READ_ONLY : LINK_ERR_UNKNOWN), "write to 0x%02x: error %u", reg, e);
+    }
+
     printf("roms: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
