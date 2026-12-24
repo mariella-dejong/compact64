@@ -58,6 +58,7 @@ COLOUR  = $20
 SUM     = $21       ; 2 bytes
 LINES   = $23       ; 2 bytes
 ALINES  = $25       ; 2 bytes: address lines found bad
+ZPRETRY = $27       ; 1: the zero page test passed only the second time
 REGF    = $30       ; 16 bytes: RAM test, bad bytes seen in 4 KB block n
 
 NLOOPS  = 14
@@ -169,15 +170,33 @@ zp_test:
         ZP_CHECK $FF
         ZP_FILL $55
         ZP_CHECK $55
+        ldy #$00                ; S = $FE: this was the second try
+        tsx
+        cpx #$FF
+        beq @first
+        iny
+        ldx #$FF
+        txs
+@first: sty ZPRETRY
         jmp ram_test
 
 ; A = bad bits, X = address low byte, Y = page. Written into the result
-; block for a probe, in case U1401 holds it; then the border flashes.
+; block for a probe, in case U1401 holds it. The first failure only starts
+; the test again: an NMI (RESTORE, the expansion port) writes to the stack
+; and to NMICNT, and that is a single event. The stack pointer keeps count,
+; because no RAM can be trusted here: $FF first, $FE the second time. A
+; second failure halts, and the border flashes.
 zp_fail:
         sta RB_ZP_BITS
         stx RB_ZP_ADDR
         sty RB_ZP_ADDR+1
-        tay
+        tsx
+        cpx #$FF
+        bne @halt
+        dex
+        txs
+        jmp zp_test
+@halt:  tay                     ; the bad bits, for the background
         lda #'B'
         sta RB_MAGIC
         lda #'R'
@@ -457,6 +476,8 @@ results_init:
         sta RB_VERSION
         lda #STATE_RUNNING
         sta RB_STATE
+        lda ZPRETRY
+        sta RB_ZP_RETRY
         rts
 
 ; --- Colour RAM ------------------------------------------------------------
@@ -1391,11 +1412,11 @@ row_label_hi:
         .hibytes l_bank, l_cia1, l_cia2, l_irq, l_nmi, l_tod1, l_tod2, l_sid
         .hibytes l_ports, l_cass
 row_detail_lo:
-        .lobytes d_none, d_ram, d_col, d_kernal, d_char, d_basic, d_vic, d_raster
+        .lobytes d_zp, d_ram, d_col, d_kernal, d_char, d_basic, d_vic, d_raster
         .lobytes d_bank, d_cia1, d_cia2, d_irq, d_nmi, d_tod1, d_tod2, d_sid
         .lobytes d_ports, d_cass
 row_detail_hi:
-        .hibytes d_none, d_ram, d_col, d_kernal, d_char, d_basic, d_vic, d_raster
+        .hibytes d_zp, d_ram, d_col, d_kernal, d_char, d_basic, d_vic, d_raster
         .hibytes d_bank, d_cia1, d_cia2, d_irq, d_nmi, d_tod1, d_tod2, d_sid
         .hibytes d_ports, d_cass
 
@@ -1418,7 +1439,11 @@ l_sid:    .byte "SID", 0
 l_ports:  .byte "CONTROL PORTS", 0
 l_cass:   .byte "CASSETTE KEYS", 0
 
-d_none:   rts
+d_zp:     lda RB_ZP_RETRY         ; an NMI during the test, or RAM that fails at times
+          beq @o
+          jsr text
+          .byte "SECOND TRY", 0
+@o:       rts
 d_ram:    lda RB_RAM_ALINES       ; an address line: no byte was tested
           ora RB_RAM_ALINES+1
           beq @e

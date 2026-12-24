@@ -41,6 +41,7 @@ RB_PB           = RB + $47
 RB_PORT01       = RB + $48      ; the 6510 port $01 (bit 4: cassette sense)
 RB_ZP_ADDR      = RB + $4A      ; 2 bytes: zero page test, the bad address
 RB_ZP_BITS      = RB + $4C
+RB_ZP_RETRY     = RB + $4D      ; 1: the zero page test failed once, then passed
 RB_RAM_ALINES   = RB + $4E      ; 2 bytes: bit n for a bad address line An (no full RAM test then)
 RB_SIZE         = $50
 

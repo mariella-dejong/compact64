@@ -57,9 +57,12 @@ usable yet:
    CIAs and the SID silenced. A scope loop requested in the result block
    starts now (see below).
 2. **Zero page and stack** (green), without RAM: `$0002` to `$01FF` with three
-   patterns. On a failure the border flashes red and black, the background
-   shows the low four bad bits, and the program stops. A probe can read the
-   address and bits in the result block, if U1401's RAM holds them.
+   patterns. After a failure the test runs once more, because an NMI (RESTORE)
+   writes to the stack; if that passes, the row says `SECOND TRY` and
+   `RB_ZP_RETRY` is 1. Without a press of RESTORE, that means RAM that fails
+   at times. After a second failure the border flashes red and black, the
+   background shows the low four bad bits, and the program stops. A probe can
+   read the address and bits in the result block, if U1401's RAM holds them.
 3. **RAM** (yellow, then orange):
    - **Address lines:** from `$4300`, one address line at a time changed. A
      stuck or shorted line makes two of these addresses one. The full test
@@ -72,9 +75,8 @@ usable yet:
 4. **Colour RAM** (cyan): the low four bits of `$D800` to `$DBFF`, four
    patterns. The upper four bits are open and ignored.
 5. **Checksums:** this ROM (`$E000` to `$FFF5`, then the vectors at `$FFFA`
-   to `$FFFF`) and the character ROM, read at
-   `$D000` with `CHAREN` low. Both are Fletcher-16 sums, so bytes in the wrong
-   place count. They are compared with the values that `build.py` stored at
+   to `$FFFF`) and the character ROM, read at `$D000` with `CHAREN` low. Both
+   are Fletcher-16 sums, so bytes in the wrong place count. They are compared with the values that `build.py` stored at
    `$FFF6` and `$FFF8`. The BASIC area's sum is reported only.
 6. **VIC-II registers:** sprite positions, `$D010`, `$D015`, `$D017`,
    `$D01B` to `$D01D` with four patterns. The colour registers are tested
@@ -92,9 +94,9 @@ usable yet:
      10 on NTSC). A `~IRQ` line held low would make the CPU take the IRQ
      again at every `RTI`: after 32 entries the handler returns with IRQs
      masked, so the test ends with 32 and fails instead of hanging. Do not
-     press RESTORE while the tests run: an NMI then writes to the stack in
-     the zero page test, and in the RAM test under the ROMs the CPU would
-     take the NMI vector from RAM that holds a test pattern.
+     press RESTORE while the tests run: in the RAM test under the ROMs the
+     CPU would take the NMI vector from RAM that holds a test pattern, and
+     crash.
 9. **VIC-II banks:**
    - **Set-up:** each bank b has a screen at +$0800 with one solid character
      in row 0, column 10 b, and a solid sprite. Banks 1 and 3 have no
@@ -113,9 +115,9 @@ FAIL in red, SKIP in yellow, `----` for a value that is only reported) and
 details. The details are the first bad address and bits (or `LINES` and the
 bad address lines, when the address line test failed), the sums, the
 lines, the bank matrix (`1248` when right), the CIA flags, the counts and
-the port values. Below them come the 16 colours, eight sprites on the
-bottom row (below the hint on row 23) and a 0.3 s tone of 440 Hz. Fire on control port 2 then opens
-the menu of scope loops.
+the port values. Below them come the 16 colours, eight sprites on the bottom
+row (below the hint on row 23) and a 0.3 s tone of 440 Hz. Fire on control
+port 2 then opens the menu of scope loops.
 
 On the 8565 at 985 kHz the tests take about 8.3 s, most of it the RAM test.
 
@@ -182,14 +184,16 @@ right tests as failed:
 - RAM bits stuck, also under the KERNAL;
 - address line A13 stuck;
 - a colour RAM bit;
-- a VIC-II register bit;
+- a VIC-II register bit, and colour register bits stuck at 1;
+- `~IRQ` held low;
 - a dead raster counter;
 - swapped bank lines;
 - no CIA 1, no CIA 2, no TOD clock;
 - no SID;
 - a stuck port line;
 - damaged, swapped or missing ROM bytes;
-- a zero page or stack bit.
+- a zero page or stack bit;
+- one NMI during the zero page test, and NMIs all the time.
 
 It also runs every scope loop from the result block request, and loop 3 from
 the menu.

@@ -14,8 +14,9 @@ Writes into the output folder:
                          test and for firmware that reads the results
     bringup.map          ld65's map file
 
-It fills in the two checksums at $FFF6 (this ROM, $E000 to $FFF5) and
-$FFF8 (the character ROM), which the ROM checks (fletcher() below). For U1401's board build (#258):
+It fills in the two checksums at $FFF6 (this ROM, $E000 to $FFF5 and the
+vectors at $FFFA to $FFFF) and $FFF8 (the character ROM), which the ROM
+checks (fletcher() below). For U1401's board build (#258):
 
     U1401_KERNAL=<out>/bringup-kernal.bin U1401_CHAR=<out>/bringup-char.bin \\
         firmware/build.sh u1401-board

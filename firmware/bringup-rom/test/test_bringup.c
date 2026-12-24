@@ -51,6 +51,7 @@ typedef struct {
     uint8_t vic_reg, vic_mask; // a VIC-II register bit stuck at 0
     uint8_t vic_set_reg, vic_set_mask; // a VIC-II register bit stuck at 1 (0: none)
     bool irq_stuck;            // ~IRQ held low (a short, a pin not set up)
+    unsigned nmi_at, nmi_every; // an NMI pulse at this cycle, and again every nmi_every (0: none)
     bool raster_dead;
     bool bank_swap;            // VA14 and VA15 swapped
     bool cia1_missing, cia2_missing;
@@ -332,6 +333,10 @@ static void step(void) {
     pins &= ~(M6502_IRQ | M6502_NMI);
     if ((!F.cia1_missing && cia_irq(&cia1)) || F.irq_stuck) pins |= M6502_IRQ;
     if (!F.cia2_missing && cia_irq(&cia2)) pins |= M6502_NMI;
+    if (F.nmi_at && cycle >= F.nmi_at) {
+        const uint64_t since = F.nmi_every ? (cycle - F.nmi_at) % F.nmi_every : cycle - F.nmi_at;
+        if (since < 10) pins |= M6502_NMI;
+    }
 }
 
 #define RB(off) ram[BRINGUP_##off]
@@ -407,6 +412,7 @@ static void test_good(bool ntsc) {
     check(l == (ntsc ? 263u : 312u), "%s: %u lines", what, l);
     check(RB(RB_RAM_ERRS) == 0 && RB(RB_RAM_BLOCKS) == 0 && RB(RB_RAM_BLOCKS + 1) == 0, "%s: no RAM errors", what);
     check(RB(RB_RAM_HIGH_SKIPPED) == 0, "%s: RAM under the ROMs tested", what);
+    check(RB(RB_ZP_RETRY) == 0, "%s: zero page test passed the first time", what);
     check(RB(RB_RAM_ADDR) == 0 && RB(RB_RAM_ADDR + 1) == 0 && RB(RB_RAM_BITS) == 0,
           "%s: no leftover bad address in the result block (%02x%02x %02x)", what, RB(RB_RAM_ADDR + 1),
           RB(RB_RAM_ADDR), RB(RB_RAM_BITS));
@@ -548,6 +554,20 @@ static void test_zero_page(void) {
     run_tests(5000000);
     check(RB(RB_STATE) == BRINGUP_STATE_HALTED && RB(RB_ZP_ADDR) == 0x42 && RB(RB_ZP_ADDR + 1) == 0,
           "zero page fault at $0042");
+    // One NMI during the test (RESTORE) is no fault: the second try passes
+    // and says so.
+    memset(&F, 0, sizeof(F));
+    F.nmi_at = 3000;
+    run_good("NMI in the zero page test");
+    expect_statuses("NMI in the zero page test", 0, 0);
+    check(RB(RB_ZP_RETRY) == 1, "NMI in the zero page test: second try reported");
+    check(strstr(screen_row(2), "PASS SECOND TRY") != NULL, "NMI in the zero page test: row '%s'", screen_row(2));
+    // NMIs that keep coming do halt it: two tries, not an endless loop.
+    memset(&F, 0, sizeof(F));
+    F.nmi_at = 3000;
+    F.nmi_every = 1500;
+    machine_reset();
+    check(run_tests(5000000) && RB(RB_STATE) == BRINGUP_STATE_HALTED, "NMIs all the time: halts");
 }
 
 // Each scope loop, requested in the result block before reset: the access
