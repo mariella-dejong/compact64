@@ -492,14 +492,18 @@ default time:
 
 - No errors at 40, 60 and 100 % PAL and at 100 % NTSC on either controller:
   1,000 programs per speed, and 4,000 at 100 % PAL.
-- 110 % PAL: none in 7,000 programs on CIA 2; on CIA 1, 3 of 7,000 programs
-  have one wrong read each.
-- 110 % NTSC and 120 % PAL are too fast: 19 and 87 errors in 1,000 programs
-  on CIA 2, 56 and 156 on CIA 1.
+- 110 % PAL: 7 errors in 7,000 programs on CIA 2, 35 on CIA 1 (30 of them in
+  one program). Before the image words were rotated (`image_word()`) it was
+  none and 3.
+- 110 % NTSC and 120 % PAL are too fast: 47 and 98 errors in 1,000 programs
+  on CIA 2, 100 and 164 on CIA 1. Before the rotation it was 19 and 87, 56
+  and 156.
 - `sweep cia_cs_at` at 110 %: no errors up to 128 ns, nearly every access
   wrong from 132 ns.
 - `sweep t_setup` (how long before the fall of `PHI2` the exerciser takes
-  read data): no errors up to 150 ns at 110 % and 190 ns at 100 %.
+  read data): no errors up to 190 ns at 110 % and 220 ns at 100 %, and then
+  all registers fail together. Before every register was driven at the same
+  time it was 150 and 190 ns.
 
 **Running:** give `bench.py` `--mode cia`:
 
