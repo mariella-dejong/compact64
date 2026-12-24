@@ -7,15 +7,16 @@
 
 #include <c64link.h>
 
-void u1401_clear_write(u1401_clear_t *c, const uint8_t *data, size_t len) {
+uint8_t u1401_clear_write(u1401_clear_t *c, const uint8_t *data, size_t len) {
     if (len != LINK_CLEAR_LEN || data[0] != LINK_CLEAR_REQUEST || (uint8_t)(data[0] + data[1] + data[2]) != 0) {
-        return;
+        return LINK_ERR_VALUE;
     }
     if (!c->asked) {
         c->done = (uint8_t)~data[1];
     }
     c->seq = data[1];
     c->asked = true;
+    return 0;
 }
 
 uint8_t u1401_clear_read(const u1401_clear_t *c, uint32_t index) {

@@ -26,9 +26,10 @@ typedef struct {
     volatile uint8_t done;   // the number of the last one that was done
 } u1401_clear_t;
 
-// A write to LINK_REG_CLEAR. Anything but a proper request is dropped, and
-// so is a repeat of the last one.
-void u1401_clear_write(u1401_clear_t *c, const uint8_t *data, size_t len);
+// A write to LINK_REG_CLEAR; returns 0 or the error for ERROR (LINK_ERR_*).
+// Anything but a proper request is an error and dropped. A repeat of the
+// last one is dropped too.
+uint8_t u1401_clear_write(u1401_clear_t *c, const uint8_t *data, size_t len);
 
 // Byte `index` of the answer to a read of LINK_REG_CLEAR.
 uint8_t u1401_clear_read(const u1401_clear_t *c, uint32_t index);

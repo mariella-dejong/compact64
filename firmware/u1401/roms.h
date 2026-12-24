@@ -33,6 +33,10 @@ void u1401_roms_check(u1401_roms_t *r, const uint8_t *rom, const uint32_t crc[3]
 // Byte `index` of the answer to a read of LINK_REG_ROMS.
 uint8_t u1401_roms_read(const u1401_roms_t *r, uint32_t index);
 
+// The error (LINK_ERR_*) of a write to a block register that takes none:
+// ROMS is read only, the others do not exist.
+uint8_t u1401_block_error(uint8_t reg);
+
 #ifdef __cplusplus
 }
 #endif

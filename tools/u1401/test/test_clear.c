@@ -28,7 +28,7 @@ static int during = -1;  // a request that comes in while clear() runs
 
 static void request(uint8_t seq) {
     const uint8_t w[LINK_CLEAR_LEN] = {LINK_CLEAR_REQUEST, seq, (uint8_t)(0u - LINK_CLEAR_REQUEST - seq)};
-    u1401_clear_write(&c, w, sizeof(w));
+    CHECK(u1401_clear_write(&c, w, sizeof(w)) == 0, "a request is not taken");
 }
 
 static void do_clear(void) {
@@ -84,10 +84,10 @@ int main(void) {
         {LINK_CLEAR_REQUEST + 1, 3, (uint8_t)(0u - LINK_CLEAR_REQUEST - 4)},
         {LINK_CLEAR_REQUEST, 3, (uint8_t)(0u - LINK_CLEAR_REQUEST - 3), 0},
     };
-    u1401_clear_write(&c, bad[0], 3);
-    u1401_clear_write(&c, bad[1], 3);
-    u1401_clear_write(&c, bad[2], 4);
-    u1401_clear_write(&c, bad[2], 2);
+    CHECK(u1401_clear_write(&c, bad[0], 3) == LINK_ERR_VALUE, "bad request 0: no error");
+    CHECK(u1401_clear_write(&c, bad[1], 3) == LINK_ERR_VALUE, "bad request 1: no error");
+    CHECK(u1401_clear_write(&c, bad[2], 4) == LINK_ERR_VALUE, "bad request 2: no error");
+    CHECK(u1401_clear_write(&c, bad[2], 2) == LINK_ERR_VALUE, "bad request 3: no error");
     u1401_clear_poll(&c, do_clear);
     expect(LINK_CLEAR_DONE, 2, 2, "bad requests");
 
