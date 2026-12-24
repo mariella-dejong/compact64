@@ -5,6 +5,10 @@
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
+#   (not published)      the example of the clock synthesizer library
+#                        Compact64Clock (#156), built so that the library
+#                        compiles; the build job also checks that its
+#                        generated register header matches the README
 #   (not published)      the examples of the SD card library Compact64Sd
 #                        (#96) and the virtual Datasette Compact64Tape
 #                        (#101), built so that the libraries compile
@@ -39,6 +43,8 @@ trigger:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Generates the clock synthesizer's register header (Compact64Clock).
+      - tools/clock/**
       # Host tests of the virtual Datasette (Compact64Tape).
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
@@ -55,6 +61,8 @@ pr:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Generates the clock synthesizer's register header (Compact64Clock).
+      - tools/clock/**
       # Host tests of the virtual Datasette (Compact64Tape).
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
@@ -151,12 +159,20 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # The clock synthesizer's register values are generated from the
+              # Frequencies table of the main board README (#156, #227).
+              python3 tools/clock/si5351_check.py --quiet --check
+            displayName: Check the generated clock synthesizer header
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
               # build.sh target:board:clock in MHz (empty: the sketch's own)
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
+                      clocksynth:rp2354b: clocksynth:weact:
                       sdcard:rp2354b: sdcard:weact:
                       datasette:rp2354b: datasette:weact:)
               for b in "${BUILDS[@]}"; do
