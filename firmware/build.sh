@@ -9,12 +9,14 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, exerciser, cia1, cia2, sdcard, usbdisk or usbdisk-adafruit.
-# cia1 and cia2 build
-# the CIA controller firmware (firmware/cia) for U1501 or U1601 (#182).
-# sdcard builds the example of the Compact64Sd library, the supervisor's SD
-# card (#96); usbdisk the example of Compact64SdUsb, the card as a USB drive,
-# with Arduino-Pico's own USB stack, and usbdisk-adafruit the same with the
+# <sketch> is u1401, exerciser, cia1, cia2, clocksynth, sdcard, usbdisk or
+# usbdisk-adafruit.
+# cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
+# or U1601 (#182). clocksynth builds the example of the Compact64Clock
+# library, which programs the clock synthesizer (#156). sdcard builds the
+# example of the Compact64Sd library, the supervisor's SD card (#96);
+# usbdisk the example of Compact64SdUsb, the card as a USB drive, with
+# Arduino-Pico's own USB stack, and usbdisk-adafruit the same with the
 # Adafruit TinyUSB stack.
 #
 # BOARD selects the target board:
@@ -74,6 +76,11 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         unit=${1#cia}
         ;;
+    clocksynth)
+        # Example of the clock synthesizer library (#156), for the supervisor.
+        sketch=$here/libraries/Compact64Clock/examples/clocksynth
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     sdcard)
         # Example of the SD card library (#96).
         sketch=$here/libraries/Compact64Sd/examples/sdcard
@@ -89,7 +96,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|sdcard|usbdisk|usbdisk-adafruit [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|sdcard|usbdisk|usbdisk-adafruit [port]" >&2
         exit 2
         ;;
 esac
@@ -139,6 +146,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --build-path "$out/build" \
     --library "$here/libraries/Compact64Bus" \
     --library "$here/libraries/Compact64Cia" \
+    --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64SdUsb" \
     --output-dir "$out" "$sketch"

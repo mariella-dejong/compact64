@@ -44,6 +44,7 @@ static uint32_t *tr_p = cia_bus_trace[0];
 #endif
 static volatile uint32_t cia_bus_tod_edges;
 volatile bool cia_bus_tod_pin;
+volatile uint32_t __scratch_y("cia_watch_data") cia_bus_poll_run_us = 1000000;
 volatile bool cia_bus_irq_push_pull;
 volatile bool cia_bus_serial_push_pull;
 
@@ -311,7 +312,7 @@ static uint32_t __attribute__((noinline)) __not_in_flash_func(take_request)(cons
     return EDGES | EDGE_OTHER | (L.tod_pin ? CIA_S_TOD_BENCH : 0);
 }
 
-void cia_bus_tod_edge(void) {
+void __attribute__((section(".scratch_y.cia_tod_edge"))) cia_bus_tod_edge(void) {
     cia_bus_tod_edges = cia_bus_tod_edges + 1;
     __dmb();
     L.request = true;
@@ -362,8 +363,9 @@ bool cia_bus_image(uint32_t out[4]) {
 }
 
 // Core 0: adds what core 1 counted since the last call to cia_bus_stats.
-void cia_bus_poll(void) {
-    static uint32_t passes, lagging;
+// In SCRATCH_Y, with its data, as cia_bus_watch_ports() calls it.
+void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void) {
+    static uint32_t __scratch_y("cia_poll_data") passes, lagging;
     const uint32_t irqs = save_and_disable_interrupts();
     volatile cia_bus_stats_t *const st = &cia_bus_stats;
     volatile loop_t *const l = &L;
@@ -380,7 +382,7 @@ void cia_bus_poll(void) {
         st->missed++;
     }
     // So is the PIO's stall flag: one or more samples were lost.
-    static bool irq_pp, tod_pin;
+    static bool __scratch_y("cia_poll_data") irq_pp, tod_pin;
     if ((pio0->fdebug & STALL) || irq_pp != cia_bus_irq_push_pull || tod_pin != cia_bus_tod_pin) {
         irq_pp = cia_bus_irq_push_pull;
         tod_pin = cia_bus_tod_pin;
@@ -447,16 +449,28 @@ static void __attribute__((noinline)) __not_in_flash_func(port_a)(const cia_t *c
 
 // In SCRATCH_Y, with its data: core 0 then fetches nothing from flash, whose
 // misses took it away for up to 3.6 us, nor from the SRAM that core 1 uses.
+// So are the functions it calls, cia_bus_poll() and cia_bus_tod_edge().
 void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_ports(const cia_board_t *board,
-                                                                                    uint32_t us) {
-    static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, state, t_poll;
+                                                                                    uint32_t us, uint32_t run_us) {
+    static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, state, t_poll, t_beat;
     static uint32_t (*__scratch_y("cia_watch_data") pins_fn)(uint32_t, uint32_t, uint32_t);
     const uint32_t in_mask = board->in_mask, in_mask_hi = board->in_mask_hi, pins_only = board->pins_only;
     const uint32_t t0 = time_us_32();
-    // Interrupts, and cia_bus_poll(), wait while PHI2 runs: they would take
-    // core 0 away for microseconds, and a read in that time would see old
-    // pins. They run when the bus stands still (between the bench's
-    // batches), and after `us` and 10 ms at the latest.
+    // Interrupts wait while PHI2 runs: they would take core 0 away for
+    // microseconds, and a read in that time would see old pins. They run
+    // when the bus stands still (between the bench's batches). What core 0
+    // has to do while PHI2 runs, it does every 16 looks, one thing at a
+    // time: a TOD edge, cia_bus_poll() (every cia_bus_poll_run_us), or the
+    // heartbeat.
+#if CIA_BUS_AWAY
+    static uint32_t __scratch_y("cia_watch_data") c_left;
+    static bool __scratch_y("cia_watch_data") left_running;
+    DEMCR |= 1u << 24;  // TRCENA: core 0's cycle counter
+    DWT_CTRL |= 1u;     // CYCCNTENA
+    if (left_running && DWT_CYCCNT - c_left > cia_bus_stats.away) {
+        cia_bus_stats.away = DWT_CYCCNT - c_left;
+    }
+#endif
     const uint32_t irqs = save_and_disable_interrupts();
     uint32_t passes_seen = ~0u, t_moved = t0;
     bool fresh = true;  // look again: P.state or pins_fn may be new
@@ -486,6 +500,9 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
         if (n & 15u) {
             continue;
         }
+#if CIA_BUS_AWAY
+        const uint32_t c0 = DWT_CYCCNT;
+#endif
         const uint32_t now = time_us_32();
         // The bus stands still when core 1 has made no pass for
         // CIA_BUS_IDLE_US. Sixteen looks take less than a cycle at low
@@ -507,16 +524,27 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
                 tod_base += 1000000u;
             }
             tod_due = tod_base + (tod_k + 1u) * 1000000u / tod_hz;
-        }
-        if ((idle && now - t_poll >= CIA_BUS_POLL_US) || now - t_poll >= 10000u) {
+        } else if (now - t_poll >= (idle ? CIA_BUS_POLL_US : cia_bus_poll_run_us)) {
             t_poll = now;
             cia_bus_poll();
+        } else if (now - t_beat >= 500000u) {
+            t_beat = now;
+            sio_hw->gpio_hi_togl = board->heartbeat_hi;
         }
-        if ((idle && ((nvic_hw->ispr[0] & nvic_hw->iser[0]) || (nvic_hw->ispr[1] & nvic_hw->iser[1]))) ||
-            now - t0 >= us) {
+        if (idle ? (nvic_hw->ispr[0] & nvic_hw->iser[0]) || (nvic_hw->ispr[1] & nvic_hw->iser[1]) || now - t0 >= us
+                 : run_us && now - t0 >= run_us) {
+#if CIA_BUS_AWAY
+            left_running = !idle;
+            c_left = DWT_CYCCNT;
+#endif
             restore_interrupts(irqs);
             return;
         }
+#if CIA_BUS_AWAY
+        if (!idle && DWT_CYCCNT - c0 > cia_bus_stats.away) {
+            cia_bus_stats.away = DWT_CYCCNT - c0;
+        }
+#endif
     }
 }
 
