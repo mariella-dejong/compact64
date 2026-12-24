@@ -26,6 +26,12 @@ extern const unsigned board_heartbeat_gpio;
 // Pins of the controller, all released. Before cia_bus_init().
 void board_init(void);
 
+// The pins that lead to the C64 and that the firmware can drive (bit n for
+// GPIOn, _hi for GPIO32 up): the board builds' driver gate holds them
+// undriven until PHI2 runs (#276, cia_gate.h). Not the I2C link, the
+// heartbeat LED or U1501's USB port.
+extern const uint32_t board_gate_lo, board_gate_hi;
+
 #if CIA_UNIT == 1
 // Core 0, CIA 1: the pressed keys of the matrix, bit 8 * column + row
 // (cia_matrix.h), from the end of the next cycle on. False, and nothing
