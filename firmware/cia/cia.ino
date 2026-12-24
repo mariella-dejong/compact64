@@ -11,14 +11,19 @@
 // too (`keys`), and RESTORE presses (`restore`), besides the USB keyboard
 // (#12, #92). On the board the controller has no USB serial
 // (U1501's USB port is the keyboard host); the link to the supervisor (I2C)
-// and the rule that every pin stays released until the rails are up come
-// later (#48).
+// comes later (#48). Every pin stays released until the rails are up: see
+// the driver gate below (#276).
 //
 // Built for the WeAct board (BOARD=weact), it is set up for the bench: TOD
 // edges from the exerciser's pin, ~IRQ, CNT and SP push-pull, as the bench
 // has no pull-ups. Built for U1501 or U1601 (BOARD=rp2354b), it makes the
 // TOD reference from its crystal and leaves those three lines open drain, as
 // the board needs: ~IRQ is shared with the VIC-II and the expansion port.
+// The board build also keeps every pin that leads to the C64 undriven until
+// PHI2 has run steadily for 50 ms, and again 2 ms after it stops (#276,
+// cia_gate.h): the controller runs from +3V3 while the C64 chips may still
+// be unpowered. The bench build drives from the start, as its PHI2 stops
+// between batches; `gate` shows the gate and can force it on both.
 //
 // Core 0: the port pins, the TOD edges and the heartbeat
 // (cia_bus_watch_ports()), and serial commands while PHI2 stands still.
@@ -30,6 +35,8 @@
 #include "board.h"
 #include "hardware/structs/sio.h"
 #include "hardware/structs/qmi.h"
+#include "hardware/sync.h"
+#include "hardware/timer.h"
 #include "hardware/vreg.h"
 #include "pico/bootrom.h"
 #if CIA_LINK
@@ -67,9 +74,94 @@ static cia_model_t model = CIA_MODEL_6526;
 #endif
 
 // The longest core 0 stays in cia_bus_watch_ports() while PHI2 runs: 1 s on
-// the bench, so that it still answers if PHI2 never stops; on the board it
-// never leaves. DUT command `watch` sets it, to measure what leaving costs.
+// the bench, so that it still answers if PHI2 never stops; 0, no limit, on
+// the board. DUT command `watch` sets it, to measure what leaving costs.
 static uint32_t watch_run_us = BENCH ? 1000000 : 0;
+// The driver gate (below) makes it shorter: watch_limits() in board_watch.h.
+
+// The driver gate (#276), at a fixed symbol for a debug probe, as
+// u1401_board (#262): `arm-none-eabi-nm cia.ino.elf | grep cia_board` gives
+// its address, and OpenOCD's `mdw` reads it while the firmware runs.
+// gate_mode: 0 automatic (the board build's default), 1 always open (the
+// bench build's), 2 always closed; written by `gate` or the probe. Fields
+// are 32-bit words, in this order, so that the offsets stay the same
+// (version 1).
+typedef struct {
+    uint32_t magic;        // +0x00 CIA_BOARD_MAGIC
+    uint32_t version;      // +0x04 1
+    uint32_t unit;         // +0x08 CIA_UNIT
+    uint32_t board_build;  // +0x0C 1 board build, 0 bench build
+    uint32_t gate_mode;    // +0x10
+    uint32_t gate_open;    // +0x14 1 while the pins may be driven
+    uint32_t gate_opens;   // +0x18
+    uint32_t gate_closes;  // +0x1C
+    uint32_t phi2_per_ms;  // +0x20 PHI2 cycles per ms in the last window
+    uint32_t uptime_ms;    // +0x24
+} cia_board_state_t;
+
+#define CIA_BOARD_MAGIC 0x41494355u  // "UCIA"
+#ifndef CIA_GATE_MODE
+#define CIA_GATE_MODE (BENCH ? 1u : 0u)
+#endif
+
+volatile cia_board_state_t cia_board = {
+    CIA_BOARD_MAGIC, 1, CIA_UNIT, !BENCH, CIA_GATE_MODE, CIA_GATE_MODE == 1, 0, 0, 0, 0,
+};
+
+static cia_gate_t gate;
+static cia_gate_config_t gate_config;
+static uint32_t gate_passes, gate_start_us;
+
+// The pins as the gate wants them: given back (open) or held undriven.
+static void set_gate(bool open) {
+    cia_bus_hold_lo = board_gate_lo;
+    cia_bus_hold_hi = board_gate_hi;
+    cia_bus_hold(!open);
+    cia_board.gate_open = open;
+}
+
+// The mode, or in auto mode the gate's state, to the pins.
+static void apply_gate() {
+    const uint32_t mode = cia_board.gate_mode;
+    const bool want = mode == 1 ? true : mode == 2 ? false : gate.open;
+    if (want != (bool)cia_board.gate_open) {
+        set_gate(want);
+    }
+}
+
+// Core 0, after each return of cia_bus_watch_ports(): one window of about
+// 1 ms. While PHI2 runs with the gate open, the watcher returns only every
+// GATE_CHECK_US; such a long window can close the gate, but not open it.
+static void gate_poll() {
+    if (time_us_32() - gate_start_us < CIA_GATE_WINDOW_US) {
+        return;
+    }
+    // Together: an interrupt in between would make the rate jump.
+    const uint32_t irqs = save_and_disable_interrupts();
+    const uint32_t now = time_us_32();
+    const uint32_t passes = cia_bus_passes();
+    restore_interrupts(irqs);
+    const uint32_t elapsed = now - gate_start_us;
+    const uint32_t cycles = passes - gate_passes;
+    gate_passes = passes;
+    gate_start_us = now;
+    const bool changed = cia_gate_step(&gate, &gate_config, cycles, elapsed);
+    cia_board.phi2_per_ms = gate.rate;
+    cia_board.uptime_ms = millis();
+    if (changed) {
+        cia_board.gate_opens = gate.opens;
+        cia_board.gate_closes = gate.closes;
+    }
+    apply_gate();
+}
+
+static void print_gate() {
+    static const char *const modes[] = {"auto", "open", "closed"};
+    const uint32_t m = cia_board.gate_mode;
+    CONSOLE.printf("gate mode=%s open=%lu opens=%lu closes=%lu phi2_per_ms=%lu\n", m < 3 ? modes[m] : "?",
+                  (unsigned long)cia_board.gate_open, (unsigned long)cia_board.gate_opens,
+                  (unsigned long)cia_board.gate_closes, (unsigned long)cia_board.phi2_per_ms);
+}
 
 // The TOD reference (#157): the mains frequency of the region, as on an
 // original board, 50 Hz for PAL and 60 Hz for NTSC; the chip divides it by
@@ -122,10 +214,8 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
 
 #if CIA_USB_HOST
 #include "watch_hook.h"  // here, so that its place in SCRATCH_Y stays
-#if !BENCH
+#endif
 #include "board_watch.h"
-#endif
-#endif
 
 static void print_info() {
     CONSOLE.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s usb=%s\n", board_name,
@@ -290,6 +380,23 @@ static void handle_command(char *line) {
                        (unsigned long)ls.stops, (unsigned long)ls.aborts, (unsigned long)ls.rejected,
                        (unsigned long)ls.blocks);
 #endif
+    } else if (!strcmp(cmd, "gate")) {
+        // gate [auto|open|closed]: the driver gate (#276). On the bench,
+        // `closed` checks that the pins are not driven; `auto` stays closed,
+        // as PHI2 stops between batches.
+        if (arg) {
+            if (!strcmp(arg, "auto")) {
+                cia_board.gate_mode = 0;
+            } else if (!strcmp(arg, "open")) {
+                cia_board.gate_mode = 1;
+            } else if (!strcmp(arg, "closed")) {
+                cia_board.gate_mode = 2;
+            }
+            if (core1_ready) {  // otherwise once the pins are set up
+                apply_gate();
+            }
+        }
+        print_gate();
     } else if (!strcmp(cmd, "sync") && arg) {
         cia_bus_set_sync_bypass(!strcmp(arg, "bypass"));
         CONSOLE.println("ok");
@@ -315,7 +422,7 @@ static void handle_command(char *line) {
         CONSOLE.println(board_restore() ? "ok" : "error ~NMI low");
 #endif
     } else {
-        CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] sync bypass|normal bootsel"
+        CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] gate [auto|open|closed] sync bypass|normal bootsel"
 #if CIA_USB_HOST
                        " usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time] restore key"
 #endif
@@ -370,12 +477,15 @@ void loop() {
             told = true;
         }
 #endif
+        uint32_t idle_us, run_us;
+        watch_limits(cia_board.gate_mode, cia_board.gate_open, watch_run_us, &idle_us, &run_us);
 #if CIA_USB_HOST && !BENCH
-        board_watch(&board, watch_run_us);  // also starts the USB host
+        board_watch(&board, idle_us, run_us);  // also starts the USB host
 #else
         // On the bench `usb on` starts the host: the port is on the PC there.
-        cia_bus_watch_ports(&board, 100000, watch_run_us);
+        cia_bus_watch_ports(&board, idle_us, run_us);
 #endif
+        gate_poll();
     }
 #if CIA_USB_HOST
     usb_host_task();  // first: it also ends a pulse of RESTORE that is still on
@@ -413,7 +523,16 @@ void setup1() {
     cia_bus_serial_push_pull = BENCH;  // nor on CNT and SP
     cia_init(&cia, model);
     board_init();
+    gate_config = cia_gate_default_config();
+    cia_gate_init(&gate);
+    if (!cia_board.gate_open) {
+        cia_bus_hold_lo = board_gate_lo;  // cia_bus_init() holds them before the state machines start
+        cia_bus_hold_hi = board_gate_hi;
+    }
     cia_bus_init();
+    gate_passes = cia_bus_passes();
+    gate_start_us = time_us_32();
+    __dmb();  // the gate's state before core 0 sees core1_ready
     core1_ready = true;
 }
 
