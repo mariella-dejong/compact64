@@ -99,8 +99,8 @@ falling edges, and core 0 checks the count every millisecond
 - They go off after 2 ms in a row outside that range, for example when
   `~CAS` stops.
 
-The supervisor holds `~RESET` for 500 ms after `POWER_ON`, so the 50 ms cost
-nothing. The serial command `gate [auto|open|closed]` shows the gate and can
+The supervisor (#235) holds `~RESET` for at least 100 ms after it found the
+clocks good, so the pins are driven before the 6510 starts. The serial command `gate [auto|open|closed]` shows the gate and can
 force it, for the bench: the exerciser pauses between batches, so use
 `gate open` there for ordinary runs. Host tests of the gate are in
 [`tools/u1401/test`](../tools/u1401/test) (`make -C tools/u1401/test`).
