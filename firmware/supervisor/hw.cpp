@@ -426,7 +426,8 @@ void hw_ask_controllers(uint8_t run) {
     sleep_ms(CT_POLL_MS);  // ct_ready() would give an older answer
     const sv_result_t ready = ct_ready(&controllers_link, run, millis(), &which);
     const sv_result_t versions = ct_versions(&controllers_link, run, &which);
-    hw_printf("controllers ready=%s versions=%s\n", check_result(ready), check_result(versions));
+    const char *const roms = run & SV_RUN_U1401 ? check_result(ct_roms(&controllers_link, &which)) : "not-asked";
+    hw_printf("controllers ready=%s versions=%s roms=%s\n", check_result(ready), check_result(versions), roms);
 }
 
 extern "C" {
