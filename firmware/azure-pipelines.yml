@@ -17,6 +17,9 @@
 #                        timing report by the cpld job; the supervisor
 #                        firmware (#86) will embed it
 #
+# The timing job also checks that hardware/main-board/bus-timing.md is the
+# report of tools/timing/budget.toml (#241).
+#
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
 #
@@ -28,7 +31,7 @@
 # was turned on by mistake.
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` on PATH.
+# `python3` (3.11 or later, for the timing job) on PATH.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -45,6 +48,9 @@ trigger:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # The bus timing budget and its report (the timing job).
+      - tools/timing/**
+      - hardware/main-board/bus-timing.md
       # Host tests of U1401's board build.
       - tools/u1401/**
 
@@ -61,6 +67,9 @@ pr:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # The bus timing budget and its report (the timing job).
+      - tools/timing/**
+      - hardware/main-board/bus-timing.md
       # Host tests of U1401's board build.
       - tools/u1401/**
 
@@ -255,6 +264,18 @@ stages:
               echo "Removed $(OUT_DIR) and firmware/build"
             displayName: Clean up build folders
             condition: always()
+
+      - job: timing
+        displayName: Check the bus timing report
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+              python3 -B tools/timing/budget.py --check
+            displayName: Check bus-timing.md against budget.toml
 
       - job: cpld
         displayName: Check U301's design and configuration file
