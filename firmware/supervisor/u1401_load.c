@@ -218,8 +218,13 @@ ul_result_t ul_write_raw(const ul_link_t *l, uint8_t session, uint16_t addr, con
         return UL_ERR_LINK;
     }
     // U1401 checks and copies a RAW commit in its main loop, right after
-    // the write (well under 1 ms for a page): WAITING until then.
-    for (unsigned i = 0; i < UL_RAW_POLLS; i++) {
+    // the write (well under 1 ms for a page): WAITING until then. A pass of
+    // that loop can take longer (a console command, a USB stall), so this
+    // waits by time, not by a number of reads.
+    for (unsigned waited = 0; waited <= UL_RAW_WAIT_MS; waited++) {
+        if (waited) {
+            l->wait_ms(l->ctx, 1);
+        }
         ul_status_t st;
         if (ul_read_status(l, &st) != UL_OK) {
             return UL_ERR_LINK;
