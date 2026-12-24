@@ -2475,6 +2475,14 @@ chips are not.
   inputs until the rails are up, and must not turn on the internal pull-ups
   of those pins: they would feed the unpowered `+5V` rail through the 10k
   pull-ups.
+- The board build of the firmware does this with a driver gate (#276). It
+  keeps the output enables of D0 to D7, `~IRQ`, `~NMI`, `CNT`, `SP`, the
+  port lines and `USB_EN` forced off until `PHI2` has run steadily for
+  50 ms, and forces them off again 2 ms after it stops, or within about a
+  second if it goes on at a rate that is not `PHI2`'s. Of these, only D0
+  to D7 (push-pull, to the 6510, the SID and the expansion port) could feed
+  an unpowered chip. The others only pull low against pull-ups to `+5V`,
+  but a model that runs on noise could still pull them.
 
 ### Firmware
 
@@ -2782,7 +2790,10 @@ The same rules apply as for CIA 1 (see
 [Power and back-feeding](#power-and-back-feeding-1)): keep all pins that
 lead to the C64 as inputs until the rails are up, and never turn on their
 internal pull-ups. The pull-downs R1610 to R1612 keep the serial bus
-released in that time.
+released in that time. The firmware's driver gate (#276) covers the same
+pins as on CIA 1, with U1602's three inputs (GPIO36, GPIO38, GPIO39) among
+them. A noise-driven model could otherwise set them high, and U1602 would
+then pull the bus low under a drive that has its own power.
 
 A drive that is switched on while the Compact 64 is unpowered pulls its bus
 lines to 5 V through its own pull-ups. U1602's outputs and the 100 Ohm

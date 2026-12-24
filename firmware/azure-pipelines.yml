@@ -130,6 +130,8 @@ trigger:
       - tools/u1401/**
       # Host side and host tests of the bench instrument.
       - tools/instrument/**
+      # The host test of the CIA driver gate.
+      - tools/cia/test/**
 
 pr:
   branches:
@@ -165,6 +167,8 @@ pr:
       - tools/u1401/**
       # Host side and host tests of the bench instrument.
       - tools/instrument/**
+      # The host test of the CIA driver gate.
+      - tools/cia/test/**
 
 pool:
   name: linux-x64
@@ -380,6 +384,12 @@ stages:
               make -C tools/instrument/test
               make -C tools/instrument/test clean
             displayName: Test the bench instrument on the host
+
+          - bash: |
+              set -euo pipefail
+              # The CIA controllers' driver gate (#276), plain C on the host.
+              make -C tools/cia/test gate
+            displayName: Test the CIA driver gate
 
           - bash: |
               set -euo pipefail

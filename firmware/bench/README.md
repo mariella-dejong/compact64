@@ -409,6 +409,21 @@ is clean that way up to `speed=40`. A build for the board itself
 (`BOARD=rp2354b`) starts with open drain and the TOD reference from its
 crystal.
 
+**Driver gate (#276):** the board build also keeps every pin that leads to
+the C64 undriven until `PHI2` has run steadily for 50 ms, and releases them
+again 2 ms after it stops. It counts core 1's passes, one per cycle, in
+windows of 1 ms: 800 to 1400 per ms, at most 32 per ms from one window to
+the next. While the gate is open, the watcher returns once a second for a
+check of the rate, so that noise or a wrong clock on `PHI2`, which look to
+the watcher as if `PHI2` ran, close the gate too. Only the pads' output enable overrides change, so the bus loop and
+the watcher keep their timing. The bench build starts with the gate open,
+because the bench stops `PHI2` between batches. On the bench, the command
+`gate [auto|open|closed]` shows the gate and can force it. `gate closed`
+leaves every read undriven, and `gate auto` stays closed through the
+pauses between batches. The pins are in `board_gate_lo` and `board_gate_hi`
+(`firmware/cia/board_cia1.c`, `board_cia2.c`), and the state is at the
+symbol `cia_board` for a debug probe, as `u1401_board` is (#262).
+
 The exerciser starts in U1401 mode, in which it drives pins that the
 controllers drive too (GPIO46 on CIA 1, GPIO47 on CIA 2). So send it
 `mode cia` after it starts and before the controller's firmware runs, and
