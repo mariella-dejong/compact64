@@ -16,7 +16,6 @@ static_assert(C64TAPE_PIN_RD == SV_PIN_CASS_RD && C64TAPE_PIN_SENSE == SV_PIN_CA
                   C64TAPE_PIN_MOTOR == SV_PIN_CASS_MOTOR && C64TAPE_PIN_WRT == SV_PIN_CASS_WRT,
               "Compact64Tape's cassette pins are the supervisor's (hardware/main-board/README.md)");
 
-static c64tape_port_t port;
 static c64tape_deck_t deck;
 static sv_tape_t tape;
 static bool ok;
@@ -34,6 +33,7 @@ bool tape_hw_init(FRESULT (*mount)(void *ctx), void (*card_failed)(void *ctx)) {
     sv_hw_log("tape: built without the Datasette (COMPACT64_DATASETTE=0)");
     return false;
 #else
+    static c64tape_port_t port;  // the deck keeps a pointer to it
     c64tape_rp2350_config_t hc;
     c64tape_rp2350_default_config(&hc);  // PIO2 (the start-up's edge counter is on PIO0), DMA_IRQ_1
     ok = c64tape_rp2350_init(&hc, &port);
