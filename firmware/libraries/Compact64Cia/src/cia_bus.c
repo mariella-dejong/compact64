@@ -31,6 +31,18 @@
 // or more), after a pass has taken its own: that cycle is over, too.
 _Static_assert(SM_CYCLE == 1u, "the FIFO level's bits");
 #define NEXT_OVER(pio) ((pio)->flevel & (0xEu << PIO_FLEVEL_RX1_LSB))
+// An image word as the read driver takes it (cia_bus.pio): the plain word
+// (register 4n + k in bits 8k to 8k + 7) rotated left by 8, so that one
+// `out pins` of 8 * (3 - k) bits, shifting left, drives register 4n + k.
+#define IMAGE_WORD(w) (((uint32_t)(w) << 8) | ((uint32_t)(w) >> 24))
+static inline uint32_t image_word(uint32_t w) { return IMAGE_WORD(w); }
+// What `out pins, n` (OUT_COUNT 8, shifting left, n = 8 * (3 - k), 0 for 32)
+// drives from the word w: register 4n + k must be byte k of the plain word.
+#define OUT_BYTE(w, n) ((n) == 0 ? (uint32_t)(w) & 0xFFu : ((uint32_t)(w) >> (32u - (n))) & 0xFFu)
+#define IMAGE_TEST 0x44332211u
+_Static_assert(OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 24) == 0x11u && OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 16) == 0x22u &&
+                   OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 8) == 0x33u && OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 0) == 0x44u,
+               "image_word() and cia_read's `out pins, 8 * (3 - k)` disagree");
 
 // Cortex-M33 cycle counter (DWT), per core.
 #define DEMCR (*(volatile uint32_t *)0xE000EDFCu)
@@ -137,12 +149,21 @@ void cia_bus_init(void) {
 
     // cia_read: the sample CIA_BUS_SAMPLE_CLOCKS after the rise, and the
     // image still taken 71 clocks after it, as before #247: `mov x, status`
-    // runs CIA_BUS_SAMPLE_CLOCKS + 8 clocks plus the delays at post1 and
-    // post2 after the wait sees PHI2 high.
+    // runs CIA_BUS_SAMPLE_CLOCKS + 10 clocks plus the delays at post1 and
+    // post2 after the wait sees PHI2 high (later only for a sample after
+    // clock 61).
     memcpy(read_ins, cia_read_program_instructions, sizeof(read_ins));
     cia_bus_set_sample(read_ins, cia_read_offset_pre, cia_read_offset_pre2);
+    // From the sample (the instruction after pre2) to `mov x, status`
+    // (read): 10 clocks without the delays at post1 and post2, which must
+    // fit into their 5-bit fields (CIA_BUS_SAMPLE_CLOCKS is at least 2).
+    _Static_assert(cia_read_offset_read - (cia_read_offset_pre2 + 1u) == 10u &&
+                       cia_read_offset_pre2 < cia_read_offset_post1 && cia_read_offset_post1 < cia_read_offset_post2 &&
+                       cia_read_offset_post2 < cia_read_offset_read,
+                   "cia_read: 10 clocks from the sample to mov x, status, and 61 below");
+    _Static_assert((61u - 2u) - (61u - 2u) / 2u <= 31u, "cia_read: post1 and post2 delays");
     {
-        const uint32_t post = CIA_BUS_SAMPLE_CLOCKS <= 63 ? 63u - CIA_BUS_SAMPLE_CLOCKS : 0u;
+        const uint32_t post = CIA_BUS_SAMPLE_CLOCKS <= 61 ? 61u - CIA_BUS_SAMPLE_CLOCKS : 0u;
         read_ins[cia_read_offset_post1] = with_delay(read_ins[cia_read_offset_post1], post / 2u);
         read_ins[cia_read_offset_post2] = with_delay(read_ins[cia_read_offset_post2], post - post / 2u);
     }
@@ -154,7 +175,7 @@ void cia_bus_init(void) {
     sm_config_set_in_pin_count(&c, CIA_GPIO_CS - CIA_GPIO_A0 + 1);
     sm_config_set_in_shift(&c, false, false, 32);
     sm_config_set_out_pins(&c, CIA_GPIO_D0, 8);
-    sm_config_set_out_shift(&c, true, false, 32);
+    sm_config_set_out_shift(&c, false, false, 32);  // left: see image_word()
     sm_config_set_jmp_pin(&c, CIA_GPIO_PHI2);
     sm_config_set_mov_status(&c, STATUS_IRQ_SET, CIA_PIO_IRQ_READY);
     sm_config_set_clkdiv_int_frac8(&c, 1, 0);
@@ -614,7 +635,8 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
                 P.pins = pins;
                 do {  // see ports_t
                     state = P.state;
-                    pio0->rxf_putget[SM_READ][0] = (pins & ((state & 0xFFFFu) | pins_only)) | (state & 0xFFFF0000u);
+                    pio0->rxf_putget[SM_READ][0] =
+                        image_word((pins & ((state & 0xFFFFu) | pins_only)) | (state & 0xFFFF0000u));
                     state_was = state;
                 } while (P.state != state_was);
             }
@@ -825,9 +847,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     // As after a reset (below): the first pass with ~RESET high ends this one.
     uint32_t prev = EDGES | EDGE_OTHER;
     post_ports(cia, L.levels);
-    pio->rxf_putget[SM_READ][1] = k.counters;
-    pio->rxf_putget[SM_READ][2] = cia_core_tod_word(cia);
-    pio->rxf_putget[SM_READ][3] = k.ctrl;
+    pio->rxf_putget[SM_READ][1] = image_word(k.counters);
+    pio->rxf_putget[SM_READ][2] = image_word(cia_core_tod_word(cia));
+    pio->rxf_putget[SM_READ][3] = image_word(k.ctrl);
     pio->irq = 1u << CIA_PIO_IRQ_MISSED;  // from before the loop
     pio->irq_force = 1u << CIA_PIO_IRQ_READY;
     resync();
@@ -960,8 +982,8 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
         // No image after a write, for the same reason: the next pass has it.
         if (!write && !NEXT_OVER(pio)) {
         show:
-            pio->rxf_putget[SM_READ][1] = k.counters;
-            pio->rxf_putget[SM_READ][3] = k.ctrl;
+            pio->rxf_putget[SM_READ][1] = image_word(k.counters);
+            pio->rxf_putget[SM_READ][3] = image_word(k.ctrl);
             if (chg & (CIA_CORE_PORTS | CIA_CORE_TOD)) {
                 if (chg & CIA_CORE_PORTS) {
                     // The image with core 0's last look, before the ready
@@ -970,7 +992,8 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                     P.state = cia_core_ports_word(cia, L.levels);
                     uint32_t pins = P.pins, pins_was;
                     do {
-                        pio->rxf_putget[SM_READ][0] = cia_core_ports_word(cia, pins & (L.levels | board.pins_only));
+                        pio->rxf_putget[SM_READ][0] =
+                            image_word(cia_core_ports_word(cia, pins & (L.levels | board.pins_only)));
                         pins_was = pins;
                         pins = P.pins;
                     } while (__builtin_expect(pins != pins_was, 0));
@@ -979,7 +1002,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                     }
                 }
                 chg &= ~(CIA_CORE_PORTS | CIA_CORE_TOD);
-                pio->rxf_putget[SM_READ][2] = cia_core_tod_word(cia);
+                pio->rxf_putget[SM_READ][2] = image_word(cia_core_tod_word(cia));
             }
             // The ready flag for the read in the next cycle. If PHI2 has
             // fallen again already, that read is over, and the flag would
