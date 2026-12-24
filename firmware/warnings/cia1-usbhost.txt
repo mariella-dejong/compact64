@@ -1,0 +1,9 @@
+# Compiler warnings of cia1-usbhost that are not ours to fix, see check.py.
+# Count, place and flag; core/ is the arduino-pico core's folder.
+  1 core/libraries/Adafruit_TinyUSB_Arduino/src/arduino/Adafruit_USBD_CDC.cpp:292:2 [-Wcpp]
+  1 core/libraries/Adafruit_TinyUSB_Arduino/src/arduino/Adafruit_USBD_CDC.cpp:307:40 [-Wunused-parameter]
+  1 core/libraries/Adafruit_TinyUSB_Arduino/src/arduino/Adafruit_USBD_CDC.cpp:337:41 [-Wunused-parameter]
+  1 core/libraries/Adafruit_TinyUSB_Arduino/src/arduino/Adafruit_USBD_CDC.cpp:339:48 [-Wunused-parameter]
+  1 core/libraries/Adafruit_TinyUSB_Arduino/src/arduino/Adafruit_USBD_CDC.cpp:339:63 [-Wunused-parameter]
+  6 core/libraries/Adafruit_TinyUSB_Arduino/src/class/cdc/cdc_host.h:154:58 [-Wmissing-field-initializers]
+  6 core/libraries/Adafruit_TinyUSB_Arduino/src/class/cdc/cdc_host.h:162:58 [-Wmissing-field-initializers]

@@ -290,6 +290,35 @@ static void test_hotkey(void) {
     CHECK(rep(&h, LALT, F12, 0), "held while plugged in again: fires once");
 }
 
+// Two keyboards on a hub: each instance has its own state.
+static void test_instances(void) {
+    printf("two keyboards\n");
+    launch_hotkeys_t a;
+    memset(&a, 0, sizeof(a));
+    const uint8_t none[8] = {0};
+    const uint8_t key_a[8] = {0, 0, KEY_A};
+    const uint8_t both[8] = {LALT, 0, F12};
+    const uint8_t both_a[8] = {LALT, 0, F12, KEY_A};
+    const uint8_t alt[8] = {LALT};
+    const uint8_t f12[8] = {0, 0, F12};
+    CHECK(launch_hotkeys_report(&a, 0, both, 8), "keyboard 0 fires");
+    CHECK(!launch_hotkeys_report(&a, 1, key_a, 8), "a key on keyboard 1");
+    CHECK(!launch_hotkeys_report(&a, 0, both_a, 8), "keyboard 0 still holds it: no second press");
+    CHECK(launch_hotkeys_report(&a, 1, both, 8), "keyboard 1 fires by itself");
+    launch_hotkeys_unplug(&a, 1);
+    CHECK(!launch_hotkeys_report(&a, 0, both, 8), "keyboard 1 unplugged: keyboard 0 still holds it");
+    CHECK(launch_hotkeys_report(&a, 1, both, 8), "keyboard 1 plugged in again fires");
+    launch_hotkeys_report(&a, 0, none, 8);
+    launch_hotkeys_report(&a, 1, none, 8);
+    CHECK(!launch_hotkeys_report(&a, 0, alt, 8), "Alt on one keyboard ...");
+    CHECK(!launch_hotkeys_report(&a, 1, f12, 8), "... and F12 on the other: no hotkey");
+    CHECK(launch_hotkeys_report(&a, LAUNCH_HOTKEY_INSTANCES - 1, both, 8), "the last instance");
+    CHECK(!launch_hotkeys_report(&a, LAUNCH_HOTKEY_INSTANCES, both, 8), "an instance that does not exist");
+    launch_hotkeys_unplug(&a, LAUNCH_HOTKEY_INSTANCES);  // writes nothing (the sanitizer build would tell)
+    CHECK(a.h[0].presses == 1 && a.h[1].presses == 2, "presses per keyboard: %u and %u", (unsigned)a.h[0].presses,
+          (unsigned)a.h[1].presses);
+}
+
 // From the keyboard to the register and back, as usb_host.cpp and the
 // supervisor (#97, launch.c) use them.
 static void test_end_to_end(void) {
@@ -320,6 +349,7 @@ int main(void) {
     test_events();
     test_neighbours();
     test_hotkey();
+    test_instances();
     test_end_to_end();
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

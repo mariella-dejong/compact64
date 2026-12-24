@@ -139,8 +139,13 @@ stages:
 
           - bash: |
               set -euo pipefail
+              python3 -B firmware/warnings/test.py
+            displayName: Test the check of the compiler warnings
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
-              : > "${LOG}"
+              FAILED=0
               # build.sh target:board:clock in MHz (empty: the sketch's own)
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
@@ -149,25 +154,14 @@ stages:
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
-                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
+                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee "${LOG}"
                 echo "##[endgroup]"
+                # arduino-cli doesn't fail on warnings; we do. The warnings of
+                # the core's Adafruit TinyUSB library in cia1-usbhost are
+                # listed in firmware/warnings; any difference fails (check.py).
+                python3 -B firmware/warnings/check.py "${SKETCH}" "${LOG}" || FAILED=1
               done
-              # arduino-cli doesn't fail on warnings; we do. Except in the
-              # core's Adafruit TinyUSB library (cia1-usbhost): its own
-              # sources and headers warn when the core compiles them, which
-              # is not our code. Our files include it only through
-              # firmware/cia/tinyusb.h, which turns its header warning off,
-              # so a warning in our own files still fails the build.
-              if grep -rlE --include='*.c' --include='*.cpp' --include='*.h' --include='*.ino' \
-                   '#include *[<"]Adafruit_TinyUSB.h[>"]' firmware | grep -v '^firmware/cia/tinyusb.h$'; then
-                echo "Include Adafruit_TinyUSB.h through firmware/cia/tinyusb.h (see above)" >&2
-                exit 1
-              fi
-              if grep -E ': warning:' "${LOG}" |
-                   grep -Ev '/packages/rp2040/hardware/rp2040/[^/]+/libraries/Adafruit_TinyUSB_Arduino/'; then
-                echo "Compiler warnings (see above)" >&2
-                exit 1
-              fi
+              exit "${FAILED}"
             displayName: Compile all sketches
 
           - bash: |

@@ -33,7 +33,9 @@
 //                      (link_set_event()) and kept until the supervisor
 //                      writes a 1 to it (write 1 to clear; reads do not
 //                      clear it, so several readers and a lost read are
-//                      harmless). Bit 0: the launcher hotkey was pressed on
+//                      harmless). An event that happens again between the
+//                      read and the clear is cleared with the first one, so
+//                      a bit says "at least once", not how often. Bit 0: the launcher hotkey was pressed on
 //                      U1501's USB keyboard (#12, #97). Bits 1 to 7 are 0, so
 //                      0xFF means a firmware without this register.
 //   0x0F SCRATCH   rw  for tests of the link
@@ -150,7 +152,8 @@ extern volatile bool link_busy;  // in a transaction: call link_service()
 
 void link_set_status(uint8_t bits, bool on);
 // Sets bits of EVENTS (LINK_EVENT_*); the supervisor clears them. From
-// core 0, also with the I2C0 interrupt on.
+// core 0, also with the I2C0 interrupt on. Runs from flash, as
+// link_set_status() does: not for the port pin watcher's quick path.
 void link_set_event(uint8_t bits);
 // Core 0: true once after the supervisor wrote SETTINGS, with the value.
 // The caller sets LINK_STATUS_TAKEN when it has applied it.
