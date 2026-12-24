@@ -103,12 +103,6 @@ static inline __attribute__((always_inline)) void poke(uint32_t addr, uint8_t va
 
 void bus_poke(uint32_t addr, uint8_t value) { poke(addr & (C64_RAM_SIZE - 1u), value); }
 
-void __no_inline_not_in_flash_func(bus_poke_block)(uint32_t addr, const uint8_t *src, uint32_t n) {
-    for (; n && addr < C64_RAM_SIZE; n--) {
-        poke(addr++, *src++);
-    }
-}
-
 uint32_t bus_vic_mismatches(bool repair) {
     uint32_t n = 0;
     for (uint32_t a = 0; a < C64_RAM_SIZE; a++) {
@@ -436,5 +430,12 @@ void __not_in_flash_func(bus_run)(void) {
         // ~CHAROM: char_drive.
         while (!(sio->gpio_in & C64_LO_CHAROM)) {
         }
+    }
+}
+
+// At the end of the file, so that bus_run() keeps its address in RAM.
+void __no_inline_not_in_flash_func(bus_poke_block)(uint32_t addr, const uint8_t *src, uint32_t n) {
+    for (; n && addr < C64_RAM_SIZE; n--) {
+        poke(addr++, *src++);
     }
 }
