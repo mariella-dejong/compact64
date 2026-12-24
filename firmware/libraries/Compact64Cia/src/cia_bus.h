@@ -220,6 +220,11 @@ void cia_bus_watch_ports(const cia_board_t *board, uint32_t us, uint32_t run_us)
 #if CIA_WATCH_HOOK
 extern uint32_t (*volatile cia_bus_watch_hook)(void);
 extern volatile uint32_t cia_bus_hook_us;
+// The time that the watcher counts the next call's cia_bus_hook_us from: the
+// hook ran at `now` and returned `wait`.
+static inline uint32_t cia_bus_hook_from(uint32_t now, uint32_t wait, uint32_t hook_us) {
+    return wait ? now + wait - hook_us : now;
+}
 // And cia_bus_watch_fast, if it is set, in the same turn and half of PHI2,
 // but whenever one of the lines in cia_bus_fast_low_hi (GPIO32 up, as bits
 // of gpio_hi_in) is low, or its last call returned true: for the

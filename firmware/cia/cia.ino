@@ -121,20 +121,7 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
 #endif
 
 #if CIA_USB_HOST
-// The watcher's hook, every cia_bus_hook_us (1 ms) in the high half of
-// PHI2: the USB host, and the pulse of RESTORE, which a report may ask for
-// (#92). The pulse comes first and has a call for itself, so that the
-// host's work never makes it longer. In SCRATCH_Y, with the watcher.
-static uint32_t __attribute__((noinline, section(".scratch_y.watch_hook"))) watch_hook() {
-    if (board_restore_busy()) {
-        const uint32_t wait = board_restore_turn();
-        if (wait) {
-            return wait;
-        }
-    }
-    usb_host_hook();
-    return 0;
-}
+#include "watch_hook.h"  // here, so that its place in SCRATCH_Y stays
 #endif
 
 static void print_info() {
@@ -356,8 +343,7 @@ void loop() {
         cia_bus_watch_ports(&board, 100000, watch_run_us);
     }
 #if CIA_USB_HOST
-    board_restore_finish();  // what follows can take long
-    usb_host_task();
+    usb_host_task();  // first: it also ends a pulse of RESTORE that is still on
 #if BENCH
     // Without a word on the console in the first two minutes (the UART or
     // the exerciser's relay does not work), off to the USB bootloader, so
