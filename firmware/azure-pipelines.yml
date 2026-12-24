@@ -27,6 +27,11 @@
 #                        with the launcher embedded (#97); its start-up
 #                        state machine and its launcher service are tested
 #                        on the host first (tools/supervisor/test)
+#                        RP2354B and WeAct
+#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz, and
+#                        the bench instrument (#254) for the WeAct board at
+#                        300 MHz; the build job also runs the instrument's
+#                        host tests (tools/instrument/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -121,6 +126,8 @@ trigger:
       - tools/load/**
       # Host tests of U1401's board build.
       - tools/u1401/**
+      # Host side and host tests of the bench instrument.
+      - tools/instrument/**
 
 pr:
   branches:
@@ -154,6 +161,8 @@ pr:
       - tools/load/**
       # Host tests of U1401's board build.
       - tools/u1401/**
+      # Host side and host tests of the bench instrument.
+      - tools/instrument/**
 
 pool:
   name: linux-x64
@@ -363,20 +372,26 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # The bench instrument's arithmetic and its host script.
+              make -C tools/instrument/test
+              make -C tools/instrument/test clean
+            displayName: Test the bench instrument on the host
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               FAILED=0
               # build.sh target:board:clock in MHz (empty: the sketch's own)
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       u1401-board:rp2354b:300 u1401-board:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
-                      cia1-usbhost:rp2354b:300 cia1-usbhost:weact:300
-                      exerciser:rp2354b: exerciser:weact:
-                      clocksynth:rp2354b: clocksynth:weact:
+                      cia1-usbhost:rp2354b:300 cia1-usbhost:weact:300 exerciser:rp2354b:
+                      exerciser:weact: clocksynth:rp2354b: clocksynth:weact:
                       keymap:rp2354b: keymap:weact: ice40-loader:rp2354b:
                       ice40-loader:weact: sdcard:rp2354b: sdcard:weact:
                       datasette:rp2354b: datasette:weact: usbdisk:rp2354b:
                       usbdisk:weact: supervisor:rp2354b: supervisor:weact:
-                      supervisor-drive:rp2354b: supervisor-drive:weact:)
+                      supervisor-drive:rp2354b: supervisor-drive:weact: instrument:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
@@ -419,7 +434,8 @@ stages:
                       rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
                       weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
                       rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-150mhz
-                      weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz)
+                      weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz
+                      weact/instrument:instrument:exerciser-firmware:instrument-weact-300mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
