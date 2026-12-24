@@ -21,8 +21,7 @@
 #include <c64link.h>
 #endif
 // The firmware version in the link's VERSION and MINOR registers.
-#define U1401_VERSION_MAJOR 0
-#define U1401_VERSION_MINOR 1
+#include <c64versions.h>
 #include "hardware/structs/sio.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"

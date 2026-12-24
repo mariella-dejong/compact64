@@ -12,10 +12,12 @@
 
 #include <stdarg.h>
 
+#include "controllers.h"
 #include "drive.h"
 #include "edge_count.pio.h"
 #include "hardware/flash.h"
 #include "hardware/gpio.h"
+#include "hardware/i2c.h"
 #include "hardware/pio.h"
 #include "hardware/structs/powman.h"
 #include "hardware/watchdog.h"
@@ -43,6 +45,58 @@ static int count_sm = -1;
 static uint count_offset;
 
 static int clock_standard = C64CLOCK_STANDARD_DEFAULT;
+
+// ---- The link to the controllers (#229) ----
+
+// c64link.h: 10 ms for a transfer of a few registers at 400 kHz, with the
+// target's clock stretching. The watchdog (HW_WATCHDOG_MS) is fed before
+// each transfer, as three controllers with all their tries can take longer
+// than one pass of the main loop should.
+#define LINK_TIMEOUT_US 10000u
+
+// A target that lost its place in a transfer can hold SDA low: up to nine
+// clocks let it finish its byte, then a STOP. The I2C block has to let go of
+// the pins meanwhile; c64clock_bus_init() sets it up again.
+static void link_recover(void) {
+    i2c_deinit(i2c0);
+    static const uint8_t pins[] = {C64CLOCK_SDA_PIN, C64CLOCK_SCL_PIN};
+    for (const uint pin : pins) {
+        gpio_init(pin);  // input, output latch low: drive low or release
+        gpio_pull_up(pin);
+    }
+    for (unsigned i = 0; i < 9 && !gpio_get(C64CLOCK_SDA_PIN); i++) {
+        gpio_set_dir(C64CLOCK_SCL_PIN, GPIO_OUT);
+        busy_wait_us_32(5);
+        gpio_set_dir(C64CLOCK_SCL_PIN, GPIO_IN);
+        busy_wait_us_32(5);
+    }
+    gpio_set_dir(C64CLOCK_SCL_PIN, GPIO_OUT);
+    busy_wait_us_32(5);
+    gpio_set_dir(C64CLOCK_SDA_PIN, GPIO_OUT);
+    busy_wait_us_32(5);
+    gpio_set_dir(C64CLOCK_SCL_PIN, GPIO_IN);
+    busy_wait_us_32(5);
+    gpio_set_dir(C64CLOCK_SDA_PIN, GPIO_IN);  // STOP
+    busy_wait_us_32(5);
+    c64clock_bus_init(i2c0, 400000);
+}
+
+static int link_read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
+    hw_watchdog_feed();
+    int n = i2c_write_timeout_us(i2c0, addr, &reg, 1, true, LINK_TIMEOUT_US);
+    if (n == 1) {
+        n = i2c_read_timeout_us(i2c0, addr, buf, len, false, LINK_TIMEOUT_US);
+        if (n == (int)len) {
+            return 0;
+        }
+    }
+    if (n == PICO_ERROR_TIMEOUT) {
+        link_recover();
+    }
+    return -1;
+}
+
+static const ct_link_t controllers_link = {link_read, sv_hw_log};
 
 // The last log lines, for `log`: the start-up runs before a terminal is
 // open.
@@ -461,12 +515,9 @@ sv_result_t sv_hw_u301_load(void) {
     return SV_SKIP;
 }
 
-// TODO(#229): ask U1401, U1501 and U1601 over I2C0 whether they are ready;
-// SV_PENDING until all are, *which = the first that is not.
+// U1401, U1501 and U1601 over the link (#229, controllers.c).
 sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
-    (void)run;
-    *which = 0;
-    return SV_SKIP;
+    return ct_ready(&controllers_link, run, millis(), which);
 }
 
 // TODO(#52): ask U1401 which ROM images it holds and whether they are valid.
@@ -475,11 +526,9 @@ sv_result_t sv_hw_rom_check(unsigned *which) {
     return SV_SKIP;
 }
 
-// TODO(#53): compare the controllers' firmware versions with the manifest.
+// The controllers' firmware against c64versions.h (#53, controllers.c).
 sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) {
-    (void)run;
-    *which = 0;
-    return SV_SKIP;
+    return ct_versions(&controllers_link, run, which);
 }
 
 void sv_hw_log(const char *line) {

@@ -129,8 +129,8 @@ Code 21 is two flashes, a pause, one flash.
 | 23 | No `PHI2`, or not at the `PHI0` frequency: the 6510 is missing or not working | U201 |
 | 24 | `PHI0` at the wrong frequency | the dot clock, the PAL/NTSC setting |
 | 31 | U301 not configured (`CDONE` low after loading) | U301, its SPI lines |
-| 41, 42, 43 | U1401, U1501 or U1601 did not report ready | that controller's firmware |
-| 44, 45, 46 | U1401, U1501 or U1601 runs outdated firmware (#53) | |
+| 41, 42, 43 | U1401, U1501 or U1601 did not report ready within 2 s | that controller's firmware, the I2C bus; `log` shows what it answered |
+| 44, 45, 46 | U1401, U1501 or U1601 runs outdated or unknown firmware (#53) | `log` shows its version and the one needed; flash it, see [Controllers](#controllers-over-i2c-229-53) |
 | 51, 52, 53 | BASIC, KERNAL or character ROM image missing or invalid (#52) | the images in U1403 |
 | 61 | `~RESET` reads high while Q1301 should hold it low | Q1301, R1313, R1315 |
 | 62 | `~RESET` stays low after the release | J1309 (hold C64 reset) fitted? A device on the user port, serial bus or expansion port |
@@ -140,6 +140,40 @@ that shorts its rail is then switched on again, which is why only the user
 can do this. The one exception is a rail that drops after the system has
 run for 10 s: that is most likely a dip of the input, and the supervisor
 starts again by itself, see [Power loss](#power-loss-111).
+
+## Controllers over I2C (#229, #53)
+
+Once their `RUN` lines are high, the supervisor asks U1401, U1501 and U1601
+over the I2C link (`c64link.h`), while `~RESET` is held low
+(`controllers.c`):
+
+- **Ready:** every 10 ms it reads the registers ID to STATUS of each one.
+  A controller is ready if it answers with the right ID and unit number and
+  its ready bit is set. All have 2 s; then the first one that is not ready
+  gives code 41, 42 or 43.
+- **Firmware version:** then it compares each controller's version with the
+  one in `c64versions.h` and logs it. It accepts the same major version
+  with the same or a higher minor version, and the same version of the
+  register map. Anything else is code 44, 45 or 46, and the rails go off.
+- **Where the expected versions come from:** `c64versions.h` in the
+  library `Compact64Link` is the only place. The controllers' sketches
+  report the numbers in it, and the supervisor checks against the same
+  file. So images of one commit always match. A change that the supervisor
+  or the system needs raises the minor version there; a change that an
+  older supervisor cannot work with raises the major version.
+- **Another controller:** a line in `ct_units` (`controllers.c`), its
+  version in `c64versions.h`, and in `startup.h` its `RUN` line and codes.
+- **Not on the board yet, or without the link** (`LINK=0`, or a supervisor
+  on a bench board of its own): the start-up ends with code 41 to 43.
+  `bringup run <lines>` leaves out the controllers that are not there; see
+  [Bring-up options](#bring-up-options-256).
+- **Bus errors:** a transfer has 10 ms. After a timeout the supervisor
+  clocks SCL until SDA is free, sends a STOP and tries again. The version
+  check tries three times.
+
+The supervisor does not update the controllers' firmware. It has their SWD
+lines, so it could later; for now they are flashed with a debug probe
+(#255).
 
 ## Heartbeat (#132)
 
@@ -289,10 +323,8 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 | Hook | Issue | Until then |
 | ---- | ----- | ---------- |
 | `sv_hw_u301_load()` | #86 (loader library in progress) | U301 stays unconfigured, so the start-up ends in `held` with `~RESET` low |
-| `sv_hw_controllers_ready()` | #229 | the controllers are not asked |
 | `sv_hw_rom_check()` | #52 | |
 | `sv_hw_clear_ram()` | #229 | a cold reset is a soft reset (logged) |
-| `sv_hw_version_check()` | #53 | |
 | PAL/NTSC setting | #96, #156 | PAL; `ntsc` over USB for the next `restart` |
 
 ## Bring-up options (#256)

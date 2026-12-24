@@ -8,8 +8,7 @@
 // states, the timings and the LED patterns.
 //
 // Not there yet, as hooks in hw.cpp that return "skipped": loading U301
-// (#86), the controllers' readiness over I2C (#229), the ROM image check
-// (#52), the version check (#53). The PAL/NTSC setting from the SD card
+// (#86) and the ROM image check (#52). The PAL/NTSC setting from the SD card
 // (#96, #156) is not read yet: the standard is PAL, the default.
 //
 // The rails are watched from a timer interrupt (sv_watch_tick), so that

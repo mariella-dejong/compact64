@@ -1,0 +1,219 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// Host tests of the supervisor's questions to the controllers (firmware/
+// supervisor/controllers.c, #53 and #229) against a model of the three
+// targets: the first registers of c64link.h, absent targets, lost transfers.
+
+#include <c64link.h>
+#include <c64versions.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "controllers.h"
+
+static int failures, checks;
+
+#define CHECK(cond, ...)                                  \
+    do {                                                  \
+        checks++;                                         \
+        if (!(cond)) {                                    \
+            failures++;                                   \
+            printf("  FAIL %s:%d: ", __func__, __LINE__); \
+            printf(__VA_ARGS__);                          \
+            printf("\n");                                 \
+        }                                                 \
+    } while (0)
+
+// ---- Model ----
+
+static struct {
+    bool present;
+    uint8_t regs[8];
+    unsigned lose;   // so many of the next transfers fail
+    unsigned reads;  // transfers addressed to it
+} target[3];
+static char log_text[2048];
+static uint32_t now;
+
+static int read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
+    if (addr < LINK_ADDR_U1401 || addr > LINK_ADDR_U1601) {
+        CHECK(false, "address 0x%02x", addr);
+        return -1;
+    }
+    const unsigned i = addr - LINK_ADDR_U1401;
+    target[i].reads++;
+    if (!target[i].present) {
+        return -1;
+    }
+    if (target[i].lose) {
+        target[i].lose--;
+        return -1;
+    }
+    CHECK(reg + len <= LINK_REG_ERROR, "reads up to register 0x%02x: ERROR is cleared by a read",
+          (unsigned)(reg + len - 1));
+    memcpy(buf, &target[i].regs[reg], len);
+    return 0;
+}
+
+static void log_line(const char *line) {
+    strncat(log_text, line, sizeof(log_text) - strlen(log_text) - 2);
+    strcat(log_text, "\n");
+}
+
+static const ct_link_t link = {read_regs, log_line};
+
+static void all_good(void) {
+    static const uint8_t versions[3][2] = {{U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
+                                           {CIA_VERSION_MAJOR, CIA_VERSION_MINOR},
+                                           {CIA_VERSION_MAJOR, CIA_VERSION_MINOR}};
+    memset(target, 0, sizeof(target));
+    for (unsigned i = 0; i < 3; i++) {
+        target[i].present = true;
+        target[i].regs[LINK_REG_ID] = LINK_ID;
+        target[i].regs[LINK_REG_UNIT] = (uint8_t)(i + 1);
+        target[i].regs[LINK_REG_VERSION] = versions[i][0];
+        target[i].regs[LINK_REG_MINOR] = versions[i][1];
+        target[i].regs[LINK_REG_PROTOCOL] = LINK_PROTOCOL;
+        target[i].regs[LINK_REG_STATUS] = LINK_STATUS_READY;
+    }
+    log_text[0] = '\0';
+    now += 1000;
+}
+
+static sv_result_t ready(uint8_t run, unsigned *which) {
+    now += CT_POLL_MS;
+    return ct_ready(&link, run, now, which);
+}
+
+// ---- Tests ----
+
+static void test_table(void) {
+    CHECK(ct_unit_count == 3, "%u controllers", ct_unit_count);
+    uint8_t runs = 0;
+    for (unsigned i = 0; i < ct_unit_count; i++) {
+        // startup.c adds the position to SV_ERR_U1401_READY and _VERSION.
+        CHECK(ct_units[i].run == 1u << i, "%s has RUN bit 0x%02x", ct_units[i].name, ct_units[i].run);
+        runs |= ct_units[i].run;
+    }
+    CHECK(runs == SV_RUN_ALL, "RUN bits 0x%02x", runs);
+}
+
+static void test_ready(void) {
+    unsigned which = 9;
+    all_good();
+    CHECK(ready(SV_RUN_ALL, &which) == SV_PASS && which == 0, "all ready: which=%u", which);
+
+    for (unsigned i = 0; i < 3; i++) {
+        const uint8_t bit = (uint8_t)(1u << i);
+        all_good();
+        target[i].present = false;
+        CHECK(ready(SV_RUN_ALL, &which) == SV_PENDING && which == i + 1, "absent %u: which=%u", i, which);
+        // Not in the RUN mask: not asked, and not missed.
+        const unsigned reads = target[i].reads;
+        CHECK(ready((uint8_t)(SV_RUN_ALL & ~bit), &which) == SV_PASS, "%u not in the mask: which=%u", i, which);
+        CHECK(target[i].reads == reads, "%u asked although its RUN line is low", i);
+        target[i].present = true;
+        CHECK(ready(SV_RUN_ALL, &which) == SV_PASS, "%u came up: which=%u", i, which);
+
+        target[i].regs[LINK_REG_STATUS] = (uint8_t)~LINK_STATUS_READY;
+        CHECK(ready(SV_RUN_ALL, &which) == SV_PENDING && which == i + 1, "starting %u: which=%u", i, which);
+        target[i].regs[LINK_REG_STATUS] = LINK_STATUS_READY;
+        target[i].regs[LINK_REG_ID] = 0xFF;
+        CHECK(ready(SV_RUN_ALL, &which) == SV_PENDING && which == i + 1, "no ID %u: which=%u", i, which);
+        target[i].regs[LINK_REG_ID] = LINK_ID;
+        target[i].regs[LINK_REG_UNIT] = (uint8_t)((i + 1) % 3 + 1);
+        CHECK(ready(SV_RUN_ALL, &which) == SV_PENDING && which == i + 1, "wrong unit %u: which=%u", i, which);
+    }
+
+    all_good();
+    target[0].present = target[2].present = false;
+    CHECK(ready(SV_RUN_ALL, &which) == SV_PENDING && which == 1, "two absent: which=%u", which);
+    CHECK(ready(0, &which) == SV_PASS && which == 0, "none to ask: which=%u", which);
+}
+
+static void test_poll_rate(void) {
+    unsigned which;
+    all_good();
+    target[1].present = false;
+    CHECK(ready(SV_RUN_ALL, &which) == SV_PENDING, "pending");
+    const unsigned reads = target[0].reads;
+    for (uint32_t i = 1; i < CT_POLL_MS; i++) {
+        which = 0;
+        CHECK(ct_ready(&link, SV_RUN_ALL, now + i, &which) == SV_PENDING && which == 2, "after %u ms: which=%u",
+              (unsigned)i, which);
+    }
+    CHECK(target[0].reads == reads, "asked again within %u ms", CT_POLL_MS);
+    CHECK(ct_ready(&link, SV_RUN_ALL, now + CT_POLL_MS, &which) == SV_PENDING && target[0].reads == reads + 1,
+          "not asked again after %u ms", CT_POLL_MS);
+}
+
+static void test_ready_log(void) {
+    unsigned which;
+    all_good();
+    target[2].regs[LINK_REG_STATUS] = 0;
+    (void)ready(SV_RUN_ALL, &which);
+    log_text[0] = '\0';
+    for (int i = 0; i < 50; i++) {
+        (void)ready(SV_RUN_ALL, &which);
+    }
+    CHECK(log_text[0] == '\0', "the same answer logged again: %s", log_text);
+    target[2].regs[LINK_REG_STATUS] = LINK_STATUS_READY;
+    (void)ready(SV_RUN_ALL, &which);
+    CHECK(!strcmp(log_text, "controllers: cia2 ready\n"), "log: %s", log_text);
+}
+
+static void test_versions(void) {
+    unsigned which = 9;
+    all_good();
+    CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS && which == 0, "all as expected: which=%u", which);
+    CHECK(strstr(log_text, "u1401 firmware=") && strstr(log_text, "cia1 firmware=") && strstr(log_text, "cia2 firmware="),
+          "not every version logged: %s", log_text);
+
+    for (unsigned i = 0; i < 3; i++) {
+        const uint8_t bit = (uint8_t)(1u << i);
+        uint8_t *const r = target[i].regs;
+        all_good();
+        r[LINK_REG_MINOR]++;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS, "%u: a later minor refused", i);
+        all_good();
+        if (r[LINK_REG_MINOR]) {  // x.0 has no older minor
+            r[LINK_REG_MINOR]--;
+            CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: older minor: which=%u", i,
+                  which);
+            CHECK(strstr(log_text, "refused"), "log: %s", log_text);
+        }
+        CHECK(ct_versions(&link, (uint8_t)(SV_RUN_ALL & ~bit), &which) == SV_PASS, "%u not in the mask", i);
+        all_good();
+        r[LINK_REG_VERSION]++;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: another major: which=%u", i, which);
+        all_good();
+        r[LINK_REG_PROTOCOL]++;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: protocol: which=%u", i, which);
+
+        // A lost transfer or two are tried again, a dead controller fails.
+        all_good();
+        target[i].lose = CT_VERSION_TRIES - 1;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS, "%u: lost transfers: which=%u", i, which);
+        all_good();
+        target[i].present = false;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: no answer: which=%u", i, which);
+        CHECK(target[i].reads == CT_VERSION_TRIES, "%u: %u tries", i, target[i].reads);
+    }
+
+    // The first one is reported, and the others are still logged.
+    all_good();
+    target[1].regs[LINK_REG_PROTOCOL] = target[2].regs[LINK_REG_PROTOCOL] = 9;
+    CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == 2, "two wrong: which=%u", which);
+    CHECK(strstr(log_text, "cia2 firmware="), "log: %s", log_text);
+}
+
+int main(void) {
+    test_table();
+    test_ready();
+    test_poll_rate();
+    test_ready_log();
+    test_versions();
+    printf("controllers_test: %d checks, %d failures\n", checks, failures);
+    return failures != 0;
+}
