@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // Host tests of the supervisor's questions to the controllers (firmware/
-// supervisor/controllers.c, #52, #53 and #229) against a model of the three
+// supervisor/controllers.c, #52, #53, #88 and #229) against a model of the three
 // targets: the first registers of c64link.h, absent targets, lost transfers.
 
 #include <c64link.h>
@@ -37,6 +37,14 @@ static struct {
 static char log_text[2048];
 static uint32_t now;
 
+// U1401's CLEAR register (firmware/u1401/clear.c has its own tests).
+static struct {
+    uint8_t state, seq;
+    unsigned requests, damage;  // damage: so many of the next writes arrive wrong
+} clr;
+
+static unsigned garble;  // so many of the next answers of CLEAR arrive wrong
+
 static int read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
     if (addr < LINK_ADDR_U1401 || addr > LINK_ADDR_U1601) {
         CHECK(false, "address 0x%02x", addr);
@@ -56,6 +64,16 @@ static int read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
         memcpy(buf, target[i].roms, len);
         return 0;
     }
+    if (reg == LINK_REG_CLEAR) {
+        CHECK(i == 0 && len == LINK_CLEAR_LEN, "CLEAR read from %u, %u bytes", i, (unsigned)len);
+        const uint8_t r[LINK_CLEAR_LEN] = {clr.state, clr.seq, (uint8_t)(0u - clr.state - clr.seq)};
+        memcpy(buf, r, len);
+        if (garble) {
+            garble--;
+            buf[1] ^= 0x40;
+        }
+        return 0;
+    }
     CHECK(reg + len <= LINK_REG_ERROR, "reads up to register 0x%02x: ERROR is cleared by a read",
           (unsigned)(reg + len - 1));
     memcpy(buf, &target[i].regs[reg], len);
@@ -67,7 +85,28 @@ static void log_line(const char *line) {
     strcat(log_text, "\n");
 }
 
-static const ct_link_t link = {read_regs, log_line};
+static int write_reg(uint8_t addr, uint8_t reg, const uint8_t *buf, size_t len) {
+    CHECK(addr == LINK_ADDR_U1401 && reg == LINK_REG_CLEAR, "write to 0x%02x register 0x%02x", addr, reg);
+    CHECK(len == LINK_CLEAR_LEN && buf[0] == LINK_CLEAR_REQUEST && (uint8_t)(buf[0] + buf[1] + buf[2]) == 0,
+          "bad request, %u bytes", (unsigned)len);
+    if (!target[0].present) {
+        return -1;
+    }
+    if (target[0].lose) {
+        target[0].lose--;
+        return -1;
+    }
+    if (clr.damage) {
+        clr.damage--;
+        return 0;
+    }
+    clr.requests++;
+    clr.seq = buf[1];
+    clr.state = LINK_CLEAR_WORKING;
+    return 0;
+}
+
+static const ct_link_t link = {read_regs, write_reg, log_line};
 
 static void set_roms(uint8_t flags) {
     const uint8_t r[LINK_ROMS_LEN] = {flags, (uint8_t)~flags, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
@@ -253,6 +292,61 @@ static void test_roms(void) {
     CHECK(ct_roms(&link, &which) == SV_FAIL && which == 0, "all 0xFF: which=%u", which);
 }
 
+static sv_result_t clear_step(bool start) {
+    now += CT_CLEAR_POLL_MS;
+    return ct_clear_ram(&link, start, now);
+}
+
+static void test_clear_ram(void) {
+    all_good();
+    memset(&clr, 0, sizeof(clr));
+    for (unsigned round = 0; round < 300; round++) {  // the number wraps
+        // U1401 still says "done" about the last request.
+        CHECK(clear_step(true) == SV_PENDING, "round %u: done at once", round);
+        CHECK(clr.requests == round + 1, "round %u: %u requests", round, clr.requests);
+        CHECK(clear_step(false) == SV_PENDING && clear_step(false) == SV_PENDING, "round %u: still working", round);
+        clr.state = LINK_CLEAR_DONE;
+        CHECK(clear_step(false) == SV_PASS, "round %u: not done", round);
+    }
+
+    // The request is lost on the way: sent again.
+    clr.requests = 0;
+    target[0].lose = 2;
+    (void)clear_step(true);
+    CHECK(clear_step(false) == SV_PENDING && clr.requests == 0, "sent while the target does not answer");
+    (void)clear_step(false);
+    CHECK(clr.requests == 1, "lost twice: %u requests", clr.requests);
+    clr.state = LINK_CLEAR_DONE;
+    CHECK(clear_step(false) == SV_PASS, "lost twice: not done");
+
+    // It arrives damaged, and U1401 drops it: the old answer is not taken
+    // for the new one.
+    clr.requests = 0;
+    clr.damage = 1;
+    (void)clear_step(true);
+    CHECK(clear_step(false) == SV_PENDING, "the answer to the last request taken for this one");
+    (void)clear_step(false);
+    CHECK(clr.requests == 1, "damaged: %u requests", clr.requests);
+    clr.state = LINK_CLEAR_DONE;
+    garble = 1;
+    CHECK(clear_step(false) == SV_PENDING, "a damaged answer taken");
+    CHECK(clear_step(false) == SV_PASS && clr.requests == 1, "damaged answer: %u requests", clr.requests);
+
+    // U1401 restarted meanwhile: idle.
+    (void)clear_step(true);
+    clr.state = LINK_CLEAR_IDLE;
+    CHECK(clear_step(false) == SV_PENDING, "idle");
+    clr.requests = 0;
+    CHECK(clear_step(false) == SV_PENDING && clr.requests == 1, "not asked again");
+
+    // Not on the bus all the time.
+    const unsigned reads = target[0].reads;
+    for (uint32_t i = 1; i < CT_CLEAR_POLL_MS; i++) {
+        CHECK(ct_clear_ram(&link, false, now + i) == SV_PENDING, "after %u ms", (unsigned)i);
+    }
+    CHECK(target[0].reads == reads, "asked again within %u ms", CT_CLEAR_POLL_MS);
+}
+
 int main(void) {
     test_table();
     test_ready();
@@ -260,6 +354,7 @@ int main(void) {
     test_ready_log();
     test_versions();
     test_roms();
+    test_clear_ram();
     printf("controllers_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }
