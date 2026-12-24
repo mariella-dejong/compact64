@@ -419,15 +419,22 @@ void cia_bus_clear_stats(void) {
 }
 
 // ~RESET: the model, the port outputs, CNT, SP and ~PC as after a reset. The
-// caller shows the image.
+// caller shows the image. Each pass with ~RESET low comes here, but only the
+// first does all of it: it takes longer than a cycle, and passes that all did
+// would miss about a third of the cycles, too many for the board builds' gate
+// (cia_gate.h), which counts passes. Nothing changes the model until ~RESET
+// is high again, so the others only set the port outputs again (CIA 2's bank
+// lines follow a write even then).
 static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia_core_t *k, const cia_board_t *board) {
-    if (!L.in_reset) {
-        cia_bus_stats.resets++;
-        L.in_reset = true;
+    L.tod_seen = cia_bus_tod_edges;  // TOD stands still in a reset
+    if (L.in_reset) {
+        board->outputs(L.levels, 0xFFFFu);
+        return;
     }
+    cia_bus_stats.resets++;
+    L.in_reset = true;
     cia_reset(cia);
     cia_core_init(k, cia);
-    L.tod_seen = cia_bus_tod_edges;  // TOD stands still in a reset
     L.irq_shown = 0;
     show_irq();
     sio_hw->gpio_oe_clr = board->pc_mask;
@@ -594,7 +601,8 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     settle_board(&board);
     reset(cia, &k, &board);
     uint32_t watch = take_request(cia, &board, k.counters, k.ctrl);
-    uint32_t prev = EDGES;
+    // As after a reset (below): the first pass with ~RESET high ends this one.
+    uint32_t prev = EDGES | EDGE_OTHER;
     post_ports(cia, L.levels);
     pio->rxf_putget[SM_READ][1] = k.counters;
     pio->rxf_putget[SM_READ][2] = cia_core_tod_word(cia);
