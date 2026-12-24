@@ -16,6 +16,10 @@
 # <sketch> is u1401, exerciser, cia1, cia2, clocksynth or supervisor.
 # <sketch> is u1401, exerciser, cia1, cia2, clocksynth, supervisor or
 # supervisor-drive (the supervisor with the virtual drive, #99).
+# <sketch> is u1401, u1401-board, exerciser, cia1, cia2 or clocksynth.
+# u1401 is U1401's bench build (#159), u1401-board its board build (#258),
+# which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
+# U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). clocksynth builds the example of the Compact64Clock
 # library, which programs the clock synthesizer (#156). keymap builds the
@@ -115,6 +119,15 @@ case ${1:-} in
             flags="-DU1401_LOAD=0"  # the link without the direct RAM load (#97)
         fi
         ;;
+    u1401-board)
+        # The board build (#258): ROM images from U1401_BASIC, U1401_KERNAL
+        # and U1401_CHAR (u1401/rom_image.py; stubs for those not set), and
+        # D0 to D7 and COLORD0 to COLORD3 inputs until the rails are up.
+        sketch=$here/u1401
+        fqbn=$board,freq=${FREQ:-150}
+        flags="-DU1401_BOARD=1"
+        rom=1
+        ;;
     exerciser)
         # 250 MHz gives the exerciser 4 ns steps.
         sketch=$here/bench/exerciser
@@ -189,7 +202,7 @@ case ${1:-} in
         flags="-DCIA_USB_HOST=1"
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|datasette|usbdisk|usbdisk-adafruit|supervisor|supervisor-drive|cia1-usbhost [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|datasette|usbdisk|usbdisk-adafruit|supervisor|supervisor-drive|cia1-usbhost|u1401-board [port]" >&2
         exit 2
         ;;
 esac
@@ -234,6 +247,12 @@ if [ -n "${launcher:-}" ]; then
         python3 "$here/launcher/build.py" "$out/launcher"
     fi
     flags="$flags -I$out/launcher"
+fi
+# u1401_rom_image.h (the board build's ROM images as a C array) goes into
+# the output folder, not into the repository.
+if [ -n "${rom:-}" ]; then
+    python3 "$here/u1401/rom_image.py" "$out/rom"
+    flags="$flags -I$out/rom"
 fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.

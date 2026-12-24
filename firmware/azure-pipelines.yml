@@ -4,6 +4,10 @@
 #   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct;
 #                        its side of the direct RAM load (#97) is tested on
 #                        the host first (tools/load/test)
+#   u1401-firmware       U1401: the bench build at 150 and 300 MHz and the board
+#                        build (#258, with the stub ROM images) at 300 MHz,
+#                        RP2354B and WeAct; the build job also runs the board
+#                        build's host tests (tools/u1401/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct, and CIA 1 with the USB keyboard host
 #                        (cia1-usbhost)
@@ -115,6 +119,8 @@ trigger:
       - tools/link/**
       # Host tests of U1401's side of the direct RAM load (Compact64Load).
       - tools/load/**
+      # Host tests of U1401's board build.
+      - tools/u1401/**
 
 pr:
   branches:
@@ -146,6 +152,8 @@ pr:
       - tools/link/**
       # Host tests of U1401's side of the direct RAM load (Compact64Load).
       - tools/load/**
+      # Host tests of U1401's board build.
+      - tools/u1401/**
 
 pool:
   name: linux-x64
@@ -348,10 +356,18 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # U1401's board build: the driver gate and the ROM image script.
+              make -C tools/u1401/test
+              make -C tools/u1401/test clean
+            displayName: Test U1401's board build on the host
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               FAILED=0
               # build.sh target:board:clock in MHz (empty: the sketch's own)
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
+                      u1401-board:rp2354b:300 u1401-board:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       cia1-usbhost:rp2354b:300 cia1-usbhost:weact:300
                       exerciser:rp2354b: exerciser:weact:
@@ -388,6 +404,8 @@ stages:
                       rp2354b/u1401-300mhz:u1401:u1401-firmware:u1401-rp2354b-300mhz
                       weact/u1401:u1401:u1401-firmware:u1401-weact-150mhz
                       weact/u1401-300mhz:u1401:u1401-firmware:u1401-weact-300mhz
+                      rp2354b/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-rp2354b-300mhz
+                      weact/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-weact-300mhz
                       rp2354b/cia1-300mhz:cia:cia-firmware:cia1-rp2354b-300mhz
                       weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
