@@ -234,7 +234,8 @@ registers 0x20 to 0x2F), little endian, as `u1401_load.h` defines it:
 - **Errors:** 1 chunk CRC, 2 sequence, 3 range, 4 file CRC, 5 no READY
   within 5 s, 6 BASIC pointers (`TXTTAB` not `$0801` or keys in the
   buffer), 7 no chunk for 1 s while receiving, 8 command (unknown, wrong
-  session, or COMMIT before every byte is in), 9 verify after the copy.
+  session, or COMMIT before every byte is in), 9 verify after the copy,
+  10 the RAM was cleared before the commit was done.
   After a chunk error U1401 stays in "receiving" with the error set and
   `next` at the chunk it wants; the supervisor sends again from there, at
   most three times in a row. A complete session waits for COMMIT; it is

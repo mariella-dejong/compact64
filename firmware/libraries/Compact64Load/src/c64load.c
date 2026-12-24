@@ -254,6 +254,14 @@ uint8_t c64load_read(c64load_t *t, uint8_t reg, uint32_t index) {
 
 // ---- Core 0's main loop -------------------------------------------------------------------
 
+void c64load_ram_cleared(c64load_t *t) {
+    const uint32_t saved = lock(t);
+    if (t->commit_pending) {
+        fail(t, C64LOAD_E_CLEARED);
+    }
+    unlock(t, saved);
+}
+
 bool c64load_ready_now(const c64load_t *t) {
     static const uint8_t ready[6] = {0x12, 0x05, 0x01, 0x04, 0x19, 0x2E};  // "READY." in screen codes
     if (peek(t, BLNSW) != 0 || peek(t, NDX) != 0 || peek(t, PNTR) != 0) {

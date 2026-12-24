@@ -194,6 +194,11 @@ hardware yet.
   commits. Core 1's bus loop is unchanged: the
   same code at the same address as without the load, and its accesses
   have priority on the bus fabric.
+- **Cold reset (#88):** when the firmware has cleared the C64's RAM, it has
+  to call `c64load_ram_cleared()`. That drops a commit that is still
+  waiting, which would otherwise write into the clean RAM. A copy that has
+  begun is over before the clearing starts, as both run in core 0's main
+  loop.
 - **READY:** read from RAM every 10 ms, nothing on the bus is watched:
   the cursor blinks (BLNSW $CC = 0), the keyboard buffer is empty (NDX $C6
   = 0), the cursor is in column 0 (PNTR $D3) and the row above it (TBLX

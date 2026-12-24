@@ -48,7 +48,8 @@ _Static_assert((int)C64LOAD_E_CHUNK_CRC == (int)UL_E_CHUNK_CRC && (int)C64LOAD_E
                    (int)C64LOAD_E_RANGE == (int)UL_E_RANGE && (int)C64LOAD_E_FILE_CRC == (int)UL_E_FILE_CRC &&
                    (int)C64LOAD_E_NO_READY == (int)UL_E_NO_READY && (int)C64LOAD_E_POINTERS == (int)UL_E_POINTERS &&
                    (int)C64LOAD_E_TIMEOUT == (int)UL_E_TIMEOUT && (int)C64LOAD_E_COMMAND == (int)UL_E_COMMAND &&
-                   (int)C64LOAD_E_VERIFY == (int)UL_E_VERIFY,
+                   (int)C64LOAD_E_VERIFY == (int)UL_E_VERIFY &&
+                   (int)C64LOAD_E_CLEARED == (int)UL_E_CLEARED,
                "errors");
 _Static_assert((int)C64LOAD_FLAG_READY == (int)UL_FLAG_READY && (int)C64LOAD_FLAG_REQUEST == (int)UL_FLAG_REQUEST &&
                    (int)C64LOAD_FLAG_LAUNCHER == (int)UL_FLAG_LAUNCHER && (int)C64LOAD_FLAG_STARTED == (int)UL_FLAG_STARTED,
@@ -635,6 +636,71 @@ static void test_bench(void) {
     CHECK(t.stats.commits == 3, "three commits at READY");
 }
 
+// A cold reset (#88) clears the RAM while a commit waits: nothing of the
+// file may get into the clean RAM, neither at the next poll (RAW) nor at
+// the READY after the reset.
+static bool ram_is(uint8_t v) {
+    for (uint32_t a = 0; a < sizeof(ram); a++) {
+        if (ram[a] != v) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void test_ram_cleared(void) {
+    static uint8_t prg[3000];
+    const uint32_t n = basic_program(prg, 200);
+    ul_send_t s;
+    // RAW, with the COMMIT arriving before the clearing or during it.
+    for (unsigned during = 0; during < 2; during++) {
+        c64_power_on();
+        u1401_reset();
+        CHECK(send(9, 0x0801, prg, n, &s) == UL_OK, "sent");
+        f.poll_between = false;
+        if (!during) {
+            CHECK(ul_commit(&link, 9, UL_MODE_RAW, 0, s.crc32) == UL_OK, "commit");
+        }
+        memset(ram, 0xA5, sizeof(ram));
+        if (during) {
+            CHECK(ul_commit(&link, 9, UL_MODE_RAW, 0, s.crc32) == UL_OK, "commit during the clearing");
+        }
+        c64load_ram_cleared(&t);
+        for (unsigned i = 0; i < 100; i++) {
+            c64load_poll(&t, ++now);
+        }
+        CHECK(ram_is(0xA5), "a RAW commit got into the cleared RAM");
+        const ul_status_t st = status();
+        CHECK(st.state == UL_STATE_ERROR && st.error == UL_E_CLEARED, "state %u error %u", st.state, st.error);
+        CHECK(c.locks == c.unlocks, "the lock balanced");
+    }
+    CHECK(!strcmp(ul_error_name(UL_E_CLEARED), "ram-cleared"), "its name");
+    // At READY: the C64 starts again after the cold reset, without the program.
+    c64_power_on();
+    u1401_reset();
+    c64_reset(NULL);
+    CHECK(send(10, 0x0801, prg, n, &s) == UL_OK, "sent");
+    CHECK(ul_commit(&link, 10, UL_MODE_BASIC, 0, s.crc32) == UL_OK, "commit");
+    run_ms(100);
+    CHECK(status().state == UL_STATE_WAITING, "waits for READY");
+    c64_reset(NULL);
+    memset(ram, 0, sizeof(ram));
+    c64load_ram_cleared(&t);
+    run_ms(3000);
+    CHECK(c.booted && t.stats.commits == 0 && ram[0x0277] == 0 && ram[0x0802] == 0,
+          "the program started after a cold reset");
+    CHECK(status().state == UL_STATE_ERROR, "state %u", status().state);
+    // A file that is only staged stays: the launcher sends it during the
+    // reset and commits after it.
+    c64_reset(NULL);
+    CHECK(send(11, 0x0801, prg, n, &s) == UL_OK, "sent");
+    memset(ram, 0, sizeof(ram));
+    c64load_ram_cleared(&t);
+    CHECK(ul_commit(&link, 11, UL_MODE_BASIC, 0, s.crc32) == UL_OK, "commit after the clearing");
+    run_ms(3000);
+    CHECK(status().state == UL_STATE_COMMITTED && basic_in_ram(prg, n), "a staged file is loaded");
+}
+
 static void test_protocol(void) {
     static uint8_t data[5000];
     fill(data, sizeof(data), 21);
@@ -786,6 +852,7 @@ int main(void) {
         {"commit at READY", test_run_modes},
         {"link during a commit", test_link_during_commit},
         {"timing a commit", test_bench},
+        {"cold reset during a commit", test_ram_cleared},
         {"protocol", test_protocol},
         {"READY signature", test_ready_signature},
         {"supervisor run flow", test_launch},

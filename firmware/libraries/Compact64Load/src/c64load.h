@@ -110,6 +110,7 @@ enum {
     C64LOAD_E_TIMEOUT = 7,
     C64LOAD_E_COMMAND = 8,
     C64LOAD_E_VERIFY = 9,
+    C64LOAD_E_CLEARED = 10,
 };
 
 #define C64LOAD_FLAG_READY 0x01u
@@ -205,6 +206,14 @@ uint8_t c64load_read(c64load_t *t, uint8_t reg, uint32_t index);
 // Core 0's main loop, often (every pass): the work of a commit, the READY
 // detector, the timeouts.
 void c64load_poll(c64load_t *t, uint32_t now_ms);
+
+// The C64's RAM has been cleared, for a cold reset (#88): drops a commit that
+// has not been done yet, with C64LOAD_E_CLEARED. It would write its file
+// into the clean RAM: a RAW commit at the next poll, any other one at the
+// READY after the reset. A file that is only staged stays, and may be
+// committed later. Call it from the loop that calls c64load_poll(), right
+// after the clearing, so that it also catches a COMMIT that came during it.
+void c64load_ram_cleared(c64load_t *t);
 
 // The READY signature in RAM now (see above).
 bool c64load_ready_now(const c64load_t *t);
