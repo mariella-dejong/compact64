@@ -97,13 +97,15 @@ ADC 5, 6 and 7 (the default) to keep all sampler inputs free.
 The firmware takes one command per line over USB serial, with `key=value`
 arguments. The host script builds these lines. Every answer ends with an
 `end` line, except `info` and `test`, which answer with one line. An `error`
-line reports a wrong argument.
+line reports a wrong argument. The firmware waits up to 20 s for a host that
+reads slowly; the host script stops with an error if a line of a capture or a
+recording is missing or damaged.
 
 | Command | Arguments (default) | Answer |
 | ------- | ------------------- | ------ |
-| `info` | | Firmware, clock, pins, buffer size |
+| `info` | | Firmware, clock, pins, buffer size; `counter_oe=off` when the counter inputs' output enable is forced off, read back from the pins (`PWM` means that a slice could drive one) |
 | `count` | `gate_ms` (1000), `mask` (0xf: inputs) | `count gate_us=… c0=… hz0=… …`, a `ratio cA/cB=…` line for each pair, `end` |
-| `test` | frequency in Hz, or `off` | `test hz=… div=… wrap=…`: a square wave on GPIO8 |
+| `test` | frequency in Hz, or `off` (at 300 MHz: 18 Hz to 150 MHz) | `test hz=… div=… wrap=…`: a square wave on GPIO8 |
 | `cap` | `width` 8 or 16 (16), `div` (1), `samples` (the buffer), `trig` `none` `rise` `fall` `high` `low` `pattern` (none), `ch` trigger input (0), `pmask` and `pvalue` for `pattern`, `mask` inputs to report (0xffff), `max` lines (100000), `timeout_ms` (1000) | `cap width=… rate_hz=… samples=… timeout=… stall=… first=…`, a `t <sample> <value>` line per change, `end transitions=… truncated=…` |
 | `rec` | `ch` up to three ADC channels, ascending (5,6,7), `rate` conversions per second (500000), `frames` (the buffer), `pre` frames before the trigger (a tenth), `trig` `none` `rise` `fall` `gpio_rise` `gpio_fall` (none), `tchan` index in `ch` (0) and `level` 0 to 4095 (2048) for `rise` and `fall`, `dch` sampler input for the `gpio_` triggers (0), `every` (1), `timeout_ms` (10000) | `rec ch=… rate_hz=… frame_hz=… frames=… triggered=… overflow=… errors=…`, an `a <frame> <codes>` line per frame (frame 0 is the trigger), `end` |
 

@@ -84,19 +84,27 @@ def parse_cap(lines):
         if line.startswith("cap "):
             _, header = parse_kv(line)
         elif line.startswith("t "):
-            _, i, v = line.split()
-            transitions.append((int(i), int(v, 16)))
+            parts = line.split()
+            if len(parts) != 3:
+                raise ValueError(f"damaged line from the instrument: {line!r}")
+            transitions.append((int(parts[1]), int(parts[2], 16)))
         elif line.startswith("end"):
             _, kv = parse_kv(line)
             if header is not None:
                 header["truncated"] = kv.get("truncated", "0")
+            # The firmware says how many changes there are; with fewer lines
+            # than that, some were lost on the way.
+            want = int(kv.get("transitions", len(transitions)))
+            if kv.get("truncated", "0") == "0" and want != len(transitions):
+                raise ValueError(f"{len(transitions)} of {want} transitions arrived from the instrument")
     if header is None:
         raise ValueError("no cap line")
     return header, int(header.get("first", "0"), 16), transitions
 
 
-def parse_rec(lines):
-    """rec output to (header dict, channels, [(frame, [codes])])."""
+def parse_rec(lines, every=1):
+    """rec output to (header dict, channels, [(frame, [codes])]). Raises when
+    frames are missing: the firmware sends every `every`th of them."""
     header = None
     frames = []
     for line in lines:
@@ -108,6 +116,9 @@ def parse_rec(lines):
     if header is None:
         raise ValueError("no rec line")
     channels = [int(c) for c in header["ch"].split(",")]
+    want = -(-int(header["frames"]) // every)
+    if len(frames) != want or any(len(v) != len(channels) for _, v in frames):
+        raise ValueError(f"{len(frames)} of {want} frames arrived from the instrument, or a damaged line")
     return header, channels, frames
 
 
@@ -425,7 +436,7 @@ def do_rec(port, a, out=print):
         cmd += f" tchan={a.tchan} level={volts_to_code(a.level_v, scales.get(tch, 1.0), a.vref)}"
     if a.trig in ("gpio_rise", "gpio_fall"):
         cmd += f" dch={a.dch}"
-    header, channels, frames = parse_rec(port.command(cmd))
+    header, channels, frames = parse_rec(port.command(cmd), a.every)
     frame_hz = float(header["frame_hz"])
     times = [f / frame_hz for f, _ in frames]
     volts = {ch: [code_to_volts(v[k], scales.get(ch, 1.0), a.vref) for _, v in frames]
