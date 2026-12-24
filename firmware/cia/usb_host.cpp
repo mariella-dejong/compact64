@@ -44,7 +44,11 @@
 
 // After the controller had something, the hook asks TinyUSB for work for
 // this long: an enumeration goes on with timed steps (150 ms at most
-// between them) that raise no interrupt.
+// between them) that raise no interrupt. The same goes for work that began
+// while the bus stood still, when the interrupt and usb_host_task() run on
+// their own: PHI2 may start before a timed step is due, or before the task
+// took an event. So every event the stack queues, and every run of its task,
+// asks for the hook too (handed_over).
 #define BUSY_US 1000000u
 
 typedef struct {
@@ -65,6 +69,7 @@ static usb_stats_t __scratch_y("usb_host_data") st;
 static volatile bool __scratch_y("usb_host_data") running;
 static bool __scratch_y("usb_host_data") busy;  // the stack may have work without an interrupt
 static uint32_t __scratch_y("usb_host_data") busy_until;
+static bool __scratch_y("usb_host_data") handed_over;  // with busy: BUSY_US counts from the next hook call
 static uint32_t __scratch_y("usb_host_data") load_clocks, load_every, load_n;
 static launch_hotkeys_t hotkeys;  // one state for each HID instance
 static_assert(CFG_TUH_HID <= LAUNCH_HOTKEY_INSTANCES, "launch_hotkey.h has too few instances");
@@ -93,13 +98,17 @@ void __attribute__((noinline, section(".scratch_y.usb_hook"))) usb_host_hook(voi
             busy_until = now + BUSY_US;
         }
         if (busy) {
-            if ((int32_t)(busy_until - now) <= 0) {
-                busy = false;
-            } else if (tuh_task_event_ready()) {
+            if (handed_over) {
+                handed_over = false;
+                busy_until = now + BUSY_US;
+            }
+            if (tuh_task_event_ready()) {
                 st.tasks++;
                 tuh_task_ext(0, false);
                 busy_until = now + BUSY_US;
                 work = true;
+            } else if ((int32_t)(busy_until - now) <= 0) {
+                busy = false;  // only with nothing due, however late this call is
             }
         }
         if (work) {
@@ -120,6 +129,22 @@ void __attribute__((noinline, section(".scratch_y.usb_hook"))) usb_host_hook(voi
     }
 }
 
+// The stack has work, or will have within BUSY_US.
+static void hand_over(void) {
+    const uint32_t irqs = save_and_disable_interrupts();
+    handed_over = true;
+    busy = true;
+    restore_interrupts(irqs);
+}
+
+// TinyUSB: an event went into its queue, from the interrupt or the hook.
+void tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr) {
+    (void)rhport;
+    (void)eventid;
+    (void)in_isr;
+    hand_over();
+}
+
 static void hook_on(void) {
     DEMCR |= 1u << 24;  // TRCENA: core 0's cycle counter
     DWT_CTRL |= 1u;     // CYCCNTENA
@@ -132,11 +157,8 @@ void usb_host_start(void) {
     gpio_put(CIA1_GPIO_USB_EN, true);  // keyboard port power on (U1502)
     const tusb_rhport_init_t rh_init = {.role = TUSB_ROLE_HOST, .speed = TUSB_SPEED_FULL};
     tusb_init(0, &rh_init);
-    const uint32_t irqs = save_and_disable_interrupts();
-    busy_until = time_us_32() + BUSY_US;
-    busy = true;
+    hand_over();
     running = true;
-    restore_interrupts(irqs);
     hook_on();
 }
 
@@ -145,8 +167,9 @@ bool usb_host_running(void) {
 }
 
 void usb_host_task(void) {
-    if (running) {
+    if (running && tuh_task_event_ready()) {
         tuh_task_ext(0, false);
+        hand_over();  // it may have left a timed step
     }
 }
 
