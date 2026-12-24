@@ -5,17 +5,24 @@
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
-#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct;
-#                        its start-up state machine is tested on the host
-#                        first (tools/supervisor/test)
+#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct,
+#                        with the launcher embedded (#97); its start-up
+#                        state machine and its launcher service are tested
+#                        on the host first (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
 #                        generated register header matches the README
+#   (not published)      the example of the SD card library Compact64Sd
+#                        (#96), built so that the library compiles
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
 #                        firmware (#86) will embed it
+#   launcher             the C64-side launcher (#97): launcher.prg and the
+#                        launcher.h that the supervisor firmware embeds,
+#                        built with a pinned cc65 and tested on the host by
+#                        the launcher job; the build job waits for it
 #
 # The timing job also checks that hardware/main-board/bus-timing.md is the
 # report of tools/timing/budget.toml (#241).
@@ -32,7 +39,7 @@
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`
 # (3.11 or later, for the timing job), `make` and a C compiler (`cc`) on
-# PATH; the host tests fail without them.
+# PATH; the host tests and the build of cc65 fail without them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -54,6 +61,8 @@ trigger:
       - hardware/main-board/bus-timing.md
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
 
 pr:
   branches:
@@ -73,6 +82,8 @@ pr:
       - hardware/main-board/bus-timing.md
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
 
 pool:
   name: linux-x64
@@ -96,6 +107,15 @@ variables:
   - name: OSS_CAD_SUITE_SHA256
     value: '1b4061d7cb9ee4ead1d36df36a153a7f4dbbd34a7ae9bc460a7009bb51c0bdb2'
 
+  # The cc65 release whose ca65 and ld65 build the launcher (#97). cc65
+  # publishes no Linux binaries, so the launcher job builds the two tools
+  # from this release's source archive once per agent. (The 2.19 sources
+  # still call themselves 2.18 in `ca65 --version`.)
+  - name: CC65_VERSION
+    value: '2.19'
+  - name: CC65_SHA256
+    value: '157b8051aed7f534e5093471e734e7a95e509c577324099c3c81324ed9d0de77'
+
 stages:
   - stage: Firmware
     displayName: Build firmware
@@ -104,6 +124,8 @@ stages:
     jobs:
       - job: build
         displayName: Compile and publish firmware images
+        # Embeds the launcher.h that the launcher job built and tested.
+        dependsOn: launcher
         steps:
           - checkout: self
             displayName: Checkout repository
@@ -132,6 +154,28 @@ stages:
                 arduino-cli core install "rp2040:rp2040@${CORE_VERSION}"
               fi
             displayName: Install Arduino-Pico $(CORE_VERSION)
+
+          - bash: |
+              set -euo pipefail
+              tools/sd/test/run.sh
+            displayName: Host tests of the SD card library
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download launcher
+            inputs:
+              buildType: current
+              artifactName: launcher
+              targetPath: '$(Agent.TempDirectory)/launcher'
+
+          - bash: |
+              set -euo pipefail
+              cd "$(Agent.TempDirectory)/launcher"
+              sha256sum -c SHA256SUMS
+              H=$(ls "$(pwd)"/launcher-*.h)
+              test "$(echo "${H}" | wc -l)" = 1
+              echo "launcher.h for the supervisor: ${H}"
+              echo "##vso[task.setvariable variable=LAUNCHER_H]${H}"
+            displayName: Check launcher.h
 
           - bash: |
               set -euo pipefail
@@ -180,7 +224,8 @@ stages:
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
                       clocksynth:rp2354b: clocksynth:weact:
-                      supervisor:rp2354b: supervisor:weact:)
+                      supervisor:rp2354b: supervisor:weact:
+                      sdcard:rp2354b: sdcard:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
@@ -193,6 +238,9 @@ stages:
                 exit 1
               fi
             displayName: Compile all sketches
+            env:
+              # The tested launcher.h of the launcher job, for the supervisor.
+              LAUNCHER_H: $(LAUNCHER_H)
 
           - bash: |
               set -euo pipefail
@@ -363,5 +411,85 @@ stages:
 
           - bash: |
               rm -rf "$(Build.ArtifactStagingDirectory)/u301-configuration" "$(Agent.TempDirectory)/u301"
+            displayName: Clean up build folders
+            condition: always()
+
+      - job: launcher
+        displayName: Build and test the launcher
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+              DEST="$(Agent.ToolsDirectory)/cc65/${CC65_VERSION}"
+              if [ -x "${DEST}/bin/ca65" ] && [ -x "${DEST}/bin/ld65" ]; then
+                echo "cc65 ${CC65_VERSION} already installed in ${DEST}"
+              else
+                TMP="$(Agent.TempDirectory)/cc65-${CC65_VERSION}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}/x"
+                TGZ="${TMP}/cc65-${CC65_VERSION}.tar.gz"
+                echo "Downloading cc65 ${CC65_VERSION}"
+                curl -fsSL --retry 3 -o "${TGZ}" \
+                  "https://github.com/cc65/cc65/archive/refs/tags/V${CC65_VERSION}.tar.gz"
+                echo "${CC65_SHA256}  ${TGZ}" | sha256sum -c -
+                tar -xzf "${TGZ}" -C "${TMP}/x"
+                SRC="${TMP}/x/cc65-${CC65_VERSION}"
+                make -C "${SRC}/src" -j"$(nproc)" ca65 ld65
+                mkdir -p "${TMP}/install/bin"
+                cp "${SRC}/bin/ca65" "${SRC}/bin/ld65" "${TMP}/install/bin/"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/install" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              "${DEST}/bin/ca65" --version
+              echo "##vso[task.setvariable variable=CC65]${DEST}"
+            displayName: Install cc65 $(CC65_VERSION)
+
+          - bash: |
+              set -euo pipefail
+              make -C firmware/launcher/test
+            displayName: Build the launcher and test it
+            env:
+              CC65: $(CC65)
+
+          - bash: |
+              set -euo pipefail
+              V="$(Build.BuildNumber)"
+              B=firmware/launcher/test/build
+              D="$(Build.ArtifactStagingDirectory)/launcher"
+              rm -rf "${D}"
+              mkdir -p "${D}"
+              for f in launcher.prg launcher.bin launcher.h launcher.map; do
+                cp "${B}/${f}" "${D}/${f%.*}-${V}.${f##*.}"
+              done
+              cd "${D}"
+              {
+                echo "Compact 64 launcher ${V}"
+                echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
+                echo "cc65 ${CC65_VERSION}"
+                echo
+                echo "The C64-side launcher (#97): launcher.prg loads and starts at \$C000"
+                echo "(SYS 49152); launcher.h has the same program for the supervisor"
+                echo "firmware, and the mailbox layout. See firmware/launcher/README.md."
+              } > BUILD_INFO.txt
+              sha256sum ./* > SHA256SUMS
+              ls -la
+            displayName: Collect the launcher
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish launcher
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/launcher'
+              artifact: launcher
+              publishLocation: pipeline
+
+          - bash: |
+              rm -rf "$(Build.ArtifactStagingDirectory)/launcher" firmware/launcher/test/build
             displayName: Clean up build folders
             condition: always()

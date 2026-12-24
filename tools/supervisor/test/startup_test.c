@@ -568,6 +568,21 @@ static void test_soft_reset(void) {
     CHECK(b.now - held_from >= 440 && b.now - held_from <= 500, "pulse about 500 ms: %lu ms after the check",
           (unsigned long)(b.now - held_from));
     CHECK(sv.soft_resets == 1 && b.out[SV_OUT_POWER_ON], "one soft reset, rails stay on");
+    // A press that is held on (#97's hotkey) reads as held from the soft
+    // reset to `running` again, with no gap in between.
+    CHECK(!sv_button_held(&sv), "not held");
+    b.button = true;
+    run(60);
+    bool held = true, released = false;
+    for (unsigned i = 0; i < 2000; i++) {
+        held = held && sv_button_held(&sv);
+        released = released || sv.state == SV_RELEASE_CHECK;
+        run(1);
+    }
+    CHECK(held && released && sv.state == SV_RUNNING && sv.soft_resets == 2, "held for 2 s: %d", held);
+    b.button = false;
+    run(60);
+    CHECK(!sv_button_held(&sv), "let go");
     // Over USB.
     sv_request_reset(&sv);
     run(1);

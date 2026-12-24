@@ -9,10 +9,13 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, exerciser, cia1, cia2, clocksynth or supervisor.
-# cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
-# or U1601 (#182). clocksynth builds the example of the Compact64Clock
-# library, which programs the clock synthesizer (#156).
+# <sketch> is u1401, exerciser, cia1, cia2, clocksynth, sdcard or
+# supervisor. cia1 and cia2 build the CIA controller firmware (firmware/cia)
+# for U1501 or U1601 (#182). clocksynth builds the example of the
+# Compact64Clock library, which programs the clock synthesizer (#156).
+# sdcard builds the example of the Compact64Sd library, the supervisor's SD
+# card (#96). supervisor embeds the C64-side launcher (#97), from
+# LAUNCHER_H or built with cc65 (CC65), see launcher/README.md.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -72,17 +75,23 @@ case ${1:-} in
         unit=${1#cia}
         ;;
     supervisor)
-        # The supervisor U1301 (#46, #48).
+        # The supervisor U1301 (#46, #48), with the launcher embedded (#97).
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
+        launcher=1
         ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.
         sketch=$here/libraries/Compact64Clock/examples/clocksynth
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    sdcard)
+        # Example of the SD card library (#96).
+        sketch=$here/libraries/Compact64Sd/examples/sdcard
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|supervisor [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|sdcard|supervisor [port]" >&2
         exit 2
         ;;
 esac
@@ -94,6 +103,18 @@ fi
 extra=()
 if [ -n "${unit:-}" ]; then
     flags="$flags -DCIA_UNIT=$unit"
+fi
+# launcher.h (the C64-side launcher as a C array, #97) goes into the output
+# folder, not into the repository: from LAUNCHER_H (the launcher.h of the
+# pipeline's launcher artifact) or built with ca65 and ld65 (CC65 or PATH).
+if [ -n "${launcher:-}" ]; then
+    mkdir -p "$out/launcher"
+    if [ -n "${LAUNCHER_H:-}" ]; then
+        cp "$LAUNCHER_H" "$out/launcher/launcher.h"
+    else
+        python3 "$here/launcher/build.py" "$out/launcher"
+    fi
+    flags="$flags -I$out/launcher"
 fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.
@@ -133,6 +154,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Bus" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
+    --library "$here/libraries/Compact64Sd" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then
