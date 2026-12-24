@@ -123,8 +123,10 @@ def run_step(ex, dut, batches):
 
 # DUT `stats` fields worth a column, per mode: a CIA controller counts its
 # lost cycle samples, the reads it was too late for and the loop's clocks per
-# cycle; U1401 has no such counters.
-DUT_FIELDS = {"u1401": (), "cia": ("overruns", "missed", "lagging", "away")}
+# cycle; U1401 (BUS_BANK_SOURCE builds only) its writes to CIA 2's port A,
+# the mismatches with the pins and the resets it saw.
+DUT_FIELDS = {"u1401": ("bank_writes", "bank_mismatch", "bank_fixes", "bank_vectors"),
+              "cia": ("overruns", "missed", "lagging", "away")}
 
 
 def dut_columns(args, stats):
