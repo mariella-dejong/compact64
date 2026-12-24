@@ -26,6 +26,8 @@ contains the Pico SDK.
 | `bench/ice40-loader/` | Bench sketch that loads `u301.bin` into the iCE40 test board (#225) with that library, see [bench/README.md](bench/README.md#ice40-loader) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
+| `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
+| `libraries/Compact64Tape/` | The supervisor's virtual Datasette (#101): plays `.tap` images into the cassette port, see [Virtual Datasette](#virtual-datasette); host tests in [`tools/tape`](../tools/tape/README.md) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
@@ -84,6 +86,8 @@ In the Arduino IDE, link or copy `libraries/Compact64Bus`,
 `libraries/Compact64Sd` into the `libraries` folder of your sketchbook. For
 `libraries/Compact64Cia`, `libraries/Compact64Clock` and `libraries/Compact64Sd` into the `libraries`
 folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock`, `libraries/Compact64Sd` and
+`libraries/Compact64Tape` into the `libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch. `ice40-loader` needs
 the generated `u301_image.h`, so build it with `build.sh`.
@@ -145,6 +149,7 @@ The PIO programs are in `u1401/bus.pio`, `bench/exerciser/exerciser.pio`,
 `libraries/Compact64Cia/src/cia_bus.pio`, `cia/cia_bank.pio` and
 `libraries/Compact64Tape/src/c64tape.pio`; the Arduino
 `supervisor/edge_count.pio`; the Arduino
+`supervisor/edge_count.pio` and `libraries/Compact64Tape/src/c64tape.pio`; the Arduino
 tools do not assemble them, so the generated `.pio.h` files are in the
 repository. After changing a program, run the `pioasm` that comes with the
 core:
@@ -157,6 +162,8 @@ $pioasm -v 1 -o c-sdk firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/l
 $pioasm -v 1 -o c-sdk firmware/cia/cia_bank.pio firmware/cia/cia_bank.pio.h
 $pioasm -v 1 -o c-sdk firmware/libraries/Compact64Tape/src/c64tape.pio firmware/libraries/Compact64Tape/src/c64tape.pio.h
 $pioasm -v 1 -o c-sdk firmware/supervisor/edge_count.pio firmware/supervisor/edge_count.pio.h
+$pioasm -v 1 -o c-sdk firmware/supervisor/edge_count.pio firmware/supervisor/edge_count.pio.h
+$pioasm -v 1 -o c-sdk firmware/libraries/Compact64Tape/src/c64tape.pio firmware/libraries/Compact64Tape/src/c64tape.pio.h
 ```
 
 ## Clock synthesizer
@@ -311,8 +318,10 @@ storage class, is in `libraries/Compact64SdUsb`, with the example
 cassette port (#101), as a Datasette would: the C64's own loader, or a
 turbo loader, reads them in real time. Its example `examples/datasette`
 (`build.sh datasette`) is controlled over USB serial. It has not run on
-hardware yet. The supervisor firmware (#48) builds it in only with
-`COMPACT64_DATASETTE=1` (`Compact64Tape.h`, default 0).
+hardware yet. The supervisor firmware builds it in (#100, see
+[supervisor/README.md](supervisor/README.md), "Virtual Datasette");
+`COMPACT64_DATASETTE=0` (`Compact64Tape.h`, default 1) leaves the cassette
+lines alone.
 
 - **Lines:** `CASS_RD` (GPIO24) and `CASS_SENSE` (GPIO25) are only ever
   pulled low or released. `CASS_MOTOR` (GPIO26) is read; `CASS_WRT`
@@ -368,6 +377,9 @@ hardware yet. The supervisor firmware (#48) builds it in only with
   UI (#97) or a hotkey.
 - **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
   and `.g64`, and the status indicator (#55).
+- **Not yet:** recording (`CASS_WRT`), and winding, rewinding or the
+  counter from the launcher (#97); the supervisor starts a tape from its
+  beginning.
 
 ## Continuous integration
 
@@ -418,8 +430,9 @@ firmware build fails instead. It:
   example (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
   WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
   300 MHz, the exerciser at 250 MHz, the supervisor, the clock synthesizer
-  example (`clocksynth`, not published) and the SD card example (`sdcard`,
-  not published) at 150 MHz, each for the RP2354B board and the WeAct
+  example (`clocksynth`, not published), the SD card example (`sdcard`,
+  not published) and the virtual Datasette example (`datasette`, not
+  published) at 150 MHz, each for the RP2354B board and the WeAct
   board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
 - publishes four pipeline artifacts, `u1401-firmware`, `cia-firmware`,
   `exerciser-firmware` and `supervisor-firmware`: the `.uf2` and `.elf` files named after the board,

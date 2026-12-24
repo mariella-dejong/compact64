@@ -40,11 +40,13 @@
 # takes from U301_BIN or builds with the OSS CAD Suite (OSS_CAD_SUITE), see
 # README.md.
 # <sketch> is u1401, exerciser, cia1, cia2, clocksynth, sdcard or
+# <sketch> is u1401, exerciser, cia1, cia2, clocksynth, sdcard, datasette or
 # supervisor. cia1 and cia2 build the CIA controller firmware (firmware/cia)
 # for U1501 or U1601 (#182). clocksynth builds the example of the
 # Compact64Clock library, which programs the clock synthesizer (#156).
 # sdcard builds the example of the Compact64Sd library, the supervisor's SD
-# card (#96). supervisor embeds the C64-side launcher (#97), from
+# card (#96); datasette the example of Compact64Tape, the virtual Datasette
+# (#101). supervisor embeds the C64-side launcher (#97), from
 # LAUNCHER_H or built with cc65 (CC65), see launcher/README.md.
 #
 # BOARD selects the target board:

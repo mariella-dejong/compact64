@@ -9,6 +9,7 @@
 #include "hw.h"
 #include "launch_card.h"
 #include "launch_hw.h"
+#include "tape_hw.h"
 #include "pico/platform.h"
 #include "pico/time.h"
 
@@ -51,6 +52,7 @@ void launch_hw_init(void) {
     c64sd_bus_t bus;
     c64sd_rp2350_init(&bus);
     launch_card_init(&card, &bus, c64sd_rp2350_card_in, card_keepalive);
+    card.unmounting = tape_hw_card_gone;  // the Datasette's image is open on the card (#100)
 }
 
 FRESULT launch_hw_mount(void *ctx) {

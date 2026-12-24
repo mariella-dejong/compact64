@@ -102,12 +102,12 @@ trigger:
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
+      # Host tests of the supervisor's start-up state machine.
+      - tools/supervisor/**
       # Host tests of the virtual Datasette (Compact64Tape).
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
-      # Host tests of the supervisor's start-up state machine.
-      - tools/supervisor/**
 
 pr:
   branches:
@@ -129,12 +129,12 @@ pr:
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
+      # Host tests of the supervisor's start-up state machine.
+      - tools/supervisor/**
       # Host tests of the virtual Datasette (Compact64Tape).
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
-      # Host tests of the supervisor's start-up state machine.
-      - tools/supervisor/**
 
 pool:
   name: linux-x64
