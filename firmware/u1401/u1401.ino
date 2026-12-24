@@ -190,12 +190,28 @@ static void load_images(void) {
 static u1401_roms_t roms;
 
 // The block registers (0x20 to 0x2F), from the link's interrupt on core 0.
+// U1401_LOAD comes with the direct RAM load (#97, #268), which has 0x20 to
+// 0x23.
 static uint8_t link_block_read(uint8_t reg, uint32_t index) {
+#if U1401_LOAD
+    if (reg < LINK_REG_ROMS) {
+        return load_read(reg, index);
+    }
+#endif
     return reg == LINK_REG_ROMS ? u1401_roms_read(&roms, index) : 0xFF;
 }
 
-// None of them can be written: the supervisor finds that in ERROR.
-static void link_block_write(uint8_t reg, const uint8_t *, size_t, uint8_t) {
+// A write to a register that takes none: the supervisor finds that in ERROR.
+static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8_t sum) {
+#if U1401_LOAD
+    if (reg < LINK_REG_ROMS) {
+        load_block(reg, data, len, sum);
+        return;
+    }
+#endif
+    (void)data;
+    (void)len;
+    (void)sum;
     link_reject(u1401_block_error(reg));
 }
 #endif
