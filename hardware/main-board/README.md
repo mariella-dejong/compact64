@@ -2442,8 +2442,9 @@ circuit:
 - **RESTORE (#92):** pull `~NMI` low for about 20 us (the length of the
   old one-shot pulse) and release it, once per key press, whatever the key's
   hold time, see [RESTORE](#restore).
-  The firmware has the pulse since #183 (20 us); the key itself comes with
-  the USB keyboard (#12).
+  The firmware has the pulse since #183 (20 us), and Page Up on the USB
+  keyboard gives it since #92. RUN/STOP + RESTORE needs the rest of the USB
+  keyboard in the matrix as well (#12).
 - **Time of day:** make the TOD reference from the crystal, 50 Hz on a PAL
   board and 60 Hz on an NTSC board, and divide it by 5 or 6 as selected by
   bit 7 of CRA, as the 6526 does with the mains signal (#157). The standard

@@ -55,6 +55,11 @@ The warnings that remain, all in the library's own code, are listed in
 place in the library, for example from one of its macros that we use, is not
 hidden. A new version of the core needs a new list (`--update`).
 
+**RESTORE.** In `cia1-usbhost`, **Page Up** on the USB keyboard is RESTORE
+(#92): one pulse of about 20 us on `~NMI` per press, however long the key is
+held (`firmware/cia/restore.h`, host tests in `tools/cia/test`). The other
+C64 keys do not reach the matrix yet (#12).
+
 **Launcher hotkey.** `cia1-usbhost` watches the USB keyboard for **Alt + F12**
 (either Alt key) and sets bit 0 of the link's `EVENTS` register (0x09,
 `c64link.h`). The supervisor polls that register, starts the launcher (#97),

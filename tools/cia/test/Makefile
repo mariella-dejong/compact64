@@ -10,12 +10,14 @@
 #   make matrix   only CIA 1's keyboard matrix (matrix.c)
 #   make drive    only the bench's fast loader (drive.c)
 #   make usbhost  only the hook of CIA 1's USB host (usbhost.cpp)
+#   make restore  only RESTORE's pulse (restore.c)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
 CHIPS := ../third_party/chips
 SUITE := ../third_party/lorenz-2.15/bin
 FW := ../../../firmware/cia
+KEYS := ../../../firmware/libraries/Compact64Keys/src
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11
 CXXFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c++17
 CPPFLAGS += -I$(CIA)
@@ -24,7 +26,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive usbhost
+all: unit lorenz core busrules matrix drive usbhost restore
 
 unit: build/unit
 	./build/unit
@@ -65,9 +67,16 @@ build/drive: drive.c $(EX)/cia_drive.c $(EX)/cia_drive.h $(EX)/cia_cpu.c $(EX)/c
 usbhost: build/usbhost
 	./build/usbhost
 
-build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h $(FW)/launch_hotkey.c $(FW)/launch_hotkey.h | build
+build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h $(FW)/launch_hotkey.c $(FW)/launch_hotkey.h $(FW)/board.h $(FW)/restore.h $(KEYS)/c64keys.c $(KEYS)/c64keys.h | build
 	$(CC) -c $(CFLAGS) -o build/launch_hotkey.o $(FW)/launch_hotkey.c
-	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp build/launch_hotkey.o
+	$(CC) -c $(CFLAGS) -o build/c64keys.o $(KEYS)/c64keys.c
+	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -I$(KEYS) -DCIA_UNIT=1 -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp build/launch_hotkey.o build/c64keys.o
+
+restore: build/restore
+	./build/restore
+
+build/restore: restore.c $(FW)/restore.h | build
+	$(CC) -I$(FW) $(CFLAGS) -o $@ restore.c
 
 build:
 	mkdir -p build
@@ -75,4 +84,4 @@ build:
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive usbhost clean
+.PHONY: all unit lorenz core busrules matrix drive usbhost restore clean

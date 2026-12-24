@@ -658,6 +658,15 @@ endpoint and retries its NAKs in hardware, so the CPU only works on attach,
 the enumeration and each report. The matrix gets no keys from it yet
 (#12).
 
+RESTORE does work (#92): Page Up on the keyboard gives one pulse on `~NMI`
+per press. Core 0 does not wait for the pulse, as it does for the console's
+`restore`: one call of the hook pulls `~NMI` low and asks for the next call
+20 us later, which releases it, and the port pins are served in between.
+`restore key` on the console asks for the same pulse without a keyboard.
+The `usb` line counts the pulses (`restores`), the presses that found `~NMI`
+low already (`restore_blocked`) and the longest pulse (`restore_max_us`; the
+host tests expect 20 to 22 us).
+
 That build has no USB serial. Its console is a UART on GPIO42 (TX) and
 GPIO43 (RX), which U1501 leaves free on the board too, and the exerciser
 relays it: `dut <line>` (CIA mode only) sends the line on GPIO43 from PIO2

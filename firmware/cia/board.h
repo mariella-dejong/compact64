@@ -9,6 +9,7 @@
 #define BOARD_H
 
 #include "cia_bus.h"
+#include "restore.h"
 
 #ifndef CIA_UNIT
 #define CIA_UNIT 2
@@ -31,9 +32,23 @@ void board_init(void);
 // changes, while the last keys still wait for that cycle (no PHI2).
 bool board_set_keys(uint64_t keys);
 uint64_t board_keys(void);
-// Core 0, CIA 1: one press of RESTORE, a pulse on ~NMI. False if ~NMI was
-// low already, and then nothing happens.
+// Core 0, CIA 1: RESTORE, a pulse on ~NMI for each press (restore.h). A
+// press only asks for it. The turns make it: the first one pulls ~NMI low,
+// the first one after 20 us releases it. A turn returns in how many
+// microseconds the next one is due, or 0. None of them waits.
+void board_restore_press(void);
+uint32_t board_restore_turn(void);
+// Ends a pulse that is on, after at most the rest of its 20 us: before core
+// 0 does something that can take long.
+void board_restore_finish(void);
+// A whole pulse at once, for the bench's console: waits for its 20 us.
+// False if ~NMI was low already, and then nothing happens.
 bool board_restore(void);
+// The state, for the counters, and whether a turn has something to do.
+extern restore_t board_restore_data;
+static inline bool board_restore_busy(void) {
+    return board_restore_data.wanted || board_restore_data.low;
+}
 #endif
 
 #ifdef __cplusplus
