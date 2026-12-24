@@ -98,7 +98,7 @@ trigger:
       - tools/romstore/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
-      # The host test of the CIA driver gate.
+      # The host tests of the CIA firmware, with the driver gate's.
       - tools/cia/test/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
       - tools/keys/**
@@ -133,7 +133,7 @@ pr:
       - tools/romstore/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
-      # The host test of the CIA driver gate.
+      # The host tests of the CIA firmware, with the driver gate's.
       - tools/cia/test/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
       - tools/keys/**
@@ -278,12 +278,6 @@ stages:
 
           - bash: |
               set -euo pipefail
-              # The CIA controllers' driver gate (#276), plain C on the host.
-              make -C tools/cia/test gate
-            displayName: Test the CIA driver gate
-
-          - bash: |
-              set -euo pipefail
               make -C tools/link/test
             displayName: Test the link and the launcher hotkey on the host
 
@@ -329,6 +323,18 @@ stages:
               # under a second.
               make -C tools/keys/test
             displayName: Test the USB keyboard mapping on the host
+
+          - bash: |
+              set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null || ! command -v g++ >/dev/null; then
+                echo "##vso[task.logissue type=error]No make, cc or g++ on this agent: the host tests need them"
+                exit 1
+              fi
+              # The 6526 model, the bus loop's model, the keyboard matrix and
+              # its way to core 1, the driver gate (#276), and the USB
+              # keyboard from its reports to the port lines; half a minute.
+              make -C tools/cia/test
+            displayName: Test the CIA firmware on the host
 
           - bash: |
               set -euo pipefail

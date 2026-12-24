@@ -83,10 +83,11 @@ usbhost: build/usbhost
 USB_CPPFLAGS := $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -I$(KEYS) -DCIA_UNIT=1 -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas
 USB_DEPS := $(wildcard usbhost_stubs/*.h usbhost_stubs/*/*.h usbhost_stubs/*/*/*.h $(FW)/*.h $(CIA)/*.h $(KEYS)/*.h)
 
-build/usbhost: usbhost.cpp $(FW)/usb_host.cpp $(FW)/usb_keys.c $(FW)/board_restore.c $(FW)/launch_hotkey.c $(KEYS)/c64keys.c $(USB_DEPS) | build
+build/usbhost: usbhost.cpp $(FW)/usb_host.cpp $(FW)/usb_keys.c $(FW)/board_restore.c $(FW)/launch_hotkey.c $(KEYS)/c64keys.c $(CIA)/cia_gate.c $(USB_DEPS) | build
+	$(CC) -c $(CPPFLAGS) $(CFLAGS) -o build/cia_gate.o $(CIA)/cia_gate.c
 	$(CC) -c $(CFLAGS) -o build/launch_hotkey.o $(FW)/launch_hotkey.c
 	$(CC) -c $(CFLAGS) -o build/c64keys.o $(KEYS)/c64keys.c
-	$(CXX) $(USB_CPPFLAGS) $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c -x none build/launch_hotkey.o build/c64keys.o
+	$(CXX) $(USB_CPPFLAGS) $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c -x none build/launch_hotkey.o build/c64keys.o build/cia_gate.o
 
 keyboard: build/keyboard
 	./build/keyboard

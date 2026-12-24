@@ -87,8 +87,11 @@ mapping: positional by default, symbolic after Scroll Lock.
   for the key, as for cursor up. A key stays down for at least 25 ms, so that
   the KERNAL does not miss a short tap (see the library's README). How often the
   keyboard sends reports comes on top.
-- The board build turns the keyboard port on at its start. On the bench, the
-  console's `usb on` does, as the port is on the PC there.
+- The board build turns the keyboard port on once `PHI2` has run for 0.1 s:
+  U1502 gets +5V only with the other rails, and U1501 runs before them
+  (`cia/board_watch.h`). When the rails go down again, the driver gate of #276
+  turns it off. On the bench, the console's `usb on` does it, as the port is
+  on the PC there.
 - The keyboard's LEDs do not show Shift Lock or the mapping yet, and the
   port's overcurrent flag is not read yet.
 
@@ -467,7 +470,8 @@ yet.
 `main` and on pull requests that change `firmware/`, the 6510 emulator the
 exerciser uses (`tools/cia/third_party/chips`), the clock synthesizer's
 header generator (`tools/clock`), the supervisor's host tests
-(`tools/supervisor`), the host tests of the key mapping (`tools/keys`) or the
+(`tools/supervisor`), the host tests of the key mapping (`tools/keys`) and of
+the CIA firmware (`tools/cia/test`) or the
 simulation of the whole computer (`tools/system`), on the self-hosted
 `linux-x64` agents, with arduino-pico 6.3.2. A change to the main board README
 does not start it, because that would run the whole firmware build for every
@@ -487,6 +491,8 @@ the header stale, the next firmware build fails instead. It:
   the build;
 - runs the host tests of the USB keyboard mapping (`make -C tools/keys/test`);
   an agent without `make` or `cc` fails the build;
+- runs the host tests of the CIA firmware (`make -C tools/cia/test`), which
+  also need `g++`;
 - tests the check of the compiler warnings (`warnings/test.py`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1`, `cia2` and
   `cia1-usbhost`, CIA 1 with the USB host) at 300 MHz, the exerciser at 250 and 300 MHz, the iCE40 loader and the

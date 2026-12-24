@@ -76,11 +76,7 @@ static cia_model_t model = CIA_MODEL_6526;
 // the bench, so that it still answers if PHI2 never stops; 0, no limit, on
 // the board. DUT command `watch` sets it, to measure what leaving costs.
 static uint32_t watch_run_us = BENCH ? 1000000 : 0;
-// For the gate (below), core 0 does leave this often in the board build, and
-// in auto mode on both: to check PHI2's rate, as noise on a floating PHI2 or
-// a clock at a wrong rate would otherwise keep it in the watcher, and the
-// gate open, for good; and to see a gate_mode that a debug probe wrote.
-#define GATE_CHECK_US 1000000u
+// The driver gate (below) makes it shorter: watch_limits() in board_watch.h.
 
 // The driver gate (#276), at a fixed symbol for a debug probe, as
 // u1401_board (#262): `arm-none-eabi-nm cia.ino.elf | grep cia_board` gives
@@ -218,6 +214,7 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
 #if CIA_USB_HOST
 #include "watch_hook.h"  // here, so that its place in SCRATCH_Y stays
 #endif
+#include "board_watch.h"
 
 #if CIA_UNIT == 1
 // Keys that change while PHI2 runs (#290, `rekey`): every rekey_us, core 0
@@ -497,12 +494,6 @@ void loop() {
     static size_t len = 0;
 
     if (core1_ready) {
-#if CIA_USB_HOST && !BENCH
-        // The keyboard port, once board_init() has set up its pins, and
-        // before the watcher, which does not return while PHI2 runs. On the
-        // bench `usb on` starts it: the port is on the PC there.
-        usb_host_start();
-#endif
 #if CIA_LINK
         static bool told = false;
         if (!told) {
@@ -510,27 +501,24 @@ void loop() {
             told = true;
         }
 #endif
-        // With the gate open in auto mode, the watcher returns soon after
-        // PHI2 stops, so that the gate closes in about 2 ms; while the gate
-        // is closed, every millisecond, to count PHI2. While PHI2 seems to
-        // run, at least every GATE_CHECK_US, in the board build in every
-        // mode. The bench build with a forced gate: as before.
-        const bool gate_auto = cia_board.gate_mode == 0;
-        uint32_t run_us = watch_run_us;
+        uint32_t want_us = watch_run_us;
 #if CIA_UNIT == 1
         if (rekey_us) {
-            run_us = rekey_us;
+            want_us = rekey_us;
             if (time_us_32() - rekey_last >= rekey_us && board_set_keys(board_keys())) {
                 rekey_last = time_us_32();
                 rekey_count++;
             }
         }
 #endif
-        if (gate_auto || !BENCH) {
-            const uint32_t most = !gate_auto || cia_board.gate_open ? GATE_CHECK_US : CIA_GATE_WINDOW_US;
-            run_us = run_us && run_us < most ? run_us : most;
-        }
-        cia_bus_watch_ports(&board, gate_auto ? CIA_GATE_WINDOW_US : 100000, run_us);
+        uint32_t idle_us, run_us;
+        watch_limits(cia_board.gate_mode, cia_board.gate_open, want_us, &idle_us, &run_us);
+#if CIA_USB_HOST && !BENCH
+        board_watch(&board, idle_us, run_us);  // also starts the USB host
+#else
+        // On the bench `usb on` starts the host: the port is on the PC there.
+        cia_bus_watch_ports(&board, idle_us, run_us);
+#endif
         gate_poll();
     }
 #if CIA_USB_HOST
