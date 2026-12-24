@@ -22,6 +22,10 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
 | `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
+| `u1401_load.c`, `u1401_load.h` | Client of U1401's load registers: the direct RAM load of #97, in plain C |
+| `launch.c`, `launch.h` | The run flow and the launcher service of #97, in plain C |
+| `launch_card.c`, `launch_card.h` | The SD card for them: start, mount, removal, and the watchdog meanwhile, in plain C |
+| `launch_hw.cpp`, `launch_hw.h` | The I2C transport and the card's bus on the board |
 
 Build it with `firmware/build.sh supervisor` (150 MHz; see
 [../README.md](../README.md)). The build embeds `u301.bin`, so it needs
@@ -77,7 +81,10 @@ the inputs of U1201 to U1203 tolerate 3.3 V while `CAN+5V` is off.
 
 The hardware watchdog runs with a period of 500 ms and is fed once per pass
 of the main loop and before each attempt to program the clock synthesizer
-(up to about 210 ms each). If the main loop stops, the watchdog resets the
+(up to about 210 ms each). Starting an SD card can take longer than the
+period (up to 1 s, and up to 500 ms for a busy card), so every wait of the
+card driver on core 0 feeds it too; each of these waits has a limit. If the
+main loop stops, the watchdog resets the
 supervisor, which returns GPIO2 to its reset state and so switches the
 rails off (main board README, Input switch); the start-up then begins
 again from `boot`.
@@ -338,6 +345,106 @@ takes up to about 210 ms per attempt. Each cycle is a
 full start-up, so the scope sees the real sequence. An `on_ms` of about 20
 cuts it before `PLA_ENABLE` and the release of `~RESET`, for the rail ramps
 alone.
+## Launcher and direct RAM load (#97)
+
+The supervisor loads programs from the SD card straight into the C64's RAM
+through U1401, and serves the C64-side launcher
+([../launcher/README.md](../launcher/README.md)). The design is the comment
+on #97 ("Design proposal: bulk load over I2C into U1401's RAM"). The logic
+is plain C (`launch.c`, `u1401_load.c`); `make -C tools/supervisor/test`
+runs it against a model of U1401, a model of the C64's reset and boot, a
+stand-in for the launcher and a FAT RAM disk with folders, `.prg`, `.d64`,
+`.t64` and `.tap` files.
+
+**Run flow.** For `run`, for the launcher's `RUN` and `LOAD`, and for the
+launcher itself:
+
+1. The file is read from the card into a 64 KB buffer, with the card's
+   lock (`c64sd_lock.h`) held for the whole read.
+2. The supervisor asks for a soft reset (#88) and sends the file to U1401's
+   staging buffer while the C64 resets and boots, one 256-byte chunk per
+   pass of the main loop (about 6.5 ms at 400 kHz).
+3. Once the start-up is back in `running`, it sends COMMIT with the start
+   mode: BASIC (`RUN`) for a file at `$0801`, autostart (Return only) for a
+   file that covers part of the vectors at `$0300` to `$0333`, `SYS 49152`
+   for the launcher, otherwise none (`LOAD`, or a file elsewhere).
+4. U1401 waits for READY, copies, starts the program and reports
+   COMMITTED. The supervisor gives up after 8 s.
+
+A missing file, a card error or a link error leaves the C64 untouched at
+READY, and is logged and kept as the last error (`status`). The launcher
+is started with the program padded with zeros up to `$CF0F`, which clears
+an old answer and an old `LNCH` that an earlier run left in RAM.
+
+**Hotkey.** The reset button held for 2 s starts the launcher. The press
+itself already gave the soft reset of #88; the launcher's own reset
+follows it, 2 s after the press. A key on the USB keyboard (#12) would need a status bit of
+U1501 on the link (#229); not done yet.
+
+**Launcher service.** While the launcher runs, the supervisor reads U1401's
+status every 20 ms. A new request (`REQ_SEQ`) is read with `PEEK` and
+answered as the launcher's README says: the page from `RSP_STATUS` on in
+one RAW commit, then `RSP_SEQ` alone in a second. The folder is listed
+with `c64media` and sorted, folders first and then by name without regard
+to case; an image's files come in directory order. At most 512 entries of
+a folder are kept (the title then ends in `(FIRST 512)`), and names longer
+than 95 bytes are left out. Names are shown in PETSCII for the upper case
+character set: letters in capitals, `_` as PETSCII's underscore, anything
+else outside ASCII as `?`. The folder and the selection stay in the
+supervisor, so the next start of the launcher opens where the user was.
+
+A listing belongs to the card it was read from. When the card is taken out,
+or after a disk error (a card swapped faster than the 50 ms debounce time
+gives one), the card is unmounted and the next request starts it and reads
+the folder again. The launcher may still show the old page then, and the
+same index can be another program on the new card. So `OPEN`, `RUN` and
+`LOAD` are not carried out in that case; they are answered with the new
+page. If the new card does not have the folder or image, the launcher goes
+to the root.
+
+The service ends at `QUIT`, when the launcher's magic is gone, or at a
+soft reset. A `.tap` gives "TAP: USE THE DATASETTE" (#101).
+
+**Protocol with U1401.** On the I2C link of #229 (U1401 at 0x40, block
+registers 0x20 to 0x2F), little endian, as `u1401_load.h` defines it:
+
+| Register | Access | Content |
+| -------- | ------ | ------- |
+| 0x20 `LOAD_CMD` | write | `01` BEGIN: session, base (2), length (3, 1 to 65536); drops an older session. `02` COMMIT: session, mode, SYS address (2), CRC-32 of the file (4). `03` ABORT: session |
+| 0x21 `LOAD_DATA` | write | sequence (2), length (1, 0 = 256), the data, CRC-16 (2). Chunk n holds bytes n × 256 on; all but the last have 256 bytes |
+| 0x22 `LOAD_STATUS` | read 8 | state, session, next sequence (2), error, flags, the launcher's `REQ_SEQ`, reserved |
+| 0x23 `PEEK` | write, then read | write address (2) and length (1, 1 to 64), then read that many bytes of RAM |
+
+- **CRCs:** CRC-16/CCITT-FALSE (polynomial 0x1021, start 0xFFFF) over
+  sequence, length and data; CRC-32 as in Ethernet and zip.
+- **States:** 0 idle, 1 receiving, 2 complete, 3 waiting for READY, 4
+  committed, 5 error.
+- **Errors:** 1 chunk CRC, 2 sequence, 3 range, 4 file CRC, 5 no READY
+  within 5 s, 6 BASIC pointers (`TXTTAB` not `$0801` or keys in the
+  buffer), 7 no chunk for 1 s while receiving, 8 command (unknown, wrong
+  session, or COMMIT before every byte is in), 9 verify after the copy.
+  After a chunk error U1401 stays in "receiving" with the error set and
+  `next` at the chunk it wants; the supervisor sends again from there, at
+  most three times in a row. A complete session waits for COMMIT; it is
+  not dropped after 1 s.
+- **Flags:** bit 0 BASIC idle at READY now, bit 1 `REQ_SEQ` changed since
+  the last status read, bit 2 the launcher's magic `LNCH` is in RAM, bit 3
+  the program started (the input loop stopped after the mode's keys).
+- **Modes of COMMIT:** 0 RAW (copy at once, nothing else; for the
+  mailbox), 1 none, 2 BASIC, 3 SYS, 4 autostart, as in the design's table.
+  Modes 1 to 4 wait for READY.
+
+The status is read every 16 chunks and after the last one. U1401's link
+handler runs in an interrupt and only records a COMMIT; its main loop
+checks the CRC-32 and copies, so a RAW commit reads WAITING for a moment
+before COMMITTED (the client reads the status every 1 ms, for at most
+50 ms).
+
+**What is missing.** U1401's side of these registers (on #229's target)
+does not exist yet, nor have the I2C timings been measured (#229). Until
+#257 loads U301, the start-up ends in `held` and never reaches `running`,
+so a soft reset is not possible and the run flow stops with "NO RESET". Nothing of this
+has run on a board.
 
 ## USB serial commands
 
@@ -354,6 +461,13 @@ alone.
 | `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 | `bringup ...` | the bring-up options, see Bring-up options |
+| `pal`, `ntsc` | the standard for the next start-up |
+| `launch` | start the launcher (as the reset button held for 2 s) |
+| `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error |
+
+`status` also prints a `launch` line: the service's state, the folder and
+image the launcher shows, the selection, runs, failures, requests, whether
+the card is mounted, and the last error.
 
 The firmware also prints each event as an `event ...` line while a terminal
 is connected.

@@ -17,6 +17,9 @@
 #                        with u301.bin embedded (#86); its start-up state
 #                        machine is tested on the host first
 #                        (tools/supervisor/test)
+#                        with the launcher embedded (#97); its start-up
+#                        state machine and its launcher service are tested
+#                        on the host first (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -48,13 +51,14 @@
 #                        timing report by the cpld job; the supervisor
 #                        firmware (#86) will embed it
 #   launcher             the C64-side launcher (#97): launcher.prg and the
-#                        launcher.h that the supervisor firmware will embed,
+#                        launcher.h that the supervisor firmware embeds,
 #                        built with a pinned cc65 and tested on the host by
 #                        the launcher job
 #   bringup-rom          the bring-up ROM (#259): the 8 KB image for the KERNAL
 #                        area and its 4 KB character set, for U1401's board
 #                        build; built and tested by the launcher job with the
 #                        same cc65
+#                        the launcher job; the build job waits for it
 #
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
@@ -73,6 +77,8 @@
 # `python3` (3.11 or later, for the timing job) on PATH.
 # `python3` on PATH, and a C compiler (`cc`) and `make` for the host tests
 # and for building cc65.
+# `make` and a C compiler (`cc`) on PATH; the host tests and the build of
+# cc65 fail without them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -169,8 +175,9 @@ stages:
     jobs:
       - job: build
         displayName: Compile and publish firmware images
-        # Embeds the u301.bin that the cpld job built and tested.
-        dependsOn: cpld
+        # Embeds the u301.bin that the cpld job built and tested, and the
+        # launcher.h of the launcher job.
+        dependsOn: [cpld, launcher]
         steps:
           - checkout: self
             displayName: Checkout repository
@@ -229,6 +236,23 @@ stages:
               set -euo pipefail
               tools/sd/test/run.sh
             displayName: Host tests of the SD card library
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download launcher
+            inputs:
+              buildType: current
+              artifactName: launcher
+              targetPath: '$(Agent.TempDirectory)/launcher'
+
+          - bash: |
+              set -euo pipefail
+              cd "$(Agent.TempDirectory)/launcher"
+              sha256sum -c SHA256SUMS
+              H=$(ls "$(pwd)"/launcher-*.h)
+              test "$(echo "${H}" | wc -l)" = 1
+              echo "launcher.h for the supervisor: ${H}"
+              echo "##vso[task.setvariable variable=LAUNCHER_H]${H}"
+            displayName: Check launcher.h
 
           - bash: |
               set -euo pipefail
@@ -327,6 +351,8 @@ stages:
             env:
               # build.sh ice40-loader embeds this file (u301_image.py).
               U301_BIN: $(U301_BIN)
+              # The tested launcher.h of the launcher job, for the supervisor.
+              LAUNCHER_H: $(LAUNCHER_H)
 
           - bash: |
               set -euo pipefail

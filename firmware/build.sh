@@ -39,6 +39,13 @@
 # configuration into an iCE40, #86) embed u301.bin, which u301_image.py
 # takes from U301_BIN or builds with the OSS CAD Suite (OSS_CAD_SUITE), see
 # README.md.
+# <sketch> is u1401, exerciser, cia1, cia2, clocksynth, sdcard or
+# supervisor. cia1 and cia2 build the CIA controller firmware (firmware/cia)
+# for U1501 or U1601 (#182). clocksynth builds the example of the
+# Compact64Clock library, which programs the clock synthesizer (#156).
+# sdcard builds the example of the Compact64Sd library, the supervisor's SD
+# card (#96). supervisor embeds the C64-side launcher (#97), from
+# LAUNCHER_H or built with cc65 (CC65), see launcher/README.md.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -98,10 +105,12 @@ case ${1:-} in
         unit=${1#cia}
         ;;
     supervisor)
-        # The supervisor U1301 (#46, #48), with u301.bin embedded (#86).
+        # The supervisor U1301 (#46, #48), with u301.bin (#86) and the
+        # launcher (#97) embedded.
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
         u301=1
+        launcher=1
         ;;
     supervisor-drive)
         # The supervisor with the virtual drive on the serial bus (#99).
@@ -109,6 +118,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         flags="-DSV_DRIVE=1"
         u301=1
+        launcher=1
         ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.
@@ -164,6 +174,18 @@ fi
 if [ -n "${u301:-}" ]; then
     python3 "$here/u301_image.py" "$out/u301"
     flags="$flags -I$out/u301"
+fi
+# launcher.h (the C64-side launcher as a C array, #97) goes into the output
+# folder, not into the repository: from LAUNCHER_H (the launcher.h of the
+# pipeline's launcher artifact) or built with ca65 and ld65 (CC65 or PATH).
+if [ -n "${launcher:-}" ]; then
+    mkdir -p "$out/launcher"
+    if [ -n "${LAUNCHER_H:-}" ]; then
+        cp "$LAUNCHER_H" "$out/launcher/launcher.h"
+    else
+        python3 "$here/launcher/build.py" "$out/launcher"
+    fi
+    flags="$flags -I$out/launcher"
 fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.

@@ -235,6 +235,9 @@ void sv_step(sv_t *sv);
 // nothing else in `sv`, and works whatever the main loop is doing.
 void sv_watch_tick(sv_t *sv);
 
+// True while the reset button is held in `running` or during the soft reset
+// that its press gave, up to `running` again: for the 2 s hotkey (#97).
+bool sv_button_held(const sv_t *sv);
 // Soft reset of the running system, as the reset button does.
 void sv_request_reset(sv_t *sv);
 // Cold reset (#88): as the soft reset, and U1401 clears the RAM while
