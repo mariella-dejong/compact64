@@ -8,8 +8,7 @@
 // states, the timings and the LED patterns.
 //
 // U301 is loaded at every start-up with the embedded u301.bin (#86, #257,
-// u301.c). Not there yet, as a hook in hw.cpp that returns "skipped": the
-// ROM image check (#52). The PAL/NTSC setting from the SD card
+// u301.c). The PAL/NTSC setting from the SD card
 // (#96, #156) is not read yet: the standard is PAL, the default.
 //
 // The rails are watched from a timer interrupt (sv_watch_tick), so that
