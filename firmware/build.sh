@@ -9,9 +9,12 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, exerciser, cia1, cia2, cia1-usbhost, clocksynth,
-# supervisor or supervisor-drive (the supervisor with the virtual drive,
-# #99).
+# <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost,
+# clocksynth, supervisor or supervisor-drive (the supervisor with the
+# virtual drive, #99).
+# u1401 is U1401's bench build (#159), u1401-board its board build (#258),
+# which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
+# U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). cia1-usbhost builds CIA 1 with the USB host for the
 # keyboard (#228); it has no USB serial, so its upload needs the board in
@@ -27,8 +30,8 @@
 # FREQ sets the clock of U1401 and the CIA controllers in MHz (default 150,
 # the RP2350's rating; the Arduino core offers overclocks up to 300).
 #
-# LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
-# (#229), for comparisons.
+# LINK=0 builds u1401, u1401-board, cia1 or cia2 without the supervisor's
+# I2C link (#229), for comparisons.
 #
 # TRACE_PINS=1 builds U1401 with the trace pins (BUS_TRACE_PINS in
 # u1401/bus.h): GPIO44 and GPIO45 show where the bus loop is.
@@ -66,6 +69,18 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         if [ "${LINK:-1}" != 1 ]; then
             flags="-DU1401_LINK=0"
+        fi
+        ;;
+    u1401-board)
+        # The board build (#258): ROM images from U1401_BASIC, U1401_KERNAL
+        # and U1401_CHAR (u1401/rom_image.py; stubs for those not set), and
+        # D0 to D7 and COLORD0 to COLORD3 inputs until the rails are up.
+        sketch=$here/u1401
+        fqbn=$board,freq=${FREQ:-150}
+        flags="-DU1401_BOARD=1"
+        rom=1
+        if [ "${LINK:-1}" != 1 ]; then
+            flags="$flags -DU1401_LINK=0"
         fi
         ;;
     exerciser)
@@ -107,13 +122,13 @@ case ${1:-} in
         flags="-DCIA_USB_HOST=1"
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|cia1-usbhost|clocksynth|supervisor|supervisor-drive [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|supervisor|supervisor-drive [port]" >&2
         exit 2
         ;;
 esac
 
 out=$here/build/${BOARD:-rp2354b}/$1
-if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
+if [[ "$1" = u1401* ]] && [ "${LINK:-1}" != 1 ]; then
     out=$out-nolink
 fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
@@ -132,6 +147,12 @@ if [ -n "${unit:-}" ]; then
             flags="$flags -DCIA_WATCH_HOOK=1"
         fi
     fi
+fi
+# u1401_rom_image.h (the board build's ROM images as a C array) goes into
+# the output folder, not into the repository.
+if [ -n "${rom:-}" ]; then
+    python3 "$here/u1401/rom_image.py" "$out/rom"
+    flags="$flags -I$out/rom"
 fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.
