@@ -14,6 +14,7 @@
 #   make keyboard only the USB keyboard, from its reports to CIA 1's port
 #                 lines (keyboard.cpp)
 #   make restore  only RESTORE's pulse (restore.c)
+#   make gate     only the board builds' driver gate (gate.c, #276)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
@@ -29,7 +30,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive usbhost keyboard restore
+all: unit lorenz core busrules matrix drive gate usbhost keyboard restore
 
 unit: build/unit
 	./build/unit
@@ -76,11 +77,12 @@ USB_CPPFLAGS := $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -I$(KEYS) -DCIA_UNIT=1 -DCIA
 USB_LDFLAGS := -Wl,--wrap=panic -Wl,--wrap=__assert_func
 USB_DEPS := $(wildcard usbhost_stubs/*.c usbhost_stubs/*.h usbhost_stubs/*/*.h usbhost_stubs/*/*/*.h $(FW)/*.h $(CIA)/*.h $(KEYS)/*.h)
 
-build/usbhost: usbhost.cpp $(FW)/usb_host.cpp $(FW)/usb_keys.c $(FW)/board_restore.c $(FW)/launch_hotkey.c $(KEYS)/c64keys.c $(USB_DEPS) | build
+build/usbhost: usbhost.cpp $(FW)/usb_host.cpp $(FW)/usb_keys.c $(FW)/board_restore.c $(FW)/launch_hotkey.c $(KEYS)/c64keys.c $(CIA)/cia_gate.c $(USB_DEPS) | build
+	$(CC) -c $(CPPFLAGS) $(CFLAGS) -o build/cia_gate.o $(CIA)/cia_gate.c
 	$(CC) -c $(CFLAGS) -o build/launch_hotkey.o $(FW)/launch_hotkey.c
 	$(CC) -c $(CFLAGS) -o build/panic.o usbhost_stubs/panic.c
 	$(CC) -c $(CFLAGS) -o build/c64keys.o $(KEYS)/c64keys.c
-	$(CXX) $(USB_CPPFLAGS) $(CXXFLAGS) $(USB_LDFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c -x none build/launch_hotkey.o build/c64keys.o build/panic.o
+	$(CXX) $(USB_CPPFLAGS) $(CXXFLAGS) $(USB_LDFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c -x none build/launch_hotkey.o build/c64keys.o build/panic.o build/cia_gate.o
 
 keyboard: build/keyboard
 	./build/keyboard
@@ -98,10 +100,16 @@ restore: build/restore
 build/restore: restore.c $(FW)/restore.h | build
 	$(CC) -I$(FW) $(CFLAGS) -o $@ restore.c
 
+gate: build/gate
+	./build/gate
+
+build/gate: gate.c $(CIA)/cia_gate.c $(CIA)/cia_gate.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ gate.c $(CIA)/cia_gate.c
+
 build:
 	mkdir -p build
 
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive usbhost keyboard restore clean
+.PHONY: all unit lorenz core busrules matrix drive gate usbhost keyboard restore clean

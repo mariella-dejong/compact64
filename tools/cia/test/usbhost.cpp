@@ -29,6 +29,7 @@
 #include "cia_bus.h"
 #include "board.h"
 #include "watch_hook.h"
+#define BENCH 0  // the board build
 #include "board_watch.h"
 
 // ---- The model --------------------------------------------------------------
@@ -549,13 +550,40 @@ static void test_restore(void) {
 // The watcher returns after idle_us without PHI2, and after run_us with it.
 const cia_board_t board = {};
 static uint32_t phi2_rate, passes;  // cycles per ms
-static bool stays;  // the watcher does not return while PHI2 runs
 uint32_t cia_bus_passes(void) { return passes; }
 void cia_bus_watch_ports(const cia_board_t *, uint32_t idle_us, uint32_t run_us) {
-    stays = phi2_rate && !run_us;
     const uint32_t us = phi2_rate ? (run_us ? run_us : 1000000) : idle_us;
     passes += (uint32_t)((uint64_t)us * phi2_rate / 1000);
     now_us += us + 3;
+}
+
+// loop() of the board build in cia.ino: the watcher with the gate's limits,
+// then gate_poll(). The gate's state goes from one call to the next. gate_mode
+// is cia_board's: 0 automatic, 1 open.
+static cia_gate_t gate;
+static const cia_gate_config_t gate_config = cia_gate_default_config();
+static uint32_t gate_passes, gate_start;
+static void board_loop(uint32_t gate_mode) {
+    uint32_t idle_us, run_us;
+    watch_limits(gate_mode, gate_mode == 1 || gate.open, 0, &idle_us, &run_us);
+    board_watch(&board, idle_us, run_us);
+    const uint32_t us = now_us - gate_start;
+    if (us < CIA_GATE_WINDOW_US) {
+        return;
+    }
+    cia_gate_step(&gate, &gate_config, passes - gate_passes, us);
+    gate_passes = passes;
+    gate_start = now_us;
+}
+
+// Runs loop() with PHI2 at `rate` until the gate is `open`; the time, at most 1 s.
+static uint32_t gate_time(uint32_t rate, bool open) {
+    phi2_rate = rate;
+    const uint32_t t0 = now_us;
+    while (now_us - t0 < 1000000 && gate.open != open) {
+        board_loop(0);
+    }
+    return now_us - t0;
 }
 
 // ---- Errors of the host stack -------------------------------------------------
@@ -625,6 +653,7 @@ static int in_child(int (*run)(void)) {
     fflush(stdout);
     const pid_t pid = fork();
     if (!pid) {
+        alarm(10);  // not inherited
         const int code = run();
         fflush(stdout);
         _exit(code);
@@ -647,9 +676,12 @@ static int restart_fails(void) {
     stat("errors");
     check(strstr(line, "usb host=failed "), "and says so", 0);
     // The board's watcher does not come back for it again.
-    phi2_rate = 985;
-    board_watch(&board, 0);
-    check(stays && !usb_en, "the watcher goes on", 0);
+    gate_time(0, false);
+    gate_time(985, true);
+    check(gate.open, "the driver gate opens", 0);
+    const uint32_t t0 = now_us;
+    board_loop(0);
+    check(now_us - t0 >= GATE_CHECK_US && !usb_en, "the watcher goes on", now_us - t0);
     return failures != before;
 }
 
@@ -698,30 +730,70 @@ static void test_errors(void) {
     check(in_child([] { core = 1; usb_host_error(); bus_runs(5000); return 0; }) == 42, "a panic on core 1", 0);
     check(in_child([] { exception = 16; usb_host_error(); bus_runs(5000); return 0; }) == 42, "a panic in an interrupt", 0);
 
+    // Also after an error of the stack that was caught: at any time in the
+    // restart, and when it has failed for good.
+    static uint32_t after;
+    for (after = 0; after < 600000; after += after < 3000 ? 100 : 50000) {
+        check(in_child([] {
+                  usb_host_error();
+                  if (after) {
+                      bus_runs_fine(after);
+                  }
+                  panic("elsewhere after an error, as expected");
+                  return 0;
+              }) == 42, "a panic elsewhere after an error", after);
+    }
+    check(in_child([] { fail = FAIL_INIT; restart_fails(); panic("elsewhere, as expected"); return 0; }) == 42,
+          "a panic elsewhere after a failed restart", 0);
+
     check(in_child([] { fail = FAIL_DEINIT; return restart_fails(); }) == 0, "the stack does not come down", 0);
     check(in_child([] { fail = FAIL_INIT; return restart_fails(); }) == 0, "the stack does not come up", 0);
 }
 
 // ---- The start on the board -----------------------------------------------------
 
+// The gate (#276) and the start of the host share the watcher: the gate opens
+// only on windows of at most CIA_GATE_WINDOW_MAX_US, the start looks at PHI2
+// for PHI2_LOOK_US.
 static void test_start(void) {
+    gate_passes = passes;
+    gate_start = now_us;
     // Without PHI2 the 5 V rails may be off: no USB_EN. Nor with noise on it.
+    // Neither with the gate forced open.
     static const uint32_t NOT_PHI2[] = {0, 3, 300, 5000, 100000};
-    for (const uint32_t rate : NOT_PHI2) {
-        phi2_rate = rate;
-        for (unsigned i = 0; i < 50; i++) {
-            board_watch(&board, 0);
-            check(!usb_en && !usb_host_running() && !usb.initialised, "the host waits for PHI2", rate);
+    for (uint32_t mode = 0; mode < 2; mode++) {
+        for (const uint32_t rate : NOT_PHI2) {
+            phi2_rate = rate;
+            for (const uint32_t t0 = now_us; now_us - t0 < 1000000;) {
+                board_loop(mode);
+                check(!usb_en && !usb_host_running() && !usb.initialised, "the host waits for PHI2", rate);
+                check(!gate.open, "and so does the gate", rate);
+            }
         }
     }
-    phi2_rate = 985;
-    for (unsigned i = 0; i < 3 && !usb_host_running(); i++) {
-        check(!stays, "the watcher returns until the host runs", i);
-        board_watch(&board, 0);
+    const uint32_t opened = gate_time(985, true);
+    check(gate.open && opened >= CIA_GATE_ON_MS * 1000 && opened < CIA_GATE_ON_MS * 1000 + 10000,
+          "the gate opens after its time with PHI2", opened);
+    const uint32_t t0 = now_us;
+    while (now_us - t0 < 1000000 && !usb_host_running()) {
+        board_loop(0);
     }
-    check(usb_en && usb_host_running() && usb.initialised, "the host starts with PHI2", 0);
-    board_watch(&board, 0);
-    check(stays, "and the watcher does not return any more", 0);
+    // The window in which it looks at the rate may have begun without PHI2.
+    check(opened + (now_us - t0) < 2 * PHI2_LOOK_US + 10000, "the host starts with PHI2", now_us - t0);
+    check(usb_en && usb_host_running() && usb.initialised, "the port is on", 0);
+    const uint32_t t1 = now_us;
+    board_loop(0);
+    check(now_us - t1 >= GATE_CHECK_US, "and the watcher returns only for the gate's check", now_us - t1);
+    for (unsigned i = 0; i < 10; i++) {
+        board_loop(0);
+    }
+    check(gate.open && gate.opens == 1 && !gate.closes, "the gate stays open", gate.closes);
+    // The rails go down and come up again, with the host on.
+    const uint32_t closed = gate_time(0, false);
+    check(!gate.open && closed < 5000, "the gate closes when PHI2 stops", closed);
+    const uint32_t again = gate_time(985, true);
+    check(gate.open && again < CIA_GATE_ON_MS * 1000 + 10000, "and opens again", again);
+    phi2_rate = 0;
 }
 
 int main(void) {
