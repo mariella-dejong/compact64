@@ -673,3 +673,12 @@ In U1401 mode:
 - The real timing of the 6510, the VIC-II and the CPLD; the margins measured
   here say how much of it the firmware can absorb.
 - The EEPROM and the I2C link to the supervisor.
+
+## iCE40 test board
+
+U301, the iCE40HX1K that replaces the PLA, is tested on its own small board:
+[`hardware/bench-tools/ice40-test-board`](../../hardware/bench-tools/ice40-test-board)
+(#271). It has U301's chip on U301's pins, a configuration side for the
+board that runs the iCE40 loader (#232) with the supervisor's GPIO numbers,
+and an exerciser side with the bench cable pinout and the GPIO map of its
+README. Both sides use the bench ribbon cables, GPIOn to GPIOn.
