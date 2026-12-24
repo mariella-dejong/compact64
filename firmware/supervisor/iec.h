@@ -95,6 +95,12 @@ typedef struct {
     uint8_t pulls;      // IEC_CLK and IEC_DATA as pulled now
     uint32_t last_now;
     bool started;
+    // While true, iec_step() calls nothing of the DOS (which runs from
+    // flash, while the flash is being written, #111): it holds the line it
+    // holds, which the C64 waits for without a timeout, and answers ATN.
+    // The caller sets it; the deferred work is done once it is false again.
+    bool hold_dos;
+    bool advance_pending;  // a byte acknowledged while hold_dos was set
     iec_stats_t stats;
 } iec_t;
 

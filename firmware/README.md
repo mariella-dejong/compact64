@@ -9,7 +9,7 @@ contains the Pico SDK.
 | ---- | -------- |
 | `u1401/` | RAM and ROM controller (U1401, #11). For now the bench build of #159 |
 | `cia/` | CIA controllers U1501 (CIA 1, #25) and U1601 (CIA 2, #68), one sketch for both. For now the bench build of #182 |
-| `supervisor/` | Supervisor U1301 (#46): the start-up sequence of #48, soft reset, status LEDs, and the virtual drive on the serial bus (#99, off by default); see [supervisor/README.md](supervisor/README.md). Host tests in [`tools/supervisor/test`](../tools/supervisor/test) |
+| `supervisor/` | Supervisor U1301 (#46): the start-up sequence of #48, soft and cold reset, status LEDs, settings in flash that survive a power loss (#111), and the virtual drive on the serial bus (#99, off by default); see [supervisor/README.md](supervisor/README.md). Host tests in [`tools/supervisor/test`](../tools/supervisor/test) |
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
@@ -51,7 +51,7 @@ firmware/build.sh clocksynth                # the clock synthesizer example
 BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
 firmware/build.sh supervisor                # the supervisor U1301
 firmware/build.sh supervisor-drive          # ... with the virtual drive (#99)
-make -C tools/supervisor/test               # its start-up and drive, on the host
+make -C tools/supervisor/test               # its start-up, drive and settings, on the host
 ```
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
