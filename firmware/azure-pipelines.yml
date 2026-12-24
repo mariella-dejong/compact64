@@ -48,6 +48,8 @@ trigger:
       - tools/clock/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
 
 pr:
   branches:
@@ -64,6 +66,8 @@ pr:
       - tools/clock/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
 
 pool:
   name: linux-x64
@@ -161,6 +165,11 @@ stages:
               # the board (#48); a few seconds.
               make -C tools/supervisor/test
             displayName: Run the host tests
+
+          - bash: |
+              set -euo pipefail
+              make -C tools/link/test
+            displayName: Test the supervisor's link on the host
 
           - bash: |
               set -euo pipefail

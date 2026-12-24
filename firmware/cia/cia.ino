@@ -96,9 +96,11 @@ static const char *usb_mode() {
 #if CIA_LINK
 // Settings from the supervisor (#229): the TOD reference follows the video
 // standard (#156), except on the bench, whose TOD edges come from its pin.
+// The same standard again leaves the reference's phase alone.
 static void take_settings(uint8_t v) {
-    if (tod_hz) {
-        start_tod(v & LINK_SETTINGS_NTSC ? 60 : 50);
+    const unsigned hz = v & LINK_SETTINGS_NTSC ? 60 : 50;
+    if (tod_hz && tod_hz != hz) {
+        start_tod(hz);
     }
     link_set_status(LINK_STATUS_TAKEN, true);
 }
@@ -114,10 +116,6 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
         take_settings(v);
     }
     return busy;
-}
-
-static uint32_t link_cycles() {
-    return cia_bus_passes();
 }
 #endif
 
@@ -313,7 +311,8 @@ void setup() {
     lc.unit = CIA_UNIT == 1 ? LINK_UNIT_U1501 : LINK_UNIT_U1601;
     lc.version = CIA_VERSION_MAJOR;
     lc.minor = CIA_VERSION_MINOR;
-    lc.cycles = link_cycles;
+    lc.settings = LINK_SETTINGS_NTSC;
+    lc.cycles = cia_bus_passes;  // in SCRATCH_Y, as the watcher
     link_start(&lc);
     cia_bus_fast_low_hi = 1u << (LINK_GPIO_SCL - 32);
     cia_bus_watch_fast = link_turn;
