@@ -130,6 +130,7 @@ firmware build fails instead. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
+- runs the host test of the supervisor's link (`make -C tools/link/test`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz and the clock synthesizer example
   (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
