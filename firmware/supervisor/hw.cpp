@@ -49,7 +49,8 @@ static int clock_standard = C64CLOCK_STANDARD_DEFAULT;
 // ---- The link to the controllers (#229) ----
 
 // c64link.h: 10 ms for a transfer of a few registers at 400 kHz, with the
-// target's clock stretching. The watchdog (HW_WATCHDOG_MS) is fed before
+// target's clock stretching. A question is two transfers, the register
+// number and the answer, so it takes at most 20 ms. The watchdog (HW_WATCHDOG_MS) is fed before
 // each transfer, as three controllers with all their tries can take longer
 // than one pass of the main loop should.
 #define LINK_TIMEOUT_US 10000u
@@ -57,6 +58,8 @@ static int clock_standard = C64CLOCK_STANDARD_DEFAULT;
 // A target that lost its place in a transfer can hold SDA low: up to nine
 // clocks let it finish its byte, then a STOP. The I2C block has to let go of
 // the pins meanwhile; c64clock_bus_init() sets it up again.
+static uint32_t link_recoveries;
+
 static void link_recover(void) {
     i2c_deinit(i2c0);
     static const uint8_t pins[] = {C64CLOCK_SDA_PIN, C64CLOCK_SCL_PIN};
@@ -81,18 +84,38 @@ static void link_recover(void) {
     c64clock_bus_init(i2c0, 400000);
 }
 
+// After a failed transfer: the bus is stuck after a timeout, and also when
+// SDA stays low although no transfer runs. The I2C block may report that as
+// lost arbitration, not as a timeout. No answer to an address (nothing
+// there) leaves both lines high. The first recovery in a row is logged;
+// `controllers` shows the count.
+static bool link_was_stuck;
+
+static void link_failed(int n) {
+    busy_wait_us_32(10);  // the STOP after an address without an answer
+    const bool sda = gpio_get(C64CLOCK_SDA_PIN);
+    if (n != PICO_ERROR_TIMEOUT && sda) {
+        return;
+    }
+    link_recover();
+    link_recoveries++;
+    if (!link_was_stuck) {
+        link_was_stuck = true;
+        sv_hw_log(sda ? "link: timeout, bus recovered" : "link: SDA held low, bus recovered");
+    }
+}
+
 static int link_read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
     hw_watchdog_feed();
     int n = i2c_write_timeout_us(i2c0, addr, &reg, 1, true, LINK_TIMEOUT_US);
     if (n == 1) {
         n = i2c_read_timeout_us(i2c0, addr, buf, len, false, LINK_TIMEOUT_US);
         if (n == (int)len) {
+            link_was_stuck = false;
             return 0;
         }
     }
-    if (n == PICO_ERROR_TIMEOUT) {
-        link_recover();
-    }
+    link_failed(n);
     return -1;
 }
 
@@ -427,7 +450,8 @@ void hw_ask_controllers(uint8_t run) {
     const sv_result_t ready = ct_ready(&controllers_link, run, millis(), &which);
     const sv_result_t versions = ct_versions(&controllers_link, run, &which);
     const char *const roms = run & SV_RUN_U1401 ? check_result(ct_roms(&controllers_link, &which)) : "not-asked";
-    hw_printf("controllers ready=%s versions=%s roms=%s\n", check_result(ready), check_result(versions), roms);
+    hw_printf("controllers ready=%s versions=%s roms=%s bus_recoveries=%lu\n", check_result(ready),
+              check_result(versions), roms, (unsigned long)link_recoveries);
 }
 
 extern "C" {

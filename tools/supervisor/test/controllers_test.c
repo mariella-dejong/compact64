@@ -175,6 +175,34 @@ static void test_ready_log(void) {
     CHECK(!strcmp(log_text, "controllers: cia2 ready\n"), "log: %s", log_text);
 }
 
+// What is missing is in the log of every wait, however the last one ended.
+static void test_absent_log(void) {
+    unsigned which;
+    // The model's history is empty only here: main() runs this first.
+    for (unsigned round = 0; round < 3; round++) {
+        memset(target, 0, sizeof(target));
+        log_text[0] = '\0';
+        now += 1000;
+        for (unsigned ms = 0; ms < 2000; ms += CT_POLL_MS) {
+            CHECK(ready(SV_RUN_ALL, &which) == SV_PENDING && which == 1, "nothing on the bus: which=%u", which);
+        }
+        CHECK(!strcmp(log_text, "controllers: u1401 no answer\ncontrollers: cia1 no answer\n"
+                                "controllers: cia2 no answer\n"),
+              "wait %u: log: %s", round, log_text);
+    }
+    // Two waits that pass: each one is logged.
+    for (unsigned round = 0; round < 2; round++) {
+        all_good();
+        CHECK(ready(SV_RUN_ALL, &which) == SV_PASS, "ready");
+        CHECK(!strcmp(log_text, "controllers: u1401 ready\ncontrollers: cia1 ready\ncontrollers: cia2 ready\n"),
+              "pass %u: log: %s", round, log_text);
+    }
+    // Also right after one that passed.
+    log_text[0] = '\0';
+    CHECK(ready(SV_RUN_U1401, &which) == SV_PASS, "ready");
+    CHECK(!strcmp(log_text, "controllers: u1401 ready\n"), "log: %s", log_text);
+}
+
 static void test_versions(void) {
     unsigned which = 9;
     all_good();
@@ -202,6 +230,11 @@ static void test_versions(void) {
         all_good();
         r[LINK_REG_PROTOCOL]++;
         CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: protocol: which=%u", i, which);
+
+        // The right versions, but not our controller.
+        all_good();
+        r[LINK_REG_ID] = 0;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: wrong ID: which=%u", i, which);
 
         // A lost transfer or two are tried again, a dead controller fails.
         all_good();
@@ -254,6 +287,7 @@ static void test_roms(void) {
 }
 
 int main(void) {
+    test_absent_log();
     test_table();
     test_ready();
     test_poll_rate();
