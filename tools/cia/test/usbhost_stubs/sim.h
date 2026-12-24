@@ -55,10 +55,10 @@ void hcd_int_handler(uint8_t rhport, bool in_isr);
 bool tuh_task_event_ready(void);
 void tuh_task_ext(uint32_t timeout_ms, bool in_isr);
 void tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr);
-#define CFG_TUH_HID 4
+bool tuh_hid_receive_report(uint8_t dev_addr, uint8_t instance);
+#define CFG_TUH_HID 12
 #define HID_ITF_PROTOCOL_KEYBOARD 1
 #define HID_PROTOCOL_BOOT 0
-bool tuh_hid_receive_report(uint8_t dev_addr, uint8_t instance);
 uint8_t tuh_hid_interface_protocol(uint8_t dev_addr, uint8_t instance);
 uint8_t tuh_hid_get_protocol(uint8_t dev_addr, uint8_t instance);
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_report, uint16_t desc_len);

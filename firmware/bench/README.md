@@ -203,7 +203,7 @@ synchronizer.
 | `pulse <gpio> [ms]` | CIA mode: prints `armed`, waits up to `ms` (default 1000) for a low pulse on the pin, and prints its length (`pulse low_ns=`) |
 | `pull <hex>` | CIA mode: holds the port lines in the mask (bit n for GPIOn) low, `pull 0` lets go |
 | `dut <line>` | CIA mode: sends the line to the DUT's console UART (GPIO43, from PIO2) and prints its answer (GPIO42), for a DUT whose USB port is a host; see CIA 1's USB host below |
-| `i2c <khz> [addr [gap_us [regs\|bulk]]]` | The supervisor's side of the link (#229), on the exerciser's core 1, so it runs during batches: I2C0 on GPIO40 and GPIO41 to the DUT's target at `addr` (default 0x41). `regs`: write SCRATCH, read registers 0x00 to 0x0F; `bulk`: 256-byte writes to SINK, its counters read every 16. `i2c 0` stops, `i2c` alone prints the counters and the times of the writes and reads (min/avg/max us), `i2c clear` clears them |
+| `i2c <khz> [addr [gap_us [regs\|bulk]]]` | The supervisor's side of the link (#229), on the exerciser's core 1, so it runs during batches: I2C0 on GPIO40 and GPIO41 to the DUT's target at `addr` (default 0x41). `regs`: write SCRATCH, read registers 0x00 to 0x0F; `bulk`: 256-byte writes to SINK, its counters read every 16. `i2c 0` stops, `i2c` alone prints the counters, the times of the writes and reads (min/avg/max us) and the bus at the last timeout (`to_sda`, `to_scl`, and I2C0's status and raw interrupt registers), `i2c clear` clears them |
 | `i2c w <addr> <reg> [bytes]`, `i2c r <addr> <reg> [n]` | One write or read (register, repeated start, up to 32 bytes) at 100 kHz, with the traffic stopped |
 
 `result` reports `moved` and `max_move_ns`: one list cannot change its pins
@@ -859,7 +859,11 @@ The upper bound of a stretch, while `PHI2` runs, is one turn of the watcher
 than one bit at 400 kHz. A 257-byte block at 400 kHz takes 7.38 ms, the
 same as on the bus without stretching. On U1401 the stretch is the
 interrupt's latency on core 0, at most 34 µs a byte (mean 33 µs at 310 kHz
-against 29 µs for the bits alone). While `PHI2` stands still, a CIA serves
+against 29 µs for the bits alone). In `cia1-usbhost`, the build U1501 needs
+for the keyboard, a turn can also hold TinyUSB's work: 5.4 µs for one
+handler that is not in the flash cache (CIA 1's USB host above), more while
+a keyboard attaches, which is not measured yet. The 10 ms timeout has room
+for that. While `PHI2` stands still, a CIA serves
 the link only while `loop()` is in the watcher, not during a console
 command. Over 400 kHz `bulk` (38,355 blocks) and `regs` (388,665 rounds)
 there were no errors, NAKs or timeouts, and every block arrived (SINK_BAD
@@ -867,6 +871,24 @@ there were no errors, NAKs or timeouts, and every block arrived (SINK_BAD
 longer than the master's 20 ms timeout. The master then recovered the bus
 (nine clocks and a STOP) and went on. The cause is not found yet. The
 supervisor runs at 400 kHz.
+
+What reading the code says about them: the SDK reports a timeout in two
+cases. Either the target holds SCL low for the whole 20 ms, or the master
+gave the byte up and waits for a STOP that never comes. The second happens
+when it lost the arbitration, that is, when it read SDA low where it sent a
+1: it then lets go of the bus without a STOP. With only the chips' own
+pull-ups SDA rises slowly, so at 1 MHz this is the likely one. It would also
+explain why a U1401 (served from an interrupt) and a CIA (served from the
+watcher) both show it. To tell the two apart, `i2c` prints the bus at the
+last timeout:
+
+1. Repeat `i2c 1000 0x41 0 bulk` for about five minutes (75,000 blocks) and
+   read `i2c`. `to_scl=0`: the target or a short holds the clock; then
+   `link` on the DUT says which step it is at. `to_scl=1 to_sda=1`, with
+   bit 5 of `to_status` (master active) 0: the arbitration was lost.
+2. Fit 4.7k from GPIO40 and from GPIO41 to 3V3, as on the board, and repeat.
+   With a lost arbitration as the cause, the timeouts should go away, and
+   the mean write time should come down towards 2.4 ms.
 
 U1401 at 300 MHz, 300 batches per speed: 0 errors at 100 %, 110 % and
 120 %, both with `LINK=0` and with the link under 400 kHz `bulk`, 1 MHz
@@ -880,7 +902,10 @@ The register map read back as expected (`i2c r 0x41 0 8` gives `c6 02 00 01
 write to a read-only register sets ERROR to 2, and a write to an unknown
 register sets it to 1; both are ACKed and counted as `rejected`. A SETTINGS
 write turns STATUS to 0x05 (ready, settings taken). A short SINK block
-counts in SINK_BAD.
+counts in SINK_BAD. After these runs, SETTINGS became strict: a value with a
+bit the unit does not have sets ERROR to 5 and is not taken, and on U1401,
+which has no settings, the register is read-only (ERROR 2).
+`tools/link/test` checks that on the host.
 
 **Not covered** in CIA mode: code run from the CIA's registers and DMA from
 the expansion port (see above); the rise time of the open-drain lines with the

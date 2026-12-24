@@ -72,11 +72,9 @@ build/gate: gate.c $(CIA)/cia_gate.c $(CIA)/cia_gate.h | build
 usbhost: build/usbhost
 	./build/usbhost
 
-build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h build/launch_hotkey.o | build
+build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h $(FW)/launch_hotkey.c $(FW)/launch_hotkey.h | build
+	$(CC) -c $(CFLAGS) -o build/launch_hotkey.o $(FW)/launch_hotkey.c
 	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp build/launch_hotkey.o
-
-build/launch_hotkey.o: $(FW)/launch_hotkey.c $(FW)/launch_hotkey.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 build:
 	mkdir -p build

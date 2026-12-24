@@ -640,6 +640,8 @@ firmware build fails instead. It:
   `CLEAN=1 build.sh`, and fails on any compiler warning;
 - runs the host tests of the launcher hotkey and the link's `EVENTS`
   register (`make -C tools/link/test`) and of the warning check
+- runs the host tests of the supervisor's link and the launcher hotkey
+  (`make -C tools/link/test`) and of the warning check
   (`warnings/test.py`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1`, `cia2` and
   `cia1-usbhost`) at 300 MHz, the exerciser at 250 MHz and the clock

@@ -133,6 +133,7 @@ static void start_u1501(void) {
     c.version = 0;
     c.minor = 1;
     c.caps = LINK_CAPS_HOTKEY;
+    c.settings = LINK_SETTINGS_NTSC;
     link_start(&c);
     link_clear();
 }
@@ -205,9 +206,9 @@ static void test_neighbours(void) {
     write_reg(LINK_REG_SCRATCH, 0x5A);
     CHECK(read_reg(LINK_REG_SCRATCH) == 0x5A, "SCRATCH");
     CHECK(read_reg(LINK_REG_EVENTS) == 0, "EVENTS untouched by the other writes");
-    write_reg(LINK_REG_SETTINGS, LINK_SETTINGS_8521);
+    write_reg(LINK_REG_SETTINGS, LINK_SETTINGS_NTSC);
     uint8_t v = 0;
-    CHECK(link_settings(&v) && v == LINK_SETTINGS_8521, "SETTINGS");
+    CHECK(link_settings(&v) && v == LINK_SETTINGS_NTSC, "SETTINGS");
     CHECK(read_reg(LINK_REG_EVENTS) == 0, "EVENTS untouched by SETTINGS");
 }
 
