@@ -18,7 +18,7 @@
 // original board.
 //
 // The keys come from board_set_keys(): the bench's serial link for now, the
-// USB keyboard later (#12).
+// USB keyboard later (#12). Its RESTORE key works already (#92).
 
 #include "board.h"
 
@@ -180,21 +180,43 @@ bool board_set_keys(uint64_t keys) {
 
 uint64_t board_keys(void) { return matrix[matrix_next].keys; }
 
-// RESTORE (#92): ~NMI low for 20 us, the length of the original one-shot's
-// pulse, once per press. Not if something else holds ~NMI low already: the
-// 6510 would see no falling edge, as on the original board (main board
-// README, "RESTORE").
-bool board_restore(void) {
+// RESTORE (#92, restore.h): ~NMI low for 20 us, the length of the original
+// one-shot's pulse, once per press. Open drain: only the output enable
+// changes. From flash, as a press is rare: the watcher's hook only looks at
+// board_restore_busy() otherwise. In RAM it would move the bus loop.
+restore_t board_restore_data;
+
+void board_restore_press(void) { restore_press(&board_restore_data); }
+
+uint32_t board_restore_turn(void) {
     const uint32_t pin = 1u << CIA1_GPIO_NMI;
-    const uint32_t irqs = save_and_disable_interrupts();
-    const bool free = (sio_hw->gpio_in & pin) != 0;
-    if (free) {
+    const bool was_low = board_restore_data.low;
+    const uint32_t wait = restore_turn(&board_restore_data, time_us_32(), (sio_hw->gpio_in & pin) != 0);
+    if (board_restore_data.low && !was_low) {
         sio_hw->gpio_oe_set = pin;
-        busy_wait_us_32(20);
+    } else if (!board_restore_data.low && was_low) {
         sio_hw->gpio_oe_clr = pin;
     }
+    return wait;
+}
+
+void board_restore_finish(void) {
+    const uint32_t irqs = save_and_disable_interrupts();
+    while (board_restore_data.low) {
+        board_restore_turn();
+    }
     restore_interrupts(irqs);
-    return free;
+}
+
+bool board_restore(void) {
+    board_restore_finish();
+    const uint32_t irqs = save_and_disable_interrupts();
+    board_restore_press();
+    board_restore_turn();
+    const bool pulse = board_restore_data.low;
+    board_restore_finish();
+    restore_interrupts(irqs);
+    return pulse;
 }
 
 #define IN_MASK (LINES << LINE0)

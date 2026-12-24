@@ -46,7 +46,7 @@ static volatile uint32_t cia_bus_tod_edges;
 volatile bool cia_bus_tod_pin;
 volatile uint32_t __scratch_y("cia_watch_data") cia_bus_poll_run_us = 1000000;
 #if CIA_WATCH_HOOK
-void (*volatile __scratch_y("cia_watch_data") cia_bus_watch_hook)(void);
+uint32_t (*volatile __scratch_y("cia_watch_data") cia_bus_watch_hook)(void);
 volatile uint32_t __scratch_y("cia_watch_data") cia_bus_hook_us = 1000;
 bool (*volatile __scratch_y("cia_watch_data") cia_bus_watch_fast)(void);
 volatile uint32_t __scratch_y("cia_watch_data") cia_bus_fast_low_hi;
@@ -489,7 +489,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     // effect at the next call.
     bool (*const fast)(void) = cia_bus_watch_fast;
     const uint32_t fast_low_hi = cia_bus_fast_low_hi;
-    void (*const hook)(void) = cia_bus_watch_hook;
+    uint32_t (*const hook)(void) = cia_bus_watch_hook;
     const uint32_t hook_us = cia_bus_hook_us;
     bool fast_busy = true;  // a STOP may have come since the last call: SCL is high after it
 #endif
@@ -556,8 +556,8 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
             // up to 300 ns before this rise is in the image already, and
             // one made from now on counts for the next cycle's read, so
             // the hook has the rest of the cycle before it is late.
-            t_hook = now;
-            hook();
+            const uint32_t wait = hook();
+            t_hook = wait ? now + wait - hook_us : now;
 #endif
         } else if (now - t_beat >= 500000u) {
             t_beat = now;
