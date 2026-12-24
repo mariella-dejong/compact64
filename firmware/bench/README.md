@@ -679,27 +679,28 @@ In U1401 mode:
 [`ice40-loader/`](ice40-loader) loads U301's configuration (`u301.bin`) into
 an iCE40HX1K over slave SPI from a WeAct RP2350B board, with the
 `Compact64Ice40` library that the supervisor will use (#86), and reports
-`CDONE` and the timing. It is for the iCE40 test board (#225), which has
-U301's chip and the same configuration pins. Not tried on hardware yet: the
-test board does not exist.
+`CDONE` and the timing. It is for the iCE40 test board (#271, next section),
+which has U301's chip and the same configuration pins. Not tried on hardware
+yet: the test board has not been made.
 
 The sketch uses the supervisor's GPIOs, so the library runs with the same
 pins and the same SPI block (SPI1) as on the main board:
 
 | WeAct GPIO | Signal | iCE40 pin (VQ100) | Direction | Notes |
 | ---------- | ------ | ----------------- | --------- | ----- |
-| 20 | `PLA_RESET` | 44 (`CRESET_B`) | to the iCE40 | The test board needs a pull-down (4.7k, as R307) |
-| 31 | `PLA_CDONE` | 43 (`CDONE`) | from the iCE40 | The test board needs a pull-up to 3.3 V (10k, as R306); the WeAct pin has no pull |
+| 20 | `PLA_RESET` | 44 (`CRESET_B`) | to the iCE40 | The test board has a 4.7k pull-down (R5, as R307) |
+| 31 | `PLA_CDONE` | 43 (`CDONE`) | from the iCE40 | The test board has a 10k pull-up to 3.3 V (R6, as R306); the WeAct pin has no pull |
 | 45 | `PLA_SS` | 49 (`SPI_SS`) | to the iCE40 | Driven as a GPIO |
 | 46 | `PLA_SCK` | 48 (`SPI_SCK`) | to the iCE40 | SPI1 SCK, 18.75 MHz by default |
 | 47 | `PLA_SDI` | 46 (`SPI_SI`) | to the iCE40 | SPI1 TX |
 | 44 | `PLA_SDO` | 45 (`SPI_SO`) | from the iCE40 | Only read as a diagnostic, with the pin's pull-down |
 | 14 | `PLA_ENABLE` | 90 (`GBIN0`) | to the iCE40 | Low until `enable 1` |
 
-Connect at least two grounds, keep the SPI wires short (under 10 cm), and
-power the test board's 3.3 V from its own supply or from the WeAct board's
-3V3 pin, not both. The iCE40 is not 5 V tolerant. The header pinout of the
-test board is not fixed yet (#225); this table gives the signals.
+Connect the WeAct board to the test board's configuration headers J5 to J8
+with the bench ribbon cables, GPIOn to GPIOn, and keep the cables short. JP1
+on the test board chooses its 3.3 V: its own USB-C supply or the WeAct
+board's 3V3 pin. The iCE40 is not 5 V tolerant. The board's README has the
+pinout and the order in which to power the boards.
 
 Build and upload; `build.sh` embeds `u301.bin`, from `U301_BIN` or built
 with the OSS CAD Suite (`../README.md`):
@@ -746,3 +747,12 @@ What to check on the test board:
 - On a scope: `CRESET_B`, `SPI_SS`, `SPI_SCK` and `CDONE` follow the
   sequence in `libraries/Compact64Ice40/src/ice40_load.h`, and `SPI_SCK`
   does not pause during the image.
+
+## iCE40 test board
+
+U301, the iCE40HX1K that replaces the PLA, is tested on its own small board:
+[`hardware/bench-tools/ice40-test-board`](../../hardware/bench-tools/ice40-test-board)
+(#271). It has U301's chip on U301's pins, a configuration side for the
+board that runs the iCE40 loader (#232) with the supervisor's GPIO numbers,
+and an exerciser side with the bench cable pinout and the GPIO map of its
+README. Both sides use the bench ribbon cables, GPIOn to GPIOn.
