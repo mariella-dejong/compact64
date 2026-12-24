@@ -17,7 +17,8 @@ everything off (#111).
 | `edge_count.pio` | PIO edge counter for `PHI0` and `PHI2` (#50) |
 | `u1401_load.c`, `u1401_load.h` | Client of U1401's load registers: the direct RAM load of #97, in plain C |
 | `launch.c`, `launch.h` | The run flow and the launcher service of #97, in plain C |
-| `launch_hw.cpp`, `launch_hw.h` | Their I2C transport and the SD card on the board |
+| `launch_card.c`, `launch_card.h` | The SD card for them: start, mount, removal, and the watchdog meanwhile, in plain C |
+| `launch_hw.cpp`, `launch_hw.h` | The I2C transport and the card's bus on the board |
 
 Build it with `firmware/build.sh supervisor` (150 MHz; see
 [../README.md](../README.md)). The state machine has no Pico SDK calls, so
@@ -65,7 +66,10 @@ the inputs of U1201 to U1203 tolerate 3.3 V while `CAN+5V` is off.
 
 The hardware watchdog runs with a period of 500 ms and is fed once per pass
 of the main loop and before each attempt to program the clock synthesizer
-(up to about 210 ms each). If the main loop stops, the watchdog resets the
+(up to about 210 ms each). Starting an SD card can take longer than the
+period (up to 1 s, and up to 500 ms for a busy card), so every wait of the
+card driver on core 0 feeds it too; each of these waits has a limit. If the
+main loop stops, the watchdog resets the
 supervisor, which returns GPIO2 to its reset state and so switches the
 rails off (main board README, Input switch); the start-up then begins
 again from `boot`.
@@ -186,7 +190,7 @@ an old answer and an old `LNCH` that an earlier run left in RAM.
 
 **Hotkey.** The reset button held for 2 s starts the launcher. The press
 itself already gave the soft reset of #88; the launcher's own reset
-follows it. A key on the USB keyboard (#12) would need a status bit of
+follows it, 2 s after the press. A key on the USB keyboard (#12) would need a status bit of
 U1501 on the link (#229); not done yet.
 
 **Launcher service.** While the launcher runs, the supervisor reads U1401's
@@ -200,6 +204,16 @@ than 95 bytes are left out. Names are shown in PETSCII for the upper case
 character set: letters in capitals, `_` as PETSCII's underscore, anything
 else outside ASCII as `?`. The folder and the selection stay in the
 supervisor, so the next start of the launcher opens where the user was.
+
+A listing belongs to the card it was read from. When the card is taken out,
+or after a disk error (a card swapped faster than the 50 ms debounce time
+gives one), the card is unmounted and the next request starts it and reads
+the folder again. The launcher may still show the old page then, and the
+same index can be another program on the new card. So `OPEN`, `RUN` and
+`LOAD` are not carried out in that case; they are answered with the new
+page. If the new card does not have the folder or image, the launcher goes
+to the root.
+
 The service ends at `QUIT`, when the launcher's magic is gone, or at a
 soft reset. A `.tap` gives "TAP: USE THE DATASETTE" (#101).
 
@@ -235,7 +249,8 @@ registers 0x20 to 0x2F), little endian, as `u1401_load.h` defines it:
 The status is read every 16 chunks and after the last one. U1401's link
 handler runs in an interrupt and only records a COMMIT; its main loop
 checks the CRC-32 and copies, so a RAW commit reads WAITING for a moment
-before COMMITTED (the client reads the status up to 20 times).
+before COMMITTED (the client reads the status every 1 ms, for at most
+50 ms).
 
 **What is missing.** U1401's side of these registers (on #229's target)
 does not exist yet, nor have the I2C timings been measured (#229). Until
@@ -253,7 +268,7 @@ has run on a board.
 | `restart` | everything off, then a new start-up |
 | `pal`, `ntsc` | the standard for the next start-up |
 | `launch` | start the launcher (as the reset button held for 2 s) |
-| `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case |
+| `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error |
 
 `status` also prints a `launch` line: the service's state, the folder and
 image the launcher shows, the selection, runs, failures, requests, whether

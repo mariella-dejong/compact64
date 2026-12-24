@@ -3,7 +3,7 @@
 #
 # Host tests of the supervisor's start-up state machine
 # (firmware/supervisor/startup.c) against a model of the board, and of the
-# launcher's supervisor side (launch.c, u1401_load.c, #97).
+# launcher's supervisor side (launch.c, launch_card.c, u1401_load.c, #97).
 #   make        build and run the tests
 #   make V=1    also print the state machine's event log
 
@@ -13,6 +13,7 @@ CPPFLAGS += -I$(SV)
 
 SD := ../../../firmware/libraries/Compact64Sd/src
 SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $(SD)/c64sd_card.c \
+         $(SD)/c64sd_detect.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
 all: build/startup_test build/launch_test
@@ -24,9 +25,10 @@ build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h
 
 # The launcher's supervisor side (#97): launch.c and u1401_load.c against a
 # model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).
-build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/u1401_load.c $(SV)/u1401_load.h $(SDSRC) | build
+build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/launch_card.c $(SV)/launch_card.h \
+		../../sd/test/card_model.h $(SV)/u1401_load.c $(SV)/u1401_load.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
-		$(SV)/launch.c $(SV)/u1401_load.c $(SDSRC)
+		$(SV)/launch.c $(SV)/launch_card.c $(SV)/u1401_load.c $(SDSRC)
 
 build:
 	mkdir -p build

@@ -7,7 +7,8 @@
 // model of the C64's reset and boot, a stand-in for the 6502 launcher that
 // writes its requests into that RAM, and a FAT RAM disk with folders,
 // .prg, .d64, .t64 and .tap files (Compact64Sd, with the image builders of
-// tools/sd/test).
+// tools/sd/test). The card itself (launch_card.c) runs against the SD card
+// model of tools/sd/test, with slow cards and cards that are swapped.
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -16,9 +17,12 @@
 
 #include "c64media.h"
 #include "c64sd_disk.h"
+#include "c64sd_lock.h"
+#include "card_model.h"
 #include "fatfs/ff.h"
 #include "images.h"
 #include "launch.h"
+#include "launch_card.h"
 #include "u1401_load.h"
 
 static int checks, failures;
@@ -64,6 +68,8 @@ static struct {
     unsigned fail_at;           // fail transfer number n (0: none)
     bool never_ready;
     bool no_card;
+    uint32_t raw_ms;            // U1401's main loop is busy this long before a RAW commit
+    uint32_t t_raw;
     // Records
     unsigned transfers, chunks, chunks_before_run, raw_commits, commits;
     uint16_t raw_base[8];
@@ -138,7 +144,12 @@ static void model_tick(void) {
         m.state = UL_STATE_ERROR;
         m.error = UL_E_TIMEOUT;
     }
-    if (m.state == UL_STATE_WAITING) {
+    if (m.state == UL_STATE_WAITING && m.mode == UL_MODE_RAW) {
+        if (now - m.t_raw >= m.raw_ms) {
+            copy_in();
+            m.state = UL_STATE_COMMITTED;
+        }
+    } else if (m.state == UL_STATE_WAITING) {
         if (m.ready) {
             commit_now();
         } else if (now - m.t_commit > 5000) {
@@ -193,8 +204,9 @@ static void handle_cmd(const uint8_t *b, size_t n) {
                 m.raw_base[m.raw_commits % 8] = m.base;
                 m.raw_len[m.raw_commits % 8] = m.len;
                 m.raw_commits++;
-                copy_in();
-                m.state = UL_STATE_COMMITTED;
+                m.t_raw = now;
+                m.state = UL_STATE_WAITING;
+                model_tick();
             } else {
                 m.state = UL_STATE_WAITING;
                 m.t_commit = now;
@@ -316,7 +328,15 @@ static int link_write_read(void *ctx, uint8_t addr, const uint8_t *w, size_t wle
     return -1;
 }
 
-static const ul_link_t link = {link_write, link_write_read, NULL, UL_ADDR};
+static void link_wait_ms(void *ctx, uint32_t ms) {
+    (void)ctx;
+    for (; ms; ms--) {
+        now++;
+        model_tick();
+    }
+}
+
+static const ul_link_t link = {link_write, link_write_read, NULL, UL_ADDR, link_wait_ms};
 
 // ---- The card -----------------------------------------------------------------------
 
@@ -507,6 +527,15 @@ static void test_client(void) {
     CHECK(ul_write_raw(&link, 7, 0x4000, data, sizeof(data), &st) == UL_OK, "a raw write");
     CHECK(!memcmp(&m.ram[0x4000], data, sizeof(data)) && st.state == UL_STATE_COMMITTED, "lands in RAM");
     CHECK(m.chunks == 4, "in 4 chunks: %u", m.chunks);
+    // U1401's main loop is busy for a while before it copies.
+    m.raw_ms = 40;
+    data[0] ^= 0xFF;
+    CHECK(ul_write_raw(&link, 8, 0x4000, data, sizeof(data), &st) == UL_OK && m.ram[0x4000] == data[0],
+          "a raw write that U1401 finishes after 40 ms");
+    m.raw_ms = 1000;
+    const uint32_t t0 = now;
+    CHECK(ul_write_raw(&link, 9, 0x4000, data, sizeof(data), &st) == UL_ERR_REFUSED && now - t0 <= UL_RAW_WAIT_MS,
+          "one that it never finishes: given up after %u ms", now - t0);
     // A wrong argument never reaches the bus.
     CHECK(ul_begin(&link, 1, 0xFF00, 0x200) == UL_ERR_ARGS, "past $FFFF");
     CHECK(ul_peek(&link, 0, data, 65) == UL_ERR_ARGS, "peek too long");
@@ -589,7 +618,38 @@ static void test_run(void) {
           "no such file in the image: %s", l.error_text);
     CHECK(!launch_run_path(&l, "/missing.prg", NULL, false, now) && !strcmp(l.error_text, "NOT FOUND"),
           "no such file: %s", l.error_text);
+    CHECK(!launch_run_path(&l, "/Games/disk.d64", NULL, false, now) &&
+              !strcmp(l.error_text, "NAME A FILE IN THE IMAGE"),
+          "an image without a file name: %s", l.error_text);
+    CHECK(!launch_run_path(&l, "/Games/tape.t64", "", false, now) &&
+              !strcmp(l.error_text, "NAME A FILE IN THE IMAGE"),
+          "an image with an empty file name: %s", l.error_text);
     CHECK(m.resets == 0, "and no reset for those");
+
+    // The arguments of `run`: the image ends at the first .d64 or .t64
+    // before a space, whatever dots the file's name has.
+    const struct {
+        const char *line, *image, *file;
+    } splits[] = {
+        {"disk.d64 v1.2 demo", "disk.d64", "v1.2 demo"}, {"/a.b/TAPE.T64 one", "/a.b/TAPE.T64", "one"},
+        {"disk.d64", "disk.d64", NULL},                  {"/my game.prg", "/my game.prg", NULL},
+        {"disk.d64 ", "disk.d64", ""},                   {"x.d6", "x.d6", NULL},
+    };
+    for (unsigned i = 0; i < sizeof(splits) / sizeof(splits[0]); i++) {
+        char line[40];
+        strcpy(line, splits[i].line);
+        const char *file = launch_split_image(line);
+        CHECK(!strcmp(line, splits[i].image) &&
+                  (splits[i].file ? file && !strcmp(file, splits[i].file) : file == NULL),
+              "split \"%s\": \"%s\", \"%s\"", splits[i].line, line, file ? file : "(none)");
+    }
+
+    // Session numbers go round without 0.
+    model_reset();
+    l.session = 255;
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now) && l.session == 1, "the session after 255: %u",
+          l.session);
+    CHECK(run_until_state(LAUNCH_IDLE, 10000), "done");
 
     // Faults: nothing reaches the C64's RAM.
     static uint8_t before[65536];
@@ -722,6 +782,11 @@ static void test_launcher(void) {
     service_reset();
     fill(fake_launcher, sizeof(fake_launcher), 77);
     start_launcher();
+    // The launcher's magic is there before its first request (it draws the
+    // screen in between): nothing to answer yet.
+    run_ms(100);
+    CHECK(l.state == LAUNCH_SERVE && l.requests == 0 && !l.error_text[0], "no request yet: %u \"%s\"", l.requests,
+          l.error_text);
 
     char t[40], name[40];
     unsigned kind, size;
@@ -892,6 +957,223 @@ static void test_hotkey(void) {
     CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
 }
 
+// ---- Tests of the card: slow cards, and another card in the slot ---------------------
+
+static card_model_t slot;       // the card in the slot
+static card_model_t cards[2];   // the two cards; only their memory counts while they are out
+static bool in_slot;
+static launch_card_t lcard;
+static uint32_t fed_ms, worst_gap;  // watchdog, in the card model's time
+
+static bool slot_card_in(void) {
+    return in_slot;
+}
+
+static uint32_t slot_ms(void) {
+    return (uint32_t)(slot.ns / 1000000u);
+}
+
+static void feed(void) {
+    const uint32_t gap = slot_ms() - fed_ms;
+    worst_gap = gap > worst_gap ? gap : worst_gap;
+    fed_ms = slot_ms();
+}
+
+static void feed_hook(void *ctx) {
+    (void)ctx;
+    feed();
+}
+
+static FRESULT slot_mount(void *ctx) {
+    (void)ctx;
+    return launch_card_mount(&lcard);
+}
+
+static void slot_failed(void *ctx) {
+    (void)ctx;
+    launch_card_drop(&lcard);
+}
+
+static uint32_t slot_generation(void *ctx) {
+    (void)ctx;
+    return lcard.generation;
+}
+
+// Card i into the slot: it knows nothing of what the last card was told.
+static void insert(unsigned i) {
+    const uint64_t ns = slot.ns;
+    const uint32_t hz = slot.hz;
+    slot = cards[i];
+    slot.ns = ns;
+    slot.hz = hz;
+    in_slot = true;
+}
+
+static void take_out(void) {
+    slot.kind = MODEL_NONE;
+    in_slot = false;
+}
+
+// The main loop, with the card detect.
+static void loop_ms(uint32_t ms) {
+    for (uint32_t i = 0; i < ms; i++) {
+        launch_card_poll(&lcard, now);
+        run_ms(1);
+    }
+}
+
+static void test_card(void) {
+    c64sd_bus_t bus;
+    static BYTE work[FF_MAX_SS * 8];
+    const MKFS_PARM opt = {FM_FAT, 0, 0, 0, 0};
+    // Two cards: the folder /Games is on both, with other files; the image
+    // A.D64 is on both, with other contents.
+    f_unmount("");
+    for (unsigned i = 0; i < 2; i++) {
+        model_init(&cards[i], &bus, MODEL_SDHC, 16384);
+        ramdisk_t raw = {cards[i].mem, cards[i].blocks};
+        c64sd_blockdev_t d = {&raw, NULL, rd_read, rd_write, rd_blocks, false};
+        c64sd_disk_attach(&d);
+        CHECK(f_mkfs("", &opt, work, sizeof(work)) == FR_OK && f_mount(&fs, "", 1) == FR_OK, "format card %u", i);
+        f_mkdir("/Games");
+        put(i ? "/Games/aa other.prg" : "/Games/basic.prg", i ? high_prg : basic_prg, i ? high_len : basic_len);
+        d64b_t b;
+        d64b_init(&b, 35, 0);
+        d64b_add(&b, i ? "SECOND" : "FIRST", 0x82, d64_files[i ? 2 : 0], i ? 1200 : 3000);
+        put("/Games/z.d64", b.data, b.size);
+        free(b.data);
+        if (!i) {
+            f_mkdir("/Only here");
+            put("/Only here/x.prg", high_prg, high_len);
+        }
+        f_unmount("");
+    }
+    c64sd_disk_attach(NULL);
+    model_init(&slot, &bus, MODEL_NONE, 1024);
+    free(slot.mem);
+    launch_card_init(&lcard, &bus, slot_card_in, feed);
+
+    model_reset();
+    service_reset();
+    l.cfg.mount = slot_mount;
+    l.cfg.card_failed = slot_failed;
+    l.cfg.card_generation = slot_generation;
+    l.cfg.keepalive = feed_hook;
+
+    // A card that takes 0.9 s to start (the specification allows 1 s): the
+    // watchdog (500 ms, hw.h) is fed all the way.
+    insert(0);
+    slot.ready_after = 2200;
+    loop_ms(100);
+    fed_ms = slot_ms();
+    worst_gap = 0;
+    uint32_t t0 = slot_ms();
+    CHECK(launch_run_path(&l, "/Games/basic.prg", NULL, false, now), "a slow card: %s", l.error_text);
+    feed();
+    CHECK(slot_ms() - t0 > 600 && slot_ms() - t0 < 1500, "it takes %u ms", slot_ms() - t0);
+    CHECK(worst_gap < 50, "the watchdog waits at most %u ms", worst_gap);
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !memcmp(&m.ram[0x0801], basic_prg + 2, basic_len - 2), "it runs");
+
+    // One that never starts, and one that holds the data line low.
+    for (unsigned i = 0; i < 2; i++) {
+        take_out();
+        loop_ms(100);
+        insert(0);
+        slot.never_ready = i == 0;
+        worst_gap = 0;
+        fed_ms = t0 = slot_ms();
+        if (i) {
+            CHECK(launch_card_mount(&lcard) == FR_OK, "mounted");
+            slot.stuck_busy = true;
+        }
+        CHECK(!launch_run_path(&l, "/Games/basic.prg", NULL, false, now) && !strcmp(l.error_text, "NO CARD"),
+              "a dead card: %s", l.error_text);
+        feed();
+        CHECK(slot_ms() - t0 >= 500, "it takes %u ms", slot_ms() - t0);
+        CHECK(worst_gap < 50, "the watchdog waits at most %u ms", worst_gap);
+    }
+    CHECK(!lcard.mounted, "a card with a disk error is started again at the next use");
+
+    // The launcher shows /Games of the first card.
+    take_out();
+    loop_ms(100);
+    insert(0);
+    loop_ms(100);
+    start_launcher();
+    char t[40];
+    int i;
+    CHECK(ask(1, 0xFFFF) && (i = find("GAMES")) >= 0 && ask(2, (uint16_t)i) && find("BASIC.PRG") == 0, "card 1");
+    // The other card, with the card detect: the first entry is another
+    // program now, so RUN gets the new page and runs nothing.
+    take_out();
+    loop_ms(100);
+    CHECK(ask(4, 0) && r8(1) == 1, "RUN without a card is an error");
+    insert(1);
+    loop_ms(100);
+    unsigned resets = m.resets;
+    CHECK(ask(4, 0) && r8(1) == 0 && find("AA OTHER.PRG") == 0 && find("BASIC.PRG") < 0, "RUN gets the new page");
+    CHECK(m.resets == resets && l.state == LAUNCH_SERVE, "and starts nothing");
+    // Paging lists the new card too.
+    take_out();
+    loop_ms(100);
+    insert(0);
+    loop_ms(100);
+    CHECK(ask(1, 0) && r8(1) == 0 && find("BASIC.PRG") == 0, "LIST after a change");
+    // While the other core has the card's lock, a removal cannot unmount
+    // yet; the card that is in at the next use is still started afresh.
+    launch_card_t *const c = &lcard;
+    take_out();
+    c->removed = true;  // as launch_card_poll() leaves it without the lock
+    c->generation++;
+    insert(1);
+    CHECK(c->mounted && ask(1, 0) && r8(1) == 0 && find("AA OTHER.PRG") == 0, "a removal that was not unmounted yet");
+
+    // An image of the same name on the other card.
+    CHECK((i = find("Z.D64")) >= 0 && ask(2, (uint16_t)i) && find("SECOND") == 0, "in the image");
+    take_out();
+    loop_ms(100);
+    insert(0);
+    loop_ms(100);
+    CHECK(ask(5, 0) && r8(1) == 0 && find("FIRST") == 0 && m.resets == resets, "LOAD gets the image's new page");
+    // A swap that the card detect does not see: the first read fails, the
+    // next request starts the new card.
+    insert(1);
+    CHECK(ask(5, 0) && r8(1) == 1, "a fast swap: an error first");
+    CHECK(ask(5, 0) && r8(1) == 0 && find("SECOND") == 0 && m.resets == resets, "then the new page");
+    CHECK(ask(3, 0) && find("AA OTHER.PRG") == 0, "BACK");
+    // The same while a folder is opened: the page kept is the old card's.
+    CHECK((i = find("Z.D64")) >= 0, "Z.D64");
+    insert(0);
+    CHECK(ask(2, (uint16_t)i) && r8(1) == 1, "OPEN after a fast swap: an error");
+    CHECK(ask(4, 0) && r8(1) == 0 && find("BASIC.PRG") == 0 && m.resets == resets, "RUN gets the new page");
+
+    // A folder that the other card does not have: its root.
+    CHECK(ask(3, 0) && (i = find("ONLY HERE")) >= 0 && ask(2, (uint16_t)i) && find("X.PRG") == 0, "/Only here");
+    take_out();
+    loop_ms(100);
+    insert(1);
+    loop_ms(100);
+    CHECK(ask(1, 0) && r8(1) == 0, "LIST");
+    title(t);
+    CHECK(!strcmp(t, "/") && find("GAMES") == 0, "the root of the other card: %s", t);
+
+    // The entry of a page that is current still runs.
+    CHECK(ask(2, 0) && find("AA OTHER.PRG") == 0, "/Games");
+    lseq++;
+    m.ram[LAUNCH_MB_REQ + 1] = 4;
+    m.ram[LAUNCH_MB_REQ + 2] = m.ram[LAUNCH_MB_REQ + 3] = 0;
+    m.ram[LAUNCH_MB_REQ] = lseq;
+    CHECK(run_until_state(LAUNCH_RESET, 200) && run_until_state(LAUNCH_IDLE, 10000) &&
+              !memcmp(&m.ram[0xC000], high_prg + 2, high_len - 2),
+          "RUN");
+
+    f_unmount("");
+    free(cards[0].mem);
+    free(cards[1].mem);
+    c64sd_disk_attach(&dev);
+    CHECK(f_mount(&fs, "", 1) == FR_OK, "the RAM disk again");
+}
+
 static void test_petscii(void) {
     uint8_t out[12];
     launch_petscii(out, "Ab_9\xc3\xa9~x", 10);
@@ -906,7 +1188,8 @@ int main(int argc, char **argv) {
         void (*fn)(void);
     } tests[] = {
         {"CRC", test_crc},           {"load client", test_client}, {"run flow", test_run},
-        {"launcher service", test_launcher}, {"hotkey", test_hotkey},  {"PETSCII names", test_petscii},
+        {"launcher service", test_launcher}, {"hotkey", test_hotkey},  {"card", test_card},
+         {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;
