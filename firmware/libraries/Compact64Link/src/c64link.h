@@ -49,7 +49,11 @@
 //   0x1F SINK      w   block: LINK_SINK_LEN bytes whose sum is 0 mod 256, for
 //                      tests of long writes (the bench, the supervisor's
 //                      self-test)
-//   0x20 to 0x2F       reserved for #97 (bulk load, U1401 only)
+//   0x20 to 0x2F       block registers of U1401 (link_config_t.bulk):
+//                      0x20 to 0x27 are for the bulk load (#97)
+//   0x28 ROMS      r   block, U1401 only: its ROM images (#52), LINK_ROMS_LEN
+//                      bytes: LINK_ROMS_... flags, the flags inverted, and
+//                      the first 8 bytes of the SHA-256 of all three images
 //
 // Other registers read as 0xFF. A write to a register that does not exist
 // or cannot be written is ACKed but dropped, and sets ERROR: RP2350's I2C
@@ -98,6 +102,7 @@ extern "C" {
 #define LINK_REG_SINK 0x1F
 #define LINK_REG_BULK_FIRST 0x20  // #97
 #define LINK_REG_BULK_LAST 0x2F
+#define LINK_REG_ROMS 0x28  // #52
 
 #define LINK_ID 0xC6
 #define LINK_PROTOCOL 1
@@ -110,6 +115,14 @@ extern "C" {
 #define LINK_STATUS_READY 0x01u
 #define LINK_STATUS_PHI2 0x02u
 #define LINK_STATUS_TAKEN 0x04u
+#define LINK_ROMS_LEN 10u
+#define LINK_ROMS_BASIC 0x01u  // the image is there and its checksum is right
+#define LINK_ROMS_KERNAL 0x02u
+#define LINK_ROMS_CHAR 0x04u
+#define LINK_ROMS_ALL 0x07u
+#define LINK_ROMS_STUB_BASIC 0x10u  // it is a stub of rom_image.py
+#define LINK_ROMS_STUB_KERNAL 0x20u
+#define LINK_ROMS_STUB_CHAR 0x40u
 #define LINK_SETTINGS_NTSC 0x01u
 #define LINK_EVENT_HOTKEY 0x01u  // the launcher hotkey (firmware/cia/launch_hotkey.h)
 

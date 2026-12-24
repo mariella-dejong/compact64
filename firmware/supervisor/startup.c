@@ -571,12 +571,13 @@ static void step_state(sv_t *sv, uint32_t now) {
             fault(sv, (sv_error_t)(SV_ERR_U1401_READY + (which ? which - 1 : 0)), now);
             break;
         }
-        if ((c->run_mask & SV_RUN_U1401) && sv_hw_rom_check(&which) == SV_FAIL) {
-            fault(sv, (sv_error_t)(SV_ERR_ROM_BASIC + (which ? which - 1 : 0)), now);
-            break;
-        }
+        // The version first: an older U1401 cannot answer the ROM check.
         if (sv_hw_version_check(c->run_mask, &which) == SV_FAIL) {
             fault(sv, (sv_error_t)(SV_ERR_U1401_VERSION + (which ? which - 1 : 0)), now);
+            break;
+        }
+        if ((c->run_mask & SV_RUN_U1401) && sv_hw_rom_check(&which) == SV_FAIL) {
+            fault(sv, which ? (sv_error_t)(SV_ERR_ROM_BASIC + which - 1) : SV_ERR_U1401_READY, now);
             break;
         }
         enter(sv, SV_CLOCK_CHECK, now);

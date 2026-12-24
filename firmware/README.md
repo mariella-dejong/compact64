@@ -59,6 +59,7 @@ BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 firmware/build.sh clocksynth                # the clock synthesizer example
 BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
+FREQ=300 firmware/build.sh u1401-board     # U1401's board build, stub ROM images
 firmware/build.sh supervisor                # the supervisor U1301
 firmware/build.sh supervisor-drive          # ... with the virtual drive (#99)
 make -C tools/supervisor/test               # its start-up, drive and settings, on the host
@@ -241,7 +242,9 @@ loop (`INC $D020`) and the stub character ROM draws a box for every
 character, so that a first board shows signs of life without any ROM image.
 RAM and colour RAM start at zero. `info` reports the ROM ID (the first 16
 hex digits of the SHA-256) and which parts are stubs. Loading the images
-from the EEPROM U1403 comes later (#52, #229).
+from the EEPROM U1403 comes later (#52). At start, U1401 checks the three
+parts in RAM against the CRC-32 of the build, and the supervisor reads the
+result over the I2C link before it lets the C64 start (#52).
 
 ```sh
 U1401_KERNAL=~/roms/bringup.bin FREQ=300 firmware/build.sh u1401-board
