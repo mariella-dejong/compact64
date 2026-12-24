@@ -13,6 +13,8 @@ contains the Pico SDK.
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
+| `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
+| `libraries/Compact64Load/` | U1401's side of the direct RAM load (#97) on the link's registers 0x20 to 0x23, see [Direct RAM load](#direct-ram-load); host tests in [`tools/load`](../tools/load/test/test_load.c) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
 | `libraries/Compact64Ice40/` | Loads an iCE40's configuration over slave SPI: the supervisor's loader for U301 (#86), see [Loading U301](#loading-u301) |
@@ -90,7 +92,8 @@ Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).
 `LINK=0` builds `u1401`, `cia1` or `cia2` without the supervisor's I2C
-link (#229), for comparisons. (The CIA builds need `-DCIA_LINK=1
+link (#229), for comparisons; `LOAD=0` builds `u1401` with the link but
+without the direct RAM load (#97). (The CIA builds need `-DCIA_LINK=1
 -DCIA_WATCH_HOOK=1` for the link, as the library reads the second too;
 `build.sh` sets both.)
 The port may be a link such as `/dev/serial/by-id/...`. U1401 and the CIA
@@ -116,6 +119,9 @@ folder of your sketchbook. For
 `libraries/Compact64Cia`, `libraries/Compact64Clock`, `libraries/Compact64Sd` and
 `libraries/Compact64Tape` into the `libraries` folder of your sketchbook. For
 `libraries/Compact64Link` into the `libraries` folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock`, `libraries/Compact64Link`,
+`libraries/Compact64Load` and `libraries/Compact64Sd` into the `libraries`
+folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch. `ice40-loader` needs
 the generated `u301_image.h`, so build it with `build.sh`.
@@ -408,6 +414,60 @@ lines alone.
 - **Not yet:** recording (`CASS_WRT`), and winding, rewinding or the
   counter from the launcher (#97); the supervisor starts a tape from its
   beginning.
+
+## Direct RAM load
+
+`libraries/Compact64Load` is U1401's side of the direct RAM load (#97): the
+supervisor writes a program into a 64 KB staging buffer on U1401 over the
+I2C link and commits it into the C64's RAM, at READY or at once. The
+protocol (registers 0x20 to 0x23, chunks with a CRC-16, a CRC-32 of the
+file, the start modes) is in
+[supervisor/README.md](supervisor/README.md#launcher-and-direct-ram-load-97);
+the supervisor's client is `supervisor/u1401_load.c`. None of it has run on
+hardware yet.
+
+- **Where it runs:** the link's block handlers, in I2C0's interrupt on core
+  0, check each chunk and copy it into the staging buffer; a COMMIT is only
+  recorded. `c64load_poll()` in core 0's main loop does the rest: the
+  CRC-32, the copy into `bus_ram` and the VIC-II's table
+  (`bus_poke_block()`, which runs from RAM), the timeouts and the READY
+  detector. All of the long work runs with interrupts on, so the link keeps
+  answering (WAITING) and never comes near the supervisor's 25 ms timeout;
+  commands and chunks that arrive while the staging buffer is in use are
+  dropped and counted (`refused`). The bench command `load` shows how long
+  the last and the longest commit took (`commit_us`, `copy_us`);
+  `loadstress` repeats the copy while the bench runs, or times whole
+  commits. Core 1's bus loop is unchanged: the
+  same code at the same address as without the load, and its accesses
+  have priority on the bus fabric.
+- **READY:** read from RAM every 10 ms, nothing on the bus is watched:
+  the cursor blinks (BLNSW $CC = 0), the keyboard buffer is empty (NDX $C6
+  = 0), the cursor is in column 0 (PNTR $D3) and the row above it (TBLX
+  $D6, screen at HIBASE $0288) starts with `READY.`, for 200 ms in a row.
+  An old READY left in RAM does not count: the detector must have seen it
+  go away since BEGIN, which the C64's reset does (RAMTAS clears pages 0
+  and 2). The supervisor resets the C64 for every load.
+- **The 6510 keeps running:** at READY it loops in the editor, which
+  writes only BLNSW ($CC) and $0292, and every 1/50 s (1/60 s) the
+  KERNAL's interrupt writes pages 0 to 3, the stack and the cursor's
+  screen bytes. A commit at READY therefore waits for the interrupt (the
+  jiffy clock at $A2 counts at its start) and copies 4 to 8 ms after it,
+  when the interrupt is over and the next one is at least 8 ms away, so
+  `copy_us_max` must stay below 8000; with
+  no interrupt for 100 ms it copies anyway. If the 6510 writes a byte at
+  the moment core 0 does, one of the two values wins and both copies
+  (`bus_ram`, the VIC-II's table) hold it: `bus_poke()` reads `bus_ram`
+  back until it stays.
+- **Commit:** as in the design on #97: never $0000/$0001; pages $04 up,
+  then $02 to $02FF and $0334 to $03FF, the vectors $0300 to $0333 last;
+  a read back of $0400 up, without the screen memory, where the cursor
+  flashes; then EAL, FA = 8, and for BASIC VARTAB and the
+  line links, and the keys (`RUN`, `SYS<n>`, Return) with NDX last.
+  TXTTAB must be $0801 and the keyboard buffer empty, or the load fails
+  with the RAM untouched.
+- **Memory:** 64 KB of staging buffer, so U1401's static RAM goes from
+  52 % to 64 % of 512 KB.
+- **Build:** on by default with the link; `LOAD=0` leaves it out.
 
 ## Continuous integration
 

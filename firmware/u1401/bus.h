@@ -49,6 +49,19 @@ extern volatile uint32_t bus_aec_settle;
 // of RAM, the character ROM table), after `fill`.
 void bus_rebuild_tables(void);
 
+// Writes one byte of RAM from core 0 (the direct RAM load, #97): bus_ram
+// and the VIC-II's table, as a 6510 write does. Core 1's bus loop is not
+// involved; its accesses take priority on the bus fabric. If the 6510
+// writes the same byte at the same moment, one of the two values wins, and
+// both copies hold that one (bus_poke reads bus_ram back until it stays).
+void bus_poke(uint32_t addr, uint8_t value);
+// The same for n bytes from src, from RAM so that no flash miss slows it.
+// It stops at $FFFF.
+void bus_poke_block(uint32_t addr, const uint8_t *src, uint32_t n);
+// Bytes where the VIC-II's table differs from bus_ram (a check for the
+// bench); `repair` copies bus_ram over them.
+uint32_t bus_vic_mismatches(bool repair);
+
 void bus_init_pins(void);
 void bus_set_sync_bypass(bool on);
 void bus_run(void);  // never returns

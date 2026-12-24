@@ -1,7 +1,9 @@
 # Compact 64 firmware: builds every sketch under firmware/ for both bench
 # boards and publishes the images as pipeline artifacts:
 #
-#   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
+#   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct;
+#                        its side of the direct RAM load (#97) is tested on
+#                        the host first (tools/load/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct, and CIA 1 with the USB keyboard host
 #                        (cia1-usbhost)
@@ -111,6 +113,8 @@ trigger:
       - tools/sd/**
       # The host test of the link and the launcher hotkey.
       - tools/link/**
+      # Host tests of U1401's side of the direct RAM load (Compact64Load).
+      - tools/load/**
 
 pr:
   branches:
@@ -140,6 +144,8 @@ pr:
       - tools/sd/**
       # The host test of the link and the launcher hotkey.
       - tools/link/**
+      # Host tests of U1401's side of the direct RAM load (Compact64Load).
+      - tools/load/**
 
 pool:
   name: linux-x64
@@ -325,6 +331,9 @@ stages:
               # the board (#48), and loading U301 in it with the u301.bin
               # that the firmware embeds (#257); a few seconds.
               make -C tools/supervisor/test U301_BIN="${U301_BIN}"
+              # U1401's side of the direct RAM load (#97) against the
+              # supervisor's client over a fake link.
+              make -C tools/load/test
             displayName: Run the host tests
 
           - bash: |

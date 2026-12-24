@@ -238,7 +238,33 @@ README timing notes, to be replaced by measurements on the prototype (#158).
 2 mA slow by default; the mask picks pins, bits 0 to 7 for D0 to D7 and 8 to
 11 for COLORD0 to COLORD3), `peek <addr>`, `regs` (PIO0 state machine
 registers), `link [clear]` (the I2C target's counters, #229; also in the CIA
-builds, with `link off|on` to stop and start serving it).
+builds, with `link off|on` to stop and start serving it). U1401 also has
+`load` (the direct RAM load's state and counters, #97), `loadstress` and
+`vicdiff`, for checking that a commit does not disturb the bus loop:
+
+- `loadstress ram [passes]` or `loadstress scratch [passes]` (default
+  100, 0 until `loadstress off`) runs passes of 64 KB on core 0, one pass
+  per turn of the main loop, so that the console stays free and `bench.py` can run with `--dut` meanwhile.
+  `ram` writes every byte of RAM back with its own value (`bus_poke_block`, as a commit copies); a
+  6510 write that lands between the read and the write of a byte is lost,
+  which a commit never does (it writes the file's bytes, it does not read
+  RAM first), so a few errors there are expected. `scratch` makes the same
+  memory traffic in the staging buffer and leaves RAM alone: errors with
+  `scratch` would mean that core 0's traffic slows core 1. `loadstress`
+  alone prints the mode, the passes and the longest pass.
+- `loadstress commit [passes]` times whole commits at READY, without a
+  supervisor: the file from `$0801` to `$FFFF` in BASIC mode, about 0.35 s
+  each. `load` then prints `commit_us` and `copy_us` (the last commit) and
+  `commit_us_max` and `copy_us_max`. `copy_us_max` must stay below 8000,
+  the quiet time after the KERNAL's interrupt. It changes RAM, so run it
+  with the exerciser idle, and `fill` afterwards.
+- `vicdiff [repair]` counts the bytes where the VIC-II's copy differs from
+  RAM, and with `repair` copies RAM over them.
+
+Run `bench.py` with `--dut` (or `fill` both sides with the same seed
+first): without it the exerciser starts from a fresh pattern while U1401
+keeps the RAM of the run before, and every byte written since reads as
+an error.
 
 ## Board under test firmware
 
