@@ -251,7 +251,9 @@ and `PHI2` is not an input of U301.
 From `ice40/timing.txt`, pin to pin of U301, IceStorm model, I/O buffers of
 the iCE40 included. The board adds U303, U304 or U306 (about 1.5 to 6 ns)
 before U301, and U305 (the same) after it for `~VIC`, `~SID`, `~ROML`,
-`~ROMH`, `~I/O1`, `~I/O2`, `CAEC` and `RDY`.
+`~ROMH`, `~I/O1`, `~I/O2`, `CAEC` and `RDY`. The 1.5 to 6 ns are Nexperia's
+limits for the 74LVC244A at 3.0 V to 3.6 V, 50 pF and 500 Ohm, -40 to
++85 °C (1.5 ns minimum, 5.9 ns maximum, 2.9 ns typical; checked in #226).
 
 | Path | U301 | At the board, worst |
 | ---- | ---- | ------------------- |

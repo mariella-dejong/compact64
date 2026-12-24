@@ -9,11 +9,13 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, exerciser, cia1, cia2 or ice40-loader. cia1 and cia2
-# build the CIA controller firmware (firmware/cia) for U1501 or U1601 (#182).
-# ice40-loader is the bench sketch that loads U301's configuration into an
-# iCE40 (#86); it embeds u301.bin, which u301_image.py takes from U301_BIN
-# or builds with the OSS CAD Suite (OSS_CAD_SUITE), see README.md.
+# <sketch> is u1401, exerciser, cia1, cia2, clocksynth or ice40-loader.
+# cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
+# or U1601 (#182). clocksynth builds the example of the Compact64Clock
+# library, which programs the clock synthesizer (#156). ice40-loader is the
+# bench sketch that loads U301's configuration into an iCE40 (#86); it embeds
+# u301.bin, which u301_image.py takes from U301_BIN or builds with the OSS
+# CAD Suite (OSS_CAD_SUITE), see README.md.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -72,6 +74,11 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         unit=${1#cia}
         ;;
+    clocksynth)
+        # Example of the clock synthesizer library (#156), for the supervisor.
+        sketch=$here/libraries/Compact64Clock/examples/clocksynth
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     ice40-loader)
         # Bench loader for U301's iCE40 (#86), with u301.bin embedded.
         sketch=$here/bench/ice40-loader
@@ -79,7 +86,7 @@ case ${1:-} in
         u301=1
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|ice40-loader [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|ice40-loader [port]" >&2
         exit 2
         ;;
 esac
@@ -135,6 +142,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --build-path "$out/build" \
     --library "$here/libraries/Compact64Bus" \
     --library "$here/libraries/Compact64Cia" \
+    --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Ice40" \
     --output-dir "$out" "$sketch"
 

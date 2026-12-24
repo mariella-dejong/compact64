@@ -7,6 +7,10 @@
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
 #   ice40-loader-firmware  the bench loader for U301's iCE40 (#86), with
 #                        u301.bin embedded, RP2354B and WeAct
+#   (not published)      the example of the clock synthesizer library
+#                        Compact64Clock (#156), built so that the library
+#                        compiles; the build job also checks that its
+#                        generated register header matches the README
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job
@@ -41,6 +45,8 @@ trigger:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Generates the clock synthesizer's register header (Compact64Clock).
+      - tools/clock/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
 
@@ -55,6 +61,8 @@ pr:
       - tools/cia/third_party/chips/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
+      # Generates the clock synthesizer's register header (Compact64Clock).
+      - tools/clock/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
 
@@ -165,12 +173,20 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # The clock synthesizer's register values are generated from the
+              # Frequencies table of the main board README (#156, #227).
+              python3 tools/clock/si5351_check.py --quiet --check
+            displayName: Check the generated clock synthesizer header
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
               # build.sh target:board:clock in MHz (empty: the sketch's own)
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
+                      clocksynth:rp2354b: clocksynth:weact:
                       ice40-loader:rp2354b: ice40-loader:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
