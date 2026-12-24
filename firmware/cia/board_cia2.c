@@ -23,7 +23,7 @@
 #pragma GCC optimize("O3")
 
 const char board_name[] = "cia2";
-const unsigned board_heartbeat_gpio = 47;
+const unsigned board_heartbeat_gpio = 47;  // also in board.heartbeat_hi
 
 // Open-drain lines in GPIO0 to GPIO31 and GPIO32 to GPIO47. The VIC-II bank
 // (PA0, PA1) is the bank state machine's (below).
@@ -180,6 +180,7 @@ const cia_board_t board = {.pins = pins,
                            .pc_mask = 1u << CIA2_GPIO_PC,
                            .timer_togl = &sio_hw->gpio_hi_oe_togl,
                            .timer_shift = 14 - (33 - 32),
-                           .port_a = port_a};
+                           .port_a = port_a,
+                           .heartbeat_hi = 1u << (47 - 32)};
 
 #endif

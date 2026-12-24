@@ -109,6 +109,10 @@ typedef struct {
     // keeps the table of its VIC-II bank state machine with it, which sets
     // the bank lines itself when PHI2 falls (board_cia2.c).
     void (*port_a)(uint32_t pra, uint32_t ddra);
+    // The heartbeat LED, as a bit of SIO's gpio_hi registers (GPIO32 up), or
+    // 0 for none: cia_bus_watch_ports() toggles it every 500 ms, also while
+    // PHI2 runs.
+    uint32_t heartbeat_hi;
 } cia_board_t;
 
 typedef struct {
@@ -117,14 +121,27 @@ typedef struct {
     uint32_t overruns;  // checks that found cycle samples lost: the loop was too slow
     uint32_t missed;    // polls that found a read not driven (one or more): the loop was too late
     uint32_t lagging;   // passes that ended after the next cycle had begun
+    // Core 0: the longest time, in clocks, between two of its looks at the
+    // port pins while PHI2 ran (cia_bus_watch_ports()), not counting the
+    // look itself. Measured only in a build with CIA_BUS_AWAY 1, as the
+    // cycle counter's reads add to it; 0 otherwise.
+    uint32_t away;
 } cia_bus_stats_t;
 
 // Kept by core 0: cia_bus_poll() adds what core 1 counted since the last
 // call, and passes changed settings (cia_bus_irq_push_pull, cia_bus_tod_pin)
 // and lost samples on to the bus loop. cia_bus_watch_ports() calls it:
-// every CIA_BUS_POLL_US while the bus stands still, and every 10 ms while it
-// runs. The loop itself spends no time on either.
+// every CIA_BUS_POLL_US while the bus stands still, and every
+// cia_bus_poll_run_us (1 s) while it runs: often enough for core 1's 32-bit
+// counters, and a lost sample is rare. The loop itself spends no time on
+// either. In RAM, as core 0 calls it while it watches the port pins. The
+// bench sets cia_bus_poll_run_us lower to measure what a poll costs (DUT
+// command `watch`).
 #define CIA_BUS_POLL_US 250
+extern volatile uint32_t cia_bus_poll_run_us;
+#ifndef CIA_BUS_AWAY
+#define CIA_BUS_AWAY 0
+#endif
 // cia_bus_watch_ports(): the bus stands still after this long without a
 // pass of the loop: 10 cycles at the bench's slowest speed (20 %).
 #define CIA_BUS_IDLE_US 50
@@ -179,11 +196,14 @@ void cia_bus_run(cia_t *cia, const cia_board_t *board) __attribute__((noreturn))
 // Core 0, again and again once core 1 runs cia_bus_run(): watches the port
 // pins and puts what PRA and PRB read in the read driver's entry when they
 // change (#184); gives the TOD edges of cia_bus_tod_rate() and calls
-// cia_bus_poll(). Returns after `us` microseconds, or earlier when an
-// interrupt is pending and the bus stands still: interrupts wait while PHI2
-// runs, so that core 0 is not away when a port line changes. A read of PRA
-// or PRB shows the pins as they were at the last look.
-void cia_bus_watch_ports(const cia_board_t *board, uint32_t us);
+// cia_bus_poll(), and blinks the heartbeat. While PHI2 runs it does not
+// return, and interrupts wait, so that core 0 is never away when a port line
+// changes; only after `run_us` microseconds if that is not 0 (the bench, so
+// that its serial commands are answered even if PHI2 never stops). While
+// the bus stands still it returns after `us` microseconds, or earlier when
+// an interrupt is pending. A read of PRA or PRB shows the pins as they were
+// at the last look.
+void cia_bus_watch_ports(const cia_board_t *board, uint32_t us, uint32_t run_us);
 
 // Core 0: the registers at the end of a cycle, four to a word, register 4n
 // in bits 0 to 7 of word n. For debugging. False if PHI2 stands still.

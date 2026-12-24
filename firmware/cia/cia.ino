@@ -19,7 +19,9 @@
 // TOD reference from its crystal and leaves those three lines open drain, as
 // the board needs: ~IRQ is shared with the VIC-II and the expansion port.
 //
-// Core 0: serial commands, the TOD edges, heartbeat. Core 1: the bus loop.
+// Core 0: the port pins, the TOD edges and the heartbeat
+// (cia_bus_watch_ports()), and serial commands while PHI2 stands still.
+// Core 1: the bus loop.
 
 #include <Compact64Bus.h>
 #include <Compact64Cia.h>
@@ -39,6 +41,11 @@ static cia_model_t model = CIA_MODEL_6526;
 #else
 #define BENCH 0
 #endif
+
+// The longest core 0 stays in cia_bus_watch_ports() while PHI2 runs: 1 s on
+// the bench, so that it still answers if PHI2 never stops; on the board it
+// never leaves. DUT command `watch` sets it, to measure what leaving costs.
+static uint32_t watch_run_us = BENCH ? 1000000 : 0;
 
 // The TOD reference (#157): the mains frequency of the region, as on an
 // original board, 50 Hz for PAL and 60 Hz for NTSC; the chip divides it by
@@ -69,10 +76,10 @@ static void print_stats() {
     const uint32_t tod_given = cia_bus_tod_given();
     const uint32_t tod_last = cia_bus_tod_last_us();
     restore_interrupts(irqs);
-    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu tod_edges=%lu tod_last_us=%lu\n",
+    Serial.printf("stats cycles=%lu resets=%lu overruns=%lu missed=%lu lagging=%lu away=%lu tod_edges=%lu tod_last_us=%lu\n",
                   (unsigned long)cia_bus_stats.cycles, (unsigned long)cia_bus_stats.resets,
                   (unsigned long)cia_bus_stats.overruns, (unsigned long)cia_bus_stats.missed,
-                  (unsigned long)cia_bus_stats.lagging, (unsigned long)tod_given,
+                  (unsigned long)cia_bus_stats.lagging, (unsigned long)cia_bus_stats.away, (unsigned long)tod_given,
                   (unsigned long)tod_last);
 }
 
@@ -124,6 +131,17 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "serial") && arg) {
         cia_bus_serial_push_pull = !strcmp(arg, "pp");
         Serial.println("ok");
+    } else if (!strcmp(cmd, "watch") && arg) {
+        // watch RUN_US [POLL_US]: how long core 0 watches the port pins
+        // while PHI2 runs before it serves the serial port (0: until PHI2
+        // stops), and how often it calls cia_bus_poll() then.
+        const char *poll = strtok(nullptr, " \t");
+        watch_run_us = strtoul(arg, nullptr, 0);
+        if (poll) {
+            cia_bus_poll_run_us = strtoul(poll, nullptr, 0);
+        }
+        Serial.printf("watch run_us=%lu poll_us=%lu\n", (unsigned long)watch_run_us,
+                      (unsigned long)cia_bus_poll_run_us);
     } else if (!strcmp(cmd, "sync") && arg) {
         cia_bus_set_sync_bypass(!strcmp(arg, "bypass"));
         Serial.println("ok");
@@ -143,7 +161,7 @@ static void handle_command(char *line) {
         Serial.println(board_restore() ? "ok" : "error ~NMI low");
 #endif
     } else {
-        Serial.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp sync bypass|normal"
+        Serial.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] sync bypass|normal"
 #if CIA_UNIT == 1
                        " keys [hex] restore"
 #endif
@@ -161,10 +179,9 @@ void setup() {
 void loop() {
     static char line[96];
     static size_t len = 0;
-    static uint32_t last_beat = 0;
 
     if (core1_ready) {
-        cia_bus_watch_ports(&board, 100000);
+        cia_bus_watch_ports(&board, 100000, watch_run_us);
     }
     while (Serial.available()) {
         const int c = Serial.read();
@@ -177,10 +194,6 @@ void loop() {
         } else if (len < sizeof(line) - 1) {
             line[len++] = (char)c;
         }
-    }
-    if (core1_ready && millis() - last_beat >= 500) {
-        last_beat = millis();
-        gpio_xor_mask64(1ull << board_heartbeat_gpio);
     }
 }
 
