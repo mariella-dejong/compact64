@@ -8,6 +8,7 @@
 #include <c64link.h>
 #include <c64versions.h>
 #include <stdio.h>
+#include <string.h>
 
 const ct_unit_t ct_units[] = {
     {"u1401", SV_RUN_U1401, LINK_ADDR_U1401, LINK_UNIT_U1401, U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
@@ -17,7 +18,7 @@ const ct_unit_t ct_units[] = {
 #define UNITS (sizeof(ct_units) / sizeof(ct_units[0]))
 const unsigned ct_unit_count = UNITS;
 
-typedef enum { NO_ANSWER, WRONG_ID, WRONG_UNIT, NOT_READY, READY } answer_t;
+typedef enum { NOT_ASKED, NO_ANSWER, WRONG_ID, WRONG_UNIT, NOT_READY, READY } answer_t;
 
 static const char *const answers[] = {
     [NO_ANSWER] = "no answer",
@@ -51,6 +52,12 @@ sv_result_t ct_ready(const ct_link_t *l, uint8_t run, uint32_t now_ms, unsigned 
     static unsigned last_which;
     static bool waiting;
 
+    // The log starts afresh with each wait, so that it always says what is
+    // missing in this one: a new wait comes after a pass, or a while after
+    // the last question of one that its caller gave up.
+    if (!waiting || now_ms - t_last >= CT_NEW_WAIT_MS) {
+        memset(last, 0, sizeof(last));  // NOT_ASKED
+    }
     if (waiting && run == last_run && now_ms - t_last < CT_POLL_MS) {
         *which = last_which;
         return SV_PENDING;
