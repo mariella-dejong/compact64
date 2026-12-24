@@ -19,6 +19,7 @@ contains the Pico SDK.
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `libraries/Compact64Tape/` | The supervisor's virtual Datasette (#101): plays `.tap` images into the cassette port, see [Virtual Datasette](#virtual-datasette); host tests in [`tools/tape`](../tools/tape/README.md) |
 | `libraries/Compact64SdUsb/` | The SD card as a USB drive for a PC (#96), next to the USB serial console, see [SD card as a USB drive](#sd-card-as-a-usb-drive) |
+| `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
@@ -400,6 +401,15 @@ its `SHA256SUMS` and embeds it (`U301_BIN`), so the firmware only carries a
 tested `u301.bin`, and fails when the `cpld` job fails.
 It downloads the release once per agent (about 690 MB, checked against its
 SHA-256) and keeps it in the agent's tools directory.
+
+A third job, `launcher`, builds the C64-side launcher (#97) with `ca65` and
+`ld65` from a pinned cc65 release, runs its host test
+(`firmware/launcher/test`) and publishes `launcher.prg` and the C header
+`launcher.h` for the supervisor as the artifact `launcher`, see
+[launcher/README.md](launcher/README.md#building). cc65 has no Linux
+binaries, so the job builds the two tools from the release's source archive
+(checked against its SHA-256) once per agent and keeps them in the agent's
+tools directory; this needs a C compiler and `make` on the agent.
 
 ### Setting it up in Azure DevOps
 
