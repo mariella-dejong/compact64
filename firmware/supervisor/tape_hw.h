@@ -25,7 +25,7 @@ extern "C" {
 // they are not free, or when built with COMPACT64_DATASETTE=0
 // (Compact64Tape.h): then tape_hw() is NULL and the cassette lines stay
 // inputs.
-bool tape_hw_init(FRESULT (*mount)(void *ctx));
+bool tape_hw_init(FRESULT (*mount)(void *ctx), void (*card_failed)(void *ctx));
 // The deck's service, or NULL without one.
 sv_tape_t *tape_hw(void);
 // The video standard of the C64 (0 PAL, 1 NTSC): only the timing

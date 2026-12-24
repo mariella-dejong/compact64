@@ -38,9 +38,11 @@ typedef struct {
     uint32_t blocks;
 } ramdisk_t;
 
+static bool swapped;  // another card in the slot, not started: every access fails
+
 static bool rd_read(void *ctx, uint32_t lba, uint8_t *buf, uint32_t count) {
     ramdisk_t *d = ctx;
-    if (lba + count > d->blocks) {
+    if (swapped || lba + count > d->blocks) {
         return false;
     }
     memcpy(buf, d->mem + 512u * lba, 512u * count);
@@ -71,6 +73,11 @@ static FRESULT mount(void *ctx) {
     mounts++;
     return card_in ? FR_OK : FR_NOT_READY;
 }
+
+// As launch_card_drop() and the next mount: the card in the slot is started.
+static unsigned fails;
+static bool open_at_fail;
+static void card_failed(void *ctx);
 
 static void put(const char *path, const void *data, uint32_t len) {
     FIL f;
@@ -249,6 +256,15 @@ static void rig_init(void) {
 
 static sv_tape_t t;
 static char last_log[400];
+
+static void card_failed(void *ctx) {
+    (void)ctx;
+    fails++;
+    open_at_fail = t.open;
+    swapped = false;
+    f_unmount("");
+    (void)f_mount(&fs, "", 1);
+}
 static unsigned logs_motor, logs_end, logs_refused;
 
 static void log_line(void *ctx, const char *line) {
@@ -271,6 +287,7 @@ static void service_reset(void) {
     sv_tape_default_config(&cfg);
     cfg.deck = &r.deck;
     cfg.mount = mount;
+    cfg.card_failed = card_failed;
     cfg.log = log_line;
     sv_tape_init(&t, &cfg);
     card_in = true;
@@ -470,6 +487,33 @@ static void test_card_gone(void) {
     printf("card taken out while playing: PLAY released, the image closed\n");
 }
 
+// A card swapped faster than the card detect sees: the first access fails,
+// and the next one has a card that was started again.
+static void test_card_swapped(void) {
+    service_reset();
+    fails = 0;
+    CHECK(eq(sv_tape_insert(&t, "/Tapes/none.tap"), "NOT FOUND") && eq(sv_tape_insert(&t, "/Tapes/broken.tap"), "DAMAGED TAP FILE"));
+    CHECK(fails == 0);  // the card is fine
+    swapped = true;
+    CHECK(eq(sv_tape_insert(&t, "/Tapes/turbo.tap"), "NO CARD") && fails == 1 && !open_at_fail);
+    CHECK(sv_tape_insert(&t, "/Tapes/turbo.tap") == NULL && t.open);
+    // While it plays: the tape stops where the ring ends and comes out.
+    CHECK(sv_tape_play(&t) == NULL);
+    for (unsigned i = 0; i < 200; i++) {
+        pass();
+    }
+    swapped = true;
+    unsigned ms = 0;
+    while (r.deck.state == C64TAPE_PLAYING && ms++ < 5000) {
+        pass();
+    }
+    CHECK(fails == 2 && !open_at_fail && !t.open && r.deck.state == C64TAPE_EMPTY && !r.sense_driven);
+    CHECK(eq(t.error, "NO CARD"));
+    CHECK(sv_tape_insert(&t, "/Tapes/turbo.tap") == NULL && sv_tape_play(&t) == NULL);
+    (void)sv_tape_eject(&t);
+    printf("card swapped without the card detect: one error, then the new card is started\n");
+}
+
 static uint32_t sim_now_ms(void *ctx) {
     (void)ctx;
     return (uint32_t)(r.sim.cycle / (PIO_HZ / 1000u));
@@ -581,6 +625,7 @@ int main(int argc, char **argv) {
     test_errors();
     test_kernal_tape();
     test_card_gone();
+    test_card_swapped();
     test_flash_kernal();
     test_flash_turbo();
     pthread_mutex_lock(&hm);

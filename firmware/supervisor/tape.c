@@ -95,6 +95,27 @@ static void close_image(sv_tape_t *t) {
     t->last_state = C64TAPE_EMPTY;
 }
 
+// After an access to the image that failed: a disk error takes the tape out
+// and has the card started again at the next mount. The card's lock is
+// held. True if it was one.
+static bool check_card(sv_tape_t *t, FRESULT r) {
+    if (r != FR_DISK_ERR && r != FR_NOT_READY) {
+        return false;
+    }
+    close_image(t);
+    if (t->cfg.card_failed) {
+        t->cfg.card_failed(t->cfg.ctx);
+    }
+    return true;
+}
+
+static void log_stopped(sv_tape_t *t) {
+    const c64tape_deck_t *d = t->cfg.deck;
+    logf_(t, "tape stopped%s at counter=%03u underruns=%lu",
+          d->error ? ": read error" : d->at_end ? ": end of tape" : "", c64tape_position_counter(d),
+          (unsigned long)d->underruns);
+}
+
 const char *sv_tape_insert(sv_tape_t *t, const char *path) {
     t->error[0] = '\0';
     if (strlen(path) >= sizeof(t->path)) {
@@ -115,6 +136,9 @@ const char *sv_tape_insert(sv_tape_t *t, const char *path) {
                   : s == C64IMG_ERR_ARGS                       ? "NOT A TAP FILE"  // a folder, or not an image
                   : s == C64IMG_ERR_IO && t->img.fres != FR_OK ? fresult_text(t->img.fres)
                                                                : "DAMAGED TAP FILE";  // also version 3 and later
+            if (s == C64IMG_ERR_IO) {
+                (void)check_card(t, t->img.fres);
+            }
         } else if (t->img.kind != C64MEDIA_TAP) {
             c64media_image_close(&t->img);
             err = "NOT A TAP FILE";
@@ -157,7 +181,11 @@ const char *sv_tape_play(sv_tape_t *t) {
         return set_error(t, "CARD BUSY");
     }
     const c64tape_status_t s = c64tape_play(d);
+    const bool failed = s != C64TAPE_OK && s != C64TAPE_ERR_BUSY && check_card(t, t->img.fres);
     c64sd_unlock();
+    if (failed) {
+        return set_error(t, "NO CARD");
+    }
     if (s == C64TAPE_ERR_BUSY) {
         return set_error(t, "PLAY IS ALREADY PRESSED");
     }
@@ -206,6 +234,13 @@ void sv_tape_poll(sv_tape_t *t) {
     if (d->state == C64TAPE_PLAYING) {
         if (c64sd_lock_try()) {
             c64tape_poll(d, t->cfg.poll_edges);
+            if (d->state != C64TAPE_PLAYING && d->error != C64TAPE_OK) {
+                log_stopped(t);
+                t->last_state = d->state;
+                if (check_card(t, t->img.fres)) {
+                    (void)set_error(t, "NO CARD");
+                }
+            }
             c64sd_unlock();
             t->polls++;
         } else {
@@ -213,8 +248,7 @@ void sv_tape_poll(sv_tape_t *t) {
         }
     }
     if (t->last_state == C64TAPE_PLAYING && d->state != C64TAPE_PLAYING) {
-        logf_(t, "tape stopped%s at counter=%03u underruns=%lu", d->error ? ": read error" : d->at_end ? ": end of tape" : "",
-              c64tape_position_counter(d), (unsigned long)d->underruns);
+        log_stopped(t);
     }
     t->last_state = d->state;
     if (d->state == C64TAPE_PLAYING) {

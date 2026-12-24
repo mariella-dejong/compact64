@@ -3,7 +3,7 @@
 #
 # Host tests of the supervisor's start-up state machine
 # (firmware/supervisor/startup.c) against a model of the board, of the
-# launcher's supervisor side (launch.c, u1401_load.c, #97), and of the
+# launcher's supervisor side (launch.c, launch_card.c, u1401_load.c, #97), and of the
 # virtual Datasette (tape.c, #100) on the PIO model of tools/tape/test.
 #   make        build and run the tests
 #   make V=1    also print the state machine's event log
@@ -15,6 +15,7 @@ CPPFLAGS += -I$(SV)
 SD := ../../../firmware/libraries/Compact64Sd/src
 TAPE := ../../../firmware/libraries/Compact64Tape/src
 SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $(SD)/c64sd_card.c \
+         $(SD)/c64sd_detect.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
 all: build/startup_test build/launch_test build/tape_test
@@ -29,10 +30,11 @@ build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h
 # model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).
 # With the virtual Datasette (tape.c) on a port without timing: the .tap
 # entries of the launcher (#100).
-build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/u1401_load.c $(SV)/u1401_load.h \
+build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/launch_card.c $(SV)/launch_card.h \
+		../../sd/test/card_model.h $(SV)/u1401_load.c $(SV)/u1401_load.h \
 		$(SV)/tape.c $(SV)/tape.h $(TAPE)/c64tape.c $(TAPE)/c64tape.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I$(TAPE) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
-		$(SV)/launch.c $(SV)/u1401_load.c $(SV)/tape.c $(TAPE)/c64tape.c $(SDSRC)
+		$(SV)/launch.c $(SV)/launch_card.c $(SV)/u1401_load.c $(SV)/tape.c $(TAPE)/c64tape.c $(SDSRC)
 
 # The virtual Datasette (#100): tape.c and Compact64Tape on the PIO model
 # and the KERNAL loader model of tools/tape/test, .tap files on a FAT RAM disk.

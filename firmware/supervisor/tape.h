@@ -56,6 +56,11 @@ typedef struct {
     // The card, mounted. Called with the card's lock held; FR_OK if a file
     // system is there. NULL: always mounted.
     FRESULT (*mount)(void *ctx);
+    // The card gave a disk error (FR_DISK_ERR, FR_NOT_READY), for example
+    // because it was swapped faster than the card detect sees: unmount it, so
+    // that the next mount starts it again. Called with the lock held and the
+    // image closed. NULL: nothing.
+    void (*card_failed)(void *ctx);
     void (*log)(void *ctx, const char *line);
     uint32_t lock_ms;     // longest wait for the card's lock (200)
     uint32_t poll_edges;  // edges written per sv_tape_poll() at most (256)

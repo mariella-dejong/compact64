@@ -201,6 +201,11 @@ void sv_init(sv_t *sv, const sv_config_t *cfg) {
     sv->t_state = sv_hw_now_ms();
 }
 
+bool sv_button_held(const sv_t *sv) {
+    return sv->button &&
+           (sv->state == SV_RUNNING || sv->state == SV_SOFT_RESET || sv->state == SV_RELEASE_CHECK);
+}
+
 void sv_request_reset(sv_t *sv) {
     sv->reset_request = true;
 }
