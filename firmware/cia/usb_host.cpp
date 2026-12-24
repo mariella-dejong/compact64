@@ -66,7 +66,8 @@ static volatile bool __scratch_y("usb_host_data") running;
 static bool __scratch_y("usb_host_data") busy;  // the stack may have work without an interrupt
 static uint32_t __scratch_y("usb_host_data") busy_until;
 static uint32_t __scratch_y("usb_host_data") load_clocks, load_every, load_n;
-static launch_hotkey_t hotkey;
+static launch_hotkeys_t hotkeys;  // one state for each HID instance
+static_assert(CFG_TUH_HID <= LAUNCH_HOTKEY_INSTANCES, "launch_hotkey.h has too few instances");
 
 // The quick path looks only at the NVIC's pending bit of the controller's
 // interrupt, which is set while PRIMASK holds it off too, and is in the
@@ -241,9 +242,8 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
 }
 
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
-    if (tuh_hid_interface_protocol(dev_addr, instance) == HID_ITF_PROTOCOL_KEYBOARD) {
-        launch_hotkey_unplug(&hotkey);
-    }
+    (void)dev_addr;
+    launch_hotkeys_unplug(&hotkeys, instance);
     st.umounts++;
 }
 
@@ -252,7 +252,8 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
     st.last_len = (uint8_t)(len < sizeof(st.last) ? len : sizeof(st.last));
     memcpy(st.last, report, st.last_len);
     if (tuh_hid_interface_protocol(dev_addr, instance) == HID_ITF_PROTOCOL_KEYBOARD &&
-        tuh_hid_get_protocol(dev_addr, instance) == HID_PROTOCOL_BOOT && launch_hotkey_report(&hotkey, report, len)) {
+        tuh_hid_get_protocol(dev_addr, instance) == HID_PROTOCOL_BOOT &&
+        launch_hotkeys_report(&hotkeys, instance, report, len)) {
         st.hotkeys++;
 #if CIA_LINK
         link_set_event(LINK_EVENT_HOTKEY);

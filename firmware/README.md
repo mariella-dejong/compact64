@@ -46,7 +46,11 @@ and uploads are in [bench/README.md](bench/README.md), CIA 1's USB host).
 The core's Adafruit TinyUSB library warns in its own sources and in a
 header (`cdc_host.h`). Our files include it only through
 `cia/tinyusb.h`, which turns that header's warning off around the include.
-The pipeline ignores the library's own warnings and fails on any other.
+The warnings that remain, all in the library's own code, are listed in
+`warnings/cia1-usbhost.txt`. The pipeline compares each build with that list
+(`warnings/check.py`) and fails on any difference, so a new warning at a
+place in the library, for example from one of its macros that we use, is not
+hidden. A new version of the core needs a new list (`--update`).
 
 **Launcher hotkey.** `cia1-usbhost` watches the USB keyboard for **Alt + F12**
 (either Alt key) and sets bit 0 of the link's `EVENTS` register (0x09,
@@ -104,12 +108,14 @@ exerciser uses (`tools/cia/third_party/chips`), on the self-hosted `linux-x64`
 agents, with arduino-pico 6.3.2. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
-- runs the host test of the launcher hotkey and the link's `EVENTS`
-  register (`make -C tools/link/test`);
+- runs the host tests of the launcher hotkey and the link's `EVENTS`
+  register (`make -C tools/link/test`) and of the warning check
+  (`warnings/test.py`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1`, `cia2` and
   `cia1-usbhost`) at 300 MHz and the exerciser at 250 MHz, each for the
   RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on
-  any compiler warning outside the core's Adafruit TinyUSB library;
+  any compiler warning that is not in the sketch's list in `warnings/`
+  (only `cia1-usbhost` has one, for the core's Adafruit TinyUSB library);
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example

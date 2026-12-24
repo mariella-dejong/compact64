@@ -9,7 +9,10 @@
 // its 16-byte receive FIFO is full. So a late core 0 makes a transaction
 // slower but never loses a byte.
 //
-// Nothing runs from flash, so that core 0 does not wait on it.
+// link_service() and what it calls, and link_settings(), do not run from
+// flash, so that core 0 does not wait on it. The start and the calls that
+// are not on that path (link_set_status(), link_set_event(), link_stats(),
+// link_clear()) do.
 
 #include "c64link.h"
 

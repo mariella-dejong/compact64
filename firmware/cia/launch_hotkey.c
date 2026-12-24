@@ -36,3 +36,13 @@ bool launch_hotkey_report(launch_hotkey_t *h, const uint8_t *report, size_t len)
 void launch_hotkey_unplug(launch_hotkey_t *h) {
     h->down = false;
 }
+
+bool launch_hotkeys_report(launch_hotkeys_t *all, unsigned instance, const uint8_t *report, size_t len) {
+    return instance < LAUNCH_HOTKEY_INSTANCES && launch_hotkey_report(&all->h[instance], report, len);
+}
+
+void launch_hotkeys_unplug(launch_hotkeys_t *all, unsigned instance) {
+    if (instance < LAUNCH_HOTKEY_INSTANCES) {
+        launch_hotkey_unplug(&all->h[instance]);
+    }
+}

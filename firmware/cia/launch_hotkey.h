@@ -19,6 +19,10 @@
 // stop it. A report in the phantom state (error usages 0x01 to 0x03, too
 // many keys at once) is ignored: it says nothing about which keys are down.
 //
+// Several keyboards (a hub, or a keyboard with more than one keyboard
+// interface) each have their own state: Alt on one and F12 on another do not
+// make the hotkey, and a report from one does not end the press on another.
+//
 // Plain C without the Pico SDK or TinyUSB, for the host test in
 // tools/link/test.
 
@@ -47,6 +51,18 @@ void launch_hotkey_init(launch_hotkey_t *h);
 bool launch_hotkey_report(launch_hotkey_t *h, const uint8_t *report, size_t len);
 // The keyboard is gone: nothing is down any more.
 void launch_hotkey_unplug(launch_hotkey_t *h);
+
+// One state for each HID instance of the USB host (TinyUSB's index, below
+// CFG_TUH_HID; usb_host.cpp checks that there are enough). Starts as zeros.
+#define LAUNCH_HOTKEY_INSTANCES 12u
+
+typedef struct {
+    launch_hotkey_t h[LAUNCH_HOTKEY_INSTANCES];
+} launch_hotkeys_t;
+
+// The same for one instance; an instance that does not exist never fires.
+bool launch_hotkeys_report(launch_hotkeys_t *all, unsigned instance, const uint8_t *report, size_t len);
+void launch_hotkeys_unplug(launch_hotkeys_t *all, unsigned instance);
 
 #ifdef __cplusplus
 }
