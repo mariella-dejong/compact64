@@ -243,6 +243,7 @@ typedef struct {
     volatile bool board_changed;  // from core 0: cia_bus_board_changed()
     uint32_t levels_in_pins;      // the port output levels that pins() depends on (board->refresh())
     uint32_t timer_quick;         // PB6 and PB7 (levels) unless among those: outputs() takes them then
+    void (*outputs)(uint32_t, uint32_t);  // the board's
     uint32_t (*pins_fn)(uint32_t, uint32_t, uint32_t);  // board->pins, or ->pins_levels with levels_in_pins
     uint32_t port_a_given;  // PRA and DDRA bits 0 and 1 as last given to board->port_a, or ~0
 } loop_t;
@@ -259,10 +260,18 @@ static loop_t __scratch_x("cia") L;
 // The image also depends on DDRA, DDRB and the port output levels, which
 // core 1 changes. A pass that changes them writes the image itself, before
 // the ready flag (core 0 might be too late for a read in the next cycle),
-// from core 0's last look (P.pins). Then it posts them in P.state and rings:
-// a word in the SIO FIFO to core 0, which looks again with them. When the
-// FIFO is full, core 0 has words still to take, and reads P.state after
-// them.
+// from core 0's last look (P.pins). So both cores write the image. Each
+// first posts its own part (P.state or P.pins), then reads the other's,
+// writes the image, and looks once more whether the other's part is still
+// the same. So the last image written is always from the latest of both.
+// (No barriers: all of these are volatile accesses on the system bus of a
+// Cortex-M33, which does them in program order.)
+//
+// Only while pins() depends on the levels (L.levels_in_pins: keys pressed)
+// does core 0 have to look again after a change of them: then core 1 rings,
+// a word in the SIO FIFO to core 0. When the FIFO is full, core 0 has words
+// still to take, and reads P.state after them. A ring at any other time
+// would only keep core 0 from the pins.
 typedef struct {
     volatile uint32_t state;  // from core 1: the levels in bits 0 to 15, DDRA and DDRB above
     volatile uint32_t pins;   // from core 0: what pins() returned last (cia_bus_image())
@@ -477,15 +486,22 @@ void cia_bus_clear_stats(void) {
 }
 
 // ~RESET: the model, the port outputs, CNT, SP and ~PC as after a reset. The
-// caller shows the image.
+// caller shows the image. Each pass with ~RESET low comes here, but only the
+// first does all of it: it takes longer than a cycle, and with a few such
+// passes in a row the cycle sampler's FIFO, which holds four cycles, would
+// overflow. Nothing changes the model until ~RESET is high again, so the
+// others only set the port outputs again (CIA 2's bank lines follow a write
+// even then).
 static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia_core_t *k, const cia_board_t *board) {
-    if (!L.in_reset) {
-        cia_bus_stats.resets++;
-        L.in_reset = true;
+    L.tod_seen = cia_bus_tod_edges;  // TOD stands still in a reset
+    if (L.in_reset) {
+        board->outputs(L.levels, 0xFFFFu);
+        return;
     }
+    cia_bus_stats.resets++;
+    L.in_reset = true;
     cia_reset(cia);
     cia_core_init(k, cia);
-    L.tod_seen = cia_bus_tod_edges;  // TOD stands still in a reset
     L.irq_shown = 0;
     show_irq();
     sio_hw->gpio_oe_clr = board->pc_mask;
@@ -535,17 +551,17 @@ static void __attribute__((noinline)) __not_in_flash_func(port_a)(const cia_t *c
 // So are the functions it calls, cia_bus_poll() and cia_bus_tod_edge().
 void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_ports(const cia_board_t *board,
                                                                                     uint32_t us, uint32_t run_us) {
-    // ddrs: the upper half of state (DDRA, DDRB) as image_word() puts it.
-    static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, state, ddrs, t_poll, t_beat;
+    static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, t_poll, t_beat;
     static uint32_t (*__scratch_y("cia_watch_data") pins_fn)(uint32_t, uint32_t, uint32_t);
     const uint32_t in_mask = board->in_mask, in_mask_hi = board->in_mask_hi, pins_only = board->pins_only;
     const uint32_t t0 = time_us_32();
     // Interrupts wait while PHI2 runs: they would take core 0 away for
     // microseconds, and a read in that time would see old pins. They run
     // when the bus stands still (between the bench's batches). What core 0
-    // has to do while PHI2 runs, it does every 16 looks, one thing at a
-    // time: a TOD edge, cia_bus_poll() (every cia_bus_poll_run_us), or the
-    // heartbeat.
+    // has to do while PHI2 runs, it does every 16 looks, in four steps with
+    // looks between them, as all of it at once takes about 85 clocks: the
+    // time and whether the bus runs, a TOD edge, cia_bus_poll() (every
+    // cia_bus_poll_run_us) or the heartbeat, and whether to return.
 #if CIA_BUS_AWAY
     static uint32_t __scratch_y("cia_watch_data") c_left;
     static bool __scratch_y("cia_watch_data") left_running;
@@ -556,16 +572,15 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     }
 #endif
     const uint32_t irqs = save_and_disable_interrupts();
-    uint32_t passes_seen = ~0u, t_moved = t0;
-    bool fresh = true;  // look again: P.state or pins_fn may be new
+    uint32_t passes_seen = ~0u, t_moved = t0, now = t0;
+    bool idle = false;
+    bool fresh = true;  // look again: the levels or pins_fn may be new
     for (uint32_t n = 0;; n++) {
         if (fresh || (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS)) {
             while (sio_hw->fifo_st & SIO_FIFO_ST_VLD_BITS) {
                 (void)sio_hw->fifo_rd;
             }
             __dmb();
-            state = P.state;
-            ddrs = image_word(state & 0xFFFF0000u);
             pins_fn = L.pins_fn;
             fresh = true;
         }
@@ -576,48 +591,59 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
             last_in = in;
             last_in_hi = in_hi;
             if (pins_fn) {
-                const uint32_t levels = state & 0xFFFFu;
-                const uint32_t pins = pins_fn(in, in_hi, levels);
-                pio0->rxf_putget[SM_READ][0] = image_word(pins & (levels | pins_only)) | ddrs;
+                uint32_t state, state_was;
+                const uint32_t pins = pins_fn(in, in_hi, P.state & 0xFFFFu);
                 P.pins = pins;
+                do {  // see ports_t
+                    state = P.state;
+                    pio0->rxf_putget[SM_READ][0] =
+                        image_word((pins & ((state & 0xFFFFu) | pins_only)) | (state & 0xFFFF0000u));
+                    state_was = state;
+                } while (P.state != state_was);
             }
         }
-        if (n & 15u) {
+        if (n & 3u) {
             continue;
         }
 #if CIA_BUS_AWAY
         const uint32_t c0 = DWT_CYCCNT;
 #endif
-        const uint32_t now = time_us_32();
-        // The bus stands still when core 1 has made no pass for
-        // CIA_BUS_IDLE_US. Sixteen looks take less than a cycle at low
-        // speeds, so no new pass in them does not mean that.
-        const uint32_t passes = ((volatile loop_t *)&L)->passes;
-        if (passes != passes_seen) {
-            passes_seen = passes;
-            t_moved = now;
-        }
-        const bool idle = now - t_moved >= CIA_BUS_IDLE_US;
-        if (tod_hz && (int32_t)(now - tod_due) >= 0) {
-            cia_bus_tod_edge();
-            tod_last = now;
-            if ((int32_t)(now - tod_due) > 5000) {  // core 0 was away (start-up): no burst
-                tod_base = now;
-                tod_k = 0;
-            } else if (++tod_k == tod_hz) {
-                tod_k = 0;
-                tod_base += 1000000u;
+        const uint32_t step = n & 12u;
+        if (step == 0) {
+            now = time_us_32();
+            // The bus stands still when core 1 has made no pass for
+            // CIA_BUS_IDLE_US. Sixteen looks take less than a cycle at low
+            // speeds, so no new pass in them does not mean that.
+            const uint32_t passes = ((volatile loop_t *)&L)->passes;
+            if (passes != passes_seen) {
+                passes_seen = passes;
+                t_moved = now;
             }
-            tod_due = tod_base + (tod_k + 1u) * 1000000u / tod_hz;
-        } else if (now - t_poll >= (idle ? CIA_BUS_POLL_US : cia_bus_poll_run_us)) {
-            t_poll = now;
-            cia_bus_poll();
-        } else if (now - t_beat >= 500000u) {
-            t_beat = now;
-            sio_hw->gpio_hi_togl = board->heartbeat_hi;
-        }
-        if (idle ? (nvic_hw->ispr[0] & nvic_hw->iser[0]) || (nvic_hw->ispr[1] & nvic_hw->iser[1]) || now - t0 >= us
-                 : run_us && now - t0 >= run_us) {
+            idle = now - t_moved >= CIA_BUS_IDLE_US;
+        } else if (step == 4u) {
+            if (tod_hz && (int32_t)(now - tod_due) >= 0) {
+                cia_bus_tod_edge();
+                tod_last = now;
+                if ((int32_t)(now - tod_due) > 5000) {  // core 0 was away (start-up): no burst
+                    tod_base = now;
+                    tod_k = 0;
+                } else if (++tod_k == tod_hz) {
+                    tod_k = 0;
+                    tod_base += 1000000u;
+                }
+                tod_due = tod_base + (tod_k + 1u) * 1000000u / tod_hz;
+            }
+        } else if (step == 8u) {
+            if (now - t_poll >= (idle ? CIA_BUS_POLL_US : cia_bus_poll_run_us)) {
+                t_poll = now;
+                cia_bus_poll();
+            } else if (now - t_beat >= 500000u) {
+                t_beat = now;
+                sio_hw->gpio_hi_togl = board->heartbeat_hi;
+            }
+        } else if (idle ? (nvic_hw->ispr[0] & nvic_hw->iser[0]) || (nvic_hw->ispr[1] & nvic_hw->iser[1]) ||
+                              now - t0 >= us
+                        : run_us && now - t0 >= run_us) {
 #if CIA_BUS_AWAY
             left_running = !idle;
             c_left = DWT_CYCCNT;
@@ -683,15 +709,11 @@ CIA_INLINE uint32_t write_early(uint32_t s, uint32_t edges, unsigned reg) {
     d &= CIA_S_D;
     uint32_t chg = cia_core_write(&L.k, &L.cia_m, reg, d, s & CIA_S_CNT);
     chg |= clock_model(s, edges);
-    // PB6 and PB7, if only they change and have pins of their own: the
-    // caller is some 80 clocks later, which can be too late for them.
-    uint32_t levels = 0, timers = 0;
+    // The port lines right after the fall: the caller is some 50 clocks
+    // later, which can be too late for PB6 and PB7.
+    uint32_t levels = L.levels;
     if (chg & CIA_CORE_LEVELS) {
         levels = cia_core_levels(&L.k);
-        timers = levels ^ L.levels;
-        if (timers & ~L.timer_quick) {
-            timers = 0;
-        }
     }
     if (early) {
         uint32_t d_fall;
@@ -700,11 +722,17 @@ CIA_INLINE uint32_t write_early(uint32_t s, uint32_t edges, unsigned reg) {
             return write_again(s, edges, d_fall);
         }
     }
-    if (timers) {
-        *L.timer_togl = timers >> L.timer_shift;
+    const uint32_t changed = levels ^ L.levels;
+    if (changed) {
         L.levels = levels;
-        chg = (chg & ~CIA_CORE_LEVELS) | CIA_CORE_PORTS;
+        if (!(changed & ~L.timer_quick)) {
+            *L.timer_togl = changed >> L.timer_shift;
+        } else {
+            L.outputs(levels, changed);
+        }
+        chg |= CIA_CORE_PORTS;
     }
+    chg &= ~CIA_CORE_LEVELS;
     return chg;
 }
 
@@ -752,6 +780,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     L.before_pass = ~0u;
     L.timer_togl = board.timer_togl;
     L.timer_shift = board.timer_shift;
+    L.outputs = board.outputs;
 #define cia (&L.cia_m)
 #define k L.k
     if (board.refresh) {
@@ -760,7 +789,8 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     settle_board(&board);
     reset(cia, &k, &board);
     uint32_t watch = take_request(cia, &board, k.counters, k.ctrl);
-    uint32_t prev = EDGES;
+    // As after a reset (below): the first pass with ~RESET high ends this one.
+    uint32_t prev = EDGES | EDGE_OTHER;
     post_ports(cia, L.levels);
     pio->rxf_putget[SM_READ][1] = image_word(k.counters);
     pio->rxf_putget[SM_READ][2] = image_word(cia_core_tod_word(cia));
@@ -902,13 +932,19 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             if (chg & (CIA_CORE_PORTS | CIA_CORE_TOD)) {
                 if (chg & CIA_CORE_PORTS) {
                     // The image with core 0's last look, before the ready
-                    // flag, as core 0 may be too late for the next read;
-                    // then core 0 looks again with the new levels and DDRs.
-                    const uint32_t state = cia_core_ports_word(cia, L.levels);
-                    pio->rxf_putget[SM_READ][0] =
-                        image_word(cia_core_ports_word(cia, P.pins & (L.levels | board.pins_only)));
-                    P.state = state;
-                    ring_core0();
+                    // flag, as core 0 may be too late for the next read
+                    // (see ports_t).
+                    P.state = cia_core_ports_word(cia, L.levels);
+                    uint32_t pins = P.pins, pins_was;
+                    do {
+                        pio->rxf_putget[SM_READ][0] =
+                            image_word(cia_core_ports_word(cia, pins & (L.levels | board.pins_only)));
+                        pins_was = pins;
+                        pins = P.pins;
+                    } while (__builtin_expect(pins != pins_was, 0));
+                    if (L.levels_in_pins) {
+                        ring_core0();
+                    }
                 }
                 chg &= ~(CIA_CORE_PORTS | CIA_CORE_TOD);
                 pio->rxf_putget[SM_READ][2] = image_word(cia_core_tod_word(cia));
@@ -966,6 +1002,12 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
         const bool ahead = pio->fstat & EMPTY_CYCLE;
         if (!ahead && NEXT_OVER(pio)) {
             L.lagging++;
+            // Samples lost? Then a cycle's first word may have been taken for
+            // its second one, and that would go on for all cycles after it.
+            // So not only when core 0 finds it (cia_bus_poll()).
+            if (__builtin_expect(pio->fdebug & STALL_CYCLE, 0)) {
+                L.request = true;
+            }
         }
         if (__builtin_expect(L.request, 0)) {
             watch = take_request(cia, &board, k.counters, k.ctrl);
