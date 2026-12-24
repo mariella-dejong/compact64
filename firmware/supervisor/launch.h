@@ -17,7 +17,7 @@
 //      autostart (Return) for one that covers the vectors at $0300 to
 //      $0333, SYS 49152 for the launcher, otherwise none. U1401 waits for
 //      READY, copies, and starts it.
-//   4. Wait until U1401 reports COMMITTED (and STARTED for a start mode).
+//   4. Wait until U1401 reports COMMITTED.
 // Any failure leaves the C64 at READY, untouched, and is reported
 // (launch_t.error_text, the log, the ERR LED pattern of the caller).
 //
@@ -26,6 +26,9 @@
 // firmware/launcher/README.md says: the page first, RSP_SEQ last in a
 // commit of its own. The current folder and selection stay in the
 // supervisor, so the next start of the launcher opens where the user was.
+// The listing belongs to one card: after a card change it is read again,
+// and a request for an entry of the old listing (OPEN, RUN, LOAD) is
+// answered with the new page instead of being carried out.
 
 #ifndef LAUNCH_H
 #define LAUNCH_H
@@ -96,6 +99,12 @@ typedef struct {
     // The card, mounted. Called with the card's lock held; FR_OK if a file
     // system is there.
     FRESULT (*mount)(void *ctx);
+    // After a disk error, with the card's lock held and the files closed:
+    // unmounts the card, so that the next mount starts it again. Or NULL.
+    void (*card_failed)(void *ctx);
+    // A number that changes whenever another card may be in the slot
+    // (taken out, dropped, mounted). Or NULL: the card never changes.
+    uint32_t (*card_generation)(void *ctx);
     void (*log)(void *ctx, const char *line);
     // Called during long card work (a big folder), for the watchdog; or NULL.
     void (*keepalive)(void *ctx);
@@ -133,7 +142,10 @@ typedef struct {
     c64media_image_t img;         // scratch for images
     uint16_t count;          // entries kept
     uint16_t select;         // the selection, for LIST $FFFF
-    bool listed;             // entries[] belongs to path and image
+    bool listed;             // entries[] belongs to path and image, on the card of listed_gen
+    uint32_t listed_gen;
+    bool shown;              // the launcher's page is one of entries[] as they are now
+    bool place_bad;          // the last listing failed on path or image, not on the card
     bool truncated;          // the folder had more entries than LAUNCH_MAX_ENTRIES
     // The mailbox
     uint8_t rsp[LAUNCH_RSP_SIZE];  // the last answer, as the launcher has it
@@ -174,9 +186,14 @@ void launch_button(launch_t *l, bool held, uint32_t now_ms);
 // The USB keyboard's hotkey is polled by launch_step(): every keys_poll_ms
 // while the start-up is in `running`, EVENTS of U1501 is read; a set
 // hotkey bit starts the launcher (as the button does) and is cleared. A
-// firmware without the register reads 0xFF and is left alone, and a U1501
-// that does not answer (no USB host in its build, or in reset) only counts
-// in keys_errors.
+// firmware without the register reads 0xFF and is left alone; a build
+// without the USB host always reads 0. A U1501 that does not answer (a
+// build with LINK=0, no chip, or in reset) only counts in keys_errors.
+
+// Splits `<image> <file>` (the arguments of run and load) after the first
+// .d64 or .t64 that a space follows: line then ends after the image, and
+// the file's name is returned. NULL if there is no such image.
+const char *launch_split_image(char *line);
 
 const char *launch_state_name(launch_state_t s);
 // The start mode for a program at load..end-1 (end = load + data bytes).

@@ -57,7 +57,7 @@ extern "C" {
 #define UL_STATUS_LEN 8u
 #define UL_RETRIES 3u        // resends of one chunk before giving up
 #define UL_STATUS_EVERY 16u  // chunks between status reads
-#define UL_RAW_POLLS 20u     // status reads for a RAW commit to finish (about 6 ms at 400 kHz)
+#define UL_RAW_WAIT_MS 50u   // longest wait for a RAW commit, which U1401 does in its main loop
 
 // Start modes of COMMIT.
 typedef enum {
@@ -111,6 +111,8 @@ typedef struct {
     int (*write_read)(void *ctx, uint8_t addr, const uint8_t *w, size_t wlen, uint8_t *r, size_t rlen);
     void *ctx;
     uint8_t addr;
+    // Waits; used between the status reads after a RAW commit.
+    void (*wait_ms)(void *ctx, uint32_t ms);
 } ul_link_t;
 
 typedef enum {

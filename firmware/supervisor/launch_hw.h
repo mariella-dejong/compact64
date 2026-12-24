@@ -21,6 +21,9 @@ extern const ul_link_t launch_hw_link;
 // The mount hook: starts and mounts the card if it is not mounted yet.
 // Called with the card's lock held.
 FRESULT launch_hw_mount(void *ctx);
+// The other card hooks of launch_config_t (launch_card.h).
+void launch_hw_card_failed(void *ctx);
+uint32_t launch_hw_card_generation(void *ctx);
 // From the main loop: card detect; a card that is taken out is unmounted.
 void launch_hw_poll(uint32_t now_ms);
 bool launch_hw_mounted(void);

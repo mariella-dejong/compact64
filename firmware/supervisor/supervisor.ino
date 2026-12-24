@@ -78,6 +78,8 @@ static void launch_setup() {
     cfg.reset_c64 = lnch_reset;
     cfg.c64_running = lnch_running;
     cfg.mount = launch_hw_mount;
+    cfg.card_failed = launch_hw_card_failed;
+    cfg.card_generation = launch_hw_card_generation;
     cfg.log = lnch_log;
     cfg.keepalive = lnch_keepalive;
     cfg.launcher = launcher_code;
@@ -101,12 +103,7 @@ static void print_launch() {
 static void run_command(const char *args, bool load_only) {
     static char path[LAUNCH_PATH_MAX];
     snprintf(path, sizeof(path), "%s", args);
-    char *inner = nullptr;
-    const char *dot = strrchr(path, '.');
-    if (dot && (!strncasecmp(dot, ".d64 ", 5) || !strncasecmp(dot, ".t64 ", 5))) {
-        inner = path + (dot - path) + 4;
-        *inner++ = '\0';
-    }
+    const char *inner = launch_split_image(path);
     if (launch_run_path(&lnch, path, inner, load_only, millis())) {
         hw_printf("ok\n");
     } else {
@@ -183,7 +180,7 @@ void loop() {
     // #97: the reset button held for 2 s starts the launcher; the press
     // itself is the soft reset of #88.
     const uint32_t now = millis();
-    launch_button(&lnch, sv.button && (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET), now);
+    launch_button(&lnch, sv_button_held(&sv), now);
     launch_step(&lnch, now);
     launch_hw_poll(now);
 
