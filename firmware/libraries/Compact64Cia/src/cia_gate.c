@@ -24,7 +24,7 @@ bool cia_gate_step(cia_gate_t *g, const cia_gate_config_t *c, uint32_t cycles, u
     }
     const uint32_t rate = (uint32_t)(((uint64_t)cycles * 1000u + elapsed_us / 2u) / elapsed_us);
     const bool plausible = rate >= c->min_rate && rate <= c->max_rate;
-    if (elapsed_us > CIA_GATE_WINDOW_MAX_US && (plausible || !g->open)) {
+    if (elapsed_us > CIA_GATE_WINDOW_MAX_US && plausible) {
         g->skipped++;
         g->rate = rate;
         return false;

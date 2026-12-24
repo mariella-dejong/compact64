@@ -384,14 +384,24 @@ again 2 ms after it stops. It counts core 1's passes, one per cycle, in
 windows of 1 ms: 800 to 1400 per ms, at most 32 per ms from one window to
 the next. While the gate is open, the watcher returns once a second for a
 check of the rate, so that noise or a wrong clock on `PHI2`, which look to
-the watcher as if `PHI2` ran, close the gate too. Only the pads' output enable overrides change, so the bus loop and
-the watcher keep their timing. The bench build starts with the gate open,
+the watcher as if `PHI2` ran, close the gate too. Only the pads' output
+enable overrides change, so the bus loop and the watcher keep their timing.
+The bench build starts with the gate open,
 because the bench stops `PHI2` between batches. On the bench, the command
 `gate [auto|open|closed]` shows the gate and can force it. `gate closed`
 leaves every read undriven, and `gate auto` stays closed through the
 pauses between batches. The pins are in `board_gate_lo` and `board_gate_hi`
 (`firmware/cia/board_cia1.c`, `board_cia2.c`), and the state is at the
 symbol `cia_board` for a debug probe, as `u1401_board` is (#262).
+
+`PHI2` comes from the 6510. **Without a 6510 the gate of a board build never
+opens**, although `PHI0` and `~CAS` run. To test a CIA's pins without one,
+with the rails up, force it with a debug probe: `gate_mode` is the word at
+`cia_board` + 0x10 (`arm-none-eabi-nm cia.ino.elf | grep cia_board` gives the
+address). In OpenOCD, `mww <address + 0x10> 1` opens the gate, 2 closes it and
+0 goes back to automatic; the firmware takes it within a second. Or build with
+`DEFS=CIA_GATE_MODE=1`. Never with the rails off: the controller would then
+feed the unpowered chips.
 
 The exerciser starts in U1401 mode, in which it drives pins that the
 controllers drive too (GPIO46 on CIA 1, GPIO47 on CIA 2). So send it

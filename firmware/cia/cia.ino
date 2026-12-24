@@ -34,6 +34,7 @@
 #include "board.h"
 #include "hardware/structs/sio.h"
 #include "hardware/structs/qmi.h"
+#include "hardware/sync.h"
 #include "hardware/timer.h"
 #include "hardware/vreg.h"
 
@@ -49,12 +50,13 @@ static cia_model_t model = CIA_MODEL_6526;
 #endif
 
 // The longest core 0 stays in cia_bus_watch_ports() while PHI2 runs: 1 s on
-// the bench, so that it still answers if PHI2 never stops; on the board it
-// never leaves. DUT command `watch` sets it, to measure what leaving costs.
+// the bench, so that it still answers if PHI2 never stops; 0, no limit, on
+// the board. DUT command `watch` sets it, to measure what leaving costs.
 static uint32_t watch_run_us = BENCH ? 1000000 : 0;
-// With the gate (below) open in auto mode, core 0 does leave this often, to
-// check PHI2's rate: noise on a floating PHI2 or a clock at a wrong rate
-// would otherwise keep it in the watcher, and the gate open, for good.
+// For the gate (below), core 0 does leave this often in the board build, and
+// in auto mode on both: to check PHI2's rate, as noise on a floating PHI2 or
+// a clock at a wrong rate would otherwise keep it in the watcher, and the
+// gate open, for good; and to see a gate_mode that a debug probe wrote.
 #define GATE_CHECK_US 1000000u
 
 // The driver gate (#276), at a fixed symbol for a debug probe, as
@@ -111,12 +113,15 @@ static void apply_gate() {
 // 1 ms. While PHI2 runs with the gate open, the watcher returns only every
 // GATE_CHECK_US; such a long window can close the gate, but not open it.
 static void gate_poll() {
-    const uint32_t now = time_us_32();
-    const uint32_t elapsed = now - gate_start_us;
-    if (elapsed < CIA_GATE_WINDOW_US) {
+    if (time_us_32() - gate_start_us < CIA_GATE_WINDOW_US) {
         return;
     }
+    // Together: an interrupt in between would make the rate jump.
+    const uint32_t irqs = save_and_disable_interrupts();
+    const uint32_t now = time_us_32();
     const uint32_t passes = cia_bus_passes();
+    restore_interrupts(irqs);
+    const uint32_t elapsed = now - gate_start_us;
     const uint32_t cycles = passes - gate_passes;
     gate_passes = passes;
     gate_start_us = now;
@@ -290,14 +295,14 @@ void loop() {
 
     if (core1_ready) {
         // With the gate open in auto mode, the watcher returns soon after
-        // PHI2 stops, so that the gate closes in about 2 ms, and at least
-        // every GATE_CHECK_US while PHI2 seems to run; while the gate is
-        // closed, every millisecond, to count PHI2. Open from the start
-        // (the bench build), as before.
+        // PHI2 stops, so that the gate closes in about 2 ms; while the gate
+        // is closed, every millisecond, to count PHI2. While PHI2 seems to
+        // run, at least every GATE_CHECK_US, in the board build in every
+        // mode. The bench build with a forced gate: as before.
         const bool gate_auto = cia_board.gate_mode == 0;
         uint32_t run_us = watch_run_us;
-        if (gate_auto) {
-            const uint32_t most = cia_board.gate_open ? GATE_CHECK_US : CIA_GATE_WINDOW_US;
+        if (gate_auto || !BENCH) {
+            const uint32_t most = !gate_auto || cia_board.gate_open ? GATE_CHECK_US : CIA_GATE_WINDOW_US;
             run_us = run_us && run_us < most ? run_us : most;
         }
         cia_bus_watch_ports(&board, gate_auto ? CIA_GATE_WINDOW_US : 100000, run_us);
