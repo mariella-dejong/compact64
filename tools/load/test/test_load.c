@@ -276,7 +276,12 @@ static int link_write_read(void *ctx, uint8_t addr, const uint8_t *w, size_t wle
     return 0;
 }
 
-static const ul_link_t link = {link_write, link_write_read, NULL, UL_ADDR};
+static void link_wait(void *ctx, uint32_t ms) {
+    (void)ctx;
+    now += ms;
+}
+
+static const ul_link_t link = {link_write, link_write_read, NULL, UL_ADDR, link_wait};
 
 static void run_ms(uint32_t ms) {
     for (uint32_t i = 0; i < ms; i++) {
