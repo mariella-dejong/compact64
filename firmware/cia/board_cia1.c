@@ -36,7 +36,7 @@
 #pragma GCC optimize("O3")
 
 const char board_name[] = "cia1";
-const unsigned board_heartbeat_gpio = 45;
+const unsigned board_heartbeat_gpio = 45;  // also in board.heartbeat_hi
 
 // All port lines are on GPIO28 to GPIO39: 12 bits side by side, from GPIO28
 // up (a line number here is the GPIO less 28). The tables turn port levels
@@ -213,6 +213,7 @@ const cia_board_t board = {.pins = pins,
                            .pins_only = 0,
                            .pc_mask = 0,
                            .timer_togl = &no_timer_pins,
-                           .timer_shift = 0};
+                           .timer_shift = 0,
+                           .heartbeat_hi = 1u << (45 - 32)};
 
 #endif

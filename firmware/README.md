@@ -12,6 +12,7 @@ contains the Pico SDK.
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
+| `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
@@ -37,6 +38,7 @@ firmware/build.sh u1401                    # compile
 firmware/build.sh exerciser /dev/ttyACM0   # compile and upload
 BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
+firmware/build.sh clocksynth                # the clock synthesizer example
 ```
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
@@ -56,8 +58,8 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia` and `libraries/Compact64Sd` into the `libraries`
-folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock` and
+`libraries/Compact64Sd` into the `libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 
@@ -74,6 +76,34 @@ $pioasm -v 1 -o c-sdk firmware/bench/exerciser/exerciser.pio firmware/bench/exer
 $pioasm -v 1 -o c-sdk firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/libraries/Compact64Cia/src/cia_bus.pio.h
 $pioasm -v 1 -o c-sdk firmware/cia/cia_bank.pio firmware/cia/cia_bank.pio.h
 ```
+
+## Clock synthesizer
+
+`libraries/Compact64Clock` is the supervisor's (U1301) driver for the clock
+synthesizer Y1202 (MS5351M) at 0x60 on I2C0, GPIO40 and GPIO41 (#76, #156):
+
+- `c64clock_program()` writes the register set of a standard with the
+  outputs disabled, in AN619's order (outputs off and powered down, PLL,
+  multisynths, outputs powered up, PLL reset 0xAC), waits for the PLL to lock
+  and reads every configuration register back. `c64clock_set_outputs()`
+  enables the outputs later, once `CAN+5V` is up (#48). Errors (no answer,
+  bus held low, no lock, a register that reads back wrong) come back as a
+  code and a report with the register concerned.
+- PAL is the default (`C64CLOCK_STANDARD_DEFAULT`). `c64clock_parse_standard()`
+  reads "PAL" or "NTSC", for a setting on the SD card.
+- `c64clock_frequencies()` gives the exact clocks of a standard, including
+  `PHI0` for the chip check of #50: 985.249 kHz (PAL) and 1.022727 MHz
+  (NTSC).
+
+The register values are in `src/c64clock_regs.h`, which
+[`tools/clock/si5351_check.py`](../tools/clock/si5351_check.py) generates from
+the Frequencies table of the main board README (System clocks), the only
+source of the settings. After changing the table, run
+`tools/clock/si5351_check.py --header`; the pipeline fails when the header is
+out of date. The example sketch `examples/clocksynth` (`build.sh clocksynth`)
+programs the synthesizer and takes the commands `pal`, `ntsc`, `verify`,
+`on`, `off` and `status` over USB serial. The pipeline builds it so that the
+library compiles; it has not run on hardware yet.
 
 ## SD card
 
@@ -121,13 +151,20 @@ yet.
 ## Continuous integration
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
-`main` and on pull requests that change `firmware/` or the 6510 emulator the
-exerciser uses (`tools/cia/third_party/chips`), on the self-hosted `linux-x64`
-agents, with arduino-pico 6.3.2. It:
+`main` and on pull requests that change `firmware/`, the 6510 emulator the
+exerciser uses (`tools/cia/third_party/chips`) or the clock synthesizer's
+header generator (`tools/clock`), on the self-hosted `linux-x64` agents, with
+arduino-pico 6.3.2. A change to the main board README does not start it,
+because that would run the whole firmware build for every hardware change. If
+a change to the README's clock table makes the header stale, the next
+firmware build fails instead. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
+- checks that the clock synthesizer header `c64clock_regs.h` matches the
+  main board README (`tools/clock/si5351_check.py --check`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz, the exerciser at 250 MHz and the SD card example (`sdcard`) at
+  300 MHz, the exerciser at 250 MHz, and the examples of the clock synthesizer
+  (`clocksynth`) and the SD card (`sdcard`), which are not published, at
   150 MHz, each for the RP2354B board and the WeAct board, with `CLEAN=1
   build.sh`, and fails on any compiler warning;
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
