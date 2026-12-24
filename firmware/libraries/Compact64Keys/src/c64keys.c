@@ -217,13 +217,20 @@ static void compute(c64keys_t *k) {
     } else if (last == C64KEYS_SHIFT_ON && !shift) {
         shift = c64keys_bit(C64K_RSHIFT);
     }
-    k->matrix = keys | shift;
+    if (k->matrix != (keys | shift)) {
+        k->matrix = keys | shift;
+        if (k->n_queue == C64KEYS_QUEUE) {
+            k->n_queue--;
+        }
+        k->queue[k->n_queue++] = k->matrix;
+    }
 }
 
 void c64keys_init(c64keys_t *k, c64keys_mode_t mode) {
     memset(k, 0, sizeof(*k));
     k->mode = mode;
     k->stage_us = C64KEYS_STAGE_US;
+    k->hold_us = C64KEYS_HOLD_US;
 }
 
 void c64keys_set_mode(c64keys_t *k, c64keys_mode_t mode) {
@@ -232,17 +239,14 @@ void c64keys_set_mode(c64keys_t *k, c64keys_mode_t mode) {
 }
 
 void c64keys_unplug(c64keys_t *k) {
-    const c64keys_mode_t mode = k->mode;
-    const uint64_t out = k->out;
-    const bool holding = k->holding;
-    const uint32_t t_hold = k->t_hold, stage_us = k->stage_us;
-    c64keys_init(k, mode);
     // The word on the matrix stays what it is until c64keys_step() takes
     // it to no keys, in steps like any other change.
-    k->out = out;
-    k->holding = holding;
-    k->t_hold = t_hold;
-    k->stage_us = stage_us;
+    k->modifiers = 0;
+    k->n_down = 0;
+    k->shift_lock = false;
+    k->restore_request = false;
+    k->matrix = 0;
+    k->n_queue = 0;
 }
 
 static bool held(const c64keys_t *k, uint8_t u) {
@@ -328,38 +332,73 @@ bool c64keys_boot_report(c64keys_t *k, const uint8_t report[8]) {
 
 #define SHIFTS (c64keys_bit(C64K_LSHIFT) | c64keys_bit(C64K_RSHIFT))
 
-// The next word on the way from `from` to `to`: `to` itself when only the
-// keys or only Shift change; otherwise the released keys go first (with the
-// old Shift), then Shift changes, then the new keys come.
-static uint64_t next_word(uint64_t from, uint64_t to) {
-    const uint64_t kf = from & ~SHIFTS, kt = to & ~SHIFTS;
-    const uint64_t sf = from & SHIFTS, st = to & SHIFTS;
-    if (kf == kt || sf == st) {
-        return to;
+// The bits of `bits` that went down less than hold_us ago.
+static uint64_t young(const c64keys_t *k, uint64_t bits, uint32_t now_us) {
+    uint64_t y = 0;
+    for (; bits; bits &= bits - 1u) {
+        const unsigned i = (unsigned)__builtin_ctzll(bits);
+        if (now_us - k->t_down[i] < k->hold_us) {
+            y |= 1ull << i;
+        }
     }
-    const uint64_t a = (kf & kt) | sf;  // keys released, nothing new
-    if (a != from) {
-        return a;
+    return y;
+}
+
+// The next word on the way to `to`: the word as it is if it has to wait.
+// First the keys that are released, then Shift, then the new keys.
+static uint64_t next_word(const c64keys_t *k, uint64_t to, uint32_t now_us) {
+    const uint64_t kf = k->out & ~SHIFTS, kt = to & ~SHIFTS;
+    const uint64_t sf = k->out & SHIFTS, st = to & SHIFTS;
+    const uint64_t release = kf & ~kt, keep = young(k, release, now_us);
+    if (kf != kt && k->shift_moved && (sf == st || release)) {
+        return k->out;
     }
-    return (kf & kt) | st;  // Shift changed, nothing new yet
+    if (sf == st) {
+        // New keys not before the released ones are up, or a scan might see
+        // only one of two short taps.
+        return keep ? (k->out & ~release) | keep : to;
+    }
+    if (release) {
+        return (k->out & ~release) | keep;
+    }
+    if (k->keys_moved) {
+        return k->out;
+    }
+    // Shift on its own is a key like the others.
+    return kf | st | (kf == kt ? young(k, sf & ~st, now_us) : 0);
 }
 
 uint64_t c64keys_step(c64keys_t *k, uint32_t now_us) {
-    if (k->holding) {
-        if (now_us - k->t_hold < k->stage_us) {
+    k->keys_moved = k->keys_moved && now_us - k->t_keys < k->stage_us;
+    k->shift_moved = k->shift_moved && now_us - k->t_shift < k->stage_us;
+    for (;;) {
+        const uint64_t to = k->n_queue ? k->queue[0] : k->matrix;
+        if (k->out == to) {
+            if (!k->n_queue) {
+                return k->out;
+            }
+            k->n_queue--;
+            memmove(&k->queue[0], &k->queue[1], k->n_queue * sizeof(k->queue[0]));
+            continue;
+        }
+        const uint64_t w = next_word(k, to, now_us);
+        const uint64_t changed = w ^ k->out;
+        if (!changed) {
             return k->out;
         }
-        k->holding = false;
-    }
-    if (k->out != k->matrix) {
-        const uint64_t w = next_word(k->out, k->matrix);
-        k->out = w;
-        if (w != k->matrix) {  // an intermediate word: held for a scan
-            k->holding = true;
-            k->t_hold = now_us;
+        for (uint64_t down = changed & w; down; down &= down - 1u) {
+            k->t_down[__builtin_ctzll(down)] = now_us;
         }
+        if (changed & SHIFTS) {
+            k->shift_moved = true;
+            k->t_shift = now_us;
+        }
+        if (changed & ~SHIFTS) {
+            k->keys_moved = true;
+            k->t_keys = now_us;
+        }
+        k->out = w;
     }
-    return k->out;
 }
 
 bool c64keys_bitmap(c64keys_t *k, uint8_t modifiers, const uint8_t *bitmap, size_t bytes) {
