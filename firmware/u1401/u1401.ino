@@ -216,7 +216,14 @@ static u1401_roms_t roms;
 static u1401_clear_t clear_request;
 
 // The block registers (0x20 to 0x2F), from the link's interrupt on core 0.
+// U1401_LOAD comes with the direct RAM load (#97, #268), which has 0x20 to
+// 0x23.
 static uint8_t link_block_read(uint8_t reg, uint32_t index) {
+#if U1401_LOAD
+    if (reg < LINK_REG_ROMS) {
+        return load_read(reg, index);
+    }
+#endif
     switch (reg) {
     case LINK_REG_ROMS:
         return u1401_roms_read(&roms, index);
@@ -227,12 +234,29 @@ static uint8_t link_block_read(uint8_t reg, uint32_t index) {
     }
 }
 
-static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8_t) {
+// A write that is refused: the supervisor finds that in ERROR.
+static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8_t sum) {
+#if U1401_LOAD
+    if (reg < LINK_REG_ROMS) {
+        load_block(reg, data, len, sum);
+        return;
+    }
+#endif
+    (void)sum;
     const uint8_t error =
         reg == LINK_REG_CLEAR ? u1401_clear_write(&clear_request, data, len) : u1401_block_error(reg);
     if (error) {
         link_reject(error);
     }
+}
+
+// A cold reset. A load that still waits for its commit must not write into
+// the clean RAM (#97).
+static void clear_ram(void) {
+    power_on_ram();
+#if U1401_LOAD
+    c64load_ram_cleared(&load);
+#endif
 }
 #endif
 
@@ -400,7 +424,7 @@ void loop() {
         if (c64_core1_faulted) {
             link_set_status(LINK_STATUS_READY, false);  // the bus loop has stopped
         }
-        u1401_clear_poll(&clear_request, millis(), power_on_ram);
+        u1401_clear_poll(&clear_request, millis(), clear_ram);
 #endif
     }
     // Fast while waiting for ~CAS, that is for the rails and the VIC-II.
