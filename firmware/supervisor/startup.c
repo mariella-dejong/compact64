@@ -416,7 +416,7 @@ static void step_clear(sv_t *sv, uint32_t now) {
         sv->clear = 2;
         break;
     case SV_SKIP:
-        logf_("cold reset: RAM not cleared, no link to U1401 yet (#229)");
+        logf_("cold reset: RAM not cleared, U1401 does not run");
         sv->clear = 2;
         break;
     case SV_FAIL:

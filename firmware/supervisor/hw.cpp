@@ -96,7 +96,25 @@ static int link_read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
     return -1;
 }
 
-static const ct_link_t controllers_link = {link_read, sv_hw_log};
+static int link_write(uint8_t addr, uint8_t reg, const uint8_t *buf, size_t len) {
+    uint8_t w[1 + CT_WRITE_MAX];
+    if (len > CT_WRITE_MAX) {
+        return -1;
+    }
+    w[0] = reg;
+    memcpy(w + 1, buf, len);
+    hw_watchdog_feed();
+    const int n = i2c_write_timeout_us(i2c0, addr, w, len + 1, false, LINK_TIMEOUT_US);
+    if (n == (int)len + 1) {
+        return 0;
+    }
+    if (n == PICO_ERROR_TIMEOUT) {
+        link_recover();
+    }
+    return -1;
+}
+
+static const ct_link_t controllers_link = {link_read, link_write, sv_hw_log};
 
 // The last log lines, for `log`: the start-up runs before a terminal is
 // open.
@@ -444,11 +462,13 @@ sv_boot_reason_t sv_hw_boot_reason(void) {
     return SV_BOOT_UNKNOWN;
 }
 
-// TODO(#229): ask U1401 over I2C0 to clear its RAM and colour RAM, then poll
-// until it reports done.
+// Cold reset (#88, controllers.c), unless the bring-up options keep U1401 in
+// reset.
 sv_result_t sv_hw_clear_ram(bool start) {
-    (void)start;
-    return SV_SKIP;
+    if (!gpio_get_out_level(SV_PIN_RUN_U1401)) {
+        return SV_SKIP;
+    }
+    return ct_clear_ram(&controllers_link, start, millis());
 }
 
 uint32_t sv_hw_activity(void) {

@@ -3,7 +3,8 @@
 //
 // The supervisor's questions to the controllers U1401, U1501 and U1601 over
 // the I2C link (#229, c64link.h): are they ready (#48), is their
-// firmware up to date (#53), and does U1401 have its ROM images (#52). Plain C without hardware access, so that the
+// firmware up to date (#53), does U1401 have its ROM images
+// (#52), and please clear the RAM (#88). Plain C without hardware access, so that the
 // host tests can run it (tools/supervisor/test/controllers_test.c); hw.cpp
 // gives the transfers.
 
@@ -26,6 +27,10 @@ extern "C" {
 // Tries of the version and the ROM check, against a lost transfer.
 #define CT_TRIES 3u
 
+// How often U1401 is asked whether it is done with a clear (#88).
+#define CT_CLEAR_POLL_MS 5u
+#define CT_WRITE_MAX 8u
+
 // One controller. Adding one: a line in ct_units (controllers.c), its
 // version in c64versions.h, its RUN line and its error codes in startup.h.
 typedef struct {
@@ -41,6 +46,8 @@ extern const unsigned ct_unit_count;
 typedef struct {
     // Reads `len` registers from `reg` on; 0, or negative without an answer.
     int (*read)(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len);
+    // Writes `len` bytes (at most CT_WRITE_MAX) to `reg`; as read().
+    int (*write)(uint8_t addr, uint8_t reg, const uint8_t *buf, size_t len);
     void (*log)(const char *line);
 } ct_link_t;
 
@@ -58,6 +65,11 @@ sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which);
 // KERNAL, 3 character ROM for the first that is not, or 0 without a proper
 // answer.
 sv_result_t ct_roms(const ct_link_t *l, unsigned *which);
+
+// Cold reset (#88): asks U1401 to clear RAM and colour RAM (`start` true),
+// then polls with `start` false. SV_PENDING until it is done, SV_PASS then.
+// A lost transfer is sent again. The caller has the timeout.
+sv_result_t ct_clear_ram(const ct_link_t *l, bool start, uint32_t now_ms);
 
 #ifdef __cplusplus
 }

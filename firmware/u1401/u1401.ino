@@ -32,6 +32,7 @@
 #endif
 // The firmware version in the link's VERSION and MINOR registers.
 #include <c64versions.h>
+#include "clear.h"
 #include "gate.h"
 #include "roms.h"
 #include "hardware/gpio.h"
@@ -176,25 +177,47 @@ static void print_stats() {
 // The board build's ROM images (bench build: the test pattern of `fill`).
 static void load_images(void) {
 #if U1401_BOARD
-    memset(bus_ram, 0, C64_RAM_SIZE);
-    memset(bus_color, 0, C64_COLOR_SIZE);
     memcpy(bus_rom, u1401_rom_image, C64_ROM_SIZE);
     u1401_board.rom_stub_mask = U1401_ROM_STUB_MASK;
-    bus_rebuild_tables();
 #endif
+}
+
+// RAM and colour RAM as after U1401's own power-on: zeros in the board
+// build, the test pattern in the bench build. Also for a cold reset (#88),
+// while core 1 serves the VIC-II.
+static void power_on_ram(void) {
+    if (U1401_BOARD) {
+        memset(bus_ram, 0, C64_RAM_SIZE);
+        memset(bus_color, 0, C64_COLOR_SIZE);
+        bus_rebuild_tables();
+    } else {
+        fill_memory(1);
+    }
 }
 
 #if U1401_LINK
 // What the supervisor reads from LINK_REG_ROMS (#52). The bench build has no
 // ROM images: all zeros, so the supervisor refuses to start with it.
 static u1401_roms_t roms;
+// The supervisor's request for a cold reset (#88).
+static u1401_clear_t clear_request;
 
 // The block registers (0x20 to 0x2F), from the link's interrupt on core 0.
 static uint8_t link_block_read(uint8_t reg, uint32_t index) {
-    return reg == LINK_REG_ROMS ? u1401_roms_read(&roms, index) : 0xFF;
+    switch (reg) {
+    case LINK_REG_ROMS:
+        return u1401_roms_read(&roms, index);
+    case LINK_REG_CLEAR:
+        return u1401_clear_read(&clear_request, index);
+    default:
+        return 0xFF;
+    }
 }
 
-static void link_block_write(uint8_t, const uint8_t *, size_t, uint8_t) {
+static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8_t) {
+    if (reg == LINK_REG_CLEAR) {
+        u1401_clear_write(&clear_request, data, len);
+    }
 }
 #endif
 
@@ -301,11 +324,8 @@ static void handle_command(char *line) {
 }
 
 void setup() {
-    if (U1401_BOARD) {
-        load_images();
-    } else {
-        fill_memory(1);
-    }
+    load_images();
+    power_on_ram();
     gate_config = u1401_gate_default_config();
     u1401_gate_init(&gate);
     bus_ready = true;
@@ -356,6 +376,9 @@ void loop() {
 #endif
         }
         board_poll();
+#if U1401_LINK
+        u1401_clear_poll(&clear_request, power_on_ram);
+#endif
     }
     if (!BUS_TRACE_PINS && millis() - last_beat >= 500) {
         last_beat = millis();

@@ -141,3 +141,30 @@ sv_result_t ct_roms(const ct_link_t *l, unsigned *which) {
     }
     return *which ? SV_FAIL : SV_PASS;
 }
+
+sv_result_t ct_clear_ram(const ct_link_t *l, bool start, uint32_t now_ms) {
+    static uint8_t seq;
+    static bool sent;
+    static uint32_t t_last;
+    if (start) {
+        seq++;
+        sent = false;
+    } else if (now_ms - t_last < CT_CLEAR_POLL_MS) {
+        return SV_PENDING;
+    }
+    t_last = now_ms;
+    if (!sent) {
+        const uint8_t w[LINK_CLEAR_LEN] = {LINK_CLEAR_REQUEST, seq, (uint8_t)(0u - LINK_CLEAR_REQUEST - seq)};
+        sent = l->write(LINK_ADDR_U1401, LINK_REG_CLEAR, w, sizeof(w)) >= 0;
+        return SV_PENDING;
+    }
+    uint8_t r[LINK_CLEAR_LEN];
+    if (l->read(LINK_ADDR_U1401, LINK_REG_CLEAR, r, sizeof(r)) < 0 || (uint8_t)(r[0] + r[1] + r[2]) != 0) {
+        return SV_PENDING;
+    }
+    if (r[0] == LINK_CLEAR_IDLE || r[1] != seq) {
+        sent = false;  // the request did not arrive whole
+        return SV_PENDING;
+    }
+    return r[0] == LINK_CLEAR_DONE ? SV_PASS : SV_PENDING;
+}
