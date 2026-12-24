@@ -556,8 +556,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
             // up to 300 ns before this rise is in the image already, and
             // one made from now on counts for the next cycle's read, so
             // the hook has the rest of the cycle before it is late.
-            const uint32_t wait = hook();
-            t_hook = wait ? now + wait - hook_us : now;
+            t_hook = cia_bus_hook_from(now, hook(), hook_us);
 #endif
         } else if (now - t_beat >= 500000u) {
             t_beat = now;

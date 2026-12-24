@@ -171,6 +171,9 @@ bool usb_host_running(void) {
 }
 
 void usb_host_task(void) {
+    // The watcher has returned, perhaps in the middle of RESTORE's pulse
+    // (#92). What follows, here and in loop(), can take long.
+    board_restore_finish();
     if (running && tuh_task_event_ready()) {
         tuh_task_ext(0, false);
         hand_over();  // it may have left a timed step

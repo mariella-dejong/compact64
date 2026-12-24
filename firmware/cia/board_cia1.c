@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // CIA 1 (U1501): control ports, paddle select, the keyboard matrix and
-// RESTORE (#183). Main board README, "CIA 1, keyboard and joysticks".
+// RESTORE (#183; its pulse is in board_restore.c). Main board README, "CIA 1,
+// keyboard and joysticks".
 //
 // The keyboard matrix exists only here (cia_matrix.h): PA0 to PA7 are its
 // columns and PB0 to PB7 its rows, and ten of those lines are also the
@@ -179,45 +180,6 @@ bool board_set_keys(uint64_t keys) {
 }
 
 uint64_t board_keys(void) { return matrix[matrix_next].keys; }
-
-// RESTORE (#92, restore.h): ~NMI low for 20 us, the length of the original
-// one-shot's pulse, once per press. Open drain: only the output enable
-// changes. From flash, as a press is rare: the watcher's hook only looks at
-// board_restore_busy() otherwise. In RAM it would move the bus loop.
-restore_t board_restore_data;
-
-void board_restore_press(void) { restore_press(&board_restore_data); }
-
-uint32_t board_restore_turn(void) {
-    const uint32_t pin = 1u << CIA1_GPIO_NMI;
-    const bool was_low = board_restore_data.low;
-    const uint32_t wait = restore_turn(&board_restore_data, time_us_32(), (sio_hw->gpio_in & pin) != 0);
-    if (board_restore_data.low && !was_low) {
-        sio_hw->gpio_oe_set = pin;
-    } else if (!board_restore_data.low && was_low) {
-        sio_hw->gpio_oe_clr = pin;
-    }
-    return wait;
-}
-
-void board_restore_finish(void) {
-    const uint32_t irqs = save_and_disable_interrupts();
-    while (board_restore_data.low) {
-        board_restore_turn();
-    }
-    restore_interrupts(irqs);
-}
-
-bool board_restore(void) {
-    board_restore_finish();
-    const uint32_t irqs = save_and_disable_interrupts();
-    board_restore_press();
-    board_restore_turn();
-    const bool pulse = board_restore_data.low;
-    board_restore_finish();
-    restore_interrupts(irqs);
-    return pulse;
-}
 
 #define IN_MASK (LINES << LINE0)
 #define IN_HI_MASK (LINES >> (32 - LINE0))  // GPIO32 to GPIO39
