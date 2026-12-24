@@ -2232,7 +2232,9 @@ chips are not.
   keeps the output enables of D0 to D7, `~IRQ`, `~NMI`, `CNT`, `SP`, the
   port lines and `USB_EN` forced off until `PHI2` has run steadily for
   50 ms, and forces them off again 2 ms after it stops, or within about a
-  second if it goes on at a rate that is not `PHI2`'s. Of these, only D0
+  second if it goes on at a rate that is not `PHI2`'s. `PHI2` comes from the
+  6510, so without one the gate stays closed
+  ([how to force it](../../firmware/bench/README.md)). Of these, only D0
   to D7 (push-pull, to the 6510, the SID and the expansion port) could feed
   an unpowered chip. The others only pull low against pull-ups to `+5V`,
   but a model that runs on noise could still pull them.
