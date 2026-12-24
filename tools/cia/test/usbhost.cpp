@@ -194,6 +194,7 @@ int main(void) {
         return 1;
     }
 
+    cia_bus_watch_hook = usb_host_hook;  // as cia.ino's watch_hook()
     usb_host_start();
     check(usb.initialised && cia_bus_watch_hook, "the host starts", 0);
     bus_idle(3000000, true);

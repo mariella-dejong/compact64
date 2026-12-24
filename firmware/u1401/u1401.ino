@@ -14,6 +14,15 @@
 #include <Compact64Bus.h>
 
 #include "bus.h"
+#ifndef U1401_LINK
+#define U1401_LINK 1  // the supervisor's I2C link (#229)
+#endif
+#if U1401_LINK
+#include <c64link.h>
+#endif
+// The firmware version in the link's VERSION and MINOR registers.
+#define U1401_VERSION_MAJOR 0
+#define U1401_VERSION_MINOR 1
 #include "hardware/structs/sio.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
@@ -97,8 +106,25 @@ static void handle_command(char *line) {
         Serial.println("ok");
     } else if (!strcmp(cmd, "info")) {
         print_info();
+#if U1401_LINK
+    } else if (!strcmp(cmd, "link")) {
+        // link: what the I2C target served; link clear: the counters.
+        if (arg && !strcmp(arg, "clear")) {
+            link_clear();
+        }
+        link_stats_t ls;
+        link_stats(&ls);
+        Serial.printf("link services=%lu reads=%lu writes=%lu stops=%lu aborts=%lu rejected=%lu blocks=%lu\n",
+                      (unsigned long)ls.services, (unsigned long)ls.reads, (unsigned long)ls.writes,
+                      (unsigned long)ls.stops, (unsigned long)ls.aborts, (unsigned long)ls.rejected,
+                      (unsigned long)ls.blocks);
+#endif
     } else {
-        Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] peek addr regs");
+        Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] peek addr regs"
+#if U1401_LINK
+                       " link [clear]"
+#endif
+        );
     }
 }
 
@@ -106,6 +132,18 @@ void setup() {
     fill_memory(1);
     bus_ready = true;
     Serial.begin(115200);
+#if U1401_LINK
+    // Core 0 has interrupts on: the target runs from I2C0's interrupt. Core
+    // 1's bus loop does not see it (#229).
+    link_config_t lc = {};
+    lc.addr = LINK_ADDR_U1401;
+    lc.unit = LINK_UNIT_U1401;
+    lc.version = U1401_VERSION_MAJOR;
+    lc.minor = U1401_VERSION_MINOR;
+    lc.irq = true;
+    link_start(&lc);
+    link_set_status(LINK_STATUS_READY, true);
+#endif
 }
 
 void loop() {
@@ -134,9 +172,10 @@ void loop() {
 void setup1() {
     while (!bus_ready) {
     }
-    // Bench: the I2C pins (GPIO40 to GPIO43) are unused; inputs without
-    // pulls, so that a straight cable to the exerciser does not load them.
-    for (uint gpio = C64_GPIO_SDA; gpio <= C64_GPIO_EE_SCL; gpio++) {
+    // Bench: the EEPROM's I2C pins (GPIO42, GPIO43; also the link's, GPIO40
+    // and GPIO41, without it) are unused; inputs without pulls, so that a
+    // straight cable to the exerciser does not load them.
+    for (uint gpio = U1401_LINK ? C64_GPIO_EE_SDA : C64_GPIO_SDA; gpio <= C64_GPIO_EE_SCL; gpio++) {
         gpio_init(gpio);
         gpio_disable_pulls(gpio);
     }

@@ -32,6 +32,15 @@
 #include "hardware/structs/qmi.h"
 #include "hardware/vreg.h"
 #include "pico/bootrom.h"
+#if CIA_LINK
+#include <c64link.h>
+#if !CIA_WATCH_HOOK
+#error "CIA_LINK needs CIA_WATCH_HOOK 1 (build.sh sets both)"
+#endif
+#endif
+// The firmware version in the link's VERSION and MINOR registers (#229).
+#define CIA_VERSION_MAJOR 0
+#define CIA_VERSION_MINOR 1
 #include "usb_host.h"
 
 #if CIA_USB_HOST
@@ -84,6 +93,40 @@ static const char *usb_mode() {
     return "serial";
 #endif
 }
+
+#if CIA_LINK
+// Settings from the supervisor (#229): the TOD reference follows the video
+// standard (#156), except on the bench, whose TOD edges come from its pin.
+// The same standard again leaves the reference's phase alone.
+static void take_settings(uint8_t v) {
+    const unsigned hz = v & LINK_SETTINGS_NTSC ? 60 : 50;
+    if (tod_hz && tod_hz != hz) {
+        start_tod(hz);
+    }
+    link_set_status(LINK_STATUS_TAKEN, true);
+}
+
+// The link's turn in the port pin watcher, whenever SCL is low or a
+// transaction is not over; new settings when one has ended (rare: the port
+// pins may wait a few microseconds then).
+static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_turn() {
+    link_service();
+    const bool busy = link_busy;
+    uint8_t v;
+    if (!busy && link_settings(&v)) {
+        take_settings(v);
+    }
+    return busy;
+}
+#endif
+
+#if CIA_USB_HOST
+// The watcher's hook, every cia_bus_hook_us (1 ms) in the high half of
+// PHI2: the USB host. In SCRATCH_Y, with the watcher.
+static void __attribute__((noinline, section(".scratch_y.watch_hook"))) watch_hook() {
+    usb_host_hook();
+}
+#endif
 
 static void print_info() {
     CONSOLE.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s usb=%s\n", board_name,
@@ -203,6 +246,24 @@ static void handle_command(char *line) {
         }
         usb_host_report(CONSOLE);
 #endif
+#if CIA_LINK
+    } else if (!strcmp(cmd, "link")) {
+        // link: what the I2C target served; link clear: the counters; link
+        // off|on: the watcher stops or starts serving it (for comparisons).
+        if (arg && !strcmp(arg, "clear")) {
+            link_clear();
+        } else if (arg && !strcmp(arg, "off")) {
+            cia_bus_watch_fast = nullptr;
+        } else if (arg && !strcmp(arg, "on")) {
+            cia_bus_watch_fast = link_turn;
+        }
+        link_stats_t ls;
+        link_stats(&ls);
+        CONSOLE.printf("link services=%lu reads=%lu writes=%lu stops=%lu aborts=%lu rejected=%lu blocks=%lu\n",
+                       (unsigned long)ls.services, (unsigned long)ls.reads, (unsigned long)ls.writes,
+                       (unsigned long)ls.stops, (unsigned long)ls.aborts, (unsigned long)ls.rejected,
+                       (unsigned long)ls.blocks);
+#endif
     } else if (!strcmp(cmd, "sync") && arg) {
         cia_bus_set_sync_bypass(!strcmp(arg, "bypass"));
         CONSOLE.println("ok");
@@ -226,6 +287,9 @@ static void handle_command(char *line) {
 #if CIA_USB_HOST
                        " usb [on|poll US|load CLOCKS [EVERY]|clear]"
 #endif
+#if CIA_LINK
+                       " link [clear|off|on]"
+#endif
 #if CIA_UNIT == 1
                        " keys [hex] restore"
 #endif
@@ -242,6 +306,21 @@ void setup() {
     gpio_init(board_heartbeat_gpio);
     gpio_set_dir(board_heartbeat_gpio, GPIO_OUT);
     start_tod(tod_hz);
+#if CIA_LINK
+    link_config_t lc = {};
+    lc.addr = CIA_UNIT == 1 ? LINK_ADDR_U1501 : LINK_ADDR_U1601;
+    lc.unit = CIA_UNIT == 1 ? LINK_UNIT_U1501 : LINK_UNIT_U1601;
+    lc.version = CIA_VERSION_MAJOR;
+    lc.minor = CIA_VERSION_MINOR;
+    lc.settings = LINK_SETTINGS_NTSC;
+    lc.cycles = cia_bus_passes;  // in SCRATCH_Y, as the watcher
+    link_start(&lc);
+    cia_bus_fast_low_hi = 1u << (LINK_GPIO_SCL - 32);
+    cia_bus_watch_fast = link_turn;
+#endif
+#if CIA_USB_HOST
+    cia_bus_watch_hook = watch_hook;
+#endif
 }
 
 void loop() {
@@ -249,6 +328,13 @@ void loop() {
     static size_t len = 0;
 
     if (core1_ready) {
+#if CIA_LINK
+        static bool told = false;
+        if (!told) {
+            link_set_status(LINK_STATUS_READY, true);
+            told = true;
+        }
+#endif
         cia_bus_watch_ports(&board, 100000, watch_run_us);
     }
 #if CIA_USB_HOST

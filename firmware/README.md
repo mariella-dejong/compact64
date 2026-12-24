@@ -13,6 +13,7 @@ contains the Pico SDK.
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
+| `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
@@ -50,6 +51,10 @@ compiles with warnings.
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).
+`LINK=0` builds `u1401`, `cia1` or `cia2` without the supervisor's I2C
+link (#229), for comparisons. (The CIA builds need `-DCIA_LINK=1
+-DCIA_WATCH_HOOK=1` for the link, as the library reads the second too;
+`build.sh` sets both.)
 The port may be a link such as `/dev/serial/by-id/...`. U1401 and the CIA
 controllers run at 150 MHz, the RP2350's rated speed, unless `FREQ` (in MHz)
 says otherwise; the bench needs about 300 (bench/README.md). The exerciser
@@ -64,8 +69,8 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia` and `libraries/Compact64Clock` into the `libraries`
-folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock` and
+`libraries/Compact64Link` into the `libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 
@@ -125,6 +130,7 @@ firmware build fails instead. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
+- runs the host test of the supervisor's link (`make -C tools/link/test`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz and the clock synthesizer example
   (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
