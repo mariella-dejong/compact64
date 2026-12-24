@@ -2,33 +2,32 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // Bus interface of the CIA controllers (U1501, U1601) on the RP2354B: the
-// 6510 reads and writes the 6526 model (cia6526.h) through three PIO state
+// 6510 reads and writes the 6526 model (cia6526.h) through two PIO state
 // machines, and core 1 steps the model once per PHI2 cycle.
 //
 //   PIO0 SM0 cia_read   drives D0 to D7 for a read, from a register image
 //                       the CPU writes into its RX FIFO registers
-//   PIO0 SM1 cia_cycle  pushes one sample of the bus pins per cycle, taken
-//                       just before PHI2 falls (a write's data)
-//   PIO2 SM0 cia_rise   pushes two samples per cycle: one when PHI2 rises
-//                       (CNT, SP, ~RESET, ~FLAG, TOD), one
-//                       CIA_BUS_SAMPLE_CLOCKS after it (the access: A0 to
-//                       A3, R/~W, ~CS)
+//   PIO0 SM1 cia_cycle  pushes two words per cycle: the access (A0 to A3,
+//                       R/~W, ~CS) and the other inputs
+//                       CIA_BUS_SAMPLE_CLOCKS after PHI2 rises, and all of
+//                       them again when it falls, from just before (D0 to
+//                       D7: a write's data)
 //
-// Per cycle, core 1 starts at the rise with the model's clock where the
-// access cannot change it, and when the access is known it applies the side
-// effects of a read, or a write with the data from the fall, steps the rest
-// of the model (cia_core.h) and works out what PRA and PRB read (board->pins). Once
-// PHI2 has fallen it drives ~IRQ, writes the register image for the next
-// cycle and sets the ready flag (the read driver clears it at the fall).
-// That has to be done before the 6510 latches the data of a read in the
-// next cycle. Then, where the model's outputs changed, it sets the port
-// pins (board->outputs).
+// Per cycle, core 1 starts with the first word: it applies the side effects
+// of a read and steps the model (cia_core.h). When the second one is there,
+// PHI2 has fallen, and it drives ~IRQ, CNT, SP and the port pins
+// (board->outputs) where the model's outputs changed, writes the register
+// image for the next cycle and sets the ready flag (the read driver clears
+// it at the fall). That has to be done before the read driver takes the
+// image, 71 clocks after the next rise. A write's data count as they are
+// in the second word; the model takes them earlier, and again if they have
+// changed by then.
 //
-// A write's pass may end after the next cycle has begun, and the passes after
+// A write's pass is still the longest. It writes no image, and the passes after
 // it catch up: a 6510 never reads a CIA sooner than 4 cycles after it wrote
-// one (tools/cia/test/busrules.c). Code run from the CIA's own registers and
-// DMA from the expansion port can do so, and are not covered
-// (firmware/bench/README.md).
+// one (tools/cia/test/busrules.c). Code run from the CIA's
+// own registers and DMA from the expansion port can do so, and are not
+// covered (firmware/bench/README.md).
 
 #ifndef CIA_BUS_H
 #define CIA_BUS_H
@@ -53,8 +52,7 @@ extern "C" {
 // When the access is sampled, in PIO clocks after PHI2 rises (2 to 64): on
 // the board ~CS can fall up to about 114 ns after the rise (#247,
 // hardware/main-board/bus-timing.md). 40 clocks are 133 ns at 300 MHz, the
-// clock of the CIA builds. 2 is about the sample at the rise of before #247
-// (the bus loop then still gets the access 4 clocks after the rise).
+// clock of the CIA builds. 2 is about the sample at the rise of before #247.
 #ifndef CIA_BUS_SAMPLE_CLOCKS
 #define CIA_BUS_SAMPLE_CLOCKS 40
 #endif
@@ -91,14 +89,13 @@ typedef struct {
     // pc_mask) from the port output levels, and from nothing else until the
     // next refresh(): cia_pa_out() | cia_pb_out() << 8. changed: the levels
     // that changed (after a reset or refresh(), all). Called only when they
-    // did, once PHI2 has fallen: in the pass of a write at once, else after
-    // the ready flag if that comes first.
+    // did, before the ready flag.
     void (*outputs)(uint32_t levels, uint32_t changed);
     // Or 0. Core 1, between passes: takes up what core 0 changed for pins()
     // and outputs() (cia_bus_board_changed()), and returns the port output
     // levels (bits as for pins()) that pins_levels() depends on from now on,
     // 0 for none; outputs() then also takes those of PB6 and PB7 among them
-    // (see timer_togl), after the ready flag. The loop calls pins() and
+    // (see timer_togl). The loop calls pins() and
     // outputs() again after it. Also called once at the start.
     uint32_t (*refresh)(void);
     // The input pins that pins() looks at.
@@ -121,9 +118,8 @@ typedef struct {
     volatile uint32_t *timer_togl;
     uint32_t timer_shift;
     // Or 0: takes PRA and DDRA after a write to either changed bits 0 or 1,
-    // and after a reset: in the next cycle's wait for the fall of PHI2, or
-    // at the end of that cycle's pass if it has no time to wait, so before
-    // a 6510's next write to either (3 cycles later at the earliest). CIA 2
+    // and after a reset: at the end of the next cycle's pass, so before a
+    // 6510's next write to either (3 cycles later at the earliest). CIA 2
     // keeps the table of its VIC-II bank state machine with it, which sets
     // the bank lines itself when PHI2 falls (board_cia2.c).
     void (*port_a)(uint32_t pra, uint32_t ddra);
@@ -138,8 +134,7 @@ typedef struct {
     uint32_t resets;
     uint32_t overruns;  // checks that found cycle samples lost: the loop was too slow
     uint32_t missed;    // polls that found a read not driven (one or more): the loop was too late
-    uint32_t lagging;   // passes that ended after the next cycle had begun
-    uint32_t early;     // passes that ran the model's clock before the access (#247)
+    uint32_t lagging;   // passes that ended after the next cycle was over, too
     // Core 0: the longest time, in clocks, between two of its looks at the
     // port pins while PHI2 ran (cia_bus_watch_ports()), not counting the
     // look itself. Measured only in a build with CIA_BUS_AWAY 1, as the
@@ -168,53 +163,32 @@ extern volatile cia_bus_stats_t cia_bus_stats;
 void cia_bus_poll(void);
 void cia_bus_clear_stats(void);
 
-// Tuning builds, DUT command `trace`:
+// Tuning builds, DUT command `trace` (tools/cia/passes.py reads both):
 //
-// CIA_BUS_TRACE=1: a trace of the passes of one batch, about 20 clocks per
-// pass (tools/cia/passes.py reads it). Per pass, DWT cycle counts: [0] the
-// start (the rise word taken), [1] the ready flag set, [3] the model's clock
-// done, [4] the pins, [5] the wait for the fall begins, [6] the end, [7] the
-// model's clock begins, [8] the access word in hand; [2] the sample with the
-// flags in bits 27 to 31, and [9] CIA_TR_* below. It slows every pass, so at
-// 110 % hardly a pass is in time.
+// CIA_BUS_TRACE=1: every pass of the last batch, from its reset on, in DWT
+// cycle counts: [0] the start (the cycle's first word taken), [1] the ready
+// flag set, or left out, [2] the end, and [3] the word, with bit 31 set if
+// the pass waited for it, so that it started right after the sample.
 //
-// CIA_BUS_TRACE=2, the light trace: per CIA_TR_* bit the passes that had it,
-// and for the passes that waited for their rise word (which start at the
-// rise) the ready flag's clock from the start, as min, max and a histogram
-// of 16-clock bins. A few clocks per pass. `trace` prints and clears it.
+// CIA_BUS_TRACE=2: counts, of all passes since the last `trace`: how long
+// after the sample the ready flag came, also in passes that began late, in
+// bins of 16 clocks (a read takes the image a cycle and about 25 clocks
+// after it: 71 clocks after the next rise).
+//
+// Both add about 10 clocks to a pass.
 #ifndef CIA_BUS_TRACE
 #define CIA_BUS_TRACE 0
 #endif
 #define CIA_BUS_TRACE_N 600
-#define CIA_BUS_TRACE_W 10
-#define CIA_TR_WAITED 0x1u     // the pass waited for its rise word: [0] is just after the rise
-#define CIA_TR_HAD_A 0x2u      // the access word was in already when it began (behind)
-#define CIA_TR_EARLY 0x4u      // the clock ran before the access
-#define CIA_TR_WAITED_A 0x8u   // and the pass then waited for the access word
-#define CIA_TR_ICR_LATE 0x10u  // a read of ICR after the clock (cia_core_read_icr_late())
-// What kept the clock from going first (each that holds, also in a pass
-// that had HAD_A):
-#define CIA_TR_FOUND_A 0x20u   // the access word was in by the decision
-#define CIA_TR_CNT 0x40u       // a CNT edge
-#define CIA_TR_FLAG 0x80u      // a ~FLAG edge
-#define CIA_TR_RELOAD 0x100u   // a timer reloads in this cycle (cia_core_no_reload())
-#define CIA_TR_BITS 9
-extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][CIA_BUS_TRACE_W];
-#define CIA_BUS_COUNT_BINS 24
+#define CIA_BUS_TRACE_WORDS 4
+extern uint32_t cia_bus_trace[CIA_BUS_TRACE_N][CIA_BUS_TRACE_WORDS];
+#define CIA_BUS_COUNT_BINS 32
 typedef struct {
-    uint32_t passes;
-    uint32_t how[CIA_TR_BITS];  // passes per CIA_TR_* bit, from bit 0
-    uint32_t ready_min, ready_max;
-    uint32_t ready_hist[CIA_BUS_COUNT_BINS];  // [i]: 16 i to 16 i + 15 clocks; the last, all above
+    uint32_t passes, waited;
+    uint32_t ready_max;
+    uint32_t ready[CIA_BUS_COUNT_BINS];  // [i]: 16 i to 16 i + 15 clocks; the last, all above
 } cia_bus_count_t;
 extern volatile cia_bus_count_t cia_bus_count;
-void cia_bus_count_clear(void);
-
-// Tuning build: CIA_BUS_EARLY=0 runs the clock after the access, always
-// (as d4de1ce of #250 did).
-#ifndef CIA_BUS_EARLY
-#define CIA_BUS_EARLY 1
-#endif
 
 // Core 0: the board's pins() or outputs() give other results from now on
 // (CIA 1: the keys of its matrix changed): refresh() takes it up at the end

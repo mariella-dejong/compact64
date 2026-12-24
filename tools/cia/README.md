@@ -42,44 +42,27 @@ checks that both models do the same; change `cia6526.c` first, then
 
 ### Pass traces
 
-A tuning build of a controller with `DEFS=CIA_BUS_TRACE=1`
-(`firmware/build.sh`) records the cycle counts of every pass of the last
-batch; its `trace` command prints them as `tr` lines (the words are listed
-in `cia_bus.h`). `passes.py` reads such a log and shows, in clocks from the
-PHI2 rise, when the passes start, run the model's clock, get the access
-word, set the ready flag and end, for all passes and per kind (clock before
-or after the access, a read of ICR after the clock, writes, passes that end
-behind), and the longest passes:
+A pass of the controllers' bus loop starts when the access has been sampled,
+40 clocks after `PHI2` rises, and has to set the ready flag before the read
+driver takes the image, 71 clocks after the next rise: 348 clocks after its
+own rise at 110 % PAL and 300 MHz, 375 at 100 %. Two tuning builds
+(`firmware/build.sh`) show how close it gets; each adds 10 to 20 clocks to a
+pass:
 
-```sh
-python3 tools/cia/passes.py dut-trace.txt --hz 300e6
-```
+- `DEFS=CIA_BUS_TRACE=1` records the cycle counts of every pass of the last
+  batch, and the DUT's `trace` command prints them as `tr` lines
+  (`cia_bus.h`). `passes.py` reads one or more such dumps and shows, in
+  clocks from the rise, when the passes start, set the ready flag and end,
+  per kind of access, and the latest ones:
 
-`DEFS="CIA_BUS_TRACE=1 CIA_BUS_EARLY=0"` builds the same with the clock
-always after the access, for comparison. A file with several `trace` dumps
-is read batch by batch.
+  ```sh
+  python3 tools/cia/passes.py dut-trace.txt
+  ```
 
-The trace takes about 20 clocks per pass, so at 110 % hardly a pass is in
-time. The light trace, `DEFS=CIA_BUS_TRACE=2`, takes a few: per pass it only
-counts what the pass did (`waited`, `had_a`, `early`, `waited_a`,
-`icr_late`) and, if the clock did not go first, every reason that held
-(`found_a`: the access word was in by the decision; `cnt`, `flag`: an edge;
-`reload`: a timer reloads), and for the passes that waited for their rise
-the clock of the ready flag from the start (min, max, and a histogram of
-16-clock bins). Its `trace` prints the counts since the last `trace`, and
-clears them:
-
-```text
-trace passes=... waited=... had_a=... early=... waited_a=... icr_late=... found_a=... cnt=... flag=... reload=... ready_min=... ready_max=...
-trace ready <24 counts: 0-15, 16-31, ... clocks, the last one 368 and more>
-end
-```
-
-`make -C tools/cia/test core` runs the decision itself (`cia_pass.h`: the
-edges from the rise words and whether the clock goes first) on rise words
-as the rise sampler pushes them, with random levels on the pins it does not
-look at, and fails if the clock goes first in less than half of the passes
-that are in time.
+- `DEFS=CIA_BUS_TRACE=2` counts all passes: `trace` prints how many there
+  were since the last `trace`, how many waited for their first word, and a
+  histogram of the ready flag's time after the sample in bins of 16 clocks,
+  also for the passes that began late.
 
 ## Status
 
