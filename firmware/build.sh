@@ -48,6 +48,12 @@
 # card (#96); datasette the example of Compact64Tape, the virtual Datasette
 # (#101). supervisor embeds the C64-side launcher (#97), from
 # LAUNCHER_H or built with cc65 (CC65), see launcher/README.md.
+# <sketch> is u1401, exerciser, cia1, cia2, cia1-usbhost or clocksynth.
+# or U1601 (#182). cia1-usbhost builds CIA 1 with the USB host for the
+# keyboard (#228); it has no USB serial, so its upload needs the board in
+# its bootloader (the `bootsel` command, bench/README.md). clocksynth builds
+# the example of the Compact64Clock library, which programs the clock
+# synthesizer (#156).
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -157,8 +163,16 @@ case ${1:-} in
         sketch=$here/libraries/Compact64SdUsb/examples/usbdisk
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb
         ;;
+    cia1-usbhost)
+        # CIA 1 with TinyUSB's host stack on its USB port, for the keyboard
+        # (#228); its console is a UART (cia/usb_host.h).
+        sketch=$here/cia
+        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
+        unit=1
+        flags="-DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1"
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|datasette|usbdisk|usbdisk-adafruit|supervisor|supervisor-drive [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|datasette|usbdisk|usbdisk-adafruit|supervisor|supervisor-drive|cia1-usbhost [port]" >&2
         exit 2
         ;;
 esac
