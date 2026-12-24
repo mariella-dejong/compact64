@@ -28,7 +28,7 @@ uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us);
 sv_result_t sv_hw_clock_program(int standard);
 sv_result_t sv_hw_clock_outputs(bool on);
 
-// Hooks for pieces that come later. Each returns SV_SKIP until done.
+// Hooks. Those for pieces that come later return SV_SKIP until done.
 // Load U301's configuration over SPI1, with its retries (#86).
 sv_result_t sv_hw_u301_load(void);
 // The controllers report ready over I2C (#229): SV_PENDING while waiting;

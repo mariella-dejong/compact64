@@ -45,8 +45,7 @@
 #endif
 #endif
 // The firmware version in the link's VERSION and MINOR registers (#229).
-#define CIA_VERSION_MAJOR 0
-#define CIA_VERSION_MINOR 1
+#include <c64versions.h>
 #include "usb_host.h"
 
 #if CIA_USB_HOST

@@ -23,6 +23,9 @@
 # <sketch> is u1401, exerciser, cia1, cia2, clocksynth or instrument.
 # instrument is the bench instrument of #254 (frequency counter, logic sampler,
 # ADC recorder), for a WeAct board (BOARD=weact), at 300 MHz by default.
+# <sketch> is u1401, exerciser, cia1, cia2, cia1-usbhost, clocksynth,
+# supervisor or supervisor-drive (the supervisor with the virtual drive,
+# #99).
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). clocksynth builds the example of the Compact64Clock
 # library, which programs the clock synthesizer (#156). keymap builds the
