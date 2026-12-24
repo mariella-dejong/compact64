@@ -382,7 +382,9 @@ crystal.
 the C64 undriven until `PHI2` has run steadily for 50 ms, and releases them
 again 2 ms after it stops. It counts core 1's passes, one per cycle, in
 windows of 1 ms: 800 to 1400 per ms, at most 32 per ms from one window to
-the next. Only the pads' output enable overrides change, so the bus loop and
+the next. While the gate is open, the watcher returns once a second for a
+check of the rate, so that noise or a wrong clock on `PHI2`, which look to
+the watcher as if `PHI2` ran, close the gate too. Only the pads' output enable overrides change, so the bus loop and
 the watcher keep their timing. The bench build starts with the gate open,
 because the bench stops `PHI2` between batches. On the bench, the command
 `gate [auto|open|closed]` shows the gate and can force it. `gate closed`

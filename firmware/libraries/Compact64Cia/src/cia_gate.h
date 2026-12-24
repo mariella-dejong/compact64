@@ -49,9 +49,10 @@ extern "C" {
 #ifndef CIA_GATE_OFF_MS
 #define CIA_GATE_OFF_MS 2u
 #endif
-// A window shorter than this waits for more; one longer than the maximum
-// (core 0 was away, for example in the watcher while PHI2 ran) is not
-// counted and starts a new one.
+// A window shorter than this waits for more. One longer than the maximum
+// (core 0 was in the watcher while PHI2 ran) never counts towards opening,
+// but an open gate closes at once if its rate is not plausible: edges on
+// PHI2 that are not a clock can keep the watcher from seeing it stop.
 #define CIA_GATE_WINDOW_US 1000u
 #define CIA_GATE_WINDOW_MAX_US 10000u
 
@@ -66,7 +67,7 @@ typedef struct {
     uint32_t good_us, bad_us;  // time in a row with and without a plausible, steady rate
     uint32_t opens, closes;    // since start
     uint32_t rate;             // cycles per ms in the last window counted
-    uint32_t skipped;          // windows too long to count
+    uint32_t skipped;          // windows too long to count (and plausible, or the gate closed)
 } cia_gate_t;
 
 // The defaults above.
@@ -76,7 +77,7 @@ void cia_gate_init(cia_gate_t *g);
 
 // One window of `elapsed_us` with `cycles` PHI2 cycles in it. Windows
 // shorter than CIA_GATE_WINDOW_US are the caller's to extend; windows longer
-// than CIA_GATE_WINDOW_MAX_US are not counted. Returns true if the gate
+// than CIA_GATE_WINDOW_MAX_US can only close the gate. Returns true if the gate
 // changed (opened or closed); g->open is the new state.
 bool cia_gate_step(cia_gate_t *g, const cia_gate_config_t *c, uint32_t cycles, uint32_t elapsed_us);
 

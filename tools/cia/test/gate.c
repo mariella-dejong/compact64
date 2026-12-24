@@ -183,21 +183,36 @@ int main(void) {
         CHECK(!g.open && g.closes == 1, "2 ms in a row: closed");
     }
 
-    // Long windows (core 0 was in the watcher while PHI2 ran): not counted,
-    // also with counts that wrapped.
+    // Long windows (core 0 was in the watcher while PHI2 ran): they never
+    // open the gate, and close it only if the rate is not plausible.
     {
         cia_gate_t g;
         cia_gate_init(&g);
         phase = 0;
         run(&g, 985248, 100000, 1000, 0);
         CHECK(g.open, "long window: open");
-        CHECK(!cia_gate_step(&g, &cfg, 12345, 3600000u) && g.open && g.skipped == 1, "an hour: skipped");
-        CHECK(!cia_gate_step(&g, &cfg, 0, CIA_GATE_WINDOW_MAX_US + 1) && g.open, "just over the maximum: skipped");
+        CHECK(!cia_gate_step(&g, &cfg, 985248, 1000000u) && g.open && g.skipped == 1 && g.rate == 985,
+              "a second at PAL: skipped, rate %u", g.rate);
+        CHECK(!cia_gate_step(&g, &cfg, 984264, 1000000u) && g.open, "PHI2 stopped 1 ms before its end: skipped");
         CHECK(!cia_gate_step(&g, &cfg, 5, 0) && g.skipped == 3, "0 us: skipped");
         cia_gate_step(&g, &cfg, 0, 1000);
         cia_gate_step(&g, &cfg, 0, 1000);
         CHECK(!g.open, "then 2 ms without PHI2: closed");
         CHECK(!cia_gate_step(&g, &cfg, 0xFFFFFFFFu, 10000) && !g.open, "a count near 2^32: no overflow, closed");
+        // Edges without a pause of 50 us keep the watcher from returning
+        // before its 1 s: a floating PHI2 at 30 kHz, or 2 MHz.
+        const uint32_t wrong[] = {30000, 799000, 1401000, 2000000};
+        for (unsigned i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+            cia_gate_init(&g);
+            phase = 0;
+            run(&g, 985248, 100000, 1000, 0);
+            CHECK(g.open && cia_gate_step(&g, &cfg, wrong[i], 1000000u) && !g.open && g.closes == 1,
+                  "a second at %u Hz: closed", wrong[i]);
+        }
+        cia_gate_init(&g);
+        for (unsigned i = 0; i < 10; i++) {
+            CHECK(!cia_gate_step(&g, &cfg, 985248, 1000000u) && !g.open, "long windows do not open it");
+        }
     }
 
     // Power cycles: open and close again and again, counted.

@@ -52,6 +52,10 @@ static cia_model_t model = CIA_MODEL_6526;
 // the bench, so that it still answers if PHI2 never stops; on the board it
 // never leaves. DUT command `watch` sets it, to measure what leaving costs.
 static uint32_t watch_run_us = BENCH ? 1000000 : 0;
+// With the gate (below) open in auto mode, core 0 does leave this often, to
+// check PHI2's rate: noise on a floating PHI2 or a clock at a wrong rate
+// would otherwise keep it in the watcher, and the gate open, for good.
+#define GATE_CHECK_US 1000000u
 
 // The driver gate (#276), at a fixed symbol for a debug probe, as
 // u1401_board (#262): `arm-none-eabi-nm cia.ino.elf | grep cia_board` gives
@@ -104,8 +108,8 @@ static void apply_gate() {
 }
 
 // Core 0, after each return of cia_bus_watch_ports(): one window of about
-// 1 ms. While PHI2 runs with the gate open, the watcher does not return, so
-// the first window after it is too long and only starts a new one.
+// 1 ms. While PHI2 runs with the gate open, the watcher returns only every
+// GATE_CHECK_US; such a long window can close the gate, but not open it.
 static void gate_poll() {
     const uint32_t now = time_us_32();
     const uint32_t elapsed = now - gate_start_us;
@@ -286,12 +290,17 @@ void loop() {
 
     if (core1_ready) {
         // With the gate open in auto mode, the watcher returns soon after
-        // PHI2 stops, so that the gate closes in about 2 ms; while it is
+        // PHI2 stops, so that the gate closes in about 2 ms, and at least
+        // every GATE_CHECK_US while PHI2 seems to run; while the gate is
         // closed, every millisecond, to count PHI2. Open from the start
         // (the bench build), as before.
         const bool gate_auto = cia_board.gate_mode == 0;
-        cia_bus_watch_ports(&board, gate_auto ? CIA_GATE_WINDOW_US : 100000,
-                            gate_auto && !cia_board.gate_open ? CIA_GATE_WINDOW_US : watch_run_us);
+        uint32_t run_us = watch_run_us;
+        if (gate_auto) {
+            const uint32_t most = cia_board.gate_open ? GATE_CHECK_US : CIA_GATE_WINDOW_US;
+            run_us = run_us && run_us < most ? run_us : most;
+        }
+        cia_bus_watch_ports(&board, gate_auto ? CIA_GATE_WINDOW_US : 100000, run_us);
         gate_poll();
     }
     while (Serial.available()) {
