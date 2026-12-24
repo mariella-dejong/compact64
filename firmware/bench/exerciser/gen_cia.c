@@ -77,7 +77,7 @@ static uint64_t cia_idle_pins(void) {
 // The ports' pins (c64cia_pins.h), per bit, 0 for none. Every line is open
 // drain with a pull-up here.
 static const uint8_t port_gpio[2][16] = {
-    {34, 31, 32, 30, 33, 0, CIA1_GPIO_PA6, CIA1_GPIO_PA7, 39, 37, 36, 35, 38, 0, 0, 0},
+    {34, 32, 31, 30, 33, 0, CIA1_GPIO_PA6, CIA1_GPIO_PA7, 39, 37, 36, 35, 38, 0, 0, 0},
     {CIA2_GPIO_VA14N, CIA2_GPIO_VA15N, CIA2_GPIO_PA2, 0, 0, 0, CIA2_GPIO_CLK_IN, CIA2_GPIO_DATA_IN,
      27, 28, 29, 30, 31, 32, 33, 34},
 };
