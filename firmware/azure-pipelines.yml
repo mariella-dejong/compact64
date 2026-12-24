@@ -14,6 +14,9 @@
 #                        without and with the virtual drive (#99,
 #                        supervisor-drive); its start-up and the drive are
 #                        tested on the host first (tools/supervisor/test)
+#                        with u301.bin embedded (#86); its start-up state
+#                        machine is tested on the host first
+#                        (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -30,6 +33,8 @@
 #   (not published)      the examples of the SD card libraries Compact64Sd
 #                        and Compact64SdUsb (#96), built so that the
 #                        libraries compile
+#   ice40-loader-firmware  the bench loader for U301's iCE40 (#86), with
+#                        u301.bin embedded, RP2354B and WeAct
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job
@@ -288,8 +293,9 @@ stages:
                 exit 1
               fi
               # The supervisor's start-up state machine against a model of
-              # the board (#48); a few seconds.
-              make -C tools/supervisor/test
+              # the board (#48), and loading U301 in it with the u301.bin
+              # that the firmware embeds (#257); a few seconds.
+              make -C tools/supervisor/test U301_BIN="${U301_BIN}"
             displayName: Run the host tests
 
           - bash: |
@@ -366,7 +372,7 @@ stages:
                     echo "Compact 64 ${d} ${V}"
                     echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
                     echo "Arduino-Pico ${CORE_VERSION}"
-                    if [ "${d}" = ice40-loader-firmware ]; then
+                    if [ "${d}" = ice40-loader-firmware ] || [ "${d}" = supervisor-firmware ]; then
                       echo "Embedded u301.bin: build ID ${U301_SHA256:0:16}, SHA-256 ${U301_SHA256}, from ${U301_FROM}"
                     fi
                     echo

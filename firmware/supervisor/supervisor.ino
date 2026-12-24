@@ -7,9 +7,10 @@
 // tools/supervisor/test), the hardware in hw.cpp. README.md describes the
 // states, the timings and the LED patterns.
 //
-// Not there yet, as hooks in hw.cpp that return "skipped": loading U301
-// (#86), the controllers' readiness over I2C (#229), the ROM image check
-// (#52), the version check (#53). The PAL/NTSC setting from the SD card
+// U301 is loaded at every start-up with the embedded u301.bin (#86, #257,
+// u301.c). Not there yet, as hooks in hw.cpp that return "skipped": the
+// controllers' readiness over I2C (#229), the ROM image check (#52), the
+// version check (#53). The PAL/NTSC setting from the SD card
 // (#96, #156) is not read yet: the standard is PAL, the default.
 //
 // The rails are watched from a timer interrupt (sv_watch_tick), so that
@@ -194,6 +195,11 @@ static void print_status() {
               (unsigned long)sv.ext_resets, sv.dip_restarts, sv.u301_loaded ? "loaded" : "not-loaded",
               sv_boot_reason_name(sv.boot_reason), slot, (unsigned long)seq, (unsigned long)hw_usb_dropped(),
               (unsigned long)millis());
+    hw_u301_info_t u;
+    hw_u301_info(&u);
+    hw_printf("status u301 build=%s cdone=%d last=%s load_us=%lu attempts_failed=%u loads=%lu failures=%lu\n",
+              u.build_id, u.cdone ? 1 : 0, u.status, (unsigned long)u.load_us, u.attempts_failed,
+              (unsigned long)u.loads, (unsigned long)u.failures);
     if (sv_bringup_active(&sv.cfg)) {
         print_bringup();  // a reminder that the start-up is not the normal one
     }
