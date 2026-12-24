@@ -3,7 +3,9 @@
 //
 // U301 mode of the exerciser: the hardware side of u301.h. The inputs of
 // U301 are SIO outputs; for a timing trial the input under test goes to
-// PIO2 (u301_edge, u301.pio), which the bus engine does not use. Every other
+// PIO2 (u301_edge, u301.pio), which the bus engine does not use. Other parts
+// of the exerciser may (a UART to the DUT), so U301 mode only takes it when it
+// is free, and gives everything back at the end. Every other
 // pin is an input without pulls: the iCE40 drives its outputs, and the
 // configuration board drives PLA_ENABLE.
 
@@ -16,7 +18,6 @@
 #include "u301.pio.h"
 
 #define EDGE_PIO pio2
-#define EDGE_SM 0u
 #define SYNC_GPIO 20u  // A12: an input that all three PIOs see
 
 // The samplers: PIO0 (GPIO base 0) for GPIO0 to GPIO31, PIO1 (base 16) for
@@ -27,9 +28,12 @@ static uint32_t aux_bypass[2];  // the engine's input_sync_bypass, given back at
 // The sampler's k' for samples at clocks k + 2 to k + 5: k + aux_add[i]
 // (u301_hw_sync()).
 static int32_t aux_add[2];
+static int aux_offset[2];
 
 static uint64_t in_mask;
-static int edge_offset = -1;
+static int edge_offset, edge_sm = -1;
+static uint32_t edge_base;  // PIO2's GPIO base, given back at u301_hw_leave()
+#define EDGE_SM ((uint)edge_sm)
 static unsigned edge_gpio;
 
 uint32_t u301_hw_sys_hz(void) {
@@ -42,22 +46,57 @@ void u301_hw_wait_ns(uint32_t ns) {
 
 static void aux_init(unsigned i) {
     PIO p = aux_pio[i];
-    if (aux_sm[i] < 0) {
-        aux_sm[i] = pio_claim_unused_sm(p, true);
-        const int off = pio_add_program(p, &u301_sample_program);
-        pio_sm_config c = u301_sample_program_get_default_config((uint)off);
-        sm_config_set_in_pins(&c, i ? 16u : 0u);  // the whole GPIO window: PIO1 sees GPIO16 to GPIO47
-        sm_config_set_in_shift(&c, false, true, 32);
-        sm_config_set_out_shift(&c, true, false, 32);
-        sm_config_set_clkdiv_int_frac8(&c, 1, 0);
-        pio_sm_init(p, (uint)aux_sm[i], (uint)off, &c);
-    }
+    pio_sm_config c = u301_sample_program_get_default_config((uint)aux_offset[i]);
+    sm_config_set_in_pins(&c, i ? 16u : 0u);  // the whole GPIO window: PIO1 sees GPIO16 to GPIO47
+    sm_config_set_in_shift(&c, false, true, 32);
+    sm_config_set_out_shift(&c, true, false, 32);
+    sm_config_set_clkdiv_int_frac8(&c, 1, 0);
+    pio_sm_init(p, (uint)aux_sm[i], (uint)aux_offset[i], &c);
     aux_bypass[i] = p->input_sync_bypass;
     p->input_sync_bypass = 0xFFFFFFFFu;
     p->irq = 1u << 3;
     pio_sm_clear_fifos(p, (uint)aux_sm[i]);
     pio_sm_restart(p, (uint)aux_sm[i]);
     pio_sm_set_enabled(p, (uint)aux_sm[i], true);
+}
+
+// A state machine and the program on each of the three PIOs, or none.
+const char *u301_hw_claim(void) {
+    for (uint sm = 0; sm < 4; sm++) {
+        if (pio_sm_is_claimed(EDGE_PIO, sm)) {
+            return "PIO2 is in use: `mode u1401` ends the DUT's console";
+        }
+    }
+    // The link's master (I2C0, GPIO40 and GPIO41) would go on on core 1, on
+    // an output of the iCE40 and on PLA_ENABLE.
+    if (gpio_get_function(40) == GPIO_FUNC_I2C || gpio_get_function(41) == GPIO_FUNC_I2C) {
+        return "I2C is in use: `i2c 0` stops it";
+    }
+    if (!pio_can_add_program(EDGE_PIO, &u301_edge_program) || !pio_can_add_program(pio0, &u301_sample_program) ||
+        !pio_can_add_program(pio1, &u301_sample_program)) {
+        return "no room for the PIO programs: reset the exerciser";
+    }
+    edge_sm = pio_claim_unused_sm(EDGE_PIO, false);
+    for (unsigned i = 0; i < 2; i++) {
+        aux_sm[i] = pio_claim_unused_sm(aux_pio[i], false);
+    }
+    if (edge_sm < 0 || aux_sm[0] < 0 || aux_sm[1] < 0) {
+        if (edge_sm >= 0) {
+            pio_sm_unclaim(EDGE_PIO, EDGE_SM);
+        }
+        for (unsigned i = 0; i < 2; i++) {
+            if (aux_sm[i] >= 0) {
+                pio_sm_unclaim(aux_pio[i], (uint)aux_sm[i]);
+            }
+        }
+        return "no free PIO state machine: reset the exerciser";
+    }
+    edge_base = EDGE_PIO->gpiobase;
+    edge_offset = pio_add_program(EDGE_PIO, &u301_edge_program);
+    for (unsigned i = 0; i < 2; i++) {
+        aux_offset[i] = pio_add_program(aux_pio[i], &u301_sample_program);
+    }
+    return NULL;
 }
 
 void u301_hw_enter(void) {
@@ -75,21 +114,18 @@ void u301_hw_enter(void) {
     // Idle: ~CAS high, the other inputs low.
     u301_hw_put(u301_gpio_of(1u << U301_N_CAS));
     gpio_set_dir_masked64(in_mask, in_mask);
-    if (edge_offset < 0) {
-        edge_offset = pio_add_program(EDGE_PIO, &u301_edge_program);
-        pio_sm_claim(EDGE_PIO, EDGE_SM);
-    }
     aux_init(0);
     aux_init(1);
 }
 
 void u301_hw_leave(void) {
     pio_sm_set_enabled(EDGE_PIO, EDGE_SM, false);
+    pio_remove_program_and_unclaim_sm(&u301_edge_program, EDGE_PIO, EDGE_SM, (uint)edge_offset);
+    EDGE_PIO->gpiobase = edge_base;
     for (unsigned i = 0; i < 2; i++) {
-        if (aux_sm[i] >= 0) {
-            pio_sm_set_enabled(aux_pio[i], (uint)aux_sm[i], false);
-            aux_pio[i]->input_sync_bypass = aux_bypass[i];
-        }
+        pio_sm_set_enabled(aux_pio[i], (uint)aux_sm[i], false);
+        pio_remove_program_and_unclaim_sm(&u301_sample_program, aux_pio[i], (uint)aux_sm[i], (uint)aux_offset[i]);
+        aux_pio[i]->input_sync_bypass = aux_bypass[i];
     }
     for (uint g = 0; g < 48; g++) {
         gpio_init(g);
@@ -156,9 +192,13 @@ static void trial(bool level, uint32_t settle, const uint32_t kk[2], uint32_t ow
     }
 }
 
-void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint64_t s[4]) {
+int32_t u301_hw_first_k(void) {
+    return aux_add[0] >= 4 && aux_add[1] >= 4 ? -4 : 0;  // k' cannot be below 0
+}
+
+void u301_hw_edge(bool level, uint32_t settle, int32_t k, uint64_t s[4]) {
     uint32_t own[4], aux[2][4];
-    const uint32_t kk[2] = {(uint32_t)((int32_t)k + aux_add[0]), (uint32_t)((int32_t)k + aux_add[1])};
+    const uint32_t kk[2] = {(uint32_t)(k + aux_add[0]), (uint32_t)(k + aux_add[1])};
     trial(level, settle, kk, own, aux);
     for (unsigned j = 0; j < 4; j++) {
         s[j] = (uint64_t)aux[0][j] | ((uint64_t)(aux[1][j] >> 16) << 32);

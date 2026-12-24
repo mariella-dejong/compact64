@@ -12,7 +12,8 @@
 //   - the logic test finds a wrong equation, and a single wrong vector;
 //   - with PLA_ENABLE low, all outputs high pass, and nothing switches;
 //   - the timing test sees a low pulse on ~CASRAM, and an output that is
-//     later than the window;
+//     later than the window, or that does not come back; it gives the
+//     direction, length and end of every glitch (bench.py judges them);
 //   - the heartbeat test sees a counter of the wrong length;
 //   - the calibration finds the wire's delay, and no wire.
 //
@@ -28,18 +29,31 @@
 // ---------------------------------------------------------------------------
 // The software U301.
 
-enum { FAULT_NONE, FAULT_BASIC_NO_RW, FAULT_ONE_VECTOR, FAULT_CASRAM_GLITCH, FAULT_VIC_LATE };
+enum {
+    FAULT_NONE,
+    FAULT_BASIC_NO_RW,
+    FAULT_ONE_VECTOR,
+    FAULT_CASRAM_GLITCH,
+    FAULT_VIC_LATE,
+    FAULT_COLORAM_PULSE,  // not a fault: the pulse that U301's own logic makes, sw.pulse clocks long
+    FAULT_SID_LOW,        // a false select
+    FAULT_VIC_TWO_STEPS,  // ~VIC reaches its new level, goes back and comes again
+    FAULT_CIA1_STUCK,     // ~CIA1 leaves its level and stays there
+};
 
 #define ONE_VECTOR 0x12345u
-#define CAL_DELAY 3      // clocks from the PIO's edge to GPIO43 through the wire
+#define CAL_DELAY 3      // sw.cal_delay, if a test does not change it
 #define OUT_DELAY 6      // clocks from an input edge to an output, pads included
 #define CASRAM_DELAY 10  // from ~CAS to ~CASRAM, through the delay chain
 
 static struct {
     bool enable, wire;
     int fault;
-    unsigned hb_bit;  // heartbeat: this bit of the ~CAS counter
-} sw = {true, true, FAULT_NONE, 20};
+    unsigned hb_bit;     // heartbeat: this bit of the ~CAS counter
+    uint32_t pulse;      // clocks
+    int32_t cal_delay;   // clocks from the PIO's edge to GPIO43 through the wire
+    int32_t first_k;     // u301_hw_first_k()
+} sw;
 
 static uint64_t in_mask, cur;  // the inputs as the exerciser drives them
 static uint32_t hb_count;
@@ -133,7 +147,11 @@ void u301_hw_edge_begin(unsigned gpio) {
     edge_level = (cur >> gpio) & 1u;
 }
 
-void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint64_t s[4]) {
+int32_t u301_hw_first_k(void) {
+    return sw.first_k;
+}
+
+void u301_hw_edge(bool level, uint32_t settle, int32_t k, uint64_t s[4]) {
     (void)settle;
     const uint64_t bit = 1ull << edge_gpio;
     const bool cal = edge_gpio == U301_GPIO_CAL_OUT;
@@ -159,10 +177,10 @@ void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint64_t s[4]) {
     }
     const bool cas = edge_gpio == u301_in_gpio[U301_N_CAS];
     for (unsigned i = 0; i < 4; i++) {
-        const uint32_t t = k + 2u + i;
+        const int32_t t = k + 2 + (int32_t)i;
         uint32_t o = 0;
         for (unsigned n = 0; n < U301_N_OUTPUTS; n++) {
-            uint32_t d = OUT_DELAY;
+            int32_t d = OUT_DELAY;
             if (n == U301_O_N_CASRAM && cas) {
                 d = CASRAM_DELAY;
             }
@@ -174,11 +192,23 @@ void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint64_t s[4]) {
         if (sw.fault == FAULT_CASRAM_GLITCH && !cas && (oa & ob & 1u) && t == 7) {
             o &= ~1u;  // ~CASRAM low for a clock
         }
-        uint64_t g = (t >= CAL_DELAY ? gb : ga) | gpio_of_outputs(o);
+        const bool in_pulse = t >= 7 && t < 7 + (int32_t)sw.pulse;
+        const uint32_t color = 1u << U301_O_N_COLORAM, sid = 1u << U301_O_N_SID, vic = 1u << U301_O_N_VIC,
+                       cia1 = 1u << U301_O_N_CIA1;
+        if (sw.fault == FAULT_COLORAM_PULSE && in_pulse && !((oa | ob) & color)) {
+            o |= color;
+        } else if (sw.fault == FAULT_SID_LOW && in_pulse && (oa & ob & sid)) {
+            o &= ~sid;
+        } else if (sw.fault == FAULT_VIC_TWO_STEPS && in_pulse && ((oa ^ ob) & vic)) {
+            o ^= vic;
+        } else if (sw.fault == FAULT_CIA1_STUCK && t >= 7 && (oa & ob & cia1)) {
+            o &= ~cia1;
+        }
+        uint64_t g = (t >= sw.cal_delay ? gb : ga) | gpio_of_outputs(o);
         g |= (uint64_t)sw.enable << U301_GPIO_ENABLE;
         g |= (uint64_t)(((t >= OUT_DELAY ? hb_b : hb_a) >> sw.hb_bit) & 1u) << U301_GPIO_HEARTBEAT;
         if (cal && sw.wire) {
-            g |= (uint64_t)(t >= CAL_DELAY ? level : !level) << U301_GPIO_CAL_IN;
+            g |= (uint64_t)(t >= sw.cal_delay ? level : !level) << U301_GPIO_CAL_IN;
         }
         s[i] = g;
     }
@@ -209,6 +239,9 @@ static void reset_sw(void) {
     sw.wire = true;
     sw.fault = FAULT_NONE;
     sw.hb_bit = 20;
+    sw.pulse = 1;
+    sw.cal_delay = CAL_DELAY;
+    sw.first_k = -4;
     u301_hw_enter();
 }
 
@@ -224,13 +257,17 @@ static unsigned input_of(const char *name) {
     abort();
 }
 
+static uint32_t glitches(const u301_tout_t *t) {
+    return t->glitch_low + t->glitch_high + t->glitch_steps;
+}
+
 // Every output measured with min = max = clocks, or not changed at all;
 // no early, late or glitch.
 static bool timing_clean(const u301_timing_t *r, unsigned o_slow, int32_t slow, int32_t fast, unsigned *n_out) {
     *n_out = 0;
     for (unsigned o = 0; o < U301_N_OUTPUTS; o++) {
         const u301_tout_t *t = &r->o[o];
-        if (t->early || t->late || t->glitch) {
+        if (t->early || t->late || glitches(t)) {
             return false;
         }
         const int32_t want = o == o_slow ? slow : fast;
@@ -272,8 +309,9 @@ int main(int argc, char **argv) {
     CHECK(lr.vectors == U301_VECTORS && lr.errors == 0 && lr.enable, "logic: %lu vectors, %lu errors",
           (unsigned long)lr.vectors, (unsigned long)lr.errors);
     uint32_t lo, hi;
-    const bool cal_ok = u301_cal(16, &lo, &hi);
-    CHECK(cal_ok && lo == CAL_DELAY && hi == CAL_DELAY && u301_cal_clocks == CAL_DELAY,
+    bool at_most;
+    const bool cal_ok = u301_cal(16, &lo, &hi, &at_most);
+    CHECK(cal_ok && !at_most && lo == CAL_DELAY && hi == CAL_DELAY && u301_cal_clocks == CAL_DELAY,
           "cal: %lu to %lu clocks through the wire", (unsigned long)lo, (unsigned long)hi);
     u301_heartbeat_t hr;
     u301_heartbeat(4u * U301_HB_EDGES, 100, &hr);
@@ -295,7 +333,7 @@ int main(int argc, char **argv) {
             const u301_tout_t *t = &tr.o[o];
             printf("    %s n=%lu/%lu min=%ld/%ld max=%ld/%ld early=%lu late=%lu glitch=%lu\n", u301_output_names[o],
                    (unsigned long)t->n[0], (unsigned long)t->n[1], (long)t->min[0], (long)t->min[1], (long)t->max[0],
-                   (long)t->max[1], (unsigned long)t->early, (unsigned long)t->late, (unsigned long)t->glitch);
+                   (long)t->max[1], (unsigned long)t->early, (unsigned long)t->late, (unsigned long)glitches(t));
         }
     }
     CHECK(clean && tr.o[U301_O_N_VIC].n[0] && tr.o[U301_O_N_CIA1].n[0] && tr.o[U301_O_N_CASRAM].n[0] &&
@@ -345,7 +383,7 @@ int main(int argc, char **argv) {
     reset_sw();
     sw.fault = FAULT_CASRAM_GLITCH;
     u301_timing(input_of("a12"), 4096, 7, 48, 100, &tr);
-    CHECK(tr.casram_low > 0 && tr.o[U301_O_N_CASRAM].glitch == tr.casram_low, "timing a12: casram_low=%lu",
+    CHECK(tr.casram_low > 0 && tr.o[U301_O_N_CASRAM].glitch_low == tr.casram_low, "timing a12: casram_low=%lu",
           (unsigned long)tr.casram_low);
 
     printf("~VIC later than the window\n");
@@ -354,6 +392,38 @@ int main(int argc, char **argv) {
     u301_timing(input_of("a12"), 4096, 7, 48, 100, &tr);
     CHECK(tr.o[U301_O_N_VIC].late > 0 && tr.o[U301_O_N_VIC].n[0] == 0 && tr.o[U301_O_N_SID].late == 0,
           "timing a12: n_vic late=%lu", (unsigned long)tr.o[U301_O_N_VIC].late);
+
+    printf("glitches: which way, how long, until when\n");
+    reset_sw();
+    sw.fault = FAULT_COLORAM_PULSE;
+    sw.pulse = 2;
+    u301_timing(U301_AEC, 4096, 5, 48, 100, &tr);
+    const u301_tout_t *c = &tr.o[U301_O_N_COLORAM];
+    CHECK(c->glitch_high > 0 && !c->glitch_low && !c->glitch_steps && !c->late && c->glitch_len == 2 &&
+              c->glitch_end == 9 - CAL_DELAY && glitches(&tr.o[U301_O_N_VIC]) == 0,
+          "timing aec: n_coloram %lu high pulses of %lu clocks, over at %ld", (unsigned long)c->glitch_high,
+          (unsigned long)c->glitch_len, (long)c->glitch_end);
+    sw.fault = FAULT_SID_LOW;
+    sw.pulse = 5;
+    u301_timing(input_of("a12"), 4096, 7, 48, 100, &tr);
+    c = &tr.o[U301_O_N_SID];
+    CHECK(c->glitch_low > 0 && !c->glitch_high && c->glitch_len == 5 && c->glitch_end == 12 - CAL_DELAY &&
+              tr.casram_low == 0,
+          "timing a12: n_sid %lu low pulses of %lu clocks", (unsigned long)c->glitch_low,
+          (unsigned long)c->glitch_len);
+    sw.fault = FAULT_VIC_TWO_STEPS;
+    sw.pulse = 3;
+    u301_timing(input_of("a12"), 4096, 7, 48, 100, &tr);
+    c = &tr.o[U301_O_N_VIC];
+    CHECK(c->glitch_steps > 0 && c->glitch_steps == c->n[0] + c->n[1] && c->glitch_len == 4 &&
+              c->min[0] == 10 - CAL_DELAY,
+          "timing a12: n_vic in two steps, %lu times, %lu clocks", (unsigned long)c->glitch_steps,
+          (unsigned long)c->glitch_len);
+    sw.fault = FAULT_CIA1_STUCK;
+    u301_timing(input_of("a12"), 4096, 7, 48, 100, &tr);
+    c = &tr.o[U301_O_N_CIA1];
+    CHECK(c->late > 0 && glitches(c) == 0, "timing a12: n_cia1 does not come back: late=%lu, no glitch",
+          (unsigned long)c->late);
 
     printf("heartbeat on bit 19\n");
     reset_sw();
@@ -365,7 +435,17 @@ int main(int argc, char **argv) {
     printf("no calibration wire\n");
     reset_sw();
     sw.wire = false;
-    CHECK(!u301_cal(4, &lo, &hi), "cal: no wire");
+    CHECK(!u301_cal(4, &lo, &hi, &at_most), "cal: no wire");
+
+    printf("a wire faster than the timing's first sample\n");
+    reset_sw();
+    sw.cal_delay = 1;
+    bool ok = u301_cal(4, &lo, &hi, &at_most);
+    CHECK(ok && !at_most && lo == 1 && u301_cal_clocks == 1, "cal: %lu clock, sampled from before the edge",
+          (unsigned long)lo);
+    sw.first_k = 0;
+    ok = u301_cal(4, &lo, &hi, &at_most);
+    CHECK(ok && at_most && lo == 2, "cal: at most %lu clocks, if the samplers start at clock 2", (unsigned long)lo);
 
     printf(failures ? "u301sim: %d failed\n" : "u301sim: all passed\n", failures);
     return failures != 0;

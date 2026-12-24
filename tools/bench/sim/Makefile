@@ -22,6 +22,7 @@ u301sim: u301sim.c $(U301) $(EX)/u301.h $(EX)/u301_ref.h
 run: sim u301sim
 	./sim
 	./u301sim
+	python3 u301_judge_test.py
 
 # The C reference model (u301_ref.c) against ref_u301.py, for all 2^21
 # vectors (about a minute).

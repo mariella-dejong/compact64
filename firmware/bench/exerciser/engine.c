@@ -229,6 +229,8 @@ static void attach_pins(void) {
 
 void ex_engine_release(void) {
     stop_all();
+    ex_set_dyn(0, 0, 0);
+    cia_mode = false;  // and with it all commands of CIA mode only
     if (mark_on) {
         ex_set_mark(false);
     }
