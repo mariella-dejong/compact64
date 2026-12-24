@@ -52,6 +52,52 @@ static uint32_t run(cia_gate_t *g, double hz, uint32_t us, uint32_t win_us, uint
     return changed_at;
 }
 
+// Core 1's bus loop against PHI2, as the gate sees it: the passes it counts
+// when the passes with ~RESET low take long. The samplers keep up to 8
+// cycles for it and drop the rest; a pass begins when its cycle is there and
+// the one before is done. In clocks at 300 MHz: `first` for a pass that does
+// the whole reset (about 440: the bench once counted 677 passes per ms),
+// `low` for the others with ~RESET low, HIGH_CLOCKS with it high and no
+// access (both estimates from the disassembly). This is a model of
+// cia_bus_run(), not its code.
+typedef enum { RESET_LOW, RESET_HIGH, RESET_HUM, RESET_RANDOM, RESET_TOGGLES } reset_t;
+#define FIFO_CYCLES 8u
+#define HIGH_CLOCKS 200u
+
+static uint32_t run_reset(cia_gate_t *g, reset_t how, double hz, uint32_t first, uint32_t low, uint32_t ms) {
+    const double cycle = 300e6 / hz;
+    double t = 0, end = 300e3;  // of the pass, of the window
+    uint32_t passes = 0, done = 0;
+    uint64_t n = 0;  // the cycle
+    bool in_reset = false;
+    while (done < ms) {
+        const uint64_t in = (uint64_t)(t / cycle);  // cycles that have begun
+        if (in < n) {
+            t = (double)n * cycle;  // waits for the next one
+        } else if (in - n > FIFO_CYCLES) {
+            n = in - FIFO_CYCLES;  // dropped
+        }
+        const bool high = how == RESET_HIGH     ? true
+                          : how == RESET_HUM    ? (n / 10000u) & 1u  // about 50 Hz
+                          : how == RESET_RANDOM ? next() & 1u
+                          : how == RESET_TOGGLES ? n & 1u
+                                                 : false;
+        t += high ? HIGH_CLOCKS : in_reset ? low : first;
+        in_reset = !high;
+        n++;
+        while (t >= end && done < ms) {
+            done++;
+            end += 300e3;
+            if (cia_gate_step(g, &cfg, passes, 1000)) {
+                return done;
+            }
+            passes = 0;
+        }
+        passes++;
+    }
+    return 0;
+}
+
 static void test_opens(const char *what, double hz) {
     cia_gate_t g;
     cia_gate_init(&g);
@@ -275,6 +321,35 @@ int main(void) {
         }
         CHECK(at >= 30000u + cfg.on_ms * 1000u - 2000u && at <= 30000u + cfg.on_ms * 1000u + 2000u,
               "ramp: opens 50 ms after the rate is steady, got %u us", at);
+    }
+
+    // ~RESET low, high or floating while PHI2 runs: the gate must open
+    // before ~RESET rises. The supervisor keeps it low for 100 ms (#235). A
+    // pass that does the whole reset takes longer than a cycle, so if each
+    // one did, as they once did, the gate would stay closed until then.
+    {
+        static const struct {
+            const char *name;
+            reset_t how;
+        } resets[] = {{"low", RESET_LOW},
+                      {"high", RESET_HIGH},
+                      {"floating with hum", RESET_HUM},
+                      {"floating at random", RESET_RANDOM},
+                      {"changing every cycle", RESET_TOGGLES}};
+        static const double hz[] = {985248, 1000000, 1022727, 1083773};
+        for (unsigned h = 0; h < sizeof(hz) / sizeof(hz[0]); h++) {
+            for (unsigned r = 0; r < sizeof(resets) / sizeof(resets[0]); r++) {
+                cia_gate_t g;
+                cia_gate_init(&g);
+                const uint32_t at = run_reset(&g, resets[r].how, hz[h], 440, 200, 100);
+                CHECK(at >= cfg.on_ms && at <= cfg.on_ms + 3u, "~RESET %s, %.0f Hz: opens after 50 ms, got %u",
+                      resets[r].name, hz[h], at);
+            }
+            cia_gate_t g;
+            cia_gate_init(&g);
+            CHECK(!run_reset(&g, RESET_LOW, hz[h], 440, 440, 1000) && g.rate < cfg.min_rate,
+                  "the whole reset in every pass, %.0f Hz: stays closed, rate %u", hz[h], g.rate);
+        }
     }
 
     printf("gate: %d checks, %d failed\n", checks, failures);
