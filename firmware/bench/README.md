@@ -58,7 +58,7 @@ board from its own USB port; do not connect `3V3` or `VBUS` between them.
 | 33, 34 | `~VA14`, `~VA15` | exerciser to DUT | |
 | 35 | `AEC` | exerciser to DUT | |
 | 36 to 39 | `COLORD0` to `COLORD3` | DUT to exerciser | 330 Ohm in series |
-| 40 to 43 | | | Unused: inputs without pulls on both boards. On the exerciser, GPIO42 and GPIO43 are the sense inputs of the release check |
+| 40 to 43 | | | Unused: inputs without pulls on both boards. On the exerciser, GPIO42 and GPIO43 are the sense inputs of the release check; in CIA mode they can be the console UART of CIA 1's USB host build (`dut`) |
 | 44 | | | Unused: an input on both boards |
 | 45 | | | DUT heartbeat output. The exerciser leaves it an input unless `mark on` |
 | 46, 47 | `PHI2`, `~CAS` | exerciser to DUT | |
@@ -191,6 +191,9 @@ synchronizer.
 | `mode u1401\|cia` | Bus and checks for U1401 (the default) or a CIA controller, see [CIA mode](#cia-mode); `trace` and `cal` work in U1401 mode only |
 | `pulse <gpio> [ms]` | CIA mode: prints `armed`, waits up to `ms` (default 1000) for a low pulse on the pin, and prints its length (`pulse low_ns=`) |
 | `pull <hex>` | CIA mode: holds the port lines in the mask (bit n for GPIOn) low, `pull 0` lets go |
+| `dut <line>` | CIA mode: sends the line to the DUT's console UART (GPIO43, from PIO2) and prints its answer (GPIO42), for a DUT whose USB port is a host; see CIA 1's USB host below |
+| `i2c <khz> [addr [gap_us [regs\|bulk]]]` | The supervisor's side of the link (#229), on the exerciser's core 1, so it runs during batches: I2C0 on GPIO40 and GPIO41 to the DUT's target at `addr` (default 0x41). `regs`: write SCRATCH, read registers 0x00 to 0x0F; `bulk`: 256-byte writes to SINK, its counters read every 16. `i2c 0` stops, `i2c` alone prints the counters and the times of the writes and reads (min/avg/max us), `i2c clear` clears them |
+| `i2c w <addr> <reg> [bytes]`, `i2c r <addr> <reg> [n]` | One write or read (register, repeated start, up to 32 bytes) at 100 kHz, with the traffic stopped |
 
 `result` reports `moved` and `max_move_ns`: one list cannot change its pins
 more often than every three clocks (12 ns), so when two edges of different
@@ -234,7 +237,8 @@ README timing notes, to be replaced by measurements on the prototype (#158).
 `aecsettle <loops>`, `drive <mA> fast|slow [mask]` (D and COLORD outputs,
 2 mA slow by default; the mask picks pins, bits 0 to 7 for D0 to D7 and 8 to
 11 for COLORD0 to COLORD3), `peek <addr>`, `regs` (PIO0 state machine
-registers).
+registers), `link [clear]` (the I2C target's counters, #229; also in the CIA
+builds, with `link off|on` to stop and start serving it).
 
 ## Board under test firmware
 
@@ -636,6 +640,192 @@ at 100 % and from 600 to 770 at 110 %, without errors; at 115 % to 130 %
 both builds have about the same errors (0, 0, 6 and 929 against 0, 1, 6
 and 928 before). CIA 1's loop does not test for it (`CIA_CORE_PORT_A` is 0
 in a build for CIA 1) and is the same as before.
+
+**CIA 1's USB host (#228):** U1501's USB port is the keyboard's host on the
+board (J1501), so TinyUSB's host stack has to run next to the bus loop
+(core 1) and the port pin watcher (core 0). `firmware/build.sh cia1-usbhost`
+builds CIA 1 with Arduino-Pico's "Adafruit TinyUSB Host (native)" stack
+([`cia/usb_host.cpp`](../cia/usb_host.cpp)). Core 0 serves it from the
+watcher: `cia_bus_watch_ports()` calls a hook every millisecond
+(`CIA_WATCH_HOOK`, also used by the link of #229), in the high half of
+`PHI2`. The
+hook looks at the NVIC's pending bit of the USB interrupt and, when it is
+set, calls TinyUSB's interrupt handler and then its task itself, with
+interrupts still held. The controller polls a keyboard's interrupt
+endpoint and retries its NAKs in hardware, so the CPU only works on attach,
+the enumeration and each report. The matrix gets no keys from it yet
+(#12).
+
+That build has no USB serial. Its console is a UART on GPIO42 (TX) and
+GPIO43 (RX), which U1501 leaves free on the board too, and the exerciser
+relays it: `dut <line>` (CIA mode only) sends the line on GPIO43 from PIO2
+and prints the answer it gets on GPIO42. The straight cable already
+connects both, so no wiring changes. `bench.py ... --dut ex` uses the relay.
+To upload, `dut bootsel` sends the DUT to its USB bootloader (in every CIA
+build), and the `.uf2` goes on its drive. A host build that hears nothing on
+its console in the first two minutes goes there by itself.
+
+DUT commands of the host build: `usb` (counters: hook calls, interrupts,
+task runs, the clocks of the calls that had work, reports, the last
+report), `usb on` (keyboard port power and the host stack), `usb poll US`
+(the hook's period), `usb load CLOCKS [EVERY]` (core 0 also stays away for
+CLOCKS clocks in every EVERY-th call of the hook: a stand-in for a
+keyboard's reports), `usb clear`, `usb time` (clocks of the hook and of
+TinyUSB's calls with nothing to do).
+
+Measured at 300 MHz and 1.20 V with `DEFS=CIA_BUS_AWAY=1`, no device on the
+DUT's USB port (it stays plugged into the PC, which is a host too, so
+nothing attaches). `pins` with 500 batches, `cia_cpu_pct=100`, `cia_pins`
+50, late reads of PRA and PRB of about 2,891 per step, for changes 450,
+400, 350 ns before the rise and at random times; programs with errors of
+1,000 from seed 9300000:
+
+| Build | `away` | Late at 100 % | Late at 110 % | Programs, 100 / 110 % |
+| ----- | -----: | ------------: | ------------: | --------------------: |
+| `cia1`, as on main | 66 to 68 | 0 0 0 0 | 0 0 1 0 | 0 / 0 |
+| `cia1-usbhost`, stack off | 72 to 75 | 0 1 0 0 | 0 1 3 0 | 0 / 0 |
+| `cia1-usbhost`, stack on, hook every 1 ms | 125 to 128 | 0 1 0 1 | 1 1 2 1 | 0 / 0 |
+| ... hook every 100 us | 125 to 132 | 0 0 0 0 | 2 2 4 0 | 0 / - |
+| ... every 1 ms, only in the high half of `PHI2` (as built) | 127 to 128 | 0 0 0 0 | 1 3 2 0 | - |
+
+With no device, the controller raised no interrupt in about 1.2 million
+hook calls, and core 1's counters did not move (`lagging` about 775 at
+100 % and 1,685 at 110 %, no `missed`, no `overruns`). What the stack costs
+then is the hook itself, about 55 clocks (a read of the NVIC's pending
+register is slow; `usb_hw->ints` and the timer were slower, 135 to 144
+`away`). The late reads at 110 % are at the edge the bench measures with
+any build: changes 350 to 400 ns before the rise.
+
+A keyboard's report takes the hook microseconds: TinyUSB's interrupt
+handler runs from flash, 48 clocks when it is in the flash cache and 1,611
+(5.4 us) when it is not, its task 280 clocks with nothing to do. The stand-in
+load shows what time away costs (late reads at 400 ns, 350 ns, random; the
+hook every 1 ms, so EVERY 1 is 1,000 times a second):
+
+| Load | Every | Late at 100 % | Late at 110 % |
+| ---: | ----: | ------------: | ------------: |
+| 150 clocks (0.5 us) | 1 | 0 0 0 | 3 3 0 |
+| 300 (1 us) | 1 | 1 1 0 | 2 1 0 |
+| 1,500 (5 us) | 1 | 4 5 6 | 6 6 6 |
+| 6,000 (20 us) | 1 | 31 43 31 | 41 39 36 |
+| 6,000 (20 us) | 8 | 11 6 8 | 5 4 5 |
+| 30,000 (100 us) | 8 | 22 36 26 | 31 44 26 |
+
+So the late reads grow with the time core 0 spends away per second: about
+1 % of the reads for 20 ms a second, with a port line that changes in half
+of all cycles. A late read shows the line as it was at most that long
+before (one report's work), and only for a change made while the hook
+worked. A keyboard sends a report when a key goes down or up, so typing
+fast makes some 20 reports a second. If each takes 5 us, core 0 is away
+for 0.01 % of the time, and a joystick that moves five times a second gives
+one late read in about half an hour, a few microseconds late. That is not visible to a program, but it is not 0 either: the
+bench's own check cannot pass at full strength while a keyboard types.
+Ways to 0 are firmware work for #12 (for example the report's work split
+over several cycles, or the port lines that only joysticks drive watched by
+a PIO state machine), not a board change. Not measured yet: a keyboard
+attached, which needs a USB-C OTG adapter and a keyboard (#228).
+
+**The supervisor's link (#229):** the supervisor talks to U1401, U1501 and
+U1601 over its I2C0 (GPIO40 SDA, GPIO41 SCL on each controller), for #48,
+#53, #156 and #97. Each controller is an I2C target on its own I2C0, with
+the register map in
+[`libraries/Compact64Link/src/c64link.h`](../libraries/Compact64Link/src/c64link.h).
+The addresses are 0x40 (U1401), 0x41 (U1501) and 0x42 (U1601). The
+registers are ID, unit, firmware version, map version, capabilities,
+status (ready, `PHI2` ran, settings taken), error, settings, scratch, the
+`PHI2` cycle count, and a test block register (SINK) that takes 256-byte
+writes like #97's chunks. 0x20 to 0x2F are block registers for #97: a
+write of up to 320 bytes goes to the firmware's handler at the STOP, and a
+read comes from its read handler.
+
+The target engine does the bits. It holds SCL low (clock stretching) in
+two cases: on a read request until core 0 has put a byte into its FIFO,
+and when its 16-byte receive FIFO is full (`RX_FIFO_FULL_HLD_CTRL`). So a
+late core 0 makes a transaction slower and loses nothing. The engine
+cannot NACK one byte while a transaction runs, so a write to a register
+that does not exist is taken and dropped, and ERROR says so. Only a wrong
+address is NACKed.
+
+- **U1501 and U1601:** core 0 has no interrupts while `PHI2` runs, so the
+  port pin watcher serves the target. Every 16 looks, when nothing else is
+  due and only in the high half of `PHI2`, it calls `link_service()`. It
+  does this when SCL is low or a transaction is not over
+  (`cia_bus_watch_fast`); otherwise it costs one read of SIO. Each call does
+  one step: one byte from the FIFO, one answer to a read request, an abort
+  or the end of a transaction. The service is in SCRATCH_Y and the rest of
+  the link in RAM. New settings are taken when a transaction has ended.
+- **U1401:** core 0 only runs the console and the heartbeat, with
+  interrupts on. Core 1's bus loop runs with interrupts off and shares
+  nothing with core 0's work. So the target runs from I2C0's interrupt on
+  core 0, as the #97 design asks, and core 1 is not touched.
+
+On the bench, the exerciser plays the supervisor. Its core 1 is free, so it
+runs I2C0 as the master on the same pins during the batches (`i2c`
+command), with the pull-ups inside both chips. The board has 4.7k pull-ups.
+With the bench's pull-ups, a set 400 kHz runs at about 310 kHz (the master
+waits for the slow rise), and a set 1 MHz at about 615 kHz. Traffic modes:
+
+- `regs`: write SCRATCH, then read 0x00 to 0x0F, without a gap;
+- `bulk`: 257-byte writes to SINK, with SINK_OK and SINK_BAD read every 16
+  blocks.
+
+CIA 1, `DEFS=CIA_BUS_AWAY=1` build. "Late" is `bench.py pins` (500
+batches) at 450 ns, 400 ns, 350 ns and random. `progs` is 1,000 programs
+from seed 9300000. `away` is core 0's longest turn away from the port pins,
+in clocks:
+
+| Build, traffic | `away` | Late at 100 % | Late at 110 % | Programs with errors |
+| --- | ---: | --- | --- | --- |
+| `LINK=0` | 66-69 | 0 0 0 0 | 0 0 1 0 | 0 and 0 |
+| link, none | 85-87 | 0 0 1 0 | 0 0 3 1 | 0 and 0 |
+| link, 100 kHz `regs` | 247-252 | 1 0 1 0 | 1 3 5 1 | 0 and 0 |
+| link, 400 kHz `regs` | 248-265 | 3 2 0 0 | 7 5 3 4 | 0 and 0 |
+| link, 400 kHz `bulk` | 229-239 | 0 0 0 0 | 0 0 3 0 | 0 and 0 |
+| link, 1 MHz `bulk` | 228-239 | 0 0 0 1 | 2 4 3 2 | 0 and 0 |
+
+Each `pins` run has 2,891 checks (2,898 at 110 % random). `lagging`,
+`missed` and `overruns` do not change with the link. The cost is in the
+reads: a read request takes a register read and a write to the engine in
+one turn. At 400 kHz `regs` the bench reads about 27,000 bytes a second.
+The supervisor polls a few status bytes a second, thousands of times
+fewer, so its share of late reads is that much smaller.
+
+The master's times (minimum, mean, maximum, in µs):
+
+| Traffic | CIA 1 write | CIA 1 read | U1401 write | U1401 read |
+| --- | --- | --- | --- | --- |
+| 100 kHz `regs` (2 bytes, 16 bytes) | 297/306/333 | 1905/1945/2174 | | |
+| 400 kHz `regs` | 86/91/112 | 559/582/943 | 88/104/116 | 561/653/682 |
+| 400 kHz `bulk` (257 bytes, 4 bytes) | 7379/7382/7415 | 209/219/323 | 7389/8577/8790 | 209/242/253 |
+| 1 MHz `bulk` | 3754/3759/3866 | 108/117/222 | 3761/3783/5158 | 107/109/152 |
+
+The upper bound of a stretch, while `PHI2` runs, is one turn of the watcher
+(`away`, under 1 µs) plus the low half of `PHI2` (0.5 µs). It is shorter
+than one bit at 400 kHz. A 257-byte block at 400 kHz takes 7.38 ms, the
+same as on the bus without stretching. On U1401 the stretch is the
+interrupt's latency on core 0, at most 34 µs a byte (mean 33 µs at 310 kHz
+against 29 µs for the bits alone). While `PHI2` stands still, a CIA serves
+the link only while `loop()` is in the watcher, not during a console
+command. Over 400 kHz `bulk` (38,355 blocks) and `regs` (388,665 rounds)
+there were no errors, NAKs or timeouts, and every block arrived (SINK_BAD
+0). At a set 1 MHz, 9 blocks in 75,171 (CIA 1) and 4 in 7,045 (U1401) took
+longer than the master's 20 ms timeout. The master then recovered the bus
+(nine clocks and a STOP) and went on. The cause is not found yet. The
+supervisor runs at 400 kHz.
+
+U1401 at 300 MHz, 300 batches per speed: 0 errors at 100 %, 110 % and
+120 %, both with `LINK=0` and with the link under 400 kHz `bulk`, 1 MHz
+`bulk` or 400 kHz `regs`. The `sample_off` sweep (60 to 140, `sample_mode=1`,
+50 batches) gives the same error counts with and without traffic, within
+2 % (for example 7,138 and 7,222 at 100, 4,394 and 4,378 at 140). So
+core 1 does not notice the link.
+
+The register map read back as expected (`i2c r 0x41 0 8` gives `c6 02 00 01
+01 00 01 00`, and on U1401 `c6 01 ...`). A write to SCRATCH reads back. A
+write to a read-only register sets ERROR to 2, and a write to an unknown
+register sets it to 1; both are ACKed and counted as `rejected`. A SETTINGS
+write turns STATUS to 0x05 (ready, settings taken). A short SINK block
+counts in SINK_BAD.
 
 **Not covered** in CIA mode: code run from the CIA's registers and DMA from
 the expansion port (see above); the rise time of the open-drain lines with the
