@@ -9,7 +9,7 @@ contains the Pico SDK.
 | ---- | -------- |
 | `u1401/` | RAM and ROM controller (U1401, #11). For now the bench build of #159 |
 | `cia/` | CIA controllers U1501 (CIA 1, #25) and U1601 (CIA 2, #68), one sketch for both. For now the bench build of #182 |
-| `supervisor/` | Supervisor U1301 (#46): the start-up sequence of #48, soft reset, status LEDs; see [supervisor/README.md](supervisor/README.md). Host tests in [`tools/supervisor/test`](../tools/supervisor/test) |
+| `supervisor/` | Supervisor U1301 (#46): the start-up sequence of #48, soft reset, status LEDs, and the virtual drive on the serial bus (#99, off by default); see [supervisor/README.md](supervisor/README.md). Host tests in [`tools/supervisor/test`](../tools/supervisor/test) |
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
@@ -50,7 +50,8 @@ FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 firmware/build.sh clocksynth                # the clock synthesizer example
 BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
 firmware/build.sh supervisor                # the supervisor U1301
-make -C tools/supervisor/test               # its start-up, on the host
+firmware/build.sh supervisor-drive          # ... with the virtual drive (#99)
+make -C tools/supervisor/test               # its start-up and drive, on the host
 ```
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
@@ -392,7 +393,8 @@ firmware build fails instead. It:
   (`make -C tools/supervisor/test`); an agent without `make` or `cc` fails
   the build;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz, the exerciser at 250 MHz, the supervisor and the clock synthesizer
+  300 MHz, the exerciser at 250 MHz, the supervisor (without and with the
+  virtual drive) and the clock synthesizer
   example (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
   WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
 - publishes four pipeline artifacts, `u1401-firmware`, `cia-firmware`,

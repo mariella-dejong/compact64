@@ -5,7 +5,8 @@ except `+3V3` off until the start-up checks have passed, switches the
 system on in a fixed order, and releases `~RESET` last (#48). It makes the
 power-on reset and the soft reset (#88), shows the state on the LED module
 (#55) and blinks the heartbeat LED (#132). If a rail fails, it switches
-everything off (#111).
+everything off (#111). Built with `SV_DRIVE=1`, it is also a disk drive on
+the serial bus (#99, [Virtual drive](#virtual-drive)).
 
 | File | Contents |
 | ---- | -------- |
@@ -15,6 +16,10 @@ everything off (#111).
 | `hw.cpp`, `hw.h` | That interface on the board, and the hooks for the pieces that come later |
 | `pins.h` | The pins used, from the pin table in the main board README |
 | `edge_count.pio` | PIO edge counter for `PHI0` and `PHI2` (#50) |
+| `iec.c`, `iec.h` | Virtual drive: the device side of the serial bus, in plain C |
+| `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
+| `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
+| `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
 
 Build it with `firmware/build.sh supervisor` (150 MHz; see
 [../README.md](../README.md)). The state machine has no Pico SDK calls, so
@@ -159,6 +164,9 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 | `reset` | soft reset while running |
 | `restart` | everything off, then a new start-up |
 | `pal`, `ntsc` | the standard for the next start-up |
+| `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |
+| `drive <4-30>`, `drive off` | device number, or the drive switched off |
+| `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 
 The firmware also prints each event as an `event ...` line while a terminal
 is connected.
@@ -171,6 +179,176 @@ once; a reply to a command waits at most 50 ms for room. A line that does
 not fit is dropped whole, and the next ones are dropped at once until the
 host reads again. `status` shows the number of dropped lines
 (`usb_dropped`); the event lines stay in the ring buffer that `log` prints.
+
+## Virtual drive
+
+Issue #99, level 1: the supervisor acts as a disk drive on the serial bus
+with the plain KERNAL protocol, as SD2IEC does. No fast loaders yet. It is
+built only with `SV_DRIVE=1`: `firmware/build.sh supervisor-drive`. The
+default build, `supervisor`, leaves it out until it has run on the bench.
+Nothing of it has run on a board yet; the host test runs it against a
+model of the C64.
+
+### What it does
+
+- **Bus (`iec.c`):** answers ATN within 1 ms, takes LISTEN, TALK,
+  UNLISTEN, UNTALK and the secondary addresses ($60 data, $E0 CLOSE, $F0
+  OPEN), receives and sends bytes with the handshake and EOI, and takes the
+  CLK line over from the C64 when it becomes the talker (turnaround). ATN
+  stops whatever it is doing, also in the middle of a byte; a byte cut off
+  that way is sent again. Under a LISTEN or TALK for another device it
+  acknowledges that byte and then lets go of the bus until ATN ends, as the
+  1541 does, so a LOAD from a device number that nobody has gives `DEVICE
+  NOT PRESENT`.
+- **DOS (`dos.c`):** channels 0 to 15. LOAD"$" (also "$0", "$:pattern")
+  makes the directory listing as a BASIC program, as a 1541 does. LOAD of a
+  file by name with the 1541's patterns (`*` for the rest of the name, `?`
+  for one character, an optional `0:` and `,P`, `,S`, `,U` for the type);
+  LOAD"*" loads the file loaded last, or the first file. Files opened on
+  channels 2 to 14 can be read with GET# and INPUT#.
+- **Command channel 15:** the status message, read once, then
+  `00, OK,00,00`. At power-on and after a reset of the drive:
+  `73,COMPACT 64 DOS V0.1,00,00`. `62,FILE NOT FOUND,00,00`,
+  `31,SYNTAX ERROR,00,00`, `74,DRIVE NOT READY,00,00` (no image) and
+  `26,WRITE PROTECT ON,00,00`. Commands: `I`, `UI` or `UJ` (reset),
+  `U0>` + `CHR$(n)` (device number 4 to 30), `CD:name` (another image,
+  when the image source offers it, #96; see Image source).
+- **Read-only for now:** SAVE and writing to a file give `26,WRITE
+  PROTECT ON`; the data is taken and dropped, so the C64 does not hang.
+  Writing is a later step.
+- **Device number:** 8, or `SV_DRIVE_DEVICE` at build time. `U0>` or the
+  USB command `drive <n>` changes it, `drive off` switches the drive off: it
+  then does not answer at all, as a drive that is switched off.
+- **Reset:** a low `~RESET` (GPIO1) resets the drive, as on a 1541: the
+  channels close and the status is `73` again. The image stays, and so does
+  a device number set with `U0>` or `drive <n>`. That is a choice: a 1541
+  goes back to its jumpered number at reset, but here the number has no
+  jumper, and a reset of the C64 should not move the drive away from the
+  number the user gave it.
+
+### Timing
+
+From the timing chart of the Commodore 64 Programmer's Reference Guide
+(chapter 6, serial bus), with the KERNAL's own timeouts (the routines from
+$ED09 to $EE13) and Jim Butterfield's description in Compute! 38 (July
+1983). The values are in `iec_timing_default` in `iec.c`:
+
+| Time | Chart | Here | Note |
+| ---- | ----- | ---- | ---- |
+| ATN response Tat | 1000 us max | the next loop pass | a few us |
+| Bit setup Ts (talker) | 20 us min, 70 typ | 70 us | |
+| Bit valid Tv (talker) | 20 us min; 60 us for a device as talker | 70 us | the C64 can be 40 us late through a bad line |
+| Between bytes Tbb | 100 us min | 100 us | |
+| Non-EOI response Tne | 40 us typ, 200 max | 40 us | |
+| Turnaround Ttk, Tda | 20 to 100 us; 80 us min | 30 us, 100 us | |
+| EOI timeout Tye (listener) | 200 us min, 250 typ | 250 us | the KERNAL waits 256 cycles |
+| EOI acknowledge Tei | 60 us min | 80 us | |
+| Frame handshake Tf | 1000 us max | at once | the DOS gets the byte one loop pass later, after the handshake is out |
+
+With these, a file loads at about 760 bytes per second in the host test
+(LOAD"GAME", 5000 bytes in 6.6 s); a real 1541 manages about 400.
+
+### Core 1, not PIO
+
+The bus runs in a polled loop of its own on core 1 (`loop1()` in
+`drive.cpp`), without interrupts. Core 0 keeps the start-up and watch loop
+and USB serial, and gets the SD card later (#96), which can block for
+milliseconds: too slow for an ATN answer within 1 ms or a C64 bit that is
+valid for only 20 us. PIO is not needed for this protocol: the host test
+shows the device still works when it looks at the bus only every 20 us,
+through the C64's bad lines and with the C64's shortest bits, and a pass of
+the loop is a few dozen instructions when no byte is complete (`drive
+bench` measures it on the board). PIO would only help with the
+sub-microsecond timing of fast loaders, a later level of #99, and the
+protocol's timeouts and turnaround would then be split between PIO programs
+and the CPU. GPIO8 to GPIO12 are in one PIO window for that later step.
+
+The budget therefore is: no single call of `iec_step()` may take more than
+about 20 us, longer than that only where the bus waits for the device. The
+DOS's work happens in those calls: the OPEN of a file (a directory search)
+and the directory listing (up to 19 sectors) when the C64 sends UNLISTEN,
+and a sector at the end of each 254 bytes of a file. That holds if the
+image's `read_sector` returns within about 100 us, which an image in RAM
+does: a `.d64` is 171 KB, and the RP2354B has 520 KB. So the SD card code
+(#96) copies the image into RAM when it mounts it, and writes it back
+later, once there is writing.
+
+The bus loop (`loop1()` and the bus layer in `iec.c`) runs from RAM, not
+from flash: core 0's code and data share the XIP cache, and a miss costs
+about 0.3 to 0.5 us, which a loop with a 20 us budget should not depend
+on. The DOS stays in flash, as it runs only at byte boundaries while the
+device holds CLK or DATA.
+
+At the end of each byte the device releases DATA, and only a low DATA from
+3 us after that release counts as the listener's acknowledge: the line
+rises through the 1k pull-ups into the cable, so a read straight after the
+release can still see the device's own pull.
+
+On the board, `drive` shows `gap_max_us`, the longest time between two
+calls on core 1, and `drive bench` times a call and the two DOS calls on
+core 0, for the bench. `gap_max_us` should be read with USB traffic
+running as well.
+
+### Image source
+
+`d64.h` defines the image as a `vd_image_t` with a `read_sector` function
+(and, for later, `write_sector`). Until the SD card code is there, the
+drive starts with a demo disk made on the fly: `COMPACT 64 DEMO` with one
+program, `HELLO` (`10 PRINT"HELLO FROM COMPACT 64"`).
+
+The rules between the cores are in `drive.h`:
+
+- **Core 1 never touches the SD card.** Everything that needs the card
+  runs on core 0, under the SD card lock of Compact64Sd (`c64sd_lock()`,
+  #96), which the USB mass storage and the Datasette share.
+- **Handing over an image:** `drive_set_image(img, timeout_ms)` on core 0
+  waits until core 1 has switched to the new image between two bus steps.
+  Only when it returns true may core 0 free or overwrite the old one.
+- **`CD:name`:** the DOS lets go of the image at once, so that nothing on
+  core 1 reads it any more, and asks core 0 with a sequence number.
+  `drive_poll()` in core 0's main loop calls the mounter that the SD card
+  code registers with `drive_set_mounter()`, again and again while it
+  returns "busy", so that a copy of 171 KB from the card can be split into
+  steps of a few milliseconds (the watchdog, the rail watch and USB need
+  the loop). The mounter answers with the image to go on with: the new one,
+  or after a failure the old one if it is still intact. Meanwhile the bus
+  goes on (ATN is answered), and the command channel and any file opened
+  in the meantime, such as LOAD"*" straight after `CD:`, hold CLK until the
+  answer is there; the C64 waits for that without a timeout. The status is
+  then `00, OK` or `62,FILE NOT FOUND`. A second `CD:` while one is pending
+  is ignored. Without a mounter, `CD:` is a syntax error.
+
+### Host test
+
+`make -C tools/supervisor/test` also runs `drive_test.c`: a model of the
+C64's KERNAL serial routines (LISTN, TALK, SECND, TKSA, CIOUT, ACPTR,
+UNTLK, UNLSN, and LOAD, SAVE, OPEN, CLOSE on top), with their timeouts, the
+C64's CPU stopped for 40 us of every 504 us by the bad lines, and the
+device called every 1 us (or more, see below), against a `.d64` image in
+memory. It checks:
+
+- the power-on status, LOAD"$" line by line, also with a pattern;
+- LOAD"name",8 and LOAD"name",8,1, files of one and two full sectors;
+- the patterns, LOAD"*", the type suffixes, a scratched file;
+- FILE NOT FOUND and its status, and MISSING FILE NAME;
+- ATN in the middle of a byte while the device talks (the byte comes
+  again) and while it listens;
+- EOI on a 1-byte file, reading past its end;
+- a device number nobody has (DEVICE NOT PRESENT), changing it with
+  `U0>`, a drive switched off;
+- the command channel and SAVE on the read-only image;
+- `CD:` with a mounter that answers 50 ms later: the status and LOAD"*"
+  wait for it, a failed `CD:` gives `62`, the bus answers other devices
+  meanwhile, and no sector of the old image is read while it is pending;
+- a DATA line that rises 2 us late after the device releases it, and a
+  byte that the C64 does not acknowledge (a frame error);
+- the timing on the bus (Tv, Ts, Tbb, the ATN answer) against the chart;
+- every phase of the bad lines with the C64's shortest bits;
+- that the model catches a talker with bits that are too short;
+- how far apart the calls of `iec_step()` can be (20 us).
+
+Fast loaders, writing, a real image changer for `CD:` (#96) and the ACT
+LED for drive activity are not there yet.
 
 ## WeAct board
 

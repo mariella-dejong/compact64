@@ -2644,7 +2644,8 @@ R1607) and an output of U1602 (SN74LVC06A), an inverting open-drain buffer:
 - **Supervisor as a drive (#98):** the supervisor (U1301) connects to the
   bus as an extra device, so that its firmware can act as a disk drive with
   images from the SD card (#99). Real drives on J1601 keep working next to
-  it.
+  it. The firmware is described in
+  [firmware/supervisor/README.md](../../firmware/supervisor/README.md#virtual-drive).
   - **Reading:** GPIO8, GPIO9 and GPIO10 read ATN, CLK and DATA at the bus
     nodes through R1335, R1336 and R1337 (100 Ohm, on the supervisor sheet).
     Unlike U1601, the supervisor reads ATN: a drive has to answer it within

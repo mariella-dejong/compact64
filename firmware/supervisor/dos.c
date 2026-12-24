@@ -1,0 +1,396 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// DOS of the virtual drive, see dos.h.
+
+#include "dos.h"
+
+#include <string.h>
+
+// The power-on message. A real 1541 says "73,CBM DOS V2.6 1541,00,00".
+#define DOS_VERSION_TEXT "COMPACT 64 DOS V0.1"
+
+static const char *status_text(unsigned code) {
+    switch (code) {
+    case DOS_OK:
+        return " OK";
+    case DOS_WRITE_PROTECT:
+        return "WRITE PROTECT ON";
+    case DOS_SYNTAX:
+    case DOS_SYNTAX_NAME:
+        return "SYNTAX ERROR";
+    case DOS_NOT_FOUND:
+        return "FILE NOT FOUND";
+    case DOS_VERSION:
+        return DOS_VERSION_TEXT;
+    case DOS_NOT_READY:
+        return "DRIVE NOT READY";
+    default:
+        return "ERROR";
+    }
+}
+
+// "62,FILE NOT FOUND,00,00" and a carriage return, as the 1541 sends it.
+void dos_set_status(dos_t *dos, unsigned code) {
+    char *p = dos->status;
+    *p++ = (char)('0' + code / 10 % 10);
+    *p++ = (char)('0' + code % 10);
+    *p++ = ',';
+    const char *t = status_text(code);
+    const size_t n = strlen(t);
+    memcpy(p, t, n);
+    p += n;
+    memcpy(p, ",00,00\r", 7);
+    p += 7;
+    dos->status_len = (uint8_t)(p - dos->status);
+    dos->status_pos = 0;
+}
+
+static void close_all(dos_t *dos) {
+    for (unsigned i = 0; i < 16; i++) {
+        dos->ch[i].kind = DOS_CH_CLOSED;
+    }
+}
+
+void dos_reset(dos_t *dos, const vd_image_t *img, uint8_t device) {
+    memset(dos, 0, sizeof(*dos));
+    dos->img = img;
+    dos->device = device;
+    dos_set_status(dos, DOS_VERSION);
+}
+
+void dos_set_image(dos_t *dos, const vd_image_t *img) {
+    close_all(dos);
+    dos->img = img;
+    dos->last_file[0] = '\0';
+}
+
+static void open_file(dos_t *dos, uint8_t sa, char *name);
+
+void dos_mount_done(dos_t *dos, const vd_image_t *img, bool ok) {
+    const bool was_pending = dos->mount_pending;
+    dos->mount_pending = false;
+    dos->img = img;
+    dos->last_file[0] = '\0';
+    if (!was_pending) {
+        close_all(dos);
+        return;
+    }
+    dos_set_status(dos, ok ? DOS_OK : DOS_NOT_FOUND);
+    for (unsigned sa = 0; sa < 15; sa++) {
+        if (dos->ch[sa].kind == DOS_CH_WAIT) {
+            char name[DOS_NAME_MAX];
+            memcpy(name, dos->ch[sa].name, sizeof(name));
+            open_file(dos, (uint8_t)sa, name);
+        }
+    }
+}
+
+// ---- Directory listing ----
+
+static void put(dos_t *dos, uint8_t b) {
+    if (dos->dir_len < DOS_DIR_MAX) {
+        dos->dir[dos->dir_len++] = b;
+    }
+}
+
+static void put_text(dos_t *dos, const char *s) {
+    while (*s) {
+        put(dos, (uint8_t)*s++);
+    }
+}
+
+// A BASIC line: link (the C64 relinks after loading), line number, text.
+static void line_start(dos_t *dos, unsigned number) {
+    put(dos, 0x01);
+    put(dos, 0x01);
+    put(dos, (uint8_t)number);
+    put(dos, (uint8_t)(number >> 8));
+}
+
+static const char *const type_names[8] = {"DEL", "SEQ", "PRG", "USR", "REL", "???", "???", "???"};
+
+static int build_directory(dos_t *dos, const char *pattern) {
+    char name[17], id[6];
+    unsigned free_blocks;
+    if (d64_header(dos->img, name, id, &free_blocks) < 0) {
+        return -1;
+    }
+    dos->dir_len = 0;
+    put(dos, 0x01);  // loaded at $0401
+    put(dos, 0x04);
+    line_start(dos, 0);
+    put(dos, 0x12);  // reverse on
+    put(dos, '"');
+    put_text(dos, name);
+    put(dos, '"');
+    put(dos, ' ');
+    put_text(dos, id);
+    put(dos, 0);
+
+    d64_dir_t dir;
+    d64_entry_t e;
+    if (d64_dir_open(dos->img, &dir) < 0) {
+        return -1;
+    }
+    int r;
+    while ((r = d64_dir_next(&dir, &e)) > 0) {
+        if (dos->dir_len + 40u + 32u > DOS_DIR_MAX) {
+            break;  // keep room for "BLOCKS FREE."
+        }
+        if (pattern && *pattern && !d64_match(pattern, e.name)) {
+            continue;
+        }
+        line_start(dos, e.blocks);
+        put_text(dos, e.blocks < 10 ? "   " : e.blocks < 100 ? "  " : " ");
+        put(dos, '"');
+        put_text(dos, e.name);
+        put(dos, '"');
+        for (size_t i = strlen(e.name); i < 16; i++) {
+            put(dos, ' ');
+        }
+        put(dos, e.closed ? ' ' : '*');
+        put_text(dos, type_names[e.type & 7]);
+        put(dos, e.locked ? '<' : ' ');
+        put(dos, 0);
+    }
+    if (r < 0) {
+        return -1;
+    }
+    line_start(dos, free_blocks);
+    put_text(dos, "BLOCKS FREE.");
+    put(dos, 0);
+    put(dos, 0);  // end of the program
+    put(dos, 0);
+    return 0;
+}
+
+// ---- OPEN and commands ----
+
+static bool starts(const char *s, const char *prefix) {
+    return strncmp(s, prefix, strlen(prefix)) == 0;
+}
+
+static void command(dos_t *dos, char *cmd) {
+    size_t n = strlen(cmd);
+    while (n && cmd[n - 1] == '\r') {
+        cmd[--n] = '\0';
+    }
+    if (n == 0) {
+        return;
+    }
+    if (cmd[0] == 'I') {  // initialize
+        dos_set_status(dos, DOS_OK);
+    } else if (starts(cmd, "UI") || starts(cmd, "UJ") || starts(cmd, "U:") || starts(cmd, "U;")) {
+        close_all(dos);
+        dos_set_status(dos, DOS_VERSION);
+    } else if (starts(cmd, "U0>") && n == 4) {  // device number
+        const uint8_t d = (uint8_t)cmd[3] & 0x1F;
+        if (d >= 4 && d <= 30) {
+            dos->device = d;
+            dos_set_status(dos, DOS_OK);
+        } else {
+            dos_set_status(dos, DOS_SYNTAX);
+        }
+    } else if (starts(cmd, "CD:") || starts(cmd, "CD/")) {  // SD2IEC: change the image
+        if (!dos->can_mount) {
+            dos_set_status(dos, DOS_SYNTAX);
+        } else if (!dos->mount_pending) {  // a second CD: meanwhile is ignored
+            // Let go of the image now: from here on nothing on this side
+            // reads it, so the mounter may reuse its memory.
+            close_all(dos);
+            dos->img = NULL;
+            strncpy(dos->mount_name, cmd + 3, sizeof(dos->mount_name) - 1);
+            dos->mount_name[sizeof(dos->mount_name) - 1] = '\0';
+            dos->mount_pending = true;
+        }
+    } else {
+        dos_set_status(dos, DOS_SYNTAX);
+    }
+}
+
+static void open_file(dos_t *dos, uint8_t sa, char *name) {
+    dos_channel_t *ch = &dos->ch[sa];
+    ch->kind = DOS_CH_CLOSED;
+    if (sa == 15) {
+        command(dos, name);
+        return;
+    }
+    if (dos->mount_pending) {  // LOAD"*" straight after CD:
+        ch->kind = DOS_CH_WAIT;
+        strncpy(ch->name, name, sizeof(ch->name) - 1);
+        ch->name[sizeof(ch->name) - 1] = '\0';
+        return;
+    }
+    if (!dos->img) {
+        dos_set_status(dos, DOS_NOT_READY);
+        return;
+    }
+    if (name[0] == '\0') {
+        dos_set_status(dos, DOS_SYNTAX_NAME);
+        return;
+    }
+    if (name[0] == '$') {  // "$", "$0", "$:PAT", "$0:PAT"
+        const char *colon = strchr(name, ':');
+        if (build_directory(dos, colon ? colon + 1 : NULL) < 0) {
+            dos_set_status(dos, DOS_NOT_READY);
+            return;
+        }
+        ch->kind = DOS_CH_DIR;
+        ch->pos = 0;
+        dos_set_status(dos, DOS_OK);
+        return;
+    }
+    // "@0:NAME,P,R": @ replaces (a write), then the drive, then type and mode.
+    bool write = sa == 1;
+    if (name[0] == '@') {
+        write = true;
+        name++;
+    }
+    char *colon = strchr(name, ':');
+    if (colon) {
+        name = colon + 1;
+    }
+    uint8_t type = D64_DEL;  // any type
+    char *comma = strchr(name, ',');
+    if (comma) {
+        *comma = '\0';
+        for (char *opt = comma + 1; *opt; opt++) {
+            switch (*opt) {
+            case 'P':
+                type = D64_PRG;
+                break;
+            case 'S':
+                type = D64_SEQ;
+                break;
+            case 'U':
+                type = D64_USR;
+                break;
+            case 'W':
+            case 'A':
+                write = true;
+                break;
+            default:
+                break;
+            }
+            char *next = strchr(opt, ',');
+            if (!next) {
+                break;
+            }
+            opt = next;
+        }
+    }
+    if (write) {
+        dos_set_status(dos, DOS_WRITE_PROTECT);  // read-only for now
+        return;
+    }
+    // LOAD"*": the file loaded last, or the first file.
+    const char *pattern = (!strcmp(name, "*") && dos->last_file[0]) ? dos->last_file : name;
+    d64_entry_t e;
+    const int r = d64_find(dos->img, pattern, type, &e);
+    if (r <= 0) {
+        dos_set_status(dos, r == 0 ? DOS_NOT_FOUND : DOS_NOT_READY);
+        return;
+    }
+    if (d64_file_open(dos->img, e.track, e.sector, &ch->file) < 0) {
+        dos_set_status(dos, DOS_NOT_READY);
+        return;
+    }
+    ch->kind = DOS_CH_FILE;
+    memcpy(dos->last_file, e.name, sizeof(dos->last_file));
+    dos_set_status(dos, DOS_OK);
+}
+
+// ---- Bus layer ----
+
+void dos_listen(dos_t *dos, uint8_t secondary) {
+    const uint8_t sa = secondary & 0x0F;
+    switch (secondary & 0xF0) {
+    case 0xF0:
+        dos->listen = DOS_LISTEN_OPEN;
+        break;
+    case 0xE0:  // CLOSE; closing 15 closes every channel, as on the 1541
+        if (sa == 15) {
+            close_all(dos);
+        } else {
+            dos->ch[sa].kind = DOS_CH_CLOSED;
+        }
+        dos->listen = DOS_LISTEN_NONE;
+        return;
+    default:
+        dos->listen = DOS_LISTEN_DATA;
+        break;
+    }
+    dos->listen_sa = sa;
+    dos->name_len = 0;
+}
+
+void dos_byte_in(dos_t *dos, uint8_t byte, bool eoi) {
+    (void)eoi;
+    if (dos->listen == DOS_LISTEN_OPEN || (dos->listen == DOS_LISTEN_DATA && dos->listen_sa == 15)) {
+        if (dos->name_len < DOS_NAME_MAX - 1) {
+            dos->name[dos->name_len++] = byte;
+        }
+    } else if (dos->listen == DOS_LISTEN_DATA) {
+        dos_set_status(dos, DOS_WRITE_PROTECT);  // data to a file: SAVE, PRINT#
+    }
+}
+
+void dos_unlisten(dos_t *dos) {
+    char text[DOS_NAME_MAX];
+    memcpy(text, dos->name, dos->name_len);
+    text[dos->name_len] = '\0';
+    if (dos->listen == DOS_LISTEN_OPEN) {
+        open_file(dos, dos->listen_sa, text);
+    } else if (dos->listen == DOS_LISTEN_DATA && dos->listen_sa == 15) {
+        command(dos, text);
+    }
+    dos->listen = DOS_LISTEN_NONE;
+    dos->name_len = 0;
+}
+
+dos_out_t dos_peek(dos_t *dos, uint8_t sa, uint8_t *byte, bool *eoi) {
+    sa &= 0x0F;
+    if (dos->mount_pending && (sa == 15 || dos->ch[sa].kind == DOS_CH_WAIT)) {
+        return DOS_PENDING;  // the status of CD:, or a file on the new image
+    }
+    if (sa == 15) {
+        if (dos->status_pos >= dos->status_len) {
+            dos_set_status(dos, DOS_OK);
+        }
+        *byte = (uint8_t)dos->status[dos->status_pos];
+        *eoi = dos->status_pos + 1 == dos->status_len;
+        return DOS_READY;
+    }
+    dos_channel_t *ch = &dos->ch[sa];
+    if (ch->kind == DOS_CH_DIR) {
+        if (ch->pos >= dos->dir_len) {
+            return DOS_NONE;
+        }
+        *byte = dos->dir[ch->pos];
+        *eoi = ch->pos + 1 == dos->dir_len;
+        return DOS_READY;
+    }
+    if (ch->kind == DOS_CH_FILE) {
+        return d64_file_peek(&ch->file, byte, eoi) > 0 ? DOS_READY : DOS_NONE;
+    }
+    return DOS_NONE;
+}
+
+void dos_advance(dos_t *dos, uint8_t sa) {
+    sa &= 0x0F;
+    if (sa == 15) {
+        if (++dos->status_pos >= dos->status_len) {
+            dos_set_status(dos, DOS_OK);  // read once, then "00, OK"
+        }
+        return;
+    }
+    dos_channel_t *ch = &dos->ch[sa];
+    if (ch->kind == DOS_CH_DIR) {
+        ch->pos++;
+    } else if (ch->kind == DOS_CH_FILE) {
+        uint8_t b;
+        bool last;
+        (void)d64_file_read(&ch->file, &b, &last);
+    }
+}

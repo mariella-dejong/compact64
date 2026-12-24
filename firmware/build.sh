@@ -14,6 +14,8 @@
 # <sketch> is u1401, exerciser, cia1, cia2, clocksynth, sdcard, usbdisk or
 # usbdisk-adafruit.
 # <sketch> is u1401, exerciser, cia1, cia2, clocksynth or supervisor.
+# <sketch> is u1401, exerciser, cia1, cia2, clocksynth, supervisor or
+# supervisor-drive (the supervisor with the virtual drive, #99).
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). clocksynth builds the example of the Compact64Clock
 # library, which programs the clock synthesizer (#156). keymap builds the
@@ -93,6 +95,12 @@ case ${1:-} in
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    supervisor-drive)
+        # The supervisor with the virtual drive on the serial bus (#99).
+        sketch=$here/supervisor
+        fqbn=$board,freq=${FREQ:-150}
+        flags="-DSV_DRIVE=1"
+        ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.
         sketch=$here/libraries/Compact64Clock/examples/clocksynth
@@ -129,7 +137,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|datasette|usbdisk|usbdisk-adafruit|supervisor [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|datasette|usbdisk|usbdisk-adafruit|supervisor|supervisor-drive [port]" >&2
         exit 2
         ;;
 esac
