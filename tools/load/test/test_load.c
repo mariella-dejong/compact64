@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "c64load.h"
+#include "c64load_bench.h"
 #include "launch.h"
 #include "u1401_load.h"
 
@@ -73,6 +74,9 @@ static struct {
     bool vectors_last;   // the vectors came after everything else
     bool poked_01;       // $0000 or $0001 written
     unsigned locks, unlocks;
+    unsigned locked_pokes; // pokes with the lock held: the link would stand still
+    void (*in_copy)(void); // called once, in the middle of a copy: the link's interrupt
+    bool cursor;           // the cursor flashes on the screen during a copy
 } c;
 
 static uint8_t mem_peek(void *ctx, uint16_t a) {
@@ -84,6 +88,15 @@ static void mem_poke(void *ctx, uint16_t a, uint8_t v) {
     (void)ctx;
     ram[a] = v;
     c.pokes++;
+    c.locked_pokes += c.locks != c.unlocks;
+    if (c.in_copy && c.pokes == 100) {
+        void (*const fn)(void) = c.in_copy;
+        c.in_copy = NULL;
+        fn();
+    }
+    if (c.cursor && a == 0x0400 + 6 * 40) {
+        ram[a] ^= 0x80;  // right after the copy wrote it
+    }
     if (a < 2) {
         c.poked_01 = true;
     }
@@ -95,6 +108,19 @@ static void mem_poke(void *ctx, uint16_t a, uint8_t v) {
                                    (a >= 0x0277 && a < 0x0281))) {
         c.vectors_last = false;  // file data after the vectors
     }
+}
+
+static bool use_block;
+static void mem_poke_block(void *ctx, uint16_t a, const uint8_t *src, uint32_t n) {
+    while (n--) {
+        mem_poke(ctx, a++, *src++);
+    }
+}
+
+// 1 us for every 100 pokes.
+static uint32_t mem_micros(void *ctx) {
+    (void)ctx;
+    return c.pokes / 100u;
 }
 
 static uint32_t mem_lock(void *ctx) {
@@ -196,6 +222,8 @@ static void u1401_reset(void) {
     c64load_default_config(&cfg);
     cfg.peek = mem_peek;
     cfg.poke = mem_poke;
+    cfg.poke_block = use_block ? mem_poke_block : NULL;
+    cfg.micros = mem_micros;
     cfg.lock = mem_lock;
     cfg.unlock = mem_unlock;
     cfg.stage = stage;
@@ -506,6 +534,102 @@ static void test_run_modes(void) {
     CHECK(!memcmp(before, ram, sizeof(before)), "the RAM is untouched");
 }
 
+// The link's interrupt in the middle of a copy: a new session with its
+// first chunk, an ABORT, and a status read.
+static ul_status_t copy_status;
+static void other_session(void) {
+    static uint8_t junk[256];
+    memset(junk, 0xEE, sizeof(junk));
+    f.poll_between = false;
+    (void)ul_begin(&link, 77, 0x0801, 1000);
+    (void)ul_chunk(&link, 0, junk, 256);
+    (void)ul_abort(&link, t.session);
+    copy_status = status();
+    f.poll_between = true;
+}
+
+static void test_link_during_commit(void) {
+    static uint8_t prog[40000];
+    ul_send_t s;
+    ul_status_t st;
+    for (unsigned mode = 0; mode < 2; mode++) {
+        use_block = mode == 1;
+        // A RAW commit.
+        c64_power_on();
+        u1401_reset();
+        fill(prog, 5000, 31 + mode);
+        c.in_copy = other_session;
+        CHECK(ul_write_raw(&link, 5, 0x4000, prog, 5000, &st) == UL_OK && !memcmp(&ram[0x4000], prog, 5000),
+              "a RAW commit with a BEGIN in the middle: state %u session %u", st.state, st.session);
+        CHECK(c.in_copy == NULL && copy_status.state == UL_STATE_WAITING && copy_status.session == 5,
+              "the link answers meanwhile: WAITING");
+        CHECK(t.stats.refused == 3 && c.locked_pokes == 0, "the rest is dropped (%u), no byte copied under the lock (%u)",
+              t.stats.refused, c.locked_pokes);
+        CHECK(t.stats.copy_us == 50 && t.stats.commit_us >= 50 && t.stats.commit_us_max == t.stats.commit_us,
+              "the copy's time: %u us, the commit's: %u us", t.stats.copy_us, t.stats.commit_us);
+        CHECK(ul_write_raw(&link, 6, 0x4000, prog, 200, &st) == UL_OK && t.stats.copy_us == 2 &&
+                  t.stats.copy_us_max == 50 && t.stats.commit_us_max >= 50,
+              "a shorter one: %u us, the longest stays %u us", t.stats.copy_us, t.stats.copy_us_max);
+        // At READY.
+        c64_power_on();
+        u1401_reset();
+        const uint32_t n = basic_program(prog, 200);
+        CHECK(send(1, 0x0801, prog, n, &s) == UL_OK, "sent");
+        c64_reset(NULL);
+        run_ms(600);
+        c.pokes = 0;
+        c.in_copy = other_session;
+        CHECK(ul_commit(&link, 1, UL_MODE_BASIC, 0, s.crc32) == UL_OK, "COMMIT");
+        st = wait_commit(3000);
+        CHECK(st.state == UL_STATE_COMMITTED && st.session == 1 && c.in_copy == NULL && basic_in_ram(prog, n),
+              "a commit at READY with a BEGIN in the middle: %s", ul_error_name(st.error));
+        CHECK(c.locked_pokes == 0 && t.stats.refused == 3, "not under the lock (%u pokes)", c.locked_pokes);
+        // The next session is taken again.
+        CHECK(send(2, 0x3000, prog, 300, &s) == UL_OK, "a session after it");
+
+        // A file over the screen, where the cursor flashes meanwhile.
+        c64_power_on();
+        u1401_reset();
+        fill(prog, 4000, 41);
+        CHECK(send(3, 0x0400, prog, 4000, &s) == UL_OK, "sent");
+        c64_reset(NULL);
+        run_ms(600);
+        c.cursor = true;
+        CHECK(ul_commit(&link, 3, UL_MODE_NONE, 0, s.crc32) == UL_OK, "COMMIT");
+        st = wait_commit(3000);
+        CHECK(st.state == UL_STATE_COMMITTED && !memcmp(&ram[0x07E8], prog + 1000, 3000),
+              "a file over the screen: %s", ul_error_name(st.error));
+    }
+    use_block = false;
+}
+
+// The bench's timing of a commit (loadstress commit).
+static void test_bench(void) {
+    memset(&c, 0, sizeof(c));  // no C64 on the bus: nothing but core 0 writes
+    c.irq_off = true;
+    fill(ram, sizeof(ram), 51);
+    u1401_reset();
+    c64load_bench_t b;
+    memset(&b, 0, sizeof(b));
+    static uint8_t before[65536];
+    memcpy(before, ram, sizeof(before));
+    for (unsigned k = 1; k <= 3; k++) {
+        unsigned ms = 0;
+        bool done = false;
+        while (!done && ms < 2000) {
+            now++;
+            ms++;
+            c64load_poll(&t, now);
+            done = c64load_bench_step(&b, &t, now);
+        }
+        CHECK(done && b.done == k && b.failed == 0 && ms < 600, "commit %u after %u ms: %s", k, ms,
+              ul_error_name(t.error));
+        CHECK(t.stats.copy_us == (0x10000 - 0x0801) / 100u || t.stats.copy_us == (0x10000 - 0x0801) / 100u + 1u,
+              "the copy is the whole file: %u", t.stats.copy_us);
+    }
+    CHECK(t.stats.commits == 3, "three commits at READY");
+}
+
 static void test_protocol(void) {
     static uint8_t data[5000];
     fill(data, sizeof(data), 21);
@@ -655,6 +779,8 @@ int main(void) {
         {"CRC", test_crc},
         {"RAW commits", test_raw},
         {"commit at READY", test_run_modes},
+        {"link during a commit", test_link_during_commit},
+        {"timing a commit", test_bench},
         {"protocol", test_protocol},
         {"READY signature", test_ready_signature},
         {"supervisor run flow", test_launch},

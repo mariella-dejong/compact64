@@ -19,13 +19,17 @@
 //     staging buffer, and a COMMIT is only recorded.
 //   - c64load_poll() runs in core 0's main loop: timeouts, the READY
 //     detector (a few RAM reads every 10 ms), the CRC-32 and the copy into
-//     the RAM image of a commit. The CRC-32 runs with interrupts on (a
-//     BEGIN meanwhile is noticed and ends the commit); the copy and the
-//     state changes take the lock hooks (interrupts off on core 0), so that
-//     no chunk changes the staging buffer during the copy. A commit of
-//     64 KB keeps them off for a few ms (u1401's `loadstress` measures
-//     it), during which the link stretches SCL; the supervisor's transfers
-//     time out after 25 ms.
+//     the RAM image of a commit. All of the long work runs with interrupts
+//     on, so that the link answers meanwhile (the supervisor's transfers
+//     time out after 25 ms): a BEGIN during the CRC-32 is noticed and ends
+//     the commit, and while the staging buffer is relinked or copied
+//     (`busy`), commands and chunks are dropped and counted
+//     (stats.refused), so that nothing changes it. A supervisor that sends
+//     a BEGIN then sees another session in the status and reports it; it
+//     never does while it waits for a commit. Only the short state changes
+//     take the lock hooks (interrupts off on core 0). The status reads
+//     WAITING until the copy is done. stats.commit_us and copy_us have the
+//     times.
 //   - Core 1 and its bus loop are not touched: the READY detector reads
 //     RAM contents, it does not watch the bus.
 //
@@ -46,9 +50,10 @@
 // $0292 and nothing else, and every 1/60 s or 1/50 s the KERNAL's
 // interrupt writes the zero page, pages 2 and 3 (keyboard), the stack and
 // the cursor's screen and colour RAM bytes. The commit therefore copies in
-// the quiet time right after an interrupt (tick_delay_ms): a copy of 64 KB
-// takes about 5 ms at 300 MHz, and the next interrupt is 16 ms or more
-// away. A file that covers $CC or $0292 has those bytes overwritten by the
+// the quiet time right after an interrupt (tick_delay_ms, tick_late_ms).
+// The next one comes 16.4 ms after it, so the copy into RAM must take less
+// than about 8 ms (stats.copy_us_max); the line links are set before, and
+// the read back comes after it. A file that covers $CC or $0292 has those bytes overwritten by the
 // editor's loop; no normal program loads there. RAW commits (the
 // launcher's mailbox) copy at once: the launcher does not write its answer
 // area while it waits for the answer.
@@ -121,6 +126,11 @@ typedef struct {
     // the VIC-II's table, bus_poke()).
     uint8_t (*peek)(void *ctx, uint16_t addr);
     void (*poke)(void *ctx, uint16_t addr, uint8_t value);
+    // The same for n bytes from src, for the copy of a commit (U1401:
+    // bus_poke_block(), which runs from RAM). NULL: poke for each byte.
+    void (*poke_block)(void *ctx, uint16_t addr, const uint8_t *src, uint32_t n);
+    // A microsecond clock for the times in the stats, or NULL.
+    uint32_t (*micros)(void *ctx);
     // Around poll's changes: no bulk handler may run in between (U1401:
     // interrupts off on core 0). NULL if the handlers cannot interrupt poll.
     uint32_t (*lock)(void *ctx);
@@ -142,6 +152,10 @@ typedef struct {
 
 typedef struct {
     uint32_t begins, chunks, chunk_errors, commits, raw_commits, errors, peeks, status_reads;
+    uint32_t refused;          // commands and chunks dropped while a commit was busy
+    // The last commit and the longest: from its start (READY held, or at
+    // once for RAW) to COMMITTED, and the copy of the file into RAM alone.
+    uint32_t commit_us, commit_us_max, copy_us, copy_us_max;
     uint32_t commit_tick_ms;   // the last commit at READY: ms after the interrupt (or ~0u: none seen)
 } c64load_stats_t;
 
@@ -154,6 +168,7 @@ typedef struct {
     uint32_t len;
     volatile bool commit_pending;
     bool crc_checked;            // the CRC-32 of the pending commit was right
+    volatile bool busy;          // poll works on the staging buffer: the handlers leave the session alone
     volatile uint32_t generation; // counts BEGINs: poll's CRC-32 outside the lock checks it
     uint8_t mode;
     uint16_t sys;

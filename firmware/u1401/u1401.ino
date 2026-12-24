@@ -25,7 +25,9 @@
 #endif
 #if U1401_LOAD
 #include <c64load.h>
+#include <c64load_bench.h>
 #include "hardware/sync.h"
+#include "hardware/timer.h"
 #endif
 // The firmware version in the link's VERSION and MINOR registers.
 #define U1401_VERSION_MAJOR 0
@@ -62,6 +64,14 @@ static void load_poke(void *, uint16_t a, uint8_t v) {
     bus_poke(a, v);
 }
 
+static void load_poke_block(void *, uint16_t a, const uint8_t *src, uint32_t n) {
+    bus_poke_block(a, src, n);
+}
+
+static uint32_t load_micros(void *) {
+    return time_us_32();
+}
+
 static uint32_t load_lock(void *) {
     return save_and_disable_interrupts();
 }
@@ -83,17 +93,20 @@ static void load_start() {
     c64load_default_config(&cfg);
     cfg.peek = load_peek;
     cfg.poke = load_poke;
+    cfg.poke_block = load_poke_block;
+    cfg.micros = load_micros;
     cfg.lock = load_lock;
     cfg.unlock = load_unlock;
     cfg.stage = load_stage;
     c64load_init(&load, &cfg);
 }
 
-// loadstress (#268): 0 off, 1 RAM, 2 the staging buffer only.
+// loadstress (#268): 0 off, 1 RAM, 2 the staging buffer only, 3 whole commits.
 static uint32_t stress_mode, stress_left, stress_done, stress_worst_us;
+static c64load_bench_t load_bench;
 
 static void print_stress() {
-    static const char *const modes[] = {"off", "ram", "scratch"};
+    static const char *const modes[] = {"off", "ram", "scratch", "commit"};
     Serial.printf("loadstress mode=%s passes=%lu left=%lu worst_pass_us=%lu\n", modes[stress_mode],
                   (unsigned long)stress_done, (unsigned long)stress_left, (unsigned long)stress_worst_us);
 }
@@ -102,12 +115,14 @@ static void stress_pass() {
     if (!stress_mode) {
         return;
     }
-    const uint32_t saved = save_and_disable_interrupts();
     const uint32_t t1 = time_us_32();
-    if (stress_mode == 1) {
-        for (uint32_t a = 0; a < C64_RAM_SIZE; a++) {
-            bus_poke(a, bus_ram[a]);
+    if (stress_mode == 3) {
+        // Its time is commit_us in `load`; a pass here is one step of it.
+        if (!c64load_bench_step(&load_bench, &load, millis())) {
+            return;
         }
+    } else if (stress_mode == 1) {
+        bus_poke_block(0, (const uint8_t *)bus_ram, C64_RAM_SIZE);
     } else {
         volatile uint8_t *const st = load_stage;
         for (uint32_t a = 0; a < C64LOAD_STAGE_SIZE; a++) {
@@ -117,7 +132,6 @@ static void stress_pass() {
         }
     }
     const uint32_t dt = time_us_32() - t1;
-    restore_interrupts(saved);
     stress_worst_us = dt > stress_worst_us ? dt : stress_worst_us;
     stress_done++;
     if (stress_left && !--stress_left) {
@@ -128,11 +142,13 @@ static void stress_pass() {
 static void print_load() {
     const c64load_stats_t &s = load.stats;
     Serial.printf("load state=%u session=%u next=%u error=%u ready=%d begins=%lu chunks=%lu chunk_errors=%lu "
-                  "commits=%lu raw_commits=%lu errors=%lu status_reads=%lu peeks=%lu\n",
+                  "commits=%lu raw_commits=%lu errors=%lu status_reads=%lu peeks=%lu refused=%lu commit_us=%lu "
+                  "commit_us_max=%lu copy_us=%lu copy_us_max=%lu\n",
                   load.state, load.session, load.next, load.error, load.ready, (unsigned long)s.begins,
                   (unsigned long)s.chunks, (unsigned long)s.chunk_errors, (unsigned long)s.commits,
                   (unsigned long)s.raw_commits, (unsigned long)s.errors, (unsigned long)s.status_reads,
-                  (unsigned long)s.peeks);
+                  (unsigned long)s.peeks, (unsigned long)s.refused, (unsigned long)s.commit_us,
+                  (unsigned long)s.commit_us_max, (unsigned long)s.copy_us, (unsigned long)s.copy_us_max);
 }
 #endif
 
@@ -221,17 +237,21 @@ static void handle_command(char *line) {
         // load: the direct RAM load's state and counters (#97).
         print_load();
     } else if (!strcmp(cmd, "loadstress")) {
-        // loadstress ram|scratch [passes] | off: core 0 runs passes of 64 KB
-        // with interrupts off, as a commit does, one pass per turn of
-        // loop(), so that the console stays free for the bench (#268).
+        // loadstress ram|scratch|commit [passes] | off: core 0 runs passes
+        // of 64 KB, one pass per turn of loop(), so that the console stays
+        // free for the bench (#268).
         // `ram` writes each byte of RAM back with bus_poke(); a 6510 write
         // that lands between the read and the write is lost, so a few
         // errors are expected there. `scratch` makes the same traffic on
-        // the staging buffer only and leaves RAM alone. Passes 0: until
-        // `loadstress off`. Without arguments: the state.
+        // the staging buffer only and leaves RAM alone. `commit` runs whole
+        // commits at READY to time them (c64load_bench.h; `load` prints
+        // commit_us and copy_us): with the bus idle only, and `fill`
+        // afterwards. Passes 0: until `loadstress off`. Without arguments:
+        // the state.
         const char *n = strtok(nullptr, " \t");
-        if (arg && (!strcmp(arg, "ram") || !strcmp(arg, "scratch"))) {
-            stress_mode = !strcmp(arg, "ram") ? 1 : 2;
+        if (arg && (!strcmp(arg, "ram") || !strcmp(arg, "scratch") || !strcmp(arg, "commit"))) {
+            stress_mode = !strcmp(arg, "ram") ? 1 : !strcmp(arg, "scratch") ? 2 : 3;
+            load_bench = {};
             stress_left = n ? strtoul(n, nullptr, 0) : 100;
             stress_done = 0;
             stress_worst_us = 0;
@@ -254,7 +274,7 @@ static void handle_command(char *line) {
                        " link [clear]"
 #endif
 #if U1401_LOAD
-                       " load loadstress [ram|scratch [passes]|off] vicdiff [repair]"
+                       " load loadstress [ram|scratch|commit [passes]|off] vicdiff [repair]"
 #endif
         );
     }

@@ -183,10 +183,15 @@ hardware yet.
 - **Where it runs:** the link's block handlers, in I2C0's interrupt on core
   0, check each chunk and copy it into the staging buffer; a COMMIT is only
   recorded. `c64load_poll()` in core 0's main loop does the rest: the
-  CRC-32 (interrupts on), the copy into `bus_ram` and the VIC-II's table
-  (`bus_poke()`, interrupts off, about 5 ms for 64 KB at 300 MHz; the
-  bench command `loadstress` repeats it while the bench runs), the
-  timeouts and the READY detector. Core 1's bus loop is unchanged: the
+  CRC-32, the copy into `bus_ram` and the VIC-II's table
+  (`bus_poke_block()`, which runs from RAM), the timeouts and the READY
+  detector. All of the long work runs with interrupts on, so the link keeps
+  answering (WAITING) and never comes near the supervisor's 25 ms timeout;
+  commands and chunks that arrive while the staging buffer is in use are
+  dropped and counted (`refused`). The bench command `load` shows how long
+  the last and the longest commit took (`commit_us`, `copy_us`);
+  `loadstress` repeats the copy while the bench runs, or times whole
+  commits. Core 1's bus loop is unchanged: the
   same code at the same address as without the load, and its accesses
   have priority on the bus fabric.
 - **READY:** read from RAM every 10 ms, nothing on the bus is watched:
@@ -201,14 +206,16 @@ hardware yet.
   KERNAL's interrupt writes pages 0 to 3, the stack and the cursor's
   screen bytes. A commit at READY therefore waits for the interrupt (the
   jiffy clock at $A2 counts at its start) and copies 4 to 8 ms after it,
-  when the interrupt is over and the next one is at least 8 ms away; with
+  when the interrupt is over and the next one is at least 8 ms away, so
+  `copy_us_max` must stay below 8000; with
   no interrupt for 100 ms it copies anyway. If the 6510 writes a byte at
   the moment core 0 does, one of the two values wins and both copies
   (`bus_ram`, the VIC-II's table) hold it: `bus_poke()` reads `bus_ram`
   back until it stays.
 - **Commit:** as in the design on #97: never $0000/$0001; pages $04 up,
   then $02 to $02FF and $0334 to $03FF, the vectors $0300 to $0333 last;
-  a read back of $0400 up; then EAL, FA = 8, and for BASIC VARTAB and the
+  a read back of $0400 up, without the screen memory, where the cursor
+  flashes; then EAL, FA = 8, and for BASIC VARTAB and the
   line links, and the keys (`RUN`, `SYS<n>`, Return) with NDX last.
   TXTTAB must be $0801 and the keyboard buffer empty, or the load fails
   with the RAM untouched.

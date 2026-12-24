@@ -18,7 +18,8 @@
 #define BLNSW 0xCCu   // 0 while the cursor blinks: the editor waits for a key
 #define PNTR 0xD3u    // cursor column
 #define TBLX 0xD6u    // cursor row
-#define HIBASE 0x0288u
+#define HIBASE 0x0288u // screen memory, high byte
+#define SCREEN_SIZE 1000u
 #define TIME_LO 0xA2u // jiffy clock, low byte: counts at the start of the interrupt
 #define KEYD 0x0277u  // keyboard buffer, 10 bytes
 #define VECTORS_LO 0x0300u
@@ -191,6 +192,10 @@ static void data(c64load_t *t, const uint8_t *b, size_t n, uint32_t now) {
 }
 
 void c64load_block(c64load_t *t, uint8_t reg, const uint8_t *b, size_t n, uint32_t now_ms) {
+    if (t->busy && reg != C64LOAD_REG_PEEK) {
+        t->stats.refused++;
+        return;
+    }
     switch (reg) {
     case C64LOAD_REG_CMD:
         cmd(t, b, n, now_ms);
@@ -272,8 +277,25 @@ static void copy_range(c64load_t *t, uint32_t lo, uint32_t hi) {
     lo = lo < t->base ? t->base : lo;
     hi = hi > end ? end : hi;
     lo = lo < 2u ? 2u : lo;  // never $0000/$0001: the 6510's own port, and the bank setting
+    if (t->cfg.poke_block) {
+        if (lo < hi) {
+            t->cfg.poke_block(t->cfg.ctx, (uint16_t)lo, &t->cfg.stage[lo - t->base], hi - lo);
+        }
+        return;
+    }
     for (uint32_t a = lo; a < hi; a++) {
         poke(t, (uint16_t)a, t->cfg.stage[a - t->base]);
+    }
+}
+
+static uint32_t micros(const c64load_t *t) {
+    return t->cfg.micros ? t->cfg.micros(t->cfg.ctx) : 0;
+}
+
+static void copy_time(c64load_t *t, uint32_t from) {
+    t->stats.copy_us = micros(t) - from;
+    if (t->stats.copy_us > t->stats.copy_us_max) {
+        t->stats.copy_us_max = t->stats.copy_us;
     }
 }
 
@@ -312,26 +334,27 @@ static void type_keys(c64load_t *t, const char *text) {
     t->typed = true;
 }
 
-// The commit at READY (the design comment on #97), under the lock.
-static void commit_at_ready(c64load_t *t) {
+// The commit at READY (the design comment on #97), while `busy`. The
+// error, or C64LOAD_E_NONE.
+static uint8_t commit_at_ready(c64load_t *t) {
+    const uint32_t t0 = micros(t);
     const uint16_t txttab = (uint16_t)(peek(t, TXTTAB) | peek(t, TXTTAB + 1) << 8);
     if (txttab != 0x0801u || peek(t, NDX) != 0 || (t->mode == C64LOAD_MODE_BASIC && t->base != txttab)) {
-        fail(t, C64LOAD_E_POINTERS);
-        return;
-    }
-    if (t->mode == C64LOAD_MODE_BASIC) {
-        relink(t);
+        return C64LOAD_E_POINTERS;
     }
     const uint32_t end = t->base + t->len;
+    // The cursor flashes in the screen memory meanwhile (the KERNAL's
+    // interrupt); before the copy, which may cover HIBASE.
+    const uint32_t screen = (uint32_t)peek(t, HIBASE) << 8;
     copy_range(t, 0x0400u, end);
     copy_range(t, 0, VECTORS_LO);
     copy_range(t, VECTORS_HI, 0x0400u);
     copy_range(t, VECTORS_LO, VECTORS_HI);  // the vectors last, in one burst
+    copy_time(t, t0);
     // From $0400 up: below that the KERNAL's interrupt writes meanwhile.
     for (uint32_t a = t->base < 0x0400u ? 0x0400u : t->base; a < end; a++) {
-        if (peek(t, (uint16_t)a) != t->cfg.stage[a - t->base]) {
-            fail(t, C64LOAD_E_VERIFY);
-            return;
+        if (peek(t, (uint16_t)a) != t->cfg.stage[a - t->base] && a - screen >= SCREEN_SIZE) {
+            return C64LOAD_E_VERIFY;
         }
     }
     put16(t, EAL, (uint16_t)end);
@@ -352,9 +375,37 @@ static void commit_at_ready(c64load_t *t) {
     default:
         break;
     }
+    return C64LOAD_E_NONE;
+}
+
+// Runs the pending commit, with interrupts on. The caller has the lock and
+// has checked that it may run now; the lock is held again at the end.
+static uint32_t commit(c64load_t *t, uint32_t saved) {
+    t->busy = true;
+    unlock(t, saved);
+    const uint32_t t0 = micros(t);
+    uint8_t error = C64LOAD_E_NONE;
+    if (t->mode == C64LOAD_MODE_RAW) {
+        copy_range(t, 0, t->base + t->len);
+        copy_time(t, t0);
+    } else {
+        error = commit_at_ready(t);
+    }
+    const uint32_t us = micros(t) - t0;
+    saved = lock(t);
+    t->busy = false;
+    if (error != C64LOAD_E_NONE) {
+        fail(t, error);
+        return saved;
+    }
+    t->error = C64LOAD_E_NONE;
     t->state = C64LOAD_COMMITTED;
     t->commit_pending = false;
-    t->stats.commits++;
+    t->stats.commit_us = us;
+    if (us > t->stats.commit_us_max) {
+        t->stats.commit_us_max = us;
+    }
+    return saved;
 }
 
 // Right after the KERNAL's interrupt, see c64load.h; or at any time if
@@ -397,7 +448,7 @@ void c64load_poll(c64load_t *t, uint32_t now) {
     // The CRC-32 of the whole file, once, with interrupts on: a few ms for
     // 64 KB. Only a BEGIN can change the staging buffer of a pending
     // commit (chunks are refused while WAITING), and a BEGIN moves the
-    // generation on.
+    // generation on. (Changing or copying it takes `busy` instead.)
     bool crc_done = false, crc_ok = false;
     uint32_t gen = 0;
     if (t->commit_pending && !t->crc_checked) {
@@ -406,13 +457,21 @@ void c64load_poll(c64load_t *t, uint32_t now) {
         crc_ok = t->crc32 == c64load_crc32(0, t->cfg.stage, t->len);
     }
 
-    const uint32_t saved = lock(t);
+    uint32_t saved = lock(t);
     if (t->state == C64LOAD_RECEIVING && now - t->t_chunk > t->cfg.chunk_timeout_ms) {
         fail(t, C64LOAD_E_TIMEOUT);
     }
     if (crc_done && t->commit_pending && !t->crc_checked && gen == t->generation) {
         if (crc_ok) {
             t->crc_checked = true;
+            if (t->mode == C64LOAD_MODE_BASIC) {
+                // Now, not in the quiet time that the copy needs.
+                t->busy = true;
+                unlock(t, saved);
+                relink(t);
+                saved = lock(t);
+                t->busy = false;
+            }
         } else {
             fail(t, C64LOAD_E_FILE_CRC);
         }
@@ -420,12 +479,13 @@ void c64load_poll(c64load_t *t, uint32_t now) {
     if (!t->commit_pending || !t->crc_checked) {
         // nothing to do, or the CRC-32 again at the next poll
     } else if (t->mode == C64LOAD_MODE_RAW) {
-        copy_range(t, 0, t->base + t->len);
-        t->state = C64LOAD_COMMITTED;
-        t->commit_pending = false;
+        saved = commit(t, saved);
         t->stats.raw_commits++;
     } else if (t->ready && t->was_not_ready && in_quiet_time(t, now)) {
-        commit_at_ready(t);
+        saved = commit(t, saved);
+        if (t->state == C64LOAD_COMMITTED) {
+            t->stats.commits++;
+        }
         t->stats.commit_tick_ms = t->tick_seen ? now - t->t_tick : ~0u;
     } else if (now - t->t_commit > t->cfg.ready_timeout_ms) {
         fail(t, C64LOAD_E_NO_READY);

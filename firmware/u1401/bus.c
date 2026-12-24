@@ -87,8 +87,7 @@ void bus_rebuild_tables(void) {
     }
 }
 
-void bus_poke(uint32_t addr, uint8_t value) {
-    addr &= C64_RAM_SIZE - 1u;
+static inline __attribute__((always_inline)) void poke(uint32_t addr, uint8_t value) {
     volatile uint8_t *const ram = &bus_ram[addr];
     volatile uint8_t *const vic = vic_byte(addr);
     *ram = value;
@@ -100,6 +99,14 @@ void bus_poke(uint32_t addr, uint8_t value) {
         v = *ram;
         *vic = v;
     } while (*ram != v);
+}
+
+void bus_poke(uint32_t addr, uint8_t value) { poke(addr & (C64_RAM_SIZE - 1u), value); }
+
+void __no_inline_not_in_flash_func(bus_poke_block)(uint32_t addr, const uint8_t *src, uint32_t n) {
+    for (; n && addr < C64_RAM_SIZE; n--) {
+        poke(addr++, *src++);
+    }
 }
 
 uint32_t bus_vic_mismatches(bool repair) {

@@ -14,12 +14,12 @@ CPPFLAGS += -I$(LD) -I$(SV) -I$(SD)
 
 SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $(SD)/c64sd_card.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
-SRC := test_load.c $(LD)/c64load.c $(SV)/u1401_load.c $(SV)/launch.c $(SDSRC)
+SRC := test_load.c $(LD)/c64load.c $(LD)/c64load_bench.c $(SV)/u1401_load.c $(SV)/launch.c $(SDSRC)
 
 all: build/test_load
 	./build/test_load
 
-build/test_load: $(SRC) $(LD)/c64load.h $(SV)/u1401_load.h $(SV)/launch.h | build
+build/test_load: $(SRC) $(LD)/c64load.h $(LD)/c64load_bench.h $(SV)/u1401_load.h $(SV)/launch.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -pthread -o $@ $(SRC)
 
 build:

@@ -55,6 +55,9 @@ void bus_rebuild_tables(void);
 // writes the same byte at the same moment, one of the two values wins, and
 // both copies hold that one (bus_poke reads bus_ram back until it stays).
 void bus_poke(uint32_t addr, uint8_t value);
+// The same for n bytes from src, from RAM so that no flash miss slows it.
+// It stops at $FFFF.
+void bus_poke_block(uint32_t addr, const uint8_t *src, uint32_t n);
 // Bytes where the VIC-II's table differs from bus_ram (a check for the
 // bench); `repair` copies bus_ram over them.
 uint32_t bus_vic_mismatches(bool repair);
