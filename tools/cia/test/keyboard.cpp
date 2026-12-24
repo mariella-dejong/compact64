@@ -125,12 +125,12 @@ static unsigned handovers;
 static uint32_t levels = 0xFFFF;  // of the ports' outputs: PA, PB from bit 8
 
 bool cia_bus_board_pending(void) { return board_changed; }
+uint32_t cia_bus_levels(void) { return levels; }
 
 static void core1(void) {
     if (phi2 && board_changed) {
-        core1_keyed = board.refresh();
+        core1_keyed = board.refresh(levels);
         core1_keys = board_keys();
-        board.outputs(levels, 0xFFFFu);
         board_changed = false;
         handovers++;
     }
@@ -637,7 +637,7 @@ int main(void) {
         return 1;
     }
     board_init();
-    core1_keyed = board.refresh();
+    core1_keyed = board.refresh(levels);
     ports(0xFF, 0xFF, 0xFF, 0x00);
     usb_host_start();
     run(2000);

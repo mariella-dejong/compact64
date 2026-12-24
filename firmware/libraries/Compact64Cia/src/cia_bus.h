@@ -82,22 +82,25 @@ typedef struct {
     // in_hi change, after refresh(), and when one of the levels that
     // refresh() named changes: the result must depend on nothing else.
     uint32_t (*pins)(uint32_t in, uint32_t in_hi, uint32_t levels);
-    // Or 0: what the loop calls instead of pins() while refresh() names
-    // levels, so that pins() itself can leave them out.
+    // What the loop calls instead of pins() while refresh() names levels, so
+    // that pins() itself can leave them out. 0 if there is no refresh().
     uint32_t (*pins_levels)(uint32_t in, uint32_t in_hi, uint32_t levels);
     // Sets the controller's output pins (ports, extra lines; not ~PC, see
     // pc_mask) from the port output levels, and from nothing else until the
     // next refresh(): cia_pa_out() | cia_pb_out() << 8. changed: the levels
-    // that changed (after a reset or refresh(), all). Called only when they
+    // that changed (after a reset, all). Called only when they
     // did, before the ready flag.
     void (*outputs)(uint32_t levels, uint32_t changed);
     // Or 0. Core 1, between passes: takes up what core 0 changed for pins()
-    // and outputs() (cia_bus_board_changed()), and returns the port output
-    // levels (bits as for pins()) that pins_levels() depends on from now on,
+    // and outputs() (cia_bus_board_changed()), sets the output pins for the
+    // port output levels `levels`, as outputs() would, and returns the port
+    // output levels (bits as for pins()) that pins_levels() depends on from now on,
     // 0 for none; outputs() then also takes those of PB6 and PB7 among them
-    // (see timer_togl). The loop calls pins() and
-    // outputs() again after it. Also called once at the start.
-    uint32_t (*refresh)(void);
+    // (see timer_togl). The loop calls pins() again after it. It must be
+    // short, about 40 clocks: the pass after it has to be in time (#290). So
+    // core 0 works out all it can before (cia_bus_levels()). Also called once
+    // at the start, with all levels high.
+    uint32_t (*refresh)(uint32_t levels);
     // The input pins that pins() looks at.
     uint32_t in_mask, in_mask_hi;
     // The port bits (as for pins()) that read their pin even where the port
@@ -191,11 +194,16 @@ typedef struct {
 extern volatile cia_bus_count_t cia_bus_count;
 
 // Core 0: the board's pins() or outputs() give other results from now on
-// (CIA 1: the keys of its matrix changed): refresh() takes it up at the end
+// (CIA 1: the keys of its matrix changed): refresh(), which the board must
+// have for this, takes it up at the end
 // of the next cycle (pass). Until then cia_bus_board_pending() is true, and
 // the board must not change what refresh() will take.
 void cia_bus_board_changed(void);
 bool cia_bus_board_pending(void);
+
+// Core 0: the port output levels (as for cia_board_t.outputs()) as they are
+// now; core 1 may change them at any time.
+uint32_t cia_bus_levels(void);
 
 // Core 0: a TOD pin edge (50 or 60 Hz).
 void cia_bus_tod_edge(void);

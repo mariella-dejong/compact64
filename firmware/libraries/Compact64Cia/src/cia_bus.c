@@ -229,7 +229,15 @@ static void __not_in_flash_func(resync)(void) {
 // counters (which only count up), request and image_wanted.
 typedef struct {
     uint32_t passes, lagging;
-    volatile bool request;  // from core 0: take_request()
+    // From core 0: work for core 1 between two passes, which take one of the
+    // two at a time. A pass looks at both at once (any).
+    union {
+        volatile uint16_t any;
+        struct {
+            volatile bool request;        // take_request()
+            volatile bool board_changed;  // cia_bus_board_changed(): take_board()
+        };
+    };
     volatile bool image_wanted;
     bool in_reset, serial_drives;
     bool irq_pp, serial_pp, tod_pin;  // settings, read again at a request
@@ -250,7 +258,6 @@ typedef struct {
     cia_t cia_m;      // and the rest of it: a copy of cia_bus_run()'s
     // The board's hooks (refresh()), last, as the loop seldom needs them:
     // where they do not move what it needs all the time.
-    volatile bool board_changed;  // from core 0: cia_bus_board_changed()
     uint32_t levels_in_pins;      // the port output levels that pins() depends on (board->refresh())
     uint32_t timer_quick;         // PB6 and PB7 (levels) unless among those: outputs() takes them then
     void (*outputs)(uint32_t, uint32_t);  // the board's
@@ -360,18 +367,22 @@ static void __attribute__((noinline)) __not_in_flash_func(show_serial)(uint32_t 
 // What follows from refresh().
 static void __not_in_flash_func(settle_board)(const cia_board_t *board) {
     L.timer_quick = 0xC000u & ~L.levels_in_pins;
-    L.pins_fn = L.levels_in_pins && board->pins_levels ? board->pins_levels : board->pins;
+    L.pins_fn = L.levels_in_pins ? board->pins_levels : board->pins;
 }
 
-// The board's hooks give other results from now on: outputs() at once, and
-// pins() on core 0 (cia_bus_watch_ports()).
-static void __attribute__((noinline)) __not_in_flash_func(refresh)(const cia_board_t *board) {
-    if (board->refresh) {
-        L.levels_in_pins = board->refresh();
-    }
+// The board's hooks give other results from now on: the output pins at once,
+// and pins() on core 0 (cia_bus_watch_ports()). Each key pressed or released
+// comes here, between any two passes, so it must be short: about 200 clocks
+// made the next pass too late now and then (#290).
+static void __attribute__((noinline)) __not_in_flash_func(take_board)(const cia_board_t *board) {
+    __dmb();  // what changed, after L.board_changed
+    L.levels_in_pins = board->refresh(L.levels);
     settle_board(board);
-    board->outputs(L.levels, 0xFFFFu);
-    ring_core0();  // pins() again
+    __dmb();  // all of it before core 0 goes on
+    L.board_changed = false;
+    if (sio_hw->fifo_st & SIO_FIFO_ST_RDY_BITS) {
+        sio_hw->fifo_wr = 0;  // pins() again
+    }
 }
 
 // What core 0 asked for: the settings, a TOD edge or an image for debugging.
@@ -399,11 +410,6 @@ static uint32_t __attribute__((noinline)) __not_in_flash_func(take_request)(cons
     }
     if (L.tod_pin) {
         L.tod_seen = cia_bus_tod_edges;
-    }
-    if (L.board_changed) {
-        refresh(board);
-        __dmb();
-        L.board_changed = false;
     }
     return EDGES | EDGE_OTHER | (L.tod_pin ? CIA_S_TOD_BENCH : 0);
 }
@@ -435,8 +441,6 @@ uint32_t cia_bus_tod_last_us(void) { return tod_last; }
 void cia_bus_board_changed(void) {
     __dmb();  // what changed, first
     L.board_changed = true;
-    __dmb();
-    L.request = true;
 }
 
 bool cia_bus_board_pending(void) {
@@ -444,6 +448,8 @@ bool cia_bus_board_pending(void) {
     __dmb();
     return pending;
 }
+
+uint32_t cia_bus_levels(void) { return ((volatile loop_t *)&L)->levels; }
 
 bool cia_bus_image(uint32_t out[4]) {
     L.image_wanted = true;
@@ -839,7 +845,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
 #define cia (&L.cia_m)
 #define k L.k
     if (board.refresh) {
-        L.levels_in_pins = board.refresh();
+        L.levels_in_pins = board.refresh(0xFFFFu);
     }
     settle_board(&board);
     reset(cia, &k, &board);
@@ -1064,9 +1070,13 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 L.request = true;
             }
         }
-        if (__builtin_expect(L.request, 0)) {
-            watch = take_request(cia, &board, k.counters, k.ctrl);
-            prev |= EDGE_OTHER;  // a TOD edge
+        if (__builtin_expect(L.any, 0)) {
+            if (L.board_changed) {
+                take_board(&board);
+            } else {
+                watch = take_request(cia, &board, k.counters, k.ctrl);
+                prev |= EDGE_OTHER;  // a TOD edge
+            }
             if (pio->fdebug & STALL_CYCLE) {
                 // Samples were lost.
                 pio->fdebug = STALL_CYCLE;

@@ -13,6 +13,7 @@
 #                 keyboard to the pin (usbhost.cpp)
 #   make keyboard only the USB keyboard, from its reports to CIA 1's port
 #                 lines (keyboard.cpp)
+#   make handover only how core 1 takes up CIA 1's keys (handover.c, #290)
 #   make restore  only RESTORE's pulse (restore.c)
 #   make gate     only the board builds' driver gate (gate.c, #276)
 
@@ -30,7 +31,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive gate usbhost keyboard restore
+all: unit lorenz core busrules matrix drive gate usbhost keyboard handover restore
 
 unit: build/unit
 	./build/unit
@@ -94,6 +95,17 @@ build/keyboard: keyboard.cpp $(FW)/usb_host.cpp $(FW)/usb_keys.c $(FW)/board_res
 	$(CC) -c $(CPPFLAGS) $(CFLAGS) -o build/kb_cia_matrix.o $(CIA)/cia_matrix.c
 	$(CXX) $(USB_CPPFLAGS) -I$(EX) $(CXXFLAGS) -Wno-missing-field-initializers $(USB_LDFLAGS) -o $@ keyboard.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c $(FW)/board_cia1.c -x none build/kb_launch_hotkey.o build/kb_c64keys.o build/kb_cia_matrix.o build/kb_panic.o
 
+handover: build/handover
+	./build/handover
+
+# handover.c includes cia_bus.c, for its static functions; board_cia1.c gets
+# the port levels from the test.
+HO_FLAGS = $(CPPFLAGS) -Ibus_stubs -I$(FW) -I$(EX) -DPICO_RP2350=1 -DCIA_UNIT=1 $(CFLAGS) -std=gnu11 -pthread \
+           -Wno-unused-parameter -Wno-unused-but-set-variable
+build/handover: handover.c $(wildcard $(CIA)/*.c $(CIA)/*.h bus_stubs/*.h bus_stubs/*/*.h bus_stubs/*/*/*.h) $(FW)/board_cia1.c $(FW)/board.h $(EX)/matrix_ref.h | build
+	$(CC) -c $(HO_FLAGS) -Dcia_bus_levels=test_levels -o build/ho_board_cia1.o $(FW)/board_cia1.c
+	$(CC) $(HO_FLAGS) -o $@ handover.c build/ho_board_cia1.o $(CIA)/cia_core.c $(CIA)/cia6526.c $(CIA)/cia_matrix.c
+
 restore: build/restore
 	./build/restore
 
@@ -112,4 +124,4 @@ build:
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive gate usbhost keyboard restore clean
+.PHONY: all unit lorenz core busrules matrix drive gate usbhost keyboard handover restore clean

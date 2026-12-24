@@ -54,13 +54,29 @@ const uint32_t board_gate_hi = 0xFFu | (1u << (CIA1_GPIO_USB_EN - 32));
 static uint16_t pull_pa[256], pull_pb[32];  // by the port's levels
 static uint16_t bits_lo[16], bits_hi[256];  // by GPIO28 to GPIO31, GPIO32 to GPIO39
 
-// The keys: core 0 sets up the matrix that is not in use and hands it over
-// with cia_bus_board_changed(); refresh() takes it up on core 1.
-static cia_matrix_t matrix[2];
-static const cia_matrix_t *matrix_now = &matrix[0];
-static volatile unsigned matrix_next;
-static cia_matrix_build_t matrix_build;  // of the one not in use, for board_keys_step()
-static bool matrix_building;
+// The keys: core 0 sets up the matrix that is not in use, with the lines to
+// pull low for it, and hands both over with cia_bus_board_changed();
+// refresh() takes them up on core 1, which has no time to work them out (#290).
+//
+// low: the lines to pull low for each of the four levels of PB6 and PB7, with
+// the other levels as in low_levels, where low_known has its bit. When PB6 or
+// PB7 has keys, the loop calls outputs() for every change of them as timer
+// outputs, which can be every other cycle. So outputs() keeps the lines once
+// it has worked them out, until anything else changes. It works out one at a
+// time, as the pins are due.
+typedef struct {
+    cia_matrix_t matrix;
+    uint32_t low[4];
+    uint32_t low_levels;  // only for refresh(): outputs() does not keep it
+    uint32_t low_known;
+} keys_t;
+static keys_t keys[2];
+static keys_t *volatile keys_now = &keys[0];   // core 1's
+static keys_t *volatile keys_next = &keys[0];  // core 0's: the last one handed over
+static cia_matrix_build_t matrix_build;        // of the one not in use, for board_keys_step()
+static enum { KEYS_DONE, KEYS_MATRIX, KEYS_LINES } keys_step;
+
+static keys_t *keys_other(void) { return keys_next == &keys[0] ? &keys[1] : &keys[0]; }
 
 // The line of port bit `bit` (PA0 to PA7, PB0 to PB7), or -1 without a pin.
 static int line_of(unsigned bit) {
@@ -118,17 +134,10 @@ void board_init(void) {
 
 // The lines to pull low for the port output levels: the outputs set to low,
 // and the lines that the keys join to them.
-static __force_inline uint32_t lines_low(uint32_t levels) {
-    levels = cia_matrix_resolve(matrix_now, levels);
+static __force_inline uint32_t lines_low(const cia_matrix_t *m, uint32_t levels) {
+    levels = cia_matrix_resolve(m, levels);
     return pull_pa[levels & 0xFFu] | pull_pb[(levels >> 8) & 0x1Fu];
 }
-
-// When PB6 or PB7 has keys, the loop calls outputs() for every change of
-// them as timer outputs, which can be every other cycle. So outputs() keeps
-// the lines for each of their four levels once it has worked them out, until
-// anything else changes. It works out one at a time, as the pins are due.
-static uint32_t timer_low[4];  // by PB6 and PB7, the other levels as at the last full call
-static uint32_t timer_low_known;
 
 static __force_inline void pull_low(uint32_t low) {
     const uint32_t high = low ^ LINES;
@@ -139,18 +148,19 @@ static __force_inline void pull_low(uint32_t low) {
 }
 
 static void __not_in_flash_func(outputs)(uint32_t levels, uint32_t changed) {
-    if (!matrix_now->keyed) {
+    keys_t *const now = keys_now;
+    if (!now->matrix.keyed) {
         pull_low(pull_pa[levels & 0xFFu] | pull_pb[(levels >> 8) & 0x1Fu]);  // as fast as without the matrix
     } else {
         if (changed & ~0xC000u) {
-            timer_low_known = 0;
+            now->low_known = 0;
         }
         const uint32_t i = (levels >> 14) & 3u;
-        if (!(timer_low_known & (1u << i))) {
-            timer_low_known |= 1u << i;
-            timer_low[i] = lines_low(levels);
+        if (!(now->low_known & (1u << i))) {
+            now->low_known |= 1u << i;
+            now->low[i] = lines_low(&now->matrix, levels);
         }
-        pull_low(timer_low[i]);
+        pull_low(now->low[i]);
     }
 }
 
@@ -166,40 +176,73 @@ static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi, uint32_t 
 // the levels of the lines with keys count: the loop leaves out the others,
 // and does not call this when they change.
 static uint32_t __not_in_flash_func(pins_keys)(uint32_t in, uint32_t in_hi, uint32_t levels) {
-    const cia_matrix_t *const m = matrix_now;
+    const cia_matrix_t *const m = &keys_now->matrix;
     return cia_matrix_resolve(m, ((uint32_t)bits_lo[in >> LINE0] | bits_hi[in_hi]) & (levels | ~(uint32_t)m->keyed));
 }
 
-static uint32_t __not_in_flash_func(refresh)(void) {
-    matrix_now = &matrix[matrix_next];
-    timer_low_known = 0;  // the loop calls outputs() for all levels next
-    return matrix_now->keyed;
+// The lines come from core 0, unless a level other than PB6 and PB7 changed
+// since it worked them out. Always set, even if they stay as they are: a test
+// for that takes about as long.
+static uint32_t __not_in_flash_func(refresh)(uint32_t levels) {
+    keys_t *const next = keys_next;
+    keys_now = next;
+    if (__builtin_expect(!((levels ^ next->low_levels) & 0x3FFFu), 1)) {
+        pull_low(next->low[(levels >> 14) & 3u]);
+    } else {
+        outputs(levels, 0xFFFFu);
+    }
+    return next->matrix.keyed;
 }
 
-bool board_keys_begin(uint64_t keys) {
+// Core 0: the lines of `next` for the port output levels as they are now.
+// From flash, so the first round may take a few cycles; another one follows
+// if a port was written meanwhile.
+static void work_out_lines(keys_t *next) {
+    uint32_t levels = cia_bus_levels();
+    for (unsigned tries = 0; tries < 4; tries++) {
+        next->low_levels = levels;
+        for (uint32_t i = 0; i < 4; i++) {
+            next->low[i] = lines_low(&next->matrix, (levels & 0x3FFFu) | (i << 14));
+        }
+        const uint32_t was = levels;
+        levels = cia_bus_levels();
+        if (!((levels ^ was) & 0x3FFFu)) {
+            break;
+        }
+    }
+    next->low_known = 0xFu;
+}
+
+bool board_keys_begin(uint64_t pressed) {
     // Only once core 1 has taken up the last change may the other matrix be
     // set up: it may be in use until then.
     if (cia_bus_board_pending()) {
         return false;
     }
-    cia_matrix_begin(&matrix[matrix_next ^ 1u], &matrix_build, keys);
-    matrix_building = true;
+    cia_matrix_begin(&keys_other()->matrix, &matrix_build, pressed);
+    keys_step = KEYS_MATRIX;
     return true;
 }
 
 bool board_keys_step(void) {
-    if (matrix_building && cia_matrix_step(&matrix[matrix_next ^ 1u], &matrix_build)) {
-        matrix_building = false;
-        matrix_next = matrix_next ^ 1u;
+    keys_t *const next = keys_other();
+    if (keys_step == KEYS_MATRIX) {
+        if (cia_matrix_step(&next->matrix, &matrix_build)) {
+            keys_step = KEYS_LINES;
+        }
+    } else if (keys_step == KEYS_LINES) {
+        keys_step = KEYS_DONE;
+        work_out_lines(next);
+        keys_next = next;
         cia_bus_board_changed();  // core 1 takes all of it at once
     }
-    return !matrix_building;
+    return keys_step == KEYS_DONE;
 }
 
 bool board_keys_ready(void) { return !cia_bus_board_pending(); }
 
-bool board_set_keys(uint64_t keys) {
-    if (!board_keys_begin(keys)) {
+bool board_set_keys(uint64_t pressed) {
+    if (!board_keys_begin(pressed)) {
         return false;
     }
     while (!board_keys_step()) {
@@ -207,7 +250,7 @@ bool board_set_keys(uint64_t keys) {
     return true;
 }
 
-uint64_t board_keys(void) { return matrix[matrix_next].keys; }
+uint64_t board_keys(void) { return keys_next->matrix.keys; }
 
 #define IN_MASK (LINES << LINE0)
 #define IN_HI_MASK (LINES >> (32 - LINE0))  // GPIO32 to GPIO39
