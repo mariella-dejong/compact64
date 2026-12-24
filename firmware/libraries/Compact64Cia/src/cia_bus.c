@@ -491,7 +491,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     const uint32_t fast_low_hi = cia_bus_fast_low_hi;
     void (*const hook)(void) = cia_bus_watch_hook;
     const uint32_t hook_us = cia_bus_hook_us;
-    bool fast_busy = false;
+    bool fast_busy = true;  // a STOP may have come since the last call: SCL is high after it
 #endif
     const uint32_t irqs = save_and_disable_interrupts();
     uint32_t passes_seen = ~0u, t_moved = t0;
