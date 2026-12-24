@@ -22,6 +22,7 @@
 #include "cia_bus.h"
 #include "board.h"
 #include "watch_hook.h"
+#include "board_watch.h"
 
 // ---- The model --------------------------------------------------------------
 
@@ -78,7 +79,12 @@ uint32_t save_and_disable_interrupts(void) {
     return was;
 }
 void restore_interrupts(uint32_t status) { irqs_off = status; }
-void gpio_put(unsigned, bool) {}
+static bool usb_en;
+void gpio_put(unsigned gpio, bool on) {
+    if (gpio == CIA1_GPIO_USB_EN) {
+        usb_en = on;
+    }
+}
 void Print::printf(const char *, ...) {}
 void Print::println(const char *) {}
 bool tuh_hid_receive_report(uint8_t, uint8_t) { return true; }
@@ -398,7 +404,7 @@ static void test_restore(void) {
     tuh_hid_mount_cb(1, 1, nullptr, 0);
     report(0, PAGE_UP, 0, 5000);
     report(1, KEY_A, 0, 5000);
-    report(0, PAGE_UP, 0, 5000);
+    report(0, PAGE_UP, 0, 50000);  // A reaches the matrix, and may go again
     nmi_check(1, "two keyboards");
     report(1, PAGE_UP, 0, 5000);
     nmi_check(1, "the key on the other keyboard");
@@ -416,6 +422,40 @@ static void test_restore(void) {
     nmi_check(0, "not a boot keyboard");
 }
 
+// ---- The start on the board -----------------------------------------------------
+
+// The watcher returns after idle_us without PHI2, and after run_us with it.
+const cia_board_t board = {};
+static uint32_t phi2_rate, passes;  // cycles per ms
+static bool stays;  // the watcher does not return while PHI2 runs
+uint32_t cia_bus_passes(void) { return passes; }
+void cia_bus_watch_ports(const cia_board_t *, uint32_t idle_us, uint32_t run_us) {
+    stays = phi2_rate && !run_us;
+    const uint32_t us = phi2_rate ? (run_us ? run_us : 1000000) : idle_us;
+    passes += (uint32_t)((uint64_t)us * phi2_rate / 1000);
+    now_us += us + 3;
+}
+
+static void test_start(void) {
+    // Without PHI2 the 5 V rails may be off: no USB_EN. Nor with noise on it.
+    static const uint32_t NOT_PHI2[] = {0, 3, 300, 5000, 100000};
+    for (const uint32_t rate : NOT_PHI2) {
+        phi2_rate = rate;
+        for (unsigned i = 0; i < 50; i++) {
+            board_watch(&board, 0);
+            check(!usb_en && !usb_host_running() && !usb.initialised, "the host waits for PHI2", rate);
+        }
+    }
+    phi2_rate = 985;
+    for (unsigned i = 0; i < 3 && !usb_host_running(); i++) {
+        check(!stays, "the watcher returns until the host runs", i);
+        board_watch(&board, 0);
+    }
+    check(usb_en && usb_host_running() && usb.initialised, "the host starts with PHI2", 0);
+    board_watch(&board, 0);
+    check(stays, "and the watcher does not return any more", 0);
+}
+
 int main(void) {
     // The cycle counter's registers (DEMCR, DWT), at their own addresses.
     void *const ppb = mmap((void *)0xE0000000u, 0x10000, PROT_READ | PROT_WRITE,
@@ -426,8 +466,7 @@ int main(void) {
     }
 
     cia_bus_watch_hook = watch_hook;
-    usb_host_start();
-    check(usb.initialised && cia_bus_watch_hook, "the host starts", 0);
+    test_start();
     bus_idle(3000000, true);
 
     // Attached while PHI2 runs: every step comes through the hook.

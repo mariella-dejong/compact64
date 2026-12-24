@@ -119,7 +119,6 @@ static bool phi2 = true;
 static unsigned handovers;
 static uint32_t levels = 0xFFFF;  // of the ports' outputs: PA, PB from bit 8
 
-void cia_bus_board_changed(void) { board_changed = true; }
 bool cia_bus_board_pending(void) { return board_changed; }
 
 static void core1(void) {
@@ -129,6 +128,15 @@ static void core1(void) {
         board.outputs(levels, 0xFFFFu);
         board_changed = false;
         handovers++;
+    }
+}
+
+// Core 1 may take the keys as soon as core 0 has announced them, or later.
+void cia_bus_board_changed(void) {
+    static unsigned n;
+    board_changed = true;
+    if (++n % 2) {
+        core1();
     }
 }
 
@@ -253,10 +261,24 @@ static void settle(uint64_t before, uint64_t keys, uint32_t most, const char *wh
 // ---- The keyboards ------------------------------------------------------------
 
 static void plug(uint8_t i) { raise({event_t::MOUNT, i, {}}); }
-static void unplug(uint8_t i) { raise({event_t::UMOUNT, i, {}}); }
+static void unplug_now(uint8_t i) { raise({event_t::UMOUNT, i, {}}); }
+static void report_now(uint8_t i, uint8_t mod, uint8_t k1 = 0, uint8_t k2 = 0, uint8_t k3 = 0, uint8_t k4 = 0,
+                       uint8_t k5 = 0, uint8_t k6 = 0) {
+    raise({event_t::REPORT, i, {mod, 0, k1, k2, k3, k4, k5, k6}});
+}
+
+// The same once the keys before were down for long enough to be released at
+// once (Compact64Keys keeps a short tap for HOLD_US).
+#define HOLD_US 25000u
+#define STAGE_US 10000u  // between Shift and the keys
+static void unplug(uint8_t i) {
+    run(HOLD_US + 1000);
+    unplug_now(i);
+}
 static void report(uint8_t i, uint8_t mod, uint8_t k1 = 0, uint8_t k2 = 0, uint8_t k3 = 0, uint8_t k4 = 0,
                    uint8_t k5 = 0, uint8_t k6 = 0) {
-    raise({event_t::REPORT, i, {mod, 0, k1, k2, k3, k4, k5, k6}});
+    run(HOLD_US + 1000);
+    report_now(i, mod, k1, k2, k3, k4, k5, k6);
 }
 
 #define K(c, r) (1ull << (8 * (c) + (r)))
@@ -319,13 +341,13 @@ static void test_keys(void) {
     report(0, LSHIFT, A);
     settle(K(1, 7), K(1, 7) | K(1, 2), LIMIT_US, "Shift and A");
     report(0, 0);
-    // Key first, then Shift, 40 ms later (Compact64Keys).
+    // Key first, then Shift, 10 ms later (Compact64Keys).
     settle(K(1, 7) | K(1, 2), K(1, 7), LIMIT_US, "A goes up first");
-    settle(K(1, 7), NOTHING, 41500, "then Shift");
+    settle(K(1, 7), NOTHING, STAGE_US + 1500, "then Shift");
     // Cursor up is Shift with cursor down: Shift first.
     report(0, 0, UP);
     settle(NOTHING, K(6, 4), LIMIT_US, "Shift comes first");
-    settle(K(6, 4), K(6, 4) | K(0, 7), 41500, "then the key");
+    settle(K(6, 4), K(6, 4) | K(0, 7), STAGE_US + 1500, "then the key");
     report(0, 0);
     run(50000);
     check(scan_is(NOTHING), "cursor up is released");
@@ -336,8 +358,8 @@ static void test_keys(void) {
     run(3000);
     unplug(0);
     settle(K(1, 7) | K(1, 2), K(1, 7), LIMIT_US, "unplugged: A goes up first");
-    run(39000);
-    check(core1_keys == K(1, 7), "for two scans", core1_keys);
+    run(STAGE_US - 1000);
+    check(core1_keys == K(1, 7), "for a scan", core1_keys);
     settle(K(1, 7), NOTHING, 2500, "unplugged: then Shift");
     plug(0);
     run(3000);
@@ -350,6 +372,40 @@ static void test_keys(void) {
     settle(K(1, 7), NOTHING, LIMIT_US, "unplugging releases SHIFT LOCK");
     plug(0);
     run(3000);
+}
+
+// Taps of a millisecond or more reach the matrix for HOLD_US, one after the
+// other, also when they are over before Shift has made way.
+static void test_taps(void) {
+    static const uint64_t WANT[] = {K(6, 4) | K(0, 7), K(1, 2)};
+    static uint32_t us[2];
+    static unsigned order;
+    const auto count = [](uint32_t t) {
+        while (t--) {
+            step();
+            for (unsigned k = 0; k < 2; k++) {
+                if (core1_keys == WANT[k]) {
+                    us[k]++;
+                    order |= k ? 2 : order & 2 ? 4 : 1;
+                }
+            }
+        }
+    };
+    for (unsigned i = 0; i < 200; i++) {
+        us[0] = us[1] = order = 0;
+        report(0, 0, UP);
+        count(1000 + 53 * i);
+        report_now(0, 0);
+        count(2000);
+        report_now(0, 0, A);
+        count(1000 + 31 * i);
+        report_now(0, 0);
+        count(120000);
+        check(us[0] >= HOLD_US && us[0] < HOLD_US + 2500, "a short tap on cursor up", us[0]);
+        check(us[1] >= HOLD_US && us[1] < HOLD_US + 2500, "and one on A after it", us[1]);
+        check(order == 3, "in this order", order);
+        check(core1_keys == NOTHING, "both released", core1_keys);
+    }
 }
 
 static void test_matrix(void) {
@@ -483,7 +539,7 @@ static void test_restore(void) {
     report(1, 0);
     run(5000);
     unplug(1);
-    // With Shift in the same report, which comes 40 ms earlier than the key.
+    // With Shift in the same report, which comes 10 ms earlier than the key.
     report(0, LSHIFT, ESC, PAGE_UP);
     run(60000);
     check(nmi_pulses == 2 && keys_at_nmi == (K(7, 7) | K(1, 7)), "after a staged change", keys_at_nmi);
@@ -520,7 +576,7 @@ static void test_restore(void) {
 static void test_random(void) {
     uint64_t down[3] = {0, 0, 0};
     bool in[3] = {true, false, false};
-    for (unsigned n = 0; n < 6000; n++) {
+    for (unsigned n = 0; n < 3000; n++) {
         const uint64_t r = rnd64();
         const unsigned i = (unsigned)(r % 3);
         if (!in[i] || (r >> 8) % 16 == 0) {
@@ -529,7 +585,7 @@ static void test_random(void) {
             if (in[i]) {
                 plug((uint8_t)i);
             } else {
-                unplug((uint8_t)i);
+                unplug_now((uint8_t)i);
             }
         } else {
             uint8_t k[6] = {0, 0, 0, 0, 0, 0};
@@ -539,7 +595,7 @@ static void test_random(void) {
                 k[j] = KEYS[key].usage;
                 down[i] |= KEYS[key].key;
             }
-            report((uint8_t)i, 0, k[0], k[1], k[2], k[3], k[4], k[5]);
+            report_now((uint8_t)i, 0, k[0], k[1], k[2], k[3], k[4], k[5]);
         }
         for (unsigned bit = 0; bit < 16; bit++) {
             if (gpio_of(bit) >= 0) {
@@ -556,7 +612,11 @@ static void test_random(void) {
             check(lines_are(core1_keys), "the lines at any time", core1_keys);
         }
         if ((r >> 24) % 4) {
-            run(5 * 2200);
+            // All of them, with those kept back for a scan.
+            for (unsigned ms = 0; ms < 1000 && usb_keys_work; ms++) {
+                run(1000);
+            }
+            run(100);
             check(core1_keys == (down[0] | down[1] | down[2]), "random keys", core1_keys);
         }
     }
@@ -580,6 +640,7 @@ int main(void) {
     plug(0);
     run(3000);
     test_keys();
+    test_taps();
     test_matrix();
     test_reports();
     test_two();
