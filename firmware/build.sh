@@ -75,7 +75,8 @@
 #   weact    the WeAct Studio RP2350B core board
 #
 # FREQ sets the clock of U1401 and the CIA controllers in MHz (default 150,
-# the RP2350's rating; the Arduino core offers overclocks up to 300).
+# the RP2350's rating; the Arduino core offers overclocks up to 300), and of
+# the exerciser (default 250; 300 for the U301 mode's timing).
 #
 # LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
 # (#229), for comparisons.
@@ -132,9 +133,10 @@ case ${1:-} in
         rom=1
         ;;
     exerciser)
-        # 250 MHz gives the exerciser 4 ns steps.
+        # 250 MHz gives the exerciser 4 ns steps. FREQ=300 gives 3.3 ns, for
+        # the U301 mode's timing (bench/README.md).
         sketch=$here/bench/exerciser
-        fqbn=$board,freq=250
+        fqbn=$board,freq=${FREQ:-250}
         # The CIA mode's cia_cpu.c runs m6502.h, which the host tests in
         # tools/cia also use.
         flags="-I$here/../tools/cia/third_party/chips"
@@ -222,6 +224,9 @@ elif [ "$1" = u1401 ] && [ "${LOAD:-1}" != 1 ]; then
     out=$out-noload
 fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
+    out=$out-${FREQ}mhz
+fi
+if [ "$1" = exerciser ] && [ "${FREQ:-250}" != 250 ]; then
     out=$out-${FREQ}mhz
 fi
 extra=()

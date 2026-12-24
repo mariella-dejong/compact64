@@ -32,6 +32,8 @@
 #                        the bench instrument (#254) for the WeAct board at
 #                        300 MHz; the build job also runs the instrument's
 #                        host tests (tools/instrument/test)
+#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz, and at
+#                        300 MHz for the U301 mode's timing in 3.3 ns steps
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -296,9 +298,11 @@ stages:
               test -x "${PIOASM}"
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
-                         firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
+                         firmware/libraries/Compact64Cia/src/cia_bus.pio \
+                         firmware/cia/cia_bank.pio \
                          firmware/libraries/Compact64Tape/src/c64tape.pio \
-                         firmware/supervisor/edge_count.pio; do
+                         firmware/supervisor/edge_count.pio \
+                         firmware/bench/exerciser/u301.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2
@@ -391,7 +395,8 @@ stages:
                       ice40-loader:weact: sdcard:rp2354b: sdcard:weact:
                       datasette:rp2354b: datasette:weact: usbdisk:rp2354b:
                       usbdisk:weact: supervisor:rp2354b: supervisor:weact:
-                      supervisor-drive:rp2354b: supervisor-drive:weact: instrument:weact:)
+                      supervisor-drive:rp2354b: supervisor-drive:weact: instrument:weact:
+                      exerciser:rp2354b:300 exerciser:weact:300)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
@@ -435,7 +440,9 @@ stages:
                       weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
                       rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-150mhz
                       weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz
-                      weact/instrument:instrument:exerciser-firmware:instrument-weact-300mhz)
+                      weact/instrument:instrument:exerciser-firmware:instrument-weact-300mhz
+                      rp2354b/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-rp2354b-300mhz
+                      weact/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-weact-300mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
