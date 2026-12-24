@@ -487,6 +487,20 @@ latest `~CS` that still works; a build with
 `DEFS=CIA_BUS_SAMPLE_CLOCKS=2` looks at the rise, about as before, for a
 comparison: it should pass with `cia_cs_at` -1 and fail with the default.
 
+Measured with the firmware of #247 at 300 MHz and 1.20 V, `~CS` at its
+default time:
+
+- No errors at 40, 60 and 100 % PAL and at 100 % NTSC on either controller:
+  1,000 programs per speed, and 4,000 at 100 % PAL.
+- 110 % PAL: none in 7,000 programs on CIA 2; on CIA 1, 3 of 7,000 programs
+  have one wrong read each.
+- 110 % NTSC and 120 % PAL are too fast: 19 and 87 errors in 1,000 programs
+  on CIA 2, 56 and 156 on CIA 1.
+- `sweep cia_cs_at` at 110 %: no errors up to 128 ns, nearly every access
+  wrong from 132 ns.
+- `sweep t_setup` (how long before the fall of `PHI2` the exerciser takes
+  read data): no errors up to 150 ns at 110 % and 190 ns at 100 %.
+
 **Running:** give `bench.py` `--mode cia`:
 
 ```sh
@@ -530,7 +544,9 @@ Measured at 300 MHz and 1.20 V, 100 key sets of 20 batches each: no errors at
 At 110 %, 38 of the 43 sets with keys in rows 6 or 7 have errors in other
 registers or late pins, in the few programs that make PB6 or PB7 a timer
 output that toggles every few cycles: every toggle then changes the lines of
-the matrix, which the loop has to work out again. Without keys, both
+the matrix, which the loop has to work out again. With the firmware of #247
+it is all 43, again none at 100 % and every read of PRA and PRB right.
+Without keys, both
 controllers stayed without errors at 100 % and 110 % (1,000 programs each, on
 two seed ranges; for the firmware since #184, see below). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
 pull-up adds the rise).
@@ -601,18 +617,25 @@ blinks the heartbeat (`cia_board_t.heartbeat_hi`). Results at 300 MHz and
   with either.
 - TOD from the crystal: 19,999.999 us at 50 Hz and 16,666.666 us at 60 Hz.
 
+Core 0's other work (the time, TOD, the poll, the heartbeat) took up to 85
+clocks at once with the first bus loop of #247. On CIA 1, `pins` then found 5
+late reads in about 11,600 at 110 % and 1 at 100 %. It now does it in four steps, with
+looks at the pins between them. Since then `pins` finds no late read at 40,
+100 and 110 % on either controller, and `drive` none at 40, 100, 110 and
+120 %.
+
 **Output timing:** measured with `outputs` (the command above) at 300 MHz,
 1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of
 the write:
 
 | Pins | Changes | Most by | All by |
 | ---- | ------: | ------: | -----: |
-| CIA 1 port lines | 169 | 350 | 450 |
-| CIA 2 serial bus outputs | 65 | 400 | 450 |
-| CIA 2 port lines | 189 | 400 | 600 |
-| CIA 2 VIC-II bank (`~VA14`, `~VA15`) | 69 | 50 | 50 |
-| CIA 2 `~PC` | 484 | 250 | 400 |
-| `CNT` and `SP` | 11018 | 350 | 800 |
+| CIA 1 port lines | 169 | 400 | 500 |
+| CIA 2 serial bus outputs | 65 | 400 | 500 |
+| CIA 2 port lines | 144 | 400 | 500 |
+| CIA 2 VIC-II bank (`~VA14`, `~VA15`) | 70 | 50 | 50 |
+| CIA 2 `~PC` | 484 | 250 | 500 |
+| `CNT` and `SP` | 5745 | 250 | 800 |
 
 The controller works out a write's outputs before `PHI2` falls, from the
 data as they are about 85 clocks after the rise, and again after the fall if
