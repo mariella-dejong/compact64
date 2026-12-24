@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // The supervisor's questions to the controllers U1401, U1501 and U1601 over
-// the I2C link (#229, c64link.h): are they ready (#48), and is their
-// firmware up to date (#53). Plain C without hardware access, so that the
+// the I2C link (#229, c64link.h): are they ready (#48), is their
+// firmware up to date (#53), and does U1401 have its ROM images (#52). Plain C without hardware access, so that the
 // host tests can run it (tools/supervisor/test/controllers_test.c); hw.cpp
 // gives the transfers.
 
@@ -23,8 +23,8 @@ extern "C" {
 // The controllers are asked at most this often, so that the main loop does
 // not spend its time on the bus.
 #define CT_POLL_MS 10u
-// Tries of the version check for each controller, against a lost transfer.
-#define CT_VERSION_TRIES 3u
+// Tries of the version and the ROM check, against a lost transfer.
+#define CT_TRIES 3u
 
 // One controller. Adding one: a line in ct_units (controllers.c), its
 // version in c64versions.h, its RUN line and its error codes in startup.h.
@@ -52,6 +52,12 @@ sv_result_t ct_ready(const ct_link_t *l, uint8_t run, uint32_t now_ms, unsigned 
 // Compares the firmware of the controllers in `run` with ct_units and logs
 // every version. SV_FAIL with *which the first that does not match.
 sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which);
+
+// Asks U1401 for its ROM images (#52). SV_PASS if all three are there and
+// valid (a stub counts, and is logged); SV_FAIL with *which 1 BASIC, 2
+// KERNAL, 3 character ROM for the first that is not, or 0 without a proper
+// answer.
+sv_result_t ct_roms(const ct_link_t *l, unsigned *which);
 
 #ifdef __cplusplus
 }

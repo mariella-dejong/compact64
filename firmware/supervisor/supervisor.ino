@@ -7,8 +7,8 @@
 // tools/supervisor/test), the hardware in hw.cpp. README.md describes the
 // states, the timings and the LED patterns.
 //
-// Not there yet, as hooks in hw.cpp that return "skipped": loading U301
-// (#86) and the ROM image check (#52). The PAL/NTSC setting from the SD card
+// Not there yet, as a hook in hw.cpp that returns "skipped": loading U301
+// (#86). The PAL/NTSC setting from the SD card
 // (#96, #156) is not read yet: the standard is PAL, the default.
 //
 // The rails are watched from a timer interrupt (sv_watch_tick), so that

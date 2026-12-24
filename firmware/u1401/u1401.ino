@@ -12,8 +12,8 @@
 //   embedded at build time (rom_image.py), RAM and colour RAM start at zero,
 //   D0 to D7 and COLORD0 to COLORD3 stay inputs until ~CAS shows that the
 //   rails are up (gate.h), and the drive strength can be changed over SWD
-//   (u1401_board below). Loading the ROM images from the EEPROM (U1403) and
-//   the I2C link to the supervisor come later (#52, #229).
+//   (u1401_board below). Loading the ROM images from the EEPROM (U1403)
+//   comes later (#52).
 //
 // Both keep the USB serial commands: on the board U1401 has no USB, on the
 // bench they are the way in.
@@ -33,6 +33,7 @@
 // The firmware version in the link's VERSION and MINOR registers.
 #include <c64versions.h>
 #include "gate.h"
+#include "roms.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
 #include "hardware/pwm.h"
@@ -183,6 +184,20 @@ static void load_images(void) {
 #endif
 }
 
+#if U1401_LINK
+// What the supervisor reads from LINK_REG_ROMS (#52). The bench build has no
+// ROM images: all zeros, so the supervisor refuses to start with it.
+static u1401_roms_t roms;
+
+// The block registers (0x20 to 0x2F), from the link's interrupt on core 0.
+static uint8_t link_block_read(uint8_t reg, uint32_t index) {
+    return reg == LINK_REG_ROMS ? u1401_roms_read(&roms, index) : 0xFF;
+}
+
+static void link_block_write(uint8_t, const uint8_t *, size_t, uint8_t) {
+}
+#endif
+
 static void print_info() {
     Serial.printf("info firmware=%s sys_hz=%lu vreg=%u seed=%lu aecsettle=%lu trace_pins=%d\n",
                   U1401_BOARD ? "u1401-board" : "u1401-bench", (unsigned long)rp2040.f_cpu(),
@@ -296,6 +311,10 @@ void setup() {
     bus_ready = true;
     Serial.begin(115200);
 #if U1401_LINK
+#if U1401_BOARD
+    static const uint32_t crc[3] = {U1401_ROM_CRC32};
+    u1401_roms_check(&roms, bus_rom, crc, U1401_ROM_STUB_MASK, U1401_ROM_ID);
+#endif
     // Core 0 has interrupts on: the target runs from I2C0's interrupt. Core
     // 1's bus loop does not see it (#229).
     link_config_t lc = {};
@@ -303,9 +322,10 @@ void setup() {
     lc.unit = LINK_UNIT_U1401;
     lc.version = U1401_VERSION_MAJOR;
     lc.minor = U1401_VERSION_MINOR;
+    lc.bulk = link_block_write;
+    lc.bulk_read = link_block_read;
     lc.irq = true;
-    link_start(&lc);
-    link_set_status(LINK_STATUS_READY, true);
+    link_start(&lc);  // ready once core 1 has its pins (loop())
 #endif
 }
 
@@ -331,6 +351,9 @@ void loop() {
         if (!counting) {
             cas_counter_init();
             counting = true;
+#if U1401_LINK
+            link_set_status(LINK_STATUS_READY, true);
+#endif
         }
         board_poll();
     }

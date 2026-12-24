@@ -133,7 +133,9 @@ loop (`INC $D020`) and the stub character ROM draws a box for every
 character, so that a first board shows signs of life without any ROM image.
 RAM and colour RAM start at zero. `info` reports the ROM ID (the first 16
 hex digits of the SHA-256) and which parts are stubs. Loading the images
-from the EEPROM U1403 comes later (#52, #229).
+from the EEPROM U1403 comes later (#52). At start, U1401 checks the three
+parts in RAM against the CRC-32 of the build, and the supervisor reads the
+result over the I2C link before it lets the C64 start (#52).
 
 ```sh
 U1401_KERNAL=~/roms/bringup.bin FREQ=300 firmware/build.sh u1401-board

@@ -520,10 +520,9 @@ sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
     return ct_ready(&controllers_link, run, millis(), which);
 }
 
-// TODO(#52): ask U1401 which ROM images it holds and whether they are valid.
+// U1401's ROM images (#52, controllers.c).
 sv_result_t sv_hw_rom_check(unsigned *which) {
-    *which = 0;
-    return SV_SKIP;
+    return ct_roms(&controllers_link, which);
 }
 
 // The controllers' firmware against c64versions.h (#53, controllers.c).
