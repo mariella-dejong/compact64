@@ -651,7 +651,9 @@ watcher: `cia_bus_watch_ports()` calls a hook every millisecond
 `PHI2`. The
 hook looks at the NVIC's pending bit of the USB interrupt and, when it is
 set, calls TinyUSB's interrupt handler and then its task itself, with
-interrupts still held. The controller polls a keyboard's interrupt
+interrupts still held. It also runs the task for a second after the stack
+last had work, because an enumeration has timed steps without an interrupt;
+that includes work that began while `PHI2` stood still. The controller polls a keyboard's interrupt
 endpoint and retries its NAKs in hardware, so the CPU only works on attach,
 the enumeration and each report. The matrix gets no keys from it yet
 (#12).
