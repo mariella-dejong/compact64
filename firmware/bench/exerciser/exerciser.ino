@@ -95,11 +95,15 @@ typedef struct {
     uint32_t rounds, errors, naks, timeouts, bad_data;
     uint32_t w_min, w_max, w_sum;  // the write's time, us (bulk: a block)
     uint32_t r_min, r_max, r_sum;  // the read's time, us
+    // The bus at the last timeout (link_error()): SDA, SCL, and I2C0's
+    // IC_STATUS and IC_RAW_INTR_STAT.
+    uint32_t to_sda, to_scl, to_status, to_raw;
 } link_stats_t;
 static volatile link_stats_t lk;
 static volatile uint32_t lk_khz = 0, lk_addr = 0x41, lk_gap_us = 0;
 static volatile bool lk_bulk = false;
-static volatile bool lk_restart = false, lk_clear = false;
+static volatile bool lk_restart = false;
+static volatile bool lk_on_bus = false;  // core 1 is in a round
 
 static void link_clear_stats() {
     memset((void *)&lk, 0, sizeof(lk));
@@ -109,7 +113,14 @@ static void link_clear_stats() {
 static void link_error(int rc) {
     lk.errors++;
     if (rc == PICO_ERROR_TIMEOUT) {
+        // Who holds the bus? The SDK also waits for a STOP that never comes
+        // when this master lost the arbitration (it saw SDA low where it
+        // sent a 1). Both lines are high then.
         lk.timeouts++;
+        lk.to_sda = gpio_get(LINK_SDA);
+        lk.to_scl = gpio_get(LINK_SCL);
+        lk.to_status = i2c0_hw->status;
+        lk.to_raw = i2c0_hw->raw_intr_stat;
     } else {
         lk.naks++;
     }
@@ -128,7 +139,10 @@ static bool link_read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t n) {
     const uint32_t t0 = time_us_32();
     int rc = i2c_write_timeout_us(i2c0, addr, &reg, 1, true, LINK_TIMEOUT_US);
     if (rc == 1) {
-        rc = i2c_read_timeout_us(i2c0, addr, buf, n, false, LINK_TIMEOUT_US) == (int)n ? 1 : rc;
+        rc = i2c_read_timeout_us(i2c0, addr, buf, n, false, LINK_TIMEOUT_US);
+        rc = rc == (int)n ? 1 : rc < 0 ? rc : PICO_ERROR_GENERIC;
+    } else if (rc >= 0) {
+        rc = PICO_ERROR_GENERIC;
     }
     if (rc != 1) {
         link_error(rc);
@@ -153,17 +167,32 @@ void setup1() {
     link_clear_stats();
 }
 
+// Core 0: stops the traffic and waits until core 1 is off the bus. A round
+// takes at most three timeouts of 20 ms, or its gap.
+static void link_stop() {
+    lk_khz = 0;
+    __dmb();
+    while (lk_on_bus) {
+        tight_loop_contents();
+    }
+}
+
+static void link_round();
+
 void loop1() {
+    lk_on_bus = true;
+    __dmb();  // before lk_khz is read: link_stop() then sees one or the other
+    if (lk_khz) {
+        link_round();
+    }
+    __dmb();
+    lk_on_bus = false;
+}
+
+static void link_round() {
     static uint8_t seq = 0;
     static uint32_t base_ok, base_bad, sent;
     static bool based = false;
-    if (!lk_khz) {
-        return;
-    }
-    if (lk_clear) {
-        link_clear_stats();
-        lk_clear = false;
-    }
     const uint8_t addr = (uint8_t)lk_addr;
     if (lk_restart) {
         // The standard recovery: up to nine clocks until a target that holds
@@ -182,7 +211,11 @@ void loop1() {
         sleep_us(5);
         gpio_set_dir(LINK_SDA, GPIO_IN);  // SDA rises while SCL is high: STOP
         sleep_us(5);
-        i2c_init(i2c0, lk_khz * 1000u);
+        const uint32_t khz = lk_khz;
+        if (!khz) {
+            return;  // stopped meanwhile
+        }
+        i2c_init(i2c0, khz * 1000u);
         gpio_set_function(LINK_SDA, GPIO_FUNC_I2C);
         gpio_set_function(LINK_SCL, GPIO_FUNC_I2C);
         gpio_pull_up(LINK_SDA);
@@ -251,8 +284,7 @@ static void link_command(int argc, char **argv) {
     if (argc >= 4 && (!strcmp(argv[1], "w") || !strcmp(argv[1], "r"))) {
         // i2c w ADDR REG [BYTE...] / i2c r ADDR REG [N]: one transaction at
         // 100 kHz, with the traffic stopped.
-        lk_khz = 0;
-        delay(30);
+        link_stop();
         i2c_init(i2c0, 100000);
         gpio_set_function(LINK_SDA, GPIO_FUNC_I2C);
         gpio_set_function(LINK_SCL, GPIO_FUNC_I2C);
@@ -287,12 +319,13 @@ static void link_command(int argc, char **argv) {
         return;
     }
     if (argc >= 2 && !strcmp(argv[1], "clear")) {
-        lk_clear = true;
-        delay(30);
+        const uint32_t khz = lk_khz;
+        link_stop();
+        link_clear_stats();
+        lk_khz = khz;
     } else if (argc >= 2) {
         const uint32_t khz = strtoul(argv[1], nullptr, 0);
-        lk_khz = 0;
-        delay(30);  // core 1 ends its round
+        link_stop();
         if (argc >= 3) {
             lk_addr = strtoul(argv[2], nullptr, 0);
         }
@@ -309,13 +342,15 @@ static void link_command(int argc, char **argv) {
     }
     const uint32_t n = lk.rounds;
     Serial.printf("i2c khz=%lu addr=0x%02lx gap_us=%lu kind=%s rounds=%lu errors=%lu naks=%lu timeouts=%lu "
-                  "bad_data=%lu write_us=%lu/%lu/%lu read_us=%lu/%lu/%lu\n",
+                  "bad_data=%lu write_us=%lu/%lu/%lu read_us=%lu/%lu/%lu "
+                  "to_sda=%lu to_scl=%lu to_status=0x%02lx to_raw=0x%04lx\n",
                   (unsigned long)lk_khz, (unsigned long)lk_addr, (unsigned long)lk_gap_us, lk_bulk ? "bulk" : "regs",
                   (unsigned long)n, (unsigned long)lk.errors, (unsigned long)lk.naks, (unsigned long)lk.timeouts,
                   (unsigned long)lk.bad_data, (unsigned long)(n ? lk.w_min : 0), (unsigned long)(n ? lk.w_sum / n : 0),
                   (unsigned long)lk.w_max, (unsigned long)(lk.r_max ? lk.r_min : 0),
                   (unsigned long)(lk.r_max ? lk.r_sum / (lk_bulk ? (n / 16 ? n / 16 : 1) : n ? n : 1) : 0),
-                  (unsigned long)lk.r_max);
+                  (unsigned long)lk.r_max, (unsigned long)lk.to_sda, (unsigned long)lk.to_scl,
+                  (unsigned long)lk.to_status, (unsigned long)lk.to_raw);
 }
 
 static uint32_t next_seed = 1;

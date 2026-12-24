@@ -228,8 +228,10 @@ static uint8_t link_block_read(uint8_t reg, uint32_t index) {
 }
 
 static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8_t) {
-    if (reg == LINK_REG_CLEAR) {
-        u1401_clear_write(&clear_request, data, len);
+    const uint8_t error =
+        reg == LINK_REG_CLEAR ? u1401_clear_write(&clear_request, data, len) : u1401_block_error(reg);
+    if (error) {
+        link_reject(error);
     }
 }
 #endif
@@ -395,7 +397,7 @@ void loop() {
         }
         board_poll();
 #if U1401_LINK
-        u1401_clear_poll(&clear_request, power_on_ram);
+        u1401_clear_poll(&clear_request, millis(), power_on_ram);
 #endif
     }
     // Fast while waiting for ~CAS, that is for the rails and the VIC-II.

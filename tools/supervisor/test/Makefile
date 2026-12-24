@@ -18,6 +18,7 @@ CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11
 CPPFLAGS += -I$(SV) -I../../../firmware/libraries/Compact64Bus/src
 HEARTBEAT := ../../../firmware/libraries/Compact64Bus/src/c64heartbeat.h
 LINK := ../../../firmware/libraries/Compact64Link/src
+U1401 := ../../../firmware/u1401
 
 DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c
 
@@ -33,8 +34,8 @@ build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h
 build/settings_test: settings_test.c $(SV)/settings.c $(SV)/settings.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ settings_test.c $(SV)/settings.c
 
-build/controllers_test: controllers_test.c $(SV)/controllers.c $(SV)/controllers.h $(wildcard $(LINK)/*.h) | build
-	$(CC) $(CPPFLAGS) -I$(LINK) $(CFLAGS) -o $@ controllers_test.c $(SV)/controllers.c
+build/controllers_test: controllers_test.c $(SV)/controllers.c $(SV)/controllers.h $(U1401)/clear.c $(U1401)/clear.h $(wildcard $(LINK)/*.h) | build
+	$(CC) $(CPPFLAGS) -I$(LINK) $(CFLAGS) -o $@ controllers_test.c $(SV)/controllers.c $(U1401)/clear.c
 
 build/drive_test: drive_test.c $(DRIVE) $(DRIVE:.c=.h) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)

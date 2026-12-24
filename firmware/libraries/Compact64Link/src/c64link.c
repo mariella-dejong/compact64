@@ -31,13 +31,14 @@
 #define DATA __scratch_y("c64link_data")
 
 #define REGS 0x20u
-// Registers 0x00 to 0x1F that exist, and those the supervisor may write.
+// Registers 0x00 to 0x1F that exist, and those the supervisor may write
+// (SETTINGS too, where the unit has any: link_config_t.settings).
 #define KNOWN                                                                                       \
     ((1u << LINK_REG_ID) | (1u << LINK_REG_UNIT) | (1u << LINK_REG_VERSION) | (1u << LINK_REG_MINOR) | \
      (1u << LINK_REG_PROTOCOL) | (1u << LINK_REG_CAPS) | (1u << LINK_REG_STATUS) |                    \
      (1u << LINK_REG_ERROR) | (1u << LINK_REG_SETTINGS) | (1u << LINK_REG_SCRATCH) |                 \
      (0xFu << LINK_REG_CYCLES) | (0xFu << LINK_REG_SINK_OK) | (1u << LINK_REG_SINK))
-#define WRITABLE ((1u << LINK_REG_SETTINGS) | (1u << LINK_REG_SCRATCH))
+#define WRITABLE (1u << LINK_REG_SCRATCH)
 
 volatile bool DATA link_busy;
 
@@ -126,12 +127,18 @@ static void WARM data(uint8_t d) {
         } else {
             reject(LINK_ERR_TOO_LONG);
         }
-    } else if (ptr < REGS && (WRITABLE >> ptr) & 1u) {
-        regs[ptr] = d;
-        if (ptr == LINK_REG_SETTINGS) {
-            regs[LINK_REG_STATUS] &= (uint8_t)~LINK_STATUS_TAKEN;
+    } else if (ptr == LINK_REG_SETTINGS && cfg.settings) {
+        // Only what this unit does: TAKEN must not confirm anything else.
+        regs[LINK_REG_STATUS] &= (uint8_t)~LINK_STATUS_TAKEN;
+        if (d & ~cfg.settings) {
+            reject(LINK_ERR_VALUE);
+        } else {
+            regs[ptr] = d;
             settings_new = true;
         }
+        ptr++;
+    } else if (ptr < REGS && (WRITABLE >> ptr) & 1u) {
+        regs[ptr] = d;
         ptr++;
     } else {
         reject(ptr < REGS && (KNOWN >> ptr) & 1u ? LINK_ERR_READ_ONLY : LINK_ERR_UNKNOWN);
@@ -183,6 +190,13 @@ void HOT link_service(void) {
         } else {
             data((uint8_t)d);
         }
+    } else if (raw & I2C_IC_RAW_INTR_STAT_TX_ABRT_BITS) {
+        // Before a read request: after a master gave up a read, the engine
+        // flushes the old byte when the next request comes and sets both.
+        // It drops what is written to its FIFO until the abort is cleared.
+        (void)h->clr_tx_abrt;
+        st.aborts++;
+        regs[LINK_REG_ERROR] = LINK_ERR_ABORT;
     } else if (raw & I2C_IC_RAW_INTR_STAT_RD_REQ_BITS) {
         end_block();  // a write before a repeated start
         h->data_cmd = reg_read(ptr);
@@ -191,10 +205,6 @@ void HOT link_service(void) {
         }
         (void)h->clr_rd_req;
         st.reads++;
-    } else if (raw & I2C_IC_RAW_INTR_STAT_TX_ABRT_BITS) {
-        (void)h->clr_tx_abrt;
-        st.aborts++;
-        regs[LINK_REG_ERROR] = LINK_ERR_ABORT;
     } else if (raw & I2C_IC_RAW_INTR_STAT_STOP_DET_BITS) {
         (void)h->clr_stop_det;
         // A STOP from before a register number taken since the last one
@@ -241,6 +251,11 @@ void link_start(const link_config_t *c) {
     } else {
         i2c0_hw->intr_mask = 0;
     }
+}
+
+// From flash, unlike the rest: only a wrong write needs it.
+void link_reject(uint8_t err) {
+    reject(err);
 }
 
 void link_set_status(uint8_t bits, bool on) {

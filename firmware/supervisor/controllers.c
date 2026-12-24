@@ -8,6 +8,7 @@
 #include <c64link.h>
 #include <c64versions.h>
 #include <stdio.h>
+#include <string.h>
 
 const ct_unit_t ct_units[] = {
     {"u1401", SV_RUN_U1401, LINK_ADDR_U1401, LINK_UNIT_U1401, U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
@@ -17,7 +18,7 @@ const ct_unit_t ct_units[] = {
 #define UNITS (sizeof(ct_units) / sizeof(ct_units[0]))
 const unsigned ct_unit_count = UNITS;
 
-typedef enum { NO_ANSWER, WRONG_ID, WRONG_UNIT, NOT_READY, READY } answer_t;
+typedef enum { NOT_ASKED, NO_ANSWER, WRONG_ID, WRONG_UNIT, NOT_READY, READY } answer_t;
 
 static const char *const answers[] = {
     [NO_ANSWER] = "no answer",
@@ -51,6 +52,12 @@ sv_result_t ct_ready(const ct_link_t *l, uint8_t run, uint32_t now_ms, unsigned 
     static unsigned last_which;
     static bool waiting;
 
+    // The log starts afresh with each wait, so that it always says what is
+    // missing in this one: a new wait comes after a pass, or a while after
+    // the last question of one that its caller gave up.
+    if (!waiting || now_ms - t_last >= CT_NEW_WAIT_MS) {
+        memset(last, 0, sizeof(last));  // NOT_ASKED
+    }
     if (waiting && run == last_run && now_ms - t_last < CT_POLL_MS) {
         *which = last_which;
         return SV_PENDING;
@@ -142,29 +149,42 @@ sv_result_t ct_roms(const ct_link_t *l, unsigned *which) {
     return *which ? SV_FAIL : SV_PASS;
 }
 
-sv_result_t ct_clear_ram(const ct_link_t *l, bool start, uint32_t now_ms) {
+// The state in r[0] and the number in r[1].
+static bool clear_state(const ct_link_t *l, uint8_t r[LINK_CLEAR_LEN]) {
+    return l->read(LINK_ADDR_U1401, LINK_REG_CLEAR, r, LINK_CLEAR_LEN) >= 0 && (uint8_t)(r[0] + r[1] + r[2]) == 0;
+}
+
+sv_result_t ct_clear_ram(const ct_link_t *l, bool start, uint32_t now_ms, uint32_t left_ms) {
     static uint8_t seq;
     static bool sent;
     static uint32_t t_last;
+    uint8_t r[LINK_CLEAR_LEN];
     if (start) {
-        seq++;
         sent = false;
     } else if (now_ms - t_last < CT_CLEAR_POLL_MS) {
         return SV_PENDING;
     }
     t_last = now_ms;
-    if (!sent) {
+    if (!sent && left_ms < CT_CLEAR_LAST_MS) {
+        return SV_PENDING;  // too late to ask
+    }
+    if (!clear_state(l, r)) {
+        return SV_PENDING;
+    }
+    if (sent && r[1] == seq && r[0] == LINK_CLEAR_DONE) {
+        return SV_PASS;
+    }
+    if (sent && r[1] == seq && r[0] == LINK_CLEAR_WORKING) {
+        return SV_PENDING;
+    }
+    // Not asked yet, or the request did not arrive whole, or it was dropped.
+    // The number follows the one U1401 has, which may be from before a
+    // restart of the supervisor.
+    sent = false;
+    if (left_ms >= CT_CLEAR_LAST_MS) {
+        seq = (uint8_t)(r[1] + 1u);
         const uint8_t w[LINK_CLEAR_LEN] = {LINK_CLEAR_REQUEST, seq, (uint8_t)(0u - LINK_CLEAR_REQUEST - seq)};
         sent = l->write(LINK_ADDR_U1401, LINK_REG_CLEAR, w, sizeof(w)) >= 0;
-        return SV_PENDING;
     }
-    uint8_t r[LINK_CLEAR_LEN];
-    if (l->read(LINK_ADDR_U1401, LINK_REG_CLEAR, r, sizeof(r)) < 0 || (uint8_t)(r[0] + r[1] + r[2]) != 0) {
-        return SV_PENDING;
-    }
-    if (r[0] == LINK_CLEAR_IDLE || r[1] != seq) {
-        sent = false;  // the request did not arrive whole
-        return SV_PENDING;
-    }
-    return r[0] == LINK_CLEAR_DONE ? SV_PASS : SV_PENDING;
+    return SV_PENDING;
 }

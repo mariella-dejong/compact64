@@ -176,9 +176,15 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   on a bench board of its own): the start-up ends with code 41 to 43.
   `bringup run <lines>` leaves out the controllers that are not there; see
   [Bring-up options](#bring-up-options-256).
-- **Bus errors:** a transfer has 10 ms. After a timeout the supervisor
-  clocks SCL until SDA is free, sends a STOP and tries again. The version
-  check tries three times.
+- **Log:** each start-up logs what every controller answers, `no answer`
+  included, and again when it changes.
+- **Bus errors:** a question is two transfers (the register number and the
+  answer) of at most 10 ms each. After a timeout, or when SDA stays low
+  after a failed transfer, the supervisor clocks SCL until SDA is free,
+  sends a STOP and tries again. It logs the first of these recoveries in a
+  row, and `controllers` shows their number (`bus_recoveries`). It cannot
+  free a bus whose SCL a controller holds low. The version check tries three
+  times.
 
 The supervisor does not update the controllers' firmware. It has their SWD
 lines, so it could later; for now they are flashed with a debug probe
@@ -234,6 +240,11 @@ loop runs from flash.
     "CBM80" at $8004.
   - The request goes to the link register `CLEAR` with a number, which
     U1401 repeats in its answer; a request that got lost is sent again.
+  - The RAM is never cleared once the 6510 can run. The supervisor keeps
+    `~RESET` low until the clear is done, or for 500 ms, and sends no
+    request in the last 100 ms of them. U1401 drops a request that it cannot
+    begin within 20 ms (`clear.h`), so one that was held up anywhere does no
+    harm.
   - If U1401 is not done within 500 ms, or does not run (`bringup run`),
     the supervisor logs it and the reset goes on as a soft reset.
 - **Other sources:** a low `~RESET` while the supervisor does not hold it

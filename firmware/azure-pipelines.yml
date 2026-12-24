@@ -53,6 +53,8 @@ trigger:
       - tools/supervisor/**
       # Host tests of U1401's board build.
       - tools/u1401/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
 
 pr:
   branches:
@@ -71,6 +73,8 @@ pr:
       - tools/supervisor/**
       # Host tests of U1401's board build.
       - tools/u1401/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
 
 pool:
   name: linux-x64
@@ -171,6 +175,11 @@ stages:
               make -C tools/u1401/test
               make -C tools/u1401/test clean
             displayName: Run the host tests
+
+          - bash: |
+              set -euo pipefail
+              make -C tools/link/test
+            displayName: Test the supervisor's link on the host
 
           - bash: |
               set -euo pipefail

@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../../../firmware/u1401/clear.h"
 #include "controllers.h"
 
 static int failures, checks;
@@ -214,6 +215,34 @@ static void test_ready_log(void) {
     CHECK(!strcmp(log_text, "controllers: cia2 ready\n"), "log: %s", log_text);
 }
 
+// What is missing is in the log of every wait, however the last one ended.
+static void test_absent_log(void) {
+    unsigned which;
+    // The model's history is empty only here: main() runs this first.
+    for (unsigned round = 0; round < 3; round++) {
+        memset(target, 0, sizeof(target));
+        log_text[0] = '\0';
+        now += 1000;
+        for (unsigned ms = 0; ms < 2000; ms += CT_POLL_MS) {
+            CHECK(ready(SV_RUN_ALL, &which) == SV_PENDING && which == 1, "nothing on the bus: which=%u", which);
+        }
+        CHECK(!strcmp(log_text, "controllers: u1401 no answer\ncontrollers: cia1 no answer\n"
+                                "controllers: cia2 no answer\n"),
+              "wait %u: log: %s", round, log_text);
+    }
+    // Two waits that pass: each one is logged.
+    for (unsigned round = 0; round < 2; round++) {
+        all_good();
+        CHECK(ready(SV_RUN_ALL, &which) == SV_PASS, "ready");
+        CHECK(!strcmp(log_text, "controllers: u1401 ready\ncontrollers: cia1 ready\ncontrollers: cia2 ready\n"),
+              "pass %u: log: %s", round, log_text);
+    }
+    // Also right after one that passed.
+    log_text[0] = '\0';
+    CHECK(ready(SV_RUN_U1401, &which) == SV_PASS, "ready");
+    CHECK(!strcmp(log_text, "controllers: u1401 ready\n"), "log: %s", log_text);
+}
+
 static void test_versions(void) {
     unsigned which = 9;
     all_good();
@@ -241,6 +270,11 @@ static void test_versions(void) {
         all_good();
         r[LINK_REG_PROTOCOL]++;
         CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: protocol: which=%u", i, which);
+
+        // The right versions, but not our controller.
+        all_good();
+        r[LINK_REG_ID] = 0;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: wrong ID: which=%u", i, which);
 
         // A lost transfer or two are tried again, a dead controller fails.
         all_good();
@@ -292,9 +326,11 @@ static void test_roms(void) {
     CHECK(ct_roms(&link, &which) == SV_FAIL && which == 0, "all 0xFF: which=%u", which);
 }
 
+static uint32_t left = 1000;  // ms until ~RESET may go high
+
 static sv_result_t clear_step(bool start) {
     now += CT_CLEAR_POLL_MS;
-    return ct_clear_ram(&link, start, now);
+    return ct_clear_ram(&link, start, now, left);
 }
 
 static void test_clear_ram(void) {
@@ -335,19 +371,175 @@ static void test_clear_ram(void) {
     // U1401 restarted meanwhile: idle.
     (void)clear_step(true);
     clr.state = LINK_CLEAR_IDLE;
-    CHECK(clear_step(false) == SV_PENDING, "idle");
+    clr.seq = 0;
+    clr.requests = 0;
+    CHECK(clear_step(false) == SV_PENDING && clr.requests == 1, "idle: %u requests", clr.requests);
+    // It dropped the request as too old: asked again with a new number.
+    clr.state = LINK_CLEAR_EXPIRED;
+    const uint8_t dropped = clr.seq;
+    CHECK(clear_step(false) == SV_PENDING && clr.requests == 2 && clr.seq != dropped, "dropped: %u requests",
+          clr.requests);
+    clr.state = LINK_CLEAR_DONE;
+    CHECK(clear_step(false) == SV_PASS, "the second request");
+
+    // The supervisor restarted, U1401 did not: whatever number it has, the
+    // request is a new one.
+    for (unsigned seq = 0; seq < 256; seq++) {
+        clr.state = LINK_CLEAR_DONE;
+        clr.seq = (uint8_t)seq;
+        CHECK(clear_step(true) == SV_PENDING && clr.seq == (uint8_t)(seq + 1), "after %u: number %u", seq, clr.seq);
+    }
+
+    // No request in the last part of the time; the answer is still read.
+    clr.requests = 0;
+    left = CT_CLEAR_LAST_MS - 1;
+    CHECK(clear_step(true) == SV_PENDING && clr.requests == 0, "asked with %u ms left", (unsigned)left);
+    left = CT_CLEAR_LAST_MS;
+    CHECK(clear_step(false) == SV_PENDING && clr.requests == 1, "not asked with %u ms left", (unsigned)left);
+    left = 0;
+    clr.state = LINK_CLEAR_EXPIRED;
+    CHECK(clear_step(false) == SV_PENDING && clr.requests == 1, "asked again with nothing left");
+    left = 1000;
     clr.requests = 0;
     CHECK(clear_step(false) == SV_PENDING && clr.requests == 1, "not asked again");
+    clr.state = LINK_CLEAR_WORKING;
+    left = 0;
+    CHECK(clear_step(false) == SV_PENDING, "working");
+    clr.state = LINK_CLEAR_DONE;
+    CHECK(clear_step(false) == SV_PASS, "done at the last moment");
+    left = 1000;
 
     // Not on the bus all the time.
     const unsigned reads = target[0].reads;
     for (uint32_t i = 1; i < CT_CLEAR_POLL_MS; i++) {
-        CHECK(ct_clear_ram(&link, false, now + i) == SV_PENDING, "after %u ms", (unsigned)i);
+        CHECK(ct_clear_ram(&link, false, now + i, left) == SV_PENDING, "after %u ms", (unsigned)i);
     }
     CHECK(target[0].reads == reads, "asked again within %u ms", CT_CLEAR_POLL_MS);
 }
 
+// ---- With U1401's own code (firmware/u1401/clear.c) ----
+
+// The link loses transfers, and U1401's core 0 stands still for a while now
+// and then: its main loop only, or its interrupts too, when a request waits
+// in the I2C block. The supervisor gives up after 500 ms, as startup.c, and
+// the 6510 runs from then on. The RAM must not be cleared after that, not in
+// part either.
+#define GIVE_UP_MS 500u
+#define CLEAR_MS 12u
+
+static struct {
+    u1401_clear_t c;
+    uint8_t queued[8][LINK_CLEAR_LEN];
+    unsigned n_queued;
+    uint32_t loop_from, irq_from;  // stands still until then
+    uint32_t clear_until;          // the last clear runs until then
+    unsigned clears;
+    unsigned loss;                 // percent of the transfers
+} u;
+static uint32_t rnd_state = 1;
+
+static uint32_t rnd(void) {
+    rnd_state = rnd_state * 1664525u + 1013904223u;
+    return rnd_state >> 8;
+}
+
+static bool irqs_wait(void) {
+    return (int32_t)(u.irq_from - now) > 0;
+}
+
+static int u_read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
+    CHECK(addr == LINK_ADDR_U1401 && reg == LINK_REG_CLEAR, "register 0x%02x", reg);
+    if (irqs_wait() || rnd() % 100 < u.loss) {
+        return -1;
+    }
+    for (unsigned i = 0; i < len; i++) {
+        buf[i] = u1401_clear_read(&u.c, i);
+    }
+    if (buf[0] == LINK_CLEAR_DONE && (int32_t)(u.clear_until - now) > 0) {
+        buf[0] = LINK_CLEAR_WORKING;  // u_clear() returns at once here
+        buf[2]++;
+    }
+    return 0;
+}
+
+static int u_write(uint8_t addr, uint8_t reg, const uint8_t *buf, size_t len) {
+    CHECK(addr == LINK_ADDR_U1401 && reg == LINK_REG_CLEAR && len == LINK_CLEAR_LEN, "register 0x%02x", reg);
+    const bool lost = rnd() % 100 < u.loss;
+    if (lost && rnd() % 2) {
+        return -1;  // did not arrive; else only the supervisor thinks so
+    }
+    if (irqs_wait()) {
+        if (u.n_queued < 8) {
+            memcpy(u.queued[u.n_queued++], buf, len);  // ACKed by the I2C block
+        }
+    } else {
+        (void)u1401_clear_write(&u.c, buf, len);
+    }
+    return lost ? -1 : 0;
+}
+
+static void u_clear(void) {
+    u.clears++;
+    u.loop_from = u.clear_until = now + CLEAR_MS;
+}
+
+static const ct_link_t u_link = {u_read, u_write, log_line};
+
+static void test_clear_never_late(void) {
+    unsigned passed = 0, given_up = 0, late = 0, dropped = 0;
+    for (unsigned round = 0; round < 20000; round++) {
+        memset(&u, 0, sizeof(u));
+        u.loss = round % 4 == 0 ? 0 : rnd() % 100;
+        const unsigned stalls = round % 8 == 0 ? 0 : rnd() % 100;  // in 1000 ms
+        now += 5000;
+        const uint32_t t0 = now;
+        bool reset_low = true;
+        sv_result_t r = SV_PENDING;
+        for (; now - t0 < 3 * GIVE_UP_MS; now++) {
+            // U1401
+            if (rnd() % 1000 < stalls) {
+                const uint32_t until = now + rnd() % 400;
+                u.loop_from = until;
+                if (rnd() % 2) {
+                    u.irq_from = until;
+                }
+            }
+            if (!irqs_wait()) {
+                for (unsigned i = 0; i < u.n_queued; i++) {
+                    (void)u1401_clear_write(&u.c, u.queued[i], LINK_CLEAR_LEN);
+                }
+                u.n_queued = 0;
+            }
+            if ((int32_t)(u.loop_from - now) <= 0) {
+                const unsigned clears = u.clears;
+                u1401_clear_poll(&u.c, now, u_clear);
+                dropped += u1401_clear_read(&u.c, 0) == LINK_CLEAR_EXPIRED;
+                if (u.clears != clears && !reset_low) {
+                    late++;
+                }
+            }
+            // The supervisor
+            if (reset_low) {
+                const uint32_t t = now - t0;
+                r = ct_clear_ram(&u_link, t == 0, now, t < GIVE_UP_MS ? GIVE_UP_MS - t : 0);
+                if (r == SV_PASS || t >= GIVE_UP_MS) {
+                    reset_low = false;
+                    late += u.clears && (int32_t)(u.clear_until - now) > 0;
+                }
+            }
+        }
+        passed += r == SV_PASS;
+        given_up += r != SV_PASS;
+        CHECK(r != SV_PASS || u.clears > 0, "round %u: done without a clear", round);
+        CHECK(u.loss || stalls || r == SV_PASS, "round %u: not cleared on a good link", round);
+    }
+    CHECK(late == 0, "%u clears while the 6510 could run", late);
+    CHECK(passed > 1000 && given_up > 1000 && dropped > 1000, "the test does not cover much: %u %u %u", passed,
+          given_up, dropped);
+}
+
 int main(void) {
+    test_absent_log();
     test_table();
     test_ready();
     test_poll_rate();
@@ -355,6 +547,7 @@ int main(void) {
     test_versions();
     test_roms();
     test_clear_ram();
+    test_clear_never_late();
     printf("controllers_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

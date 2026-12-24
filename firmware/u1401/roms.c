@@ -55,3 +55,7 @@ uint8_t u1401_roms_read(const u1401_roms_t *r, uint32_t index) {
     }
     return index < LINK_ROMS_LEN ? r->id[index - 2] : 0xFF;
 }
+
+uint8_t u1401_block_error(uint8_t reg) {
+    return reg == LINK_REG_ROMS ? LINK_ERR_READ_ONLY : LINK_ERR_UNKNOWN;
+}

@@ -23,11 +23,14 @@
 //   0x04 PROTOCOL  r   version of this register map, 1
 //   0x05 CAPS      r   bit 0: bulk load into RAM (#97); bit 1: USB keyboard (#12)
 //   0x06 STATUS    r   bit 0: ready (the bus loop runs); bit 1: PHI2 ran
-//                      since the last read of STATUS; bit 2: SETTINGS were
-//                      taken
+//                      since the last read of STATUS (always 0 on U1401,
+//                      which does not count cycles); bit 2: the last write
+//                      of SETTINGS was taken
 //   0x07 ERROR     r   the last error (LINK_ERR_*), 0 once read
 //   0x08 SETTINGS  rw  per unit. CIA: bit 0 NTSC (TOD reference 60 Hz,
-//                      #156), bit 1 8521 instead of 6526 (at the next start)
+//                      #156). A write with a bit the unit does not have is
+//                      dropped whole, clears TAKEN and sets ERROR to 5.
+//                      U1401 has no settings: read only there, reads as 0
 //   0x0F SCRATCH   rw  for tests of the link
 //   0x10 CYCLES    r   0x10 to 0x13: PHI2 cycles so far, little endian, taken
 //                      when 0x10 is read (0 on U1401, which does not count them)
@@ -48,7 +51,12 @@
 //                      byte that makes the sum 0 mod 256. Read
 //                      LINK_CLEAR_LEN bytes: the state (LINK_CLEAR_...), the
 //                      number of the request it is about, and the byte that
-//                      makes the sum 0
+//                      makes the sum 0. The RAM must never be cleared while
+//                      the 6510 runs, and U1401 does not see ~RESET. So it
+//                      drops a request that it cannot begin within
+//                      LINK_CLEAR_MAX_AGE_MS (LINK_CLEAR_EXPIRED; ask again
+//                      with a new number), and the supervisor keeps ~RESET
+//                      low for at least 100 ms after its last request
 //
 // Other registers read as 0xFF. A write to a register that does not exist
 // or cannot be written is ACKed but dropped, and sets ERROR: RP2350's I2C
@@ -122,13 +130,16 @@ extern "C" {
 #define LINK_CLEAR_IDLE 0u  // no request since power-on
 #define LINK_CLEAR_WORKING 1u
 #define LINK_CLEAR_DONE 2u
+#define LINK_CLEAR_EXPIRED 3u  // dropped: U1401 came to it too late
+// U1401 begins a clear within this time of the request, or not at all.
+#define LINK_CLEAR_MAX_AGE_MS 20u
 #define LINK_SETTINGS_NTSC 0x01u
-#define LINK_SETTINGS_8521 0x02u
 
 #define LINK_ERR_UNKNOWN 1    // write to a register that does not exist
 #define LINK_ERR_READ_ONLY 2  // write to a register that cannot be written
 #define LINK_ERR_TOO_LONG 3   // block longer than LINK_BLOCK_MAX
 #define LINK_ERR_ABORT 4      // the master stopped a read early (TX_ABRT)
+#define LINK_ERR_VALUE 5      // SETTINGS with a bit this unit does not have
 
 #define LINK_BLOCK_MAX 320
 #define LINK_SINK_LEN 256
@@ -139,13 +150,15 @@ extern "C" {
 // target holds SCL at the next byte, so it may take a while on U1401 (its
 // time adds to the stretch), but only a few hundred clocks on the CIA
 // controllers, whose port pins wait meanwhile.
+// A handler says with link_reject() that it did not take a write.
 typedef void (*link_block_fn)(uint8_t reg, const uint8_t *data, size_t len, uint8_t sum);
 // A read of one of 0x20 to 0x2F: byte `index` of the answer, on core 0.
 typedef uint8_t (*link_read_fn)(uint8_t reg, uint32_t index);
 
 typedef struct {
     uint8_t addr, unit, version, minor, caps;
-    uint32_t (*cycles)(void);  // PHI2 cycles so far, or NULL
+    uint8_t settings;          // the LINK_SETTINGS_* bits this unit takes; 0: none, SETTINGS is read only
+    uint32_t (*cycles)(void);  // PHI2 cycles so far, or NULL; not from flash
     link_block_fn bulk;        // handlers for 0x20 to 0x2F (#97), or NULL
     link_read_fn bulk_read;
     // The interrupt of I2C0 on this core (U1401), or false: the caller
@@ -165,6 +178,9 @@ void link_service(void);
 extern volatile bool link_busy;  // in a transaction: call link_service()
 
 void link_set_status(uint8_t bits, bool on);
+// From the handler of a block (link_config_t.bulk): the write was not taken.
+// Sets ERROR (LINK_ERR_*), as for every other register, and counts it.
+void link_reject(uint8_t err);
 // Core 0: true once after the supervisor wrote SETTINGS, with the value.
 // The caller sets LINK_STATUS_TAKEN when it has applied it.
 bool link_settings(uint8_t *v);
