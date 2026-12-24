@@ -194,7 +194,9 @@ static uint8_t link_block_read(uint8_t reg, uint32_t index) {
     return reg == LINK_REG_ROMS ? u1401_roms_read(&roms, index) : 0xFF;
 }
 
-static void link_block_write(uint8_t, const uint8_t *, size_t, uint8_t) {
+// None of them can be written: the supervisor finds that in ERROR.
+static void link_block_write(uint8_t reg, const uint8_t *, size_t, uint8_t) {
+    link_reject(u1401_block_error(reg));
 }
 #endif
 

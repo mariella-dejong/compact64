@@ -128,6 +128,7 @@ extern "C" {
 // target holds SCL at the next byte, so it may take a while on U1401 (its
 // time adds to the stretch), but only a few hundred clocks on the CIA
 // controllers, whose port pins wait meanwhile.
+// A handler says with link_reject() that it did not take a write.
 typedef void (*link_block_fn)(uint8_t reg, const uint8_t *data, size_t len, uint8_t sum);
 // A read of one of 0x20 to 0x2F: byte `index` of the answer, on core 0.
 typedef uint8_t (*link_read_fn)(uint8_t reg, uint32_t index);
@@ -155,6 +156,9 @@ void link_service(void);
 extern volatile bool link_busy;  // in a transaction: call link_service()
 
 void link_set_status(uint8_t bits, bool on);
+// From the handler of a block (link_config_t.bulk): the write was not taken.
+// Sets ERROR (LINK_ERR_*), as for every other register, and counts it.
+void link_reject(uint8_t err);
 // Core 0: true once after the supervisor wrote SETTINGS, with the value.
 // The caller sets LINK_STATUS_TAKEN when it has applied it.
 bool link_settings(uint8_t *v);
