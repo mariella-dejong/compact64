@@ -190,6 +190,9 @@ static void shut_down(sv_t *sv) {
         set(sv, SV_OUT_HEARTBEAT, false);  // the scope trigger follows POWER_ON
     }
     sv->rails_on = false;
+    // A cold reset that was cut off is over: its clear went with U1401's RUN.
+    sv->cold = false;
+    sv->clear = 0;
     watch_arm(sv, false);
 }
 
@@ -397,16 +400,19 @@ static void update_leds(sv_t *sv, uint32_t now) {
 }
 
 // RAM clearing of a cold reset (#88). Gives up after clear_ram_timeout_ms:
-// the reset goes on as a soft reset, which is no danger.
+// the reset goes on as a soft reset. That is safe only because U1401 is told
+// nothing in the last part of that time (ct_clear_ram()): a clear must not
+// reach into the time after ~RESET.
 static void step_clear(sv_t *sv, uint32_t now) {
     sv_result_t r;
     if (sv->clear == 0) {
         sv->clear = 1;
         sv->t_clear = now;
         sv->cold_resets++;
-        r = sv_hw_clear_ram(true);
+        r = sv_hw_clear_ram(true, sv->cfg.clear_ram_timeout_ms);
     } else if (sv->clear == 1) {
-        r = sv_hw_clear_ram(false);
+        const uint32_t t = now - sv->t_clear;
+        r = sv_hw_clear_ram(false, t < sv->cfg.clear_ram_timeout_ms ? sv->cfg.clear_ram_timeout_ms - t : 0);
     } else {
         return;
     }

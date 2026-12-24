@@ -474,11 +474,12 @@ void hw_ask_controllers(uint8_t run) {
 
 void hw_clear_ram_now(uint32_t timeout_ms) {
     const uint32_t t0 = millis();
-    sv_result_t r = ct_clear_ram(&controllers_link, true, t0);
+    sv_result_t r = ct_clear_ram(&controllers_link, true, t0, timeout_ms);
     while (r == SV_PENDING && millis() - t0 < timeout_ms) {
         hw_watchdog_feed();
         sleep_ms(1);
-        r = ct_clear_ram(&controllers_link, false, millis());
+        const uint32_t t = millis() - t0;
+        r = ct_clear_ram(&controllers_link, false, t0 + t, t < timeout_ms ? timeout_ms - t : 0);
     }
     hw_printf("controllers clear=%s after_ms=%lu\n", check_result(r), (unsigned long)(millis() - t0));
 }
@@ -512,11 +513,11 @@ sv_boot_reason_t sv_hw_boot_reason(void) {
 
 // Cold reset (#88, controllers.c), unless the bring-up options keep U1401 in
 // reset.
-sv_result_t sv_hw_clear_ram(bool start) {
+sv_result_t sv_hw_clear_ram(bool start, uint32_t left_ms) {
     if (!gpio_get_out_level(SV_PIN_RUN_U1401)) {
         return SV_SKIP;
     }
-    return ct_clear_ram(&controllers_link, start, millis());
+    return ct_clear_ram(&controllers_link, start, millis(), left_ms);
 }
 
 uint32_t sv_hw_activity(void) {

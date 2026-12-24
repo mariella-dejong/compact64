@@ -239,6 +239,11 @@ loop runs from flash.
     "CBM80" at $8004.
   - The request goes to the link register `CLEAR` with a number, which
     U1401 repeats in its answer; a request that got lost is sent again.
+  - The RAM is never cleared once the 6510 can run. The supervisor keeps
+    `~RESET` low until the clear is done, or for 500 ms, and sends no
+    request in the last 100 ms of them. U1401 drops a request that it cannot
+    begin within 20 ms (`clear.h`), so one that was held up anywhere does no
+    harm.
   - If U1401 is not done within 500 ms, or does not run (`bringup run`),
     the supervisor logs it and the reset goes on as a soft reset.
 - **Other sources:** a low `~RESET` while the supervisor does not hold it

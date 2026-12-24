@@ -51,7 +51,12 @@
 //                      byte that makes the sum 0 mod 256. Read
 //                      LINK_CLEAR_LEN bytes: the state (LINK_CLEAR_...), the
 //                      number of the request it is about, and the byte that
-//                      makes the sum 0
+//                      makes the sum 0. The RAM must never be cleared while
+//                      the 6510 runs, and U1401 does not see ~RESET. So it
+//                      drops a request that it cannot begin within
+//                      LINK_CLEAR_MAX_AGE_MS (LINK_CLEAR_EXPIRED; ask again
+//                      with a new number), and the supervisor keeps ~RESET
+//                      low for at least 100 ms after its last request
 //
 // Other registers read as 0xFF. A write to a register that does not exist
 // or cannot be written is ACKed but dropped, and sets ERROR: RP2350's I2C
@@ -125,6 +130,9 @@ extern "C" {
 #define LINK_CLEAR_IDLE 0u  // no request since power-on
 #define LINK_CLEAR_WORKING 1u
 #define LINK_CLEAR_DONE 2u
+#define LINK_CLEAR_EXPIRED 3u  // dropped: U1401 came to it too late
+// U1401 begins a clear within this time of the request, or not at all.
+#define LINK_CLEAR_MAX_AGE_MS 20u
 #define LINK_SETTINGS_NTSC 0x01u
 
 #define LINK_ERR_UNKNOWN 1    // write to a register that does not exist

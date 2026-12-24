@@ -40,6 +40,12 @@ static void do_clear(void) {
     }
 }
 
+static uint32_t now = 0xFFFFFF00u;  // wraps in the course of the test
+
+static void poll(void) {
+    u1401_clear_poll(&c, ++now, do_clear);
+}
+
 static void expect(uint8_t state, uint8_t seq, unsigned n, const char *what) {
     const uint8_t s = u1401_clear_read(&c, 0), q = u1401_clear_read(&c, 1), k = u1401_clear_read(&c, 2);
     CHECK(s == state && q == seq && clears == n, "%s: state %u, number %u, %u clears", what, s, q, clears);
@@ -47,7 +53,7 @@ static void expect(uint8_t state, uint8_t seq, unsigned n, const char *what) {
 }
 
 int main(void) {
-    u1401_clear_poll(&c, do_clear);
+    poll();
     expect(LINK_CLEAR_IDLE, 0, 0, "after power-on");
     CHECK(u1401_clear_read(&c, LINK_CLEAR_LEN) == 0xFF, "past the end");
 
@@ -55,27 +61,29 @@ int main(void) {
     for (unsigned seq = 0; seq < 256; seq++) {
         c = (u1401_clear_t){0};
         clears = 0;
+        poll();
         request((uint8_t)seq);
         expect(LINK_CLEAR_WORKING, (uint8_t)seq, 0, "requested");
-        u1401_clear_poll(&c, do_clear);
+        poll();
         expect(LINK_CLEAR_DONE, (uint8_t)seq, 1, "done");
-        u1401_clear_poll(&c, do_clear);
+        poll();
         request((uint8_t)seq);  // the same one again
-        u1401_clear_poll(&c, do_clear);
+        poll();
         expect(LINK_CLEAR_DONE, (uint8_t)seq, 1, "once per request");
         request((uint8_t)(seq + 1));
-        u1401_clear_poll(&c, do_clear);
+        poll();
         expect(LINK_CLEAR_DONE, (uint8_t)(seq + 1), 2, "the next one");
     }
 
     // A request during the clear is not lost, and not reported done early.
     c = (u1401_clear_t){0};
     clears = 0;
+    poll();
     request(1);
     during = 2;
-    u1401_clear_poll(&c, do_clear);
+    poll();
     expect(LINK_CLEAR_WORKING, 2, 1, "a new request meanwhile");
-    u1401_clear_poll(&c, do_clear);
+    poll();
     expect(LINK_CLEAR_DONE, 2, 2, "the new request");
 
     // Anything else is dropped.
@@ -88,8 +96,44 @@ int main(void) {
     CHECK(u1401_clear_write(&c, bad[1], 3) == LINK_ERR_VALUE, "bad request 1: no error");
     CHECK(u1401_clear_write(&c, bad[2], 4) == LINK_ERR_VALUE, "bad request 2: no error");
     CHECK(u1401_clear_write(&c, bad[2], 2) == LINK_ERR_VALUE, "bad request 3: no error");
-    u1401_clear_poll(&c, do_clear);
+    poll();
     expect(LINK_CLEAR_DONE, 2, 2, "bad requests");
+
+    // A request that waited too long is dropped, not done late; the next one
+    // is taken.
+    uint8_t n = 2;
+    unsigned done = clears;
+    for (uint32_t gap = 1; gap < 2000; gap += gap < 40 ? 1 : 97) {
+        const bool late = gap > LINK_CLEAR_MAX_AGE_MS;
+        request(++n);
+        now += gap - 1;
+        poll();
+        done += !late;
+        expect(late ? LINK_CLEAR_EXPIRED : LINK_CLEAR_DONE, n, done, "a request that waited");
+        poll();
+        request(n);  // the same number again: still dropped
+        poll();
+        expect(late ? LINK_CLEAR_EXPIRED : LINK_CLEAR_DONE, n, done, "and later");
+        request(++n);
+        expect(LINK_CLEAR_WORKING, n, done, "the next one");
+        poll();
+        expect(LINK_CLEAR_DONE, n, ++done, "the next one");
+    }
+    // One from before the first call: nobody knows how old it is.
+    c = (u1401_clear_t){0};
+    clears = 0;
+    now = 0;
+    request(1);
+    poll();
+    expect(LINK_CLEAR_EXPIRED, 1, 0, "before the first call");
+    // One that comes in while a late one is dropped, or while a clear runs
+    // that takes long.
+    request(2);
+    during = 3;
+    poll();
+    now += LINK_CLEAR_MAX_AGE_MS + 1;
+    poll();
+    expect(LINK_CLEAR_EXPIRED, 3, 1, "a request during a long clear");
 
     printf("clear: %d checks, %d failures\n", checks, failures);
     return failures != 0;

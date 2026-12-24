@@ -32,6 +32,10 @@ extern "C" {
 
 // How often U1401 is asked whether it is done with a clear (#88).
 #define CT_CLEAR_POLL_MS 5u
+// No request to clear in the last part of the time ~RESET is sure to stay
+// low: U1401 begins at most LINK_CLEAR_MAX_AGE_MS later, and the clear takes
+// some 10 ms, so it is over before the 6510 can run, whatever gets lost.
+#define CT_CLEAR_LAST_MS 100u
 #define CT_WRITE_MAX 8u
 
 // One controller. Adding one: a line in ct_units (controllers.c), its
@@ -72,8 +76,10 @@ sv_result_t ct_roms(const ct_link_t *l, unsigned *which);
 
 // Cold reset (#88): asks U1401 to clear RAM and colour RAM (`start` true),
 // then polls with `start` false. SV_PENDING until it is done, SV_PASS then.
-// A lost transfer is sent again. The caller has the timeout.
-sv_result_t ct_clear_ram(const ct_link_t *l, bool start, uint32_t now_ms);
+// left_ms: how long ~RESET stays low from now on at least. A request that
+// got lost, or that U1401 dropped as too old, is sent again, but none with
+// less than CT_CLEAR_LAST_MS left. The caller has the timeout.
+sv_result_t ct_clear_ram(const ct_link_t *l, bool start, uint32_t now_ms, uint32_t left_ms);
 
 #ifdef __cplusplus
 }

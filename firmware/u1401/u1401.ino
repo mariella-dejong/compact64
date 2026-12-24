@@ -379,7 +379,7 @@ void loop() {
         }
         board_poll();
 #if U1401_LINK
-        u1401_clear_poll(&clear_request, power_on_ram);
+        u1401_clear_poll(&clear_request, millis(), power_on_ram);
 #endif
     }
     if (!BUS_TRACE_PINS && millis() - last_beat >= 500) {

@@ -68,6 +68,8 @@ typedef struct {
     unsigned clear_pending;
     unsigned clear_starts, clear_polls;
     bool clear_reset_low;      // ~RESET was low at every clear call
+    uint32_t clear_left;       // left_ms of the last clear call
+    uint32_t clear_sure_until; // ~RESET promised low until then
     // Bring-up options (#256).
     uint8_t ready_run, version_run;  // the RUN mask the hooks were asked with
     unsigned rom_calls;
@@ -264,7 +266,9 @@ sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) {
     return b.version_result;
 }
 
-sv_result_t sv_hw_clear_ram(bool start) {
+sv_result_t sv_hw_clear_ram(bool start, uint32_t left_ms) {
+    b.clear_left = left_ms;
+    b.clear_sure_until = b.now + left_ms;
     if (start) {
         b.clear_starts++;
     } else {
@@ -971,6 +975,67 @@ static void test_cold_reset_button(void) {
     CHECK(b.out[SV_OUT_LED_RDY], "RDY on again");
 }
 
+// The button is let go in the middle of the clear, and the clear takes
+// longer than the soft reset's pulse: ~RESET waits for it.
+static void test_reset_waits_for_clear(void) {
+    for (unsigned pending = 1; pending < 500; pending += 83) {
+        board_reset();
+        start();
+        CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+        b.clear_pending = pending;
+        b.button = true;
+        for (unsigned ms = 0; b.clear_starts == 0 && ms < 3000; ms++) {
+            run(1);
+        }
+        CHECK(b.clear_starts == 1, "cold");
+        b.button = false;
+        while (b.clear_pending) {
+            CHECK(!sv_hw_get(SV_IN_RESET_LINE) && sv.state == SV_SOFT_RESET, "%u polls to go: ~RESET went high",
+                  b.clear_pending);
+            if (sv.state != SV_SOFT_RESET) {
+                break;
+            }
+            run(1);
+        }
+        CHECK(run_until(SV_RUNNING, 1000) && b.clear_reset_low, "released: %s", sv_state_name(sv.state));
+    }
+    // Given up: ~RESET was low for as long as every call was told.
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    b.clear_pending = 100000;
+    b.button = true;
+    run(2100);
+    b.button = false;
+    while (b.clear_left && sv.state == SV_SOFT_RESET) {
+        const uint32_t until = b.clear_sure_until;
+        run(1);
+        CHECK(!sv_hw_get(SV_IN_RESET_LINE) || (int32_t)(b.now - until) >= 0, "~RESET high %lu ms early",
+              (unsigned long)(until - b.now));
+    }
+    CHECK(run_until(SV_RUNNING, 1000), "given up: %s", sv_state_name(sv.state));
+}
+
+// A rail drops during the clear: no trace of the cold reset after that.
+static void test_clear_cut_off(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    b.clear_pending = 100000;
+    sv_request_cold_reset(&sv);
+    run(50);
+    CHECK(sv.state == SV_SOFT_RESET && b.out[SV_OUT_LED_ACT], "clearing: %s", sv_state_name(sv.state));
+    b.rail_lost[0] = true;
+    run(300);
+    CHECK(sv.state == SV_FAULT && !b.out[SV_OUT_LED_ACT], "ACT on in %s", sv_state_name(sv.state));
+    b.rail_lost[0] = false;
+    sv_request_restart(&sv);
+    CHECK(run_until(SV_RUNNING, 5000), "restarted: %s", sv_state_name(sv.state));
+    run(300);
+    CHECK(!b.out[SV_OUT_LED_ACT] && b.out[SV_OUT_LED_RDY], "running again: ACT %d RDY %d", b.out[SV_OUT_LED_ACT],
+          b.out[SV_OUT_LED_RDY]);
+}
+
 static void test_cold_reset_usb(void) {
     board_reset();
     b.clear_pending = 50;
@@ -1164,6 +1229,8 @@ int main(int argc, char **argv) {
         {"bring-up: repeat mode", test_bringup_repeat},
         {"reset button held", test_reset_button_held},
         {"cold reset by the button", test_cold_reset_button},
+        {"~RESET waits for the clear", test_reset_waits_for_clear},
+        {"a clear that is cut off", test_clear_cut_off},
         {"cold reset over USB", test_cold_reset_usb},
         {"power dip", test_power_dip},
         {"flash writes", test_flash_write_allowed},
