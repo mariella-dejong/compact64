@@ -323,7 +323,7 @@ batch ends with a reset, so that the controller has let go before the
 exerciser drives the lines.
 
 **Port lines that change (#184):** with `cia_pins` above 0, the port lines
-on GPIO32 to GPIO39 (CIA 1: PA0, PA2, PA4 and PB0 to PB4; CIA 2: PB5 to
+on GPIO32 to GPIO39 (CIA 1: PA0, PA1, PA4 and PB0 to PB4; CIA 2: PB5 to
 PB7 and the serial bus inputs PA6 and PA7) do not keep their pulls for the
 whole batch. In `cia_pins` percent of the cycles the exerciser pulls one of
 them low or lets it go, `cia_pin_at` ns before `PHI2` rises, or at a random
@@ -503,9 +503,8 @@ tools/bench/bench.py drive --mode cia --ex <port> --dut <port> --batches 1000 --
 
 `speeds` runs the batches at each speed and prints the errors of each check
 and the DUT's counters: `overruns` (cycles it lost), `missed` (it was too
-late for a read), `lagging` (passes of its loop that ended after the next
-cycle had begun) and `early` (passes that ran the model's clock before the
-access, #247: most passes, when the loop is in time). `shmoo` takes its sample point from the
+late for a read) and `lagging` (passes of its loop that ended after the next
+cycle was over, too; before #247: had begun). `shmoo` takes its sample point from the
 rise of `PHI2` in CIA mode. `outputs` moves the sample point over the cycle
 after a change and prints how many changes the output pins do not show yet.
 `cal`, `trace` and `timings` are U1401 only.
@@ -615,9 +614,10 @@ the write:
 | CIA 2 `~PC` | 484 | 250 | 400 |
 | `CNT` and `SP` | 11018 | 350 | 800 |
 
-A write's pass runs the model's clock before the data comes (#205), which
-makes the port lines after a write about 50 ns later than before, and
-everything else sooner. The datasheet of the 1 MHz 6526 allows at most
+The controller works out a write's outputs before `PHI2` falls, from the
+data as they are about 85 clocks after the rise, and again after the fall if
+the data have changed since then (#247). A write to a port register is the
+exception: its data go into the model after the fall. The datasheet of the 1 MHz 6526 allows at most
 960 ns (T_PD, output delay from `PHI2`).
 
 The `CNT` and `SP` row is from serial programs (`--set cia_poll=100 --set
@@ -648,8 +648,7 @@ a released line.
 The four words depend on PRA and DDRA, so the CPU changes them after a
 write to either (`cia_board_t.port_a`): a DMA channel copies them from a
 table of all 16 cases, and the CPU also sets the lines once more. It does
-so in the next cycle's wait for the fall of `PHI2`, or at the end of that
-cycle's pass if it has no time to wait: done at the end of the write's own
+so at the end of the next cycle's pass: done at the end of the write's own
 pass, it made `CNT` and `SP` late at 110 % in one program of 1,000. A 6510
 writes to `$DD00` or `$DD02` again 3 cycles later at the earliest. The
 random accesses of `cia_cpu 0` can come sooner; the lines are then wrong

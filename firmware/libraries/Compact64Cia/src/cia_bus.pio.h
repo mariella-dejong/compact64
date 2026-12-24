@@ -82,22 +82,28 @@ static inline pio_sm_config cia_read_program_get_default_config(uint offset) {
 // --------- //
 
 #define cia_cycle_wrap_target 0
-#define cia_cycle_wrap 3
+#define cia_cycle_wrap 6
 #define cia_cycle_pio_version 1
+
+#define cia_cycle_offset_pre 0u
+#define cia_cycle_offset_pre2 1u
 
 static __pio_const uint16_t cia_cycle_program_instructions[] = {
             //     .wrap_target
-    0x2098, //  0: wait   1 gpio, 24
-    0xa0c0, //  1: mov    isr, pins
-    0x00c1, //  2: jmp    pin, 1
+    0x3f98, //  0: wait   1 gpio, 24             [31]
+    0xa742, //  1: nop                           [7]
+    0xa0c0, //  2: mov    isr, pins
     0x8000, //  3: push   noblock
+    0xa0c0, //  4: mov    isr, pins
+    0x00c4, //  5: jmp    pin, 4
+    0x8000, //  6: push   noblock
             //     .wrap
 };
 
 #if !PICO_NO_HARDWARE
 static __pio_const struct pio_program cia_cycle_program = {
     .instructions = cia_cycle_program_instructions,
-    .length = 4,
+    .length = 7,
     .origin = -1,
     .pio_version = cia_cycle_pio_version,
 #if PICO_PIO_VERSION > 0
@@ -108,47 +114,6 @@ static __pio_const struct pio_program cia_cycle_program = {
 static inline pio_sm_config cia_cycle_program_get_default_config(uint offset) {
     pio_sm_config c = pio_get_default_sm_config();
     sm_config_set_wrap(&c, offset + cia_cycle_wrap_target, offset + cia_cycle_wrap);
-    return c;
-}
-#endif
-
-// -------- //
-// cia_rise //
-// -------- //
-
-#define cia_rise_wrap_target 0
-#define cia_rise_wrap 6
-#define cia_rise_pio_version 1
-
-#define cia_rise_offset_pre 2u
-#define cia_rise_offset_pre2 3u
-
-static __pio_const uint16_t cia_rise_program_instructions[] = {
-            //     .wrap_target
-    0x2098, //  0: wait   1 gpio, 24
-    0xa0c0, //  1: mov    isr, pins
-    0x9f00, //  2: push   noblock                [31]
-    0xa742, //  3: nop                           [7]
-    0xa0c0, //  4: mov    isr, pins
-    0x8000, //  5: push   noblock
-    0x2018, //  6: wait   0 gpio, 24
-            //     .wrap
-};
-
-#if !PICO_NO_HARDWARE
-static __pio_const struct pio_program cia_rise_program = {
-    .instructions = cia_rise_program_instructions,
-    .length = 7,
-    .origin = -1,
-    .pio_version = cia_rise_pio_version,
-#if PICO_PIO_VERSION > 0
-    .used_gpio_ranges = 0x2
-#endif
-};
-
-static inline pio_sm_config cia_rise_program_get_default_config(uint offset) {
-    pio_sm_config c = pio_get_default_sm_config();
-    sm_config_set_wrap(&c, offset + cia_rise_wrap_target, offset + cia_rise_wrap);
     return c;
 }
 #endif

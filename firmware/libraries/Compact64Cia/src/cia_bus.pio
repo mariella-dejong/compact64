@@ -11,7 +11,7 @@
 ; The access. The 6510 drives A0 to A3 and R/~W only once AEC is high, and
 ; ~CS comes from U301 after that: on the board ~CIA1 and ~CIA2 fall up to
 ; about 114 ns after PHI2 rises (hardware/main-board/bus-timing.md, #247).
-; So the programs that need the access (cia_read, cia_rise here and
+; So the programs that need the access (cia_read, cia_cycle here and
 ; cia_bank on CIA 2) take their one sample of it CIA_BUS_SAMPLE_CLOCKS after
 ; they see PHI2 high: the delays of the instructions at their labels `pre`
 ; and `pre2` are set when the program is loaded (cia_bus_set_sample(), 40
@@ -83,38 +83,22 @@ not_ready:
     irq nowait 1            ; a missed read (cia_bus_stats.missed)
     jmp done
 
-; Cycle sampler. While PHI2 is high, samples GPIO0 to GPIO26 (IN_COUNT 27)
-; again and again; when PHI2 falls, pushes the last sample: D0 to D7 of a
-; write as they were at the end of the cycle (the CPU uses only those). One
-; word per cycle, which also tells the CPU that PHI2 has fallen; jmp_pin
-; PHI2.
+; Cycle sampler: two words per cycle, samples of GPIO0 to GPIO26 (IN_COUNT
+; 27). The first when the read driver takes the access (see above): A0 to A3,
+; R/~W, ~CS, CNT, SP, ~RESET and ~FLAG. The second when PHI2 falls, taken
+; just before: D0 to D7 of a write (the CPU uses only those: ~CS may rise
+; before the fall). It also tells the CPU that PHI2 has fallen. One state
+; machine, so that the words always come in turn; jmp_pin PHI2.
 .program cia_cycle
 .wrap_target
-    wait 1 gpio 24
+public pre:
+    wait 1 gpio 24 [31]     ; delays set at load time, as for cia_read
+public pre2:
+    nop [7]
+    mov isr, pins
+    push noblock
 hold:
     mov isr, pins
     jmp pin hold
     push noblock
-.wrap
-
-; Rise and access sampler, on PIO2 (PIO0 has no room left). Pushes two
-; samples of GPIO0 to GPIO26 (IN_COUNT 27) per cycle. The first right when
-; it sees PHI2 high: CNT, SP, ~RESET, ~FLAG and the TOD pin of this cycle
-; (A0 to A3, R/~W and ~CS are not valid yet). With it the CPU starts on the
-; cycle: on what does not need the access, as the model's clock. The second
-; when the read driver takes the access (see above; the first push and the
-; instruction before it take 4 clocks, so not sooner than that): A0 to A3,
-; R/~W and ~CS. Only a write also needs the cycle sampler's word, for its
-; data.
-.program cia_rise
-.wrap_target
-    wait 1 gpio 24
-    mov isr, pins           ; the rise word
-public pre:
-    push noblock [31]       ; delays set at load time, as for cia_read
-public pre2:
-    nop [7]
-    mov isr, pins           ; the access word
-    push noblock
-    wait 0 gpio 24
 .wrap

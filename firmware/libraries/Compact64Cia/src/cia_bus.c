@@ -26,12 +26,11 @@
 
 #define SM_READ 0u
 #define SM_CYCLE 1u
-// The access sampler is on PIO2: with the delay before its sample (#247)
-// the three programs no longer fit into PIO0's 32 instructions.
-#define RISE_PIO pio2
-#define SM_RISE 0u
 #define EMPTY_CYCLE (1u << (PIO_FSTAT_RXEMPTY_LSB + SM_CYCLE))
-#define EMPTY_RISE (1u << (PIO_FSTAT_RXEMPTY_LSB + SM_RISE))
+// Both words of another cycle are in the cycle sampler's FIFO (it holds two
+// or more), after a pass has taken its own: that cycle is over, too.
+_Static_assert(SM_CYCLE == 1u, "the FIFO level's bits");
+#define NEXT_OVER(pio) ((pio)->flevel & (0xEu << PIO_FLEVEL_RX1_LSB))
 // An image word as the read driver takes it (cia_bus.pio): the plain word
 // (register 4n + k in bits 8k to 8k + 7) rotated left by 8, so that one
 // `out pins` of 8 * (3 - k) bits, shifting left, drives register 4n + k.
@@ -45,37 +44,44 @@ _Static_assert(OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 24) == 0x11u && OUT_BYTE(IMAGE_W
                    OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 8) == 0x33u && OUT_BYTE(IMAGE_WORD(IMAGE_TEST), 0) == 0x44u,
                "image_word() and cia_read's `out pins, 8 * (3 - k)` disagree");
 
-// The bits of the access word that the rise word does not have yet.
-#define CIA_S_ACCESS ((0xFu << CIA_GPIO_A0) | CIA_S_RW | CIA_S_CS)
-
 // Cortex-M33 cycle counter (DWT), per core.
 #define DEMCR (*(volatile uint32_t *)0xE000EDFCu)
 #define DWT_CTRL (*(volatile uint32_t *)0xE0001000u)
 #define DWT_CYCCNT (*(volatile uint32_t *)0xE0001004u)
 
 volatile cia_bus_stats_t cia_bus_stats;
+#if CIA_BUS_TRACE
 #if CIA_BUS_TRACE == 1
-// Every pass of the last batch (from its reset on): start, ready, the
-// sample with, in bits 27 to 31, what the pass did (tuning only), the end of
-// the clock, the end of the pins, of TOD and of the pass.
-uint32_t cia_bus_trace[CIA_BUS_TRACE_N][CIA_BUS_TRACE_W];
+uint32_t cia_bus_trace[CIA_BUS_TRACE_N][CIA_BUS_TRACE_WORDS];
 static uint32_t *tr_p = cia_bus_trace[0];
-#elif CIA_BUS_TRACE == 2
-volatile cia_bus_count_t cia_bus_count = {.ready_min = 0xFFFFFFFFu};
+#else
+volatile cia_bus_count_t cia_bus_count;
 
-// Core 0, after it printed them. A pass that ends meanwhile may be lost.
-void cia_bus_count_clear(void) {
+// A pass in the counts. When it began late, its sample is one period after the
+// last one's; the period is the shortest time between two that waited.
+static inline void count_pass(uint32_t start, uint32_t ready, bool waited) {
+    static uint32_t __scratch_x("cia_count") due, period, last;
     volatile cia_bus_count_t *const n = &cia_bus_count;
-    n->passes = 0;
-    for (unsigned i = 0; i < CIA_TR_BITS; i++) {
-        n->how[i] = 0;
+    if (waited) {
+        if (last && start - last < period + 8u) {
+            period = start - last;
+        } else if (!period || start - last > 100000u) {
+            period = 2000u;  // the start, or another speed perhaps
+        }
+        last = due = start;
+    } else {
+        last = 0;
+        due += period;
     }
-    for (unsigned i = 0; i < CIA_BUS_COUNT_BINS; i++) {
-        n->ready_hist[i] = 0;
+    const uint32_t t = ready - due;
+    n->passes++;
+    n->waited += waited;
+    n->ready[t / 16u < CIA_BUS_COUNT_BINS ? t / 16u : CIA_BUS_COUNT_BINS - 1u]++;
+    if (t > n->ready_max) {
+        n->ready_max = t;
     }
-    n->ready_min = 0xFFFFFFFFu;
-    n->ready_max = 0;
 }
+#endif
 #endif
 static volatile uint32_t cia_bus_tod_edges;
 volatile bool cia_bus_tod_pin;
@@ -92,7 +98,6 @@ volatile bool cia_bus_serial_push_pull;
 void cia_bus_set_sync_bypass(bool on) {
     syscfg_hw->proc_in_sync_bypass = on ? BUS_INPUTS | 0xFFu : 0u;
     pio0->input_sync_bypass = on ? BUS_INPUTS | 0xFFu : 0u;
-    RISE_PIO->input_sync_bypass = on ? BUS_INPUTS : 0u;
     // CIA 2's bank program on PIO1 samples the same inputs (and D0, D1).
     pio1->input_sync_bypass = on ? BUS_INPUTS | 0xFFu : 0u;
 }
@@ -104,21 +109,17 @@ static uint16_t with_delay(uint16_t ins, uint32_t d) {
     return (uint16_t)((ins & ~0x1F00u) | (d << 8));
 }
 
-// d clocks of delay at pre and pre2 (up to 62).
-static void set_delays(uint16_t *ins, unsigned pre, unsigned pre2, uint32_t d) {
+void cia_bus_set_sample(uint16_t *ins, unsigned pre, unsigned pre2) {
+    // The wait and the instruction after it take a clock each.
+    const uint32_t d = CIA_BUS_SAMPLE_CLOCKS - 2u;
     const uint32_t a = d > 31u ? 31u : d;
     ins[pre] = with_delay(ins[pre], a);
     ins[pre2] = with_delay(ins[pre2], d - a);
 }
 
-void cia_bus_set_sample(uint16_t *ins, unsigned pre, unsigned pre2) {
-    // The wait and the instruction after it take a clock each.
-    set_delays(ins, pre, pre2, CIA_BUS_SAMPLE_CLOCKS - 2u);
-}
-
 // The programs with the sample delays, in RAM, before they are loaded.
 static uint16_t read_ins[sizeof(cia_read_program_instructions) / sizeof(uint16_t)];
-static uint16_t rise_ins[sizeof(cia_rise_program_instructions) / sizeof(uint16_t)];
+static uint16_t cycle_ins[sizeof(cia_cycle_program_instructions) / sizeof(uint16_t)];
 
 void cia_bus_init(void) {
     // Every bus pin an input without pulls (erratum E9); D0 to D7 to PIO0,
@@ -139,7 +140,6 @@ void cia_bus_init(void) {
     gpio_set_dir(CIA_GPIO_IRQ, GPIO_IN);  // released; output enable pulls low
 
     pio_claim_sm_mask(pio0, (1u << SM_READ) | (1u << SM_CYCLE));
-    pio_claim_sm_mask(RISE_PIO, 1u << SM_RISE);
 
     // cia_read: the sample CIA_BUS_SAMPLE_CLOCKS after the rise, and the
     // image still taken 71 clocks after it, as before #247: `mov x, status`
@@ -176,7 +176,11 @@ void cia_bus_init(void) {
     pio_sm_init(pio0, SM_READ, off, &c);
     pio_sm_set_pindirs_with_mask(pio0, SM_READ, 0, 0xFFu << CIA_GPIO_D0);
 
-    off = pio_add_program(pio0, &cia_cycle_program);
+    memcpy(cycle_ins, cia_cycle_program_instructions, sizeof(cycle_ins));
+    cia_bus_set_sample(cycle_ins, cia_cycle_offset_pre, cia_cycle_offset_pre2);
+    prog = cia_cycle_program;
+    prog.instructions = cycle_ins;
+    off = pio_add_program(pio0, &prog);
     c = cia_cycle_program_get_default_config(off);
     sm_config_set_in_pins(&c, 0);
     sm_config_set_in_pin_count(&c, CIA_GPIO_CS + 1);
@@ -186,49 +190,26 @@ void cia_bus_init(void) {
     sm_config_set_clkdiv_int_frac8(&c, 1, 0);
     pio_sm_init(pio0, SM_CYCLE, off, &c);
 
-    memcpy(rise_ins, cia_rise_program_instructions, sizeof(rise_ins));
-    // cia_rise: besides the delays, its wait, the rise word's sample and
-    // push, and the access word's sample take a clock each.
-    set_delays(rise_ins, cia_rise_offset_pre, cia_rise_offset_pre2,
-               CIA_BUS_SAMPLE_CLOCKS > 4 ? CIA_BUS_SAMPLE_CLOCKS - 4u : 0u);
-    prog = cia_rise_program;
-    prog.instructions = rise_ins;
-    off = pio_add_program(RISE_PIO, &prog);
-    c = cia_rise_program_get_default_config(off);
-    sm_config_set_in_pins(&c, 0);
-    sm_config_set_in_pin_count(&c, CIA_GPIO_CS + 1);
-    sm_config_set_in_shift(&c, false, false, 32);
-    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
-    sm_config_set_clkdiv_int_frac8(&c, 1, 0);
-    pio_sm_init(RISE_PIO, SM_RISE, off, &c);
-
     pio_set_sm_mask_enabled(pio0, (1u << SM_READ) | (1u << SM_CYCLE), true);
-    pio_sm_set_enabled(RISE_PIO, SM_RISE, true);
 
     // The bus loop gets the bus fabric first.
     busctrl_hw->priority = BUSCTRL_BUS_PRIORITY_PROC1_BITS;
 }
 
 #define STALL_CYCLE (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_CYCLE))
-#define STALL_RISE (1u << (PIO_FDEBUG_RXSTALL_LSB + SM_RISE))
 
-// In step with the samplers: right after a PHI2 fall, with both FIFOs
-// empty, so that the next word is a rise word and each rise has its fall.
-// The access sampler may still push its access word just after the fall, if
-// it started with PHI2 high less than CIA_BUS_SAMPLE_CLOCKS before it (at the start):
-// so its FIFO is emptied that long after the fall (the SMs run at the
-// system clock), well before the next rise.
+// In step with the sampler: in the low half of PHI2, with its FIFO empty, so
+// that the next two words are those of the next cycle. The sampler may still
+// push some just after the fall, if it started with PHI2 high less than
+// CIA_BUS_SAMPLE_CLOCKS before it (at the start): so the FIFO is emptied that
+// long after the fall (the state machine runs at the system clock).
 static void __not_in_flash_func(resync)(void) {
     pio_hw_t *const pio = pio0;
-    while (!(pio->fstat & EMPTY_CYCLE)) {
-        (void)pio->rxf[SM_CYCLE];
+    while (!(sio_hw->gpio_in & (1u << CIA_GPIO_PHI2))) {
     }
-    while (pio->fstat & EMPTY_CYCLE) {
+    while (sio_hw->gpio_in & (1u << CIA_GPIO_PHI2)) {
     }
     busy_wait_at_least_cycles(CIA_BUS_SAMPLE_CLOCKS + 8u);
-    while (!(RISE_PIO->fstat & EMPTY_RISE)) {
-        (void)RISE_PIO->rxf[SM_RISE];
-    }
     while (!(pio->fstat & EMPTY_CYCLE)) {
         (void)pio->rxf[SM_CYCLE];
     }
@@ -237,26 +218,31 @@ static void __not_in_flash_func(resync)(void) {
 // What the loop keeps besides the model's core. Core 0 only touches the
 // counters (which only count up), request and image_wanted.
 typedef struct {
-    uint32_t passes, lagging, early;
+    uint32_t passes, lagging;
     volatile bool request;  // from core 0: take_request()
     volatile bool image_wanted;
     bool in_reset, serial_drives;
     bool irq_pp, serial_pp, tod_pin;  // settings, read again at a request
     uint32_t irq_shown;               // CIA_CORE_IRQ while ~IRQ is low
     volatile uint32_t *irq_togl, *cnt_sp_togl;
+    volatile uint32_t *timer_togl;  // the board's, as timer_shift
+    uint32_t timer_shift;
     uint32_t tod_seen;     // TOD edges taken from cia_bus_tod_edges
     // The port output levels as last given to the board: outputs() is only
     // called when they change.
     uint32_t levels;
     uint32_t cnt_sp;  // k.sr_out when CNT and SP were last set
     cia_core_t k;     // the model's core
-    cia_core_before_t before;  // cia_core_before() for a write's cia_core_write_late()
+    // The model as it was before pass before_pass, if that found the time
+    // to copy it: for a write that does not wait for its data.
+    uint32_t before_pass;
+    cia_core_saved_t before;
     cia_t cia_m;      // and the rest of it: a copy of cia_bus_run()'s
     // The board's hooks (refresh()), last, as the loop seldom needs them:
     // where they do not move what it needs all the time.
     volatile bool board_changed;  // from core 0: cia_bus_board_changed()
     uint32_t levels_in_pins;      // the port output levels that pins() depends on (board->refresh())
-    uint32_t timer_late;          // PB6 and PB7 among those, which outputs() takes
+    uint32_t timer_quick;         // PB6 and PB7 (levels) unless among those: outputs() takes them then
     uint32_t (*pins_fn)(uint32_t, uint32_t, uint32_t);  // board->pins, or ->pins_levels with levels_in_pins
     uint32_t port_a_given;  // PRA and DDRA bits 0 and 1 as last given to board->port_a, or ~0
 } loop_t;
@@ -352,11 +338,9 @@ static void __attribute__((noinline)) __not_in_flash_func(show_serial)(uint32_t 
     }
 }
 
-// EDGES, EDGE_OTHER and EDGE_OWN_CNT: cia_pass.h.
-
 // What follows from refresh().
 static void __not_in_flash_func(settle_board)(const cia_board_t *board) {
-    L.timer_late = 0xC000u & L.levels_in_pins;
+    L.timer_quick = 0xC000u & ~L.levels_in_pins;
     L.pins_fn = L.levels_in_pins && board->pins_levels ? board->pins_levels : board->pins;
 }
 
@@ -458,7 +442,7 @@ bool cia_bus_image(uint32_t out[4]) {
 // Core 0: adds what core 1 counted since the last call to cia_bus_stats.
 // In SCRATCH_Y, with its data, as cia_bus_watch_ports() calls it.
 void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void) {
-    static uint32_t __scratch_y("cia_poll_data") passes, lagging, early;
+    static uint32_t __scratch_y("cia_poll_data") passes, lagging;
     const uint32_t irqs = save_and_disable_interrupts();
     volatile cia_bus_stats_t *const st = &cia_bus_stats;
     volatile loop_t *const l = &L;
@@ -468,9 +452,6 @@ void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void
     v = l->lagging;
     st->lagging += v - lagging;
     lagging = v;
-    v = l->early;
-    st->early += v - early;
-    early = v;
     // The read driver's flag for a read it gave up on is sticky: one or more
     // since the last look.
     if (pio0->irq & (1u << CIA_PIO_IRQ_MISSED)) {
@@ -479,7 +460,7 @@ void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void
     }
     // So is the PIO's stall flag: one or more samples were lost.
     static bool __scratch_y("cia_poll_data") irq_pp, tod_pin;
-    if ((pio0->fdebug & STALL_CYCLE) || (RISE_PIO->fdebug & STALL_RISE) || irq_pp != cia_bus_irq_push_pull || tod_pin != cia_bus_tod_pin) {
+    if ((pio0->fdebug & STALL_CYCLE) || irq_pp != cia_bus_irq_push_pull || tod_pin != cia_bus_tod_pin) {
         irq_pp = cia_bus_irq_push_pull;
         tod_pin = cia_bus_tod_pin;
         __dmb();
@@ -524,26 +505,26 @@ static void __attribute__((noinline)) __not_in_flash_func(port_a)(const cia_t *c
     }
 }
 
-// One pass per cycle, the same for every cycle. It begins at the PHI2 rise
-// (cia_rise's rise word), before the access is known: that comes
-// CIA_BUS_SAMPLE_CLOCKS later (its access word, #247). Nearly always it runs
-// the model's clock at once, as before #247, and takes the access after it
-// (a short tail: cia_core_no_reload() says when the result is the same;
-// a read of ICR then takes cia_core_read_icr_late()). In a cycle with a CNT
-// or ~FLAG edge or a timer reload, or when the access word is in already
-// (behind), the access comes first. Then it does all it can, waits for the
-// fall (cia_cycle: the cycle's end, and a write's data), then shows the next
-// cycle's image and sets the ready flag: the read driver clears the flag at
-// the fall. In a cycle with a write the model's clock goes first, as nearly
-// always nothing in it depends on the data (cia_core_write_late()); only the
-// write itself and the pins are left for after the fall. TOD edges come after
-// the pins.
+// One pass per cycle. It begins with the cycle's first word (cia_cycle): the
+// access and the other inputs, 40 clocks after PHI2 rises. It steps the model
+// as cia6526.c does, waits for the second word, which says that PHI2 has
+// fallen, and only then shows what changed: ~IRQ, CNT, SP, the port lines,
+// and the image of the next cycle with the ready flag (the read driver
+// clears the flag at the fall). The read driver takes the image 71 clocks
+// after the next rise, so a pass has until then a cycle and about 25 clocks:
+// 301 at 110 % PAL and 300 MHz.
 //
-// Behind (the next cycle's rise is in already), a pass looks at that cycle
-// first: only for a read of the chip does it show the image, and work out
-// what PRA and PRB read. So the loop catches up fast. At 300 MHz a cycle has
-// about 304 clocks at 100 % PAL; a pass takes about 150 to 250, and about
-// 300 if it takes a write, as that waits half a cycle for its data.
+// A write needs its data before the model's clock (a write to a port register
+// only after it). They count at the fall, in the second word, which leaves
+// half a cycle less for the same work. So the pass takes them from the pins
+// as soon as it runs, and does its work again if they were others at the
+// fall (write_early()). It leaves out the image: no read comes in the next
+// three cycles. Its pass may still end after the next one should have begun,
+// but that one and those after it have time to spare, and take the words
+// that wait for them in the FIFO at once.
+//
+// If the next cycle is over as well when the image is due, no read can want
+// it, and the pass leaves it out, too.
 //
 // The model (k and cia) is in L, with the loop's other data, so that one
 // register addresses all of it. As a local, k took registers that the rest
@@ -652,6 +633,103 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     }
 }
 
+// The second word of the cycle: PHI2 has fallen. ~IRQ changes then.
+#define wait_fall(d)                            \
+    do {                                        \
+        while (pio->fstat & EMPTY_CYCLE) {      \
+        }                                       \
+        d = pio->rxf[SM_CYCLE];                 \
+        if ((irq) != L.irq_shown) {               \
+            L.irq_shown = irq;                  \
+            *L.irq_togl = 1u << CIA_GPIO_IRQ;   \
+        }                                       \
+    } while (0)
+
+// The edges of CNT and ~FLAG, and the model's clock. Returns CIA_CORE_*.
+CIA_INLINE uint32_t clock_model(uint32_t s, uint32_t edges) {
+    uint32_t step = 0;
+    if (edges & (CIA_S_CNT | CIA_S_FLAG)) {
+        if (edges & CIA_S_CNT) {
+            step = cia_core_cnt(&L.k, &L.cia_m, s & CIA_S_CNT, s & CIA_S_SP);
+        }
+        if (edges & ~s & CIA_S_FLAG) {
+            cia_core_flag(&L.k);
+        }
+    }
+    return cia_core_clock(&L.k, &L.cia_m, step);
+}
+
+// The write and the clock again, with the data d as they were at the fall,
+// from the copy that the last pass left.
+static uint32_t __attribute__((noinline)) __not_in_flash_func(write_again)(uint32_t s, uint32_t edges, uint32_t d) {
+    cia_core_restore(&L.before, &L.k, &L.cia_m);
+    const uint32_t chg = cia_core_write(&L.k, &L.cia_m, cia_s_reg(s), d & CIA_S_D, s & CIA_S_CNT);
+    return chg | clock_model(s, edges);
+}
+
+// A pass's work on the model in a cycle with a write to reg (not to a port
+// register), up to the fall of PHI2. Returns what changed (CIA_CORE_*).
+CIA_INLINE uint32_t write_early(uint32_t s, uint32_t edges, unsigned reg) {
+    // Not to wait for the fall: the data as they are now, about 85 clocks
+    // after the rise. A 6510 has them out after 200 ns, 60 clocks. If they
+    // are others at the fall, all is done again.
+    uint32_t d = sio_hw->gpio_in;
+    pio_hw_t *const pio = pio0;
+    const uint32_t irq = L.k.ctrl & CIA_CORE_IRQ;
+    const bool early = L.before_pass == L.passes && (pio->fstat & EMPTY_CYCLE) && cia_core_can_redo(reg);
+    if (!early) {
+        wait_fall(d);
+    }
+    d &= CIA_S_D;
+    uint32_t chg = cia_core_write(&L.k, &L.cia_m, reg, d, s & CIA_S_CNT);
+    chg |= clock_model(s, edges);
+    // PB6 and PB7, if only they change and have pins of their own: the
+    // caller is some 80 clocks later, which can be too late for them.
+    uint32_t levels = 0, timers = 0;
+    if (chg & CIA_CORE_LEVELS) {
+        levels = cia_core_levels(&L.k);
+        timers = levels ^ L.levels;
+        if (timers & ~L.timer_quick) {
+            timers = 0;
+        }
+    }
+    if (early) {
+        uint32_t d_fall;
+        wait_fall(d_fall);
+        if (__builtin_expect((d_fall & CIA_S_D) != d, 0)) {
+            return write_again(s, edges, d_fall);
+        }
+    }
+    if (timers) {
+        *L.timer_togl = timers >> L.timer_shift;
+        L.levels = levels;
+        chg = (chg & ~CIA_CORE_LEVELS) | CIA_CORE_PORTS;
+    }
+    return chg;
+}
+
+// Not in cia_bus_run(): its registers are better spent on the other passes.
+// The control registers apart, as their writes take the longest, and PB6 and
+// PB7 have to follow in time.
+static uint32_t __attribute__((noinline)) __not_in_flash_func(write_cra)(uint32_t s, uint32_t edges) {
+    return write_early(s, edges, CIA_CRA);
+}
+static uint32_t __attribute__((noinline)) __not_in_flash_func(write_crb)(uint32_t s, uint32_t edges) {
+    return write_early(s, edges, CIA_CRB);
+}
+// The port registers: the clock does not need their data.
+static uint32_t __attribute__((noinline)) __not_in_flash_func(write_port)(uint32_t s, uint32_t edges) {
+    pio_hw_t *const pio = pio0;
+    const uint32_t irq = L.k.ctrl & CIA_CORE_IRQ;
+    const uint32_t chg = clock_model(s, edges);
+    uint32_t d;
+    wait_fall(d);
+    return chg | cia_core_write_port(&L.k, &L.cia_m, cia_s_reg(s), d & CIA_S_D);
+}
+static uint32_t __attribute__((noinline)) __not_in_flash_func(write_other)(uint32_t s, uint32_t edges) {
+    return write_early(s, edges, cia_s_reg(s));
+}
+
 // In chg, with CIA_CORE_PORTS, CIA_CORE_TOD, CIA_CORE_LEVELS and
 // CIA_CORE_SERIAL.
 #define CHG_PC 0x20u      // ~PC goes low: port B was accessed
@@ -671,6 +749,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     // The model in L, as the loop's other data, so that one register
     // addresses all of it.
     L.cia_m = *cia_given;
+    L.before_pass = ~0u;
+    L.timer_togl = board.timer_togl;
+    L.timer_shift = board.timer_shift;
 #define cia (&L.cia_m)
 #define k L.k
     if (board.refresh) {
@@ -688,80 +769,40 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     pio->irq_force = 1u << CIA_PIO_IRQ_READY;
     resync();
     pio->fdebug = STALL_CYCLE;
-    RISE_PIO->fdebug = STALL_RISE;
 
     uint32_t chg = CIA_CORE_PORT_A;  // what is still to be shown or set
-    uint32_t a = 0;                  // the access word, once have_a
-    bool have_a;
-#if CIA_BUS_TRACE
-    uint32_t tr_how;  // CIA_TR_*: what the pass did
-#endif
     for (;;) {
 #if CIA_BUS_TRACE
-        tr_how = (RISE_PIO->fstat & EMPTY_RISE) ? CIA_TR_WAITED : 0;
+        const bool waited = pio->fstat & EMPTY_CYCLE;
 #endif
-        while (RISE_PIO->fstat & EMPTY_RISE) {
+        while (pio->fstat & EMPTY_CYCLE) {
         }
-        uint32_t s = RISE_PIO->rxf[SM_RISE];  // the rise word
-        have_a = false;
-    cycle:;
+        uint32_t s = pio->rxf[SM_CYCLE];
 #if CIA_BUS_TRACE
         const uint32_t t_start = DWT_CYCCNT;
-#if CIA_BUS_TRACE == 1
-        uint32_t t_clock0 = 0, t_a = 0;
 #endif
-        if (have_a) {
-            tr_how |= CIA_TR_HAD_A;
-        }
-#endif
-        // ~IRQ in the next cycle: ICR bit 7 as it was at the end of the last
-        // one. Driven right after this cycle's fall.
+        // ~IRQ in the next cycle: ICR bit 7 as it was before this one.
         const uint32_t irq = k.ctrl & CIA_CORE_IRQ;
 
-#define show_irq_now()                          \
-    do {                                        \
-        if (irq != L.irq_shown) {               \
-            L.irq_shown = irq;                  \
-            *L.irq_togl = 1u << CIA_GPIO_IRQ;   \
-        }                                       \
-    } while (0)
-
-#if CIA_BUS_TRACE == 1
-#define TR_FLAG(x) (tr_flags |= (x))
-#else
-#define TR_FLAG(x) ((void)0)
-#endif
 #define show_serial_now()                                                   \
     do {                                                                    \
-        prev |= cia_pass_own_cnt(&k);                                       \
-        TR_FLAG(1u << 30);                                                  \
-        if (__builtin_expect(chg & CIA_CORE_SERIAL_DIR, 0)) {               \
-            show_serial(k.sr_out, cia_core_serial_drives(&k));              \
-        } else {                                                            \
-            *L.cnt_sp_togl = (k.sr_out ^ L.cnt_sp) & SERIAL_PINS;           \
-            L.cnt_sp = k.sr_out;                                            \
-        }                                                                   \
-        chg &= ~(CIA_CORE_SERIAL | CIA_CORE_SERIAL_DIR);                    \
+        prev |= EDGE_OWN_CNT; /* it only shifts out while it drives CNT */  \
+        *L.cnt_sp_togl = (k.sr_out ^ L.cnt_sp) & SERIAL_PINS;               \
+        L.cnt_sp = k.sr_out;                                                \
+        chg &= ~CIA_CORE_SERIAL;                                            \
     } while (0)
 
-#if CIA_BUS_TRACE == 1
-        uint32_t t_clock = 0, t_pins = 0, t_tod = 0, *tr_q, tr_flags = 0;
-#endif
 #define set_outputs()                                               \
     do {                                                            \
-        if (!(levels_chg & ~0xC000u) && !(levels_chg & L.timer_late)) { \
-            *board.timer_togl = levels_chg >> board.timer_shift;    \
+        if (!(levels_chg & ~L.timer_quick)) {                       \
+            *L.timer_togl = levels_chg >> L.timer_shift;            \
         } else {                                                    \
             board.outputs(L.levels, levels_chg);                    \
         }                                                           \
     } while (0)
 
         uint32_t levels_chg = 0;  // port output levels that change
-        bool behind = false;      // the next cycle's rise is in: next
-        bool tail = false;        // the clock before the access (cia_pass_tail())
-        bool fell = false;        // PHI2 has fallen: the cycle sampler's word is taken
-        uint32_t next = 0, next_a = 0;
-        bool next_have_a = false;
+        bool write = false;
 
         // The inputs.
         const uint32_t edges = cia_pass_edges(&s, &prev, watch, L.cnt_sp);
@@ -771,9 +812,6 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 while (pio->fstat & EMPTY_CYCLE) {
                 }
                 (void)pio->rxf[SM_CYCLE];
-                if (!have_a) {
-                    (void)RISE_PIO->rxf[SM_RISE];  // pushed before the fall
-                }
                 chg = CIA_CORE_PORTS | CIA_CORE_TOD | CIA_CORE_PORT_A;
                 // The model's inputs are high after a reset; ~RESET stays
                 // high in prev, so that each cycle of it comes here, and
@@ -791,153 +829,45 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             L.in_reset = false;
         }
 
-        // The access word, if it is in already (a pass that is behind).
-        if (!have_a && !(RISE_PIO->fstat & EMPTY_RISE)) {
-            a = RISE_PIO->rxf[SM_RISE];
-            have_a = true;
-#if CIA_BUS_TRACE
-            tr_how |= CIA_TR_FOUND_A;
-#endif
-        }
-        bool write = false;
-        unsigned reg = 0;
-        uint32_t step = 0;
-        // In time, and the access can follow the clock (cia_pass_tail()):
-        // the clock at once, as before #247, and the access after it, when
-        // its word is in (the tail below). Nearly every cycle.
-        tail = CIA_BUS_EARLY && cia_pass_tail(have_a, edges, &k);
-#if CIA_BUS_TRACE
-        // Why not the tail: every reason that holds, not only the first.
-        tr_how |= ((edges & CIA_S_CNT) ? CIA_TR_CNT : 0) | ((edges & CIA_S_FLAG) ? CIA_TR_FLAG : 0) |
-                  (cia_core_no_reload(&k) ? 0 : CIA_TR_RELOAD);
-#endif
-        if (__builtin_expect(tail, 1)) {
-            L.before = cia_core_before(&k);  // in memory: the loop has no registers to spare
-#if CIA_BUS_TRACE
-            tr_how |= CIA_TR_EARLY;
-#endif
-        } else {
-            // The order of cia_core.h: the access first.
-            if (!have_a) {
-                while (RISE_PIO->fstat & EMPTY_RISE) {
-                }
-                a = RISE_PIO->rxf[SM_RISE];
-                have_a = true;
-            }
-#if CIA_BUS_TRACE == 1
-            t_a = DWT_CYCCNT;
-#endif
-            // Nearly always the model's clock goes before a write, so that
-            // little is left to do when its data comes, at the fall.
-            reg = cia_s_reg(a);
-            if (!(a & CIA_S_CS)) {
-                if (reg == CIA_PRB) {
-                    chg |= CHG_PC;
-                }
-                if (a & CIA_S_RW) {
-                    chg |= cia_core_read_effects(&k, cia, reg);
-                } else {
-                    if (__builtin_expect(cia_core_write_first(&k, reg, edges & s & CIA_S_CNT), 0)) {
-                        while (pio->fstat & EMPTY_CYCLE) {
-                        }
-                        const uint32_t d = pio->rxf[SM_CYCLE] & CIA_S_D;
-                        fell = true;
-                        show_irq_now();
-                        chg |= cia_core_write(&k, cia, reg, d, s & CIA_S_CNT);
-                    } else {
-                        write = true;
-                        L.before = cia_core_before(&k);
-                    }
-                }
-            }
-            if (edges & (CIA_S_CNT | CIA_S_FLAG)) {
-                if (edges & CIA_S_CNT) {
-                    step = cia_core_cnt(&k, cia, s & CIA_S_CNT, s & CIA_S_SP);
-                }
-                if (edges & ~s & CIA_S_FLAG) {
-                    cia_core_flag(&k);
-                }
-            }
-        }
-
-#if CIA_BUS_TRACE == 1
-        t_clock0 = DWT_CYCCNT;
-#endif
-        chg |= cia_core_clock(&k, cia, step);
-#if CIA_BUS_TRACE == 1
-        t_clock = DWT_CYCCNT;
-        tr_flags |= (k.pipes & CIA_CORE_BOTH(CIA_P_RELOAD)) ? 1u << 31 : 0;
-#endif
-
-        if (__builtin_expect(tail, 1)) {
-            // The tail: the access, CIA_BUS_SAMPLE_CLOCKS after the rise.
-#if CIA_BUS_TRACE
-            if (RISE_PIO->fstat & EMPTY_RISE) {
-                tr_how |= CIA_TR_WAITED_A;
-            }
-#endif
-            while (RISE_PIO->fstat & EMPTY_RISE) {
-            }
-            a = RISE_PIO->rxf[SM_RISE];
-#if CIA_BUS_TRACE == 1
-            t_a = DWT_CYCCNT;
-#endif
-            reg = cia_s_reg(a);
-            if (!(a & CIA_S_CS)) {
-                if (reg == CIA_PRB) {
-                    chg |= CHG_PC;
-                }
-                if (!(a & CIA_S_RW)) {
-                    write = true;
-                } else if (__builtin_expect(reg == CIA_ICR, 0)) {
-                    cia_core_read_icr_late(&k);
-#if CIA_BUS_TRACE
-                    tr_how |= CIA_TR_ICR_LATE;
-#endif
-                } else {
-                    chg |= cia_core_read_effects(&k, cia, reg);
-                }
-            }
-        }
-        if (write) {
-            while (pio->fstat & EMPTY_CYCLE) {
-            }
-            const uint32_t d = pio->rxf[SM_CYCLE] & CIA_S_D;
-            fell = true;
-            show_irq_now();
+        // The access and the clock.
+        const unsigned reg = cia_s_reg(s);
+        if (!(s & CIA_S_CS)) {
             if (reg == CIA_PRB) {
-                // ~PC at once; CHG_PC, at the end, has it go high again a
-                // cycle later.
-                sio_hw->gpio_oe_set = board.pc_mask;
+                chg |= CHG_PC;
             }
-            chg |= cia_core_write_late(&k, cia, &L.before, reg, d, s & CIA_S_CNT, edges & s & CIA_S_CNT, s & CIA_S_SP);
+            if (s & CIA_S_RW) {
+                chg |= cia_core_read_effects(&k, cia, reg);
+            } else {
+                write = true;
+            }
         }
-        if (chg & (CIA_CORE_LEVELS | CIA_CORE_SERIAL)) {
-            if (chg & CIA_CORE_LEVELS) {
-                const uint32_t levels = cia_core_levels(&k);
-                levels_chg = levels ^ L.levels;
-                L.levels = levels;
-                chg = (chg & ~CIA_CORE_LEVELS) | CIA_CORE_PORTS;
-            }
-            // The port lines, CNT or SP: at once if PHI2 has fallen, as in a
-            // cycle with a write (the VIC-II bank and the serial bus are on
-            // them). Else at the end, and so for PB6 and PB7 as timer outputs
-            // that take outputs() (timer_late) in a pass without a write:
-            // there is no time for it before the image at every underflow.
-            if (fell || !(pio->fstat & EMPTY_CYCLE)) {
-                if (levels_chg && !(__builtin_expect(L.timer_late != 0, 0) && !fell &&
-                                    !(levels_chg & ~L.timer_late))) {
-                    set_outputs();
-                    levels_chg = 0;
-                }
-                if (chg & CIA_CORE_SERIAL) {
+        if (!write) {
+            chg |= clock_model(s, edges);
+        } else {
+            chg |= reg == CIA_CRA     ? write_cra(s, edges)
+                   : reg == CIA_CRB   ? write_crb(s, edges)
+                   : reg <= CIA_DDRB ? write_port(s, edges)
+                                      : write_other(s, edges);
+            if (chg & CIA_CORE_SERIAL) {
+                if (__builtin_expect(chg & CIA_CORE_SERIAL_DIR, 0)) {
+                    show_serial(k.sr_out, cia_core_serial_drives(&k));
+                    prev |= cia_pass_own_cnt(&k);
+                    chg &= ~(CIA_CORE_SERIAL | CIA_CORE_SERIAL_DIR);
+                } else {
                     show_serial_now();
                 }
             }
         }
-#if CIA_BUS_TRACE == 1
-        t_pins = DWT_CYCCNT;
-#endif
+        if (chg & CIA_CORE_LEVELS) {
+            const uint32_t levels = cia_core_levels(&k);
+            levels_chg = levels ^ L.levels;
+            L.levels = levels;
+            chg = (chg & ~CIA_CORE_LEVELS) | CIA_CORE_PORTS;
+            if (write && levels_chg) {
+                set_outputs();  // PHI2 has fallen
+                levels_chg = 0;
+            }
+        }
         if (edges & (CIA_S_TOD_BENCH | EDGE_OTHER)) {
             if (edges & s & CIA_S_TOD_BENCH) {
                 chg |= cia_core_tod(&k, cia);
@@ -950,37 +880,22 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             }
         }
 
-        // Behind: the next rise word is in, and maybe its access word. If
-        // that is not in yet, as if the next cycle reads the chip.
-        behind = !(RISE_PIO->fstat & EMPTY_RISE);
-        if (behind) {
-            next = RISE_PIO->rxf[SM_RISE];
-            if (!(RISE_PIO->fstat & EMPTY_RISE)) {
-                next_a = RISE_PIO->rxf[SM_RISE];
-                next_have_a = true;
+        if (!write) {
+            uint32_t d;
+            wait_fall(d);
+            (void)d;
+            if (chg & CIA_CORE_SERIAL) {
+                show_serial_now();
             }
         }
-        if (!behind || !next_have_a || (next_a & (CIA_S_CS | CIA_S_RW)) == CIA_S_RW) {
-#if CIA_BUS_TRACE == 1
-            t_tod = DWT_CYCCNT;
-#endif
-            if (!fell) {
-                // CIA 2's VIC-II bank table after a write to PRA or DDRA, in
-                // the wait for the fall, if PHI2 has not fallen yet. The
-                // next write to either comes 3 cycles later at the earliest,
-                // after 2 cycles without a write.
-                if (__builtin_expect(chg & CIA_CORE_PORT_A, 0) && !behind && (pio->fstat & EMPTY_CYCLE)) {
-                    chg &= ~(CIA_CORE_PORT_A | CHG_PORT_A_LATE);
-                    if (board.port_a) {
-                        port_a(cia, &board);
-                    }
-                }
-                // Behind, PHI2 has fallen: the next rise is in.
-                while (!behind && (pio->fstat & EMPTY_CYCLE)) {
-                }
-                (void)pio->rxf[SM_CYCLE];
-                show_irq_now();
-            }
+        // The port lines before the image: a pass in time has clocks to
+        // spare for both, and a late one mostly follows a write, after which
+        // no read comes for three cycles.
+        if (levels_chg) {
+            set_outputs();
+        }
+        // No image after a write, for the same reason: the next pass has it.
+        if (!write && !NEXT_OVER(pio)) {
         show:
             pio->rxf_putget[SM_READ][1] = image_word(k.counters);
             pio->rxf_putget[SM_READ][3] = image_word(k.ctrl);
@@ -1004,62 +919,17 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             // is taken back then (in time: the next read starts half a cycle
             // later). Set first, as most passes are in time.
             pio->irq_force = 1u << CIA_PIO_IRQ_READY;
-            if (!(pio->fstat & EMPTY_CYCLE)) {
+            if (NEXT_OVER(pio)) {
                 pio->irq = 1u << CIA_PIO_IRQ_READY;
             }
-        } else if (!fell) {
-            (void)pio->rxf[SM_CYCLE];  // in before the next rise
-            show_irq_now();
         }
-#if CIA_BUS_TRACE == 1
-        {
-            uint32_t *const q = tr_p;
-            tr_q = q;
-            q[0] = t_start;
-            q[1] = DWT_CYCCNT;
-            q[2] = (((s & ~CIA_S_ACCESS) | (a & CIA_S_ACCESS)) & 0x07FFFFFFu) | ((uint32_t)fell << 27) | ((uint32_t)(levels_chg != 0) << 28) |
-                   ((uint32_t)behind << 29) | tr_flags;
-            q[3] = t_clock;
-            q[4] = t_pins;
-            q[5] = t_tod;
-            q[7] = t_clock0;
-            q[8] = t_a;
-            q[9] = tr_how;
-            if (q != cia_bus_trace[CIA_BUS_TRACE_N - 1]) {
-                tr_p = q + CIA_BUS_TRACE_W;
-            }
-        }
-#elif CIA_BUS_TRACE == 2
-        {
-            // The light trace: counters only, a few clocks per pass.
-            const uint32_t ready = DWT_CYCCNT - t_start;
-            volatile cia_bus_count_t *const n = &cia_bus_count;
-            n->passes++;
-            for (uint32_t h = tr_how; h; h &= h - 1u) {
-                n->how[__builtin_ctz(h)]++;
-            }
-            if (tr_how & CIA_TR_WAITED) {
-                // From the rise: the passes that waited for it.
-                n->ready_hist[ready >= 16u * (CIA_BUS_COUNT_BINS - 1u) ? CIA_BUS_COUNT_BINS - 1u : ready / 16u]++;
-                if (ready < n->ready_min) {
-                    n->ready_min = ready;
-                }
-                if (ready > n->ready_max) {
-                    n->ready_max = ready;
-                }
-            }
-        }
+#if CIA_BUS_TRACE
+        const uint32_t t_ready = DWT_CYCCNT;
 #endif
 
-        // Off the critical path: PB6 and PB7 as timer outputs, ~PC, CNT and
-        // SP, CIA 2's VIC-II bank (board->port_a), the counters.
-        if (levels_chg) {
-            set_outputs();
-        }
-        if (chg & (CHG_PC | CHG_PC_OFF | CIA_CORE_SERIAL | CIA_CORE_PORT_A)) {
-            if (chg & CIA_CORE_SERIAL) {
-                show_serial_now();
-            }
+        // Off the critical path: ~PC, CIA 2's VIC-II bank (board->port_a), the
+        // counters.
+        if (chg & (CHG_PC | CHG_PC_OFF | CIA_CORE_PORT_A)) {
             if (chg & CHG_PC) {
                 sio_hw->gpio_oe_set = board.pc_mask;
                 chg = (chg & ~CHG_PC) | CHG_PC_OFF;
@@ -1067,9 +937,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 sio_hw->gpio_oe_clr = board.pc_mask;
                 chg &= ~CHG_PC_OFF;
             }
-            // The bank table, if the next pass had no time to spare for it
-            // in its wait for the fall (above): here, one cycle after the
-            // write.
+            // The bank table one cycle after the write, whose own pass is
+            // the longer one. The next write to PRA or DDRA comes 3 cycles
+            // after this one at the earliest.
             if (chg & CIA_CORE_PORT_A) {
                 if (chg & CHG_PORT_A_LATE) {
                     chg &= ~(CIA_CORE_PORT_A | CHG_PORT_A_LATE);
@@ -1082,31 +952,36 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             }
         }
 #if CIA_BUS_TRACE == 1
-        tr_q[6] = DWT_CYCCNT;
+        tr_p[0] = t_start;
+        tr_p[1] = t_ready;
+        tr_p[2] = DWT_CYCCNT;
+        tr_p[3] = (s & 0x07FFFFFFu) | ((uint32_t)waited << 31);
+        if (tr_p != cia_bus_trace[CIA_BUS_TRACE_N - 1]) {
+            tr_p += CIA_BUS_TRACE_WORDS;
+        }
+#elif CIA_BUS_TRACE == 2
+        count_pass(t_start, t_ready, waited);
 #endif
         L.passes++;
-        L.lagging += behind;
-        L.early += tail;
+        const bool ahead = pio->fstat & EMPTY_CYCLE;
+        if (!ahead && NEXT_OVER(pio)) {
+            L.lagging++;
+        }
         if (__builtin_expect(L.request, 0)) {
             watch = take_request(cia, &board, k.counters, k.ctrl);
             prev |= EDGE_OTHER;  // a TOD edge
-            if ((pio->fdebug & STALL_CYCLE) || (RISE_PIO->fdebug & STALL_RISE)) {
+            if (pio->fdebug & STALL_CYCLE) {
                 // Samples were lost.
                 pio->fdebug = STALL_CYCLE;
-                RISE_PIO->fdebug = STALL_RISE;
                 cia_bus_stats.overruns++;
                 resync();
-                continue;
             }
         }
-        if (behind) {
-            s = next;
-            a = next_a;
-            have_a = next_have_a;
-#if CIA_BUS_TRACE
-            tr_how = 0;
-#endif
-            goto cycle;
+        // While PHI2 is low the next pass is at least 40 clocks away: time
+        // for the copy that write_early() may need.
+        if (ahead && !(sio_hw->gpio_in & (1u << CIA_GPIO_PHI2))) {
+            cia_core_save(&L.before, &k, cia);
+            L.before_pass = L.passes;
         }
     }
 }
