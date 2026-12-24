@@ -1,20 +1,29 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: 2026 Compact 64 contributors
 #
-# Host tests of the supervisor's start-up state machine
-# (firmware/supervisor/startup.c) against a model of the board.
+# Host tests of the supervisor firmware:
+# - startup_test: the start-up state machine (firmware/supervisor/startup.c)
+#   against a model of the board;
+# - drive_test: the virtual drive (iec.c, dos.c, d64.c) against a model of
+#   the C64's KERNAL on the serial bus.
 #   make        build and run the tests
-#   make V=1    also print the state machine's event log
+#   make V=1    also print the event log and the directory listing
 
 SV := ../../../firmware/supervisor
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11
 CPPFLAGS += -I$(SV)
 
-all: build/startup_test
+DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c
+
+all: build/startup_test build/drive_test
 	./build/startup_test $(if $(V),-v)
+	./build/drive_test $(if $(V),-v)
 
 build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
+
+build/drive_test: drive_test.c $(DRIVE) $(DRIVE:.c=.h) | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)
 
 build:
 	mkdir -p build

@@ -3,9 +3,10 @@
 //
 // Pins of the supervisor U1301 (RP2354B) used by this firmware, from the pin
 // table in hardware/main-board/README.md (Supervisor microcontroller, Pins).
-// The SD card (GPIO33 to GPIO39), the serial bus (GPIO8 to GPIO10), the
-// cassette lines (GPIO24 to GPIO27), VBUS_DET (GPIO13), the SWD lines and
-// U301's SPI lines (GPIO44 to GPIO47, #86) are left in their reset state.
+// The SD card (GPIO33 to GPIO39), the cassette lines (GPIO24 to GPIO27),
+// VBUS_DET (GPIO13), the SWD lines and U301's SPI lines (GPIO44 to GPIO47,
+// #86) are left in their reset state. The serial bus inputs (GPIO8 to
+// GPIO10) are only set up by the virtual drive (drive.cpp, #99).
 
 #ifndef SV_PINS_H
 #define SV_PINS_H
@@ -18,6 +19,9 @@
 #define SV_PIN_9V 5u           // 9V_PROBE; never driven
 #define SV_PIN_PHI0 6u         // PHI0_PROBE; never driven
 #define SV_PIN_PHI2 7u         // PHI2_PROBE; never driven
+#define SV_PIN_SER_ATN 8u      // serial bus ATN through R1335; input, for the drive (#99)
+#define SV_PIN_SER_CLK 9u      // serial bus CLK through R1336; input
+#define SV_PIN_SER_DATA 10u    // serial bus DATA through R1337; input
 #define SV_PIN_SER_CLK_IN 11u  // U1602 gate E: high pulls the serial bus CLK low
 #define SV_PIN_SER_DATA_IN 12u // U1602 gate F: high pulls the serial bus DATA low
 #define SV_PIN_PLA_ENABLE 14u  // high enables U301's outputs
