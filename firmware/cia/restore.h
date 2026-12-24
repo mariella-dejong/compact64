@@ -41,6 +41,12 @@ static inline void restore_press(restore_t *r) {
     }
 }
 
+// ~NMI has been pulled low, at now_us. After the turn that asked for it: the
+// time since that turn's own look at the clock is not part of the pulse.
+static inline void restore_began(restore_t *r, uint32_t now_us) {
+    r->since = now_us;
+}
+
 // One turn at now_us (a microsecond clock that may wrap), with the level of
 // ~NMI. The caller then pulls ~NMI low or releases it, as r->low says.
 // Returns in how many microseconds the next turn is due; 0: none is.

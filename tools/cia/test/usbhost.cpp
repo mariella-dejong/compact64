@@ -9,7 +9,9 @@
 // starts between them, and must stop asking when nothing goes on.
 //
 // And RESTORE (#92): from a keyboard's reports to the pulse on ~NMI, in
-// steps of 1 us, as the watcher calls the hook.
+// steps of 1 us, as the watcher calls the hook. The hook and the pulse are
+// the firmware's own code (watch_hook.h, board_restore.c), with the pin in
+// the model.
 
 #include <stdio.h>
 #include <string.h>
@@ -19,6 +21,7 @@
 #include "usb_host.h"
 #include "cia_bus.h"
 #include "board.h"
+#include "watch_hook.h"
 
 // ---- The model --------------------------------------------------------------
 
@@ -28,6 +31,9 @@ uint32_t (*volatile cia_bus_watch_hook)(void);
 volatile uint32_t cia_bus_hook_us = 1000;
 
 static uint32_t now_us;  // as the timer, wraps in the course of the test
+static uint32_t flash_us;  // what the code between a look at the clock and pulling ~NMI low takes, from flash
+static bool irqs_off;
+static unsigned wrong_writes;
 static uint32_t ticks;   // of 100 us
 
 static void tick(void) {
@@ -58,7 +64,20 @@ static struct {
     uint32_t work_us;     // what the task takes for a report
 } usb;
 
-uint32_t time_us_32(void) { return now_us; }
+static bool nmi_low;
+// A loop that waits with interrupts off sees the clock go on. The release
+// of ~NMI follows soon after the pull, so its code is in the cache by then.
+uint32_t time_us_32(void) {
+    const uint32_t t = now_us;
+    now_us += irqs_off ? 1 : nmi_low ? 0 : flash_us;
+    return t;
+}
+uint32_t save_and_disable_interrupts(void) {
+    const bool was = irqs_off;
+    irqs_off = true;
+    return was;
+}
+void restore_interrupts(uint32_t status) { irqs_off = status; }
 void gpio_put(unsigned, bool) {}
 void Print::printf(const char *, ...) {}
 void Print::println(const char *) {}
@@ -139,42 +158,32 @@ void tuh_task_ext(uint32_t, bool) {
 
 // ---- RESTORE ------------------------------------------------------------------
 
-// As board_cia1.c does it, with ~NMI here: low from us, or from elsewhere.
-restore_t board_restore_data;
+// The pin that board_restore.c drives: ~NMI, low from us or from elsewhere.
+sio_hw_t sim_sio;
 static bool nmi_other;
 static uint32_t nmi_since;
 static unsigned nmi_pulses;
 static uint32_t nmi_shortest, nmi_longest;
 
-void board_restore_press(void) { restore_press(&board_restore_data); }
+uint32_t sim_in(void) { return nmi_low || nmi_other ? ~(1u << CIA1_GPIO_NMI) : ~0u; }
 
-uint32_t board_restore_turn(void) {
-    const bool was_low = board_restore_data.low;
-    const uint32_t wait = restore_turn(&board_restore_data, now_us, !board_restore_data.low && !nmi_other);
-    if (board_restore_data.low && !was_low) {
-        nmi_since = now_us;
-    } else if (!board_restore_data.low && was_low) {
-        const uint32_t us = now_us - nmi_since;
-        nmi_pulses++;
-        nmi_shortest = us < nmi_shortest ? us : nmi_shortest;
-        nmi_longest = us > nmi_longest ? us : nmi_longest;
+void sim_oe(uint32_t pins, bool on) {
+    if (pins != 1u << CIA1_GPIO_NMI || on == nmi_low) {
+        wrong_writes++;
+        return;
     }
-    return wait;
+    nmi_low = on;
+    if (on) {
+        nmi_since = now_us;
+        return;
+    }
+    const uint32_t us = now_us - nmi_since;
+    nmi_pulses++;
+    nmi_shortest = us < nmi_shortest ? us : nmi_shortest;
+    nmi_longest = us > nmi_longest ? us : nmi_longest;
 }
 
 // ---- Core 0 -------------------------------------------------------------------
-
-// As watch_hook() in cia.ino.
-static uint32_t watch_hook(void) {
-    if (board_restore_busy()) {
-        const uint32_t wait = board_restore_turn();
-        if (wait) {
-            return wait;
-        }
-    }
-    usb_host_hook();
-    return 0;
-}
 
 static void attach(void) {
     usb.attached = true;
@@ -225,8 +234,7 @@ static void bus_runs_fine(uint32_t us) {
         controller();
         const uint32_t now = now_us;
         if (now - t_hook >= cia_bus_hook_us) {
-            const uint32_t wait = cia_bus_watch_hook();
-            t_hook = wait ? now + wait - cia_bus_hook_us : now;
+            t_hook = cia_bus_hook_from(now, cia_bus_watch_hook(), cia_bus_hook_us);
         }
     }
 }
@@ -276,9 +284,11 @@ static void nmi_clear(void) {
 // `pulses` pulses since nmi_clear(), each of the right length, and none on.
 static void nmi_check(unsigned pulses, const char *what) {
     check(nmi_pulses == pulses, what, nmi_pulses);
-    check(!board_restore_data.low, "~NMI is released", 0);
+    check(!board_restore_data.low && !nmi_low, "~NMI is released", 0);
+    check(!wrong_writes, "nothing else is written to the pins", wrong_writes);
     if (nmi_pulses) {
-        check(nmi_shortest >= 20 && nmi_longest <= 22, "20 to 22 us", nmi_longest);
+        check(nmi_shortest >= 20, "at least 20 us", nmi_shortest);
+        check(nmi_longest <= 22 + 2 * flash_us, what, nmi_longest);
     }
     nmi_clear();
 }
@@ -326,6 +336,33 @@ static void test_restore(void) {
     report(0, PAGE_UP, 0, 50000);
     report(0, 0, 0, 5000);
     nmi_check(6, "a bouncing key");
+
+    // Code that comes slowly from flash does not shorten the pulse.
+    flash_us = 4;
+    for (unsigned i = 0; i < 10; i++) {
+        report(0, PAGE_UP, 0, 2003);
+        report(0, 0, 0, 2003);
+    }
+    nmi_check(10, "slow code");
+    flash_us = 0;
+
+    // The watcher returns in the middle of a pulse, after `us` of it: loop()
+    // calls usb_host_task(), and ~NMI is high again before anything else.
+    for (uint32_t us = 0; us < 20; us++) {
+        board_restore_press();
+        cia_bus_watch_hook();
+        check(nmi_low, "the hook pulls ~NMI low", us);
+        now_us += us;
+        usb_host_task();
+        nmi_check(1, "usb_host_task() ends the pulse");
+    }
+    // The console's `restore`: the whole pulse at once.
+    check(board_restore(), "restore", 0);
+    nmi_check(1, "restore on the console");
+    nmi_other = true;
+    check(!board_restore(), "restore with ~NMI low", 0);
+    nmi_other = false;
+    nmi_check(0, "restore with ~NMI low");
 
     // ~NMI held low by CIA 2 or a cartridge: nothing, then or later.
     const uint32_t blocked = board_restore_data.blocked;

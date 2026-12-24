@@ -10,7 +10,8 @@
 #   make matrix   only CIA 1's keyboard matrix (matrix.c)
 #   make drive    only the bench's fast loader (drive.c)
 #   make gate     only the board builds' driver gate (gate.c, #276)
-#   make usbhost  only the hook of CIA 1's USB host (usbhost.cpp)
+#   make usbhost  only the hook of CIA 1's USB host, and RESTORE from the
+#                 keyboard to the pin (usbhost.cpp)
 #   make handover only how core 1 takes up CIA 1's keys (handover.c, #290)
 #   make restore  only RESTORE's pulse (restore.c)
 
@@ -75,10 +76,10 @@ build/gate: gate.c $(CIA)/cia_gate.c $(CIA)/cia_gate.h | build
 usbhost: build/usbhost
 	./build/usbhost
 
-build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h $(FW)/launch_hotkey.c $(FW)/launch_hotkey.h $(FW)/board.h $(FW)/restore.h $(KEYS)/c64keys.c $(KEYS)/c64keys.h | build
+build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h $(FW)/launch_hotkey.c $(FW)/launch_hotkey.h $(FW)/board.h $(FW)/restore.h $(FW)/watch_hook.h $(FW)/board_restore.c $(CIA)/cia_bus.h $(KEYS)/c64keys.c $(KEYS)/c64keys.h | build
 	$(CC) -c $(CFLAGS) -o build/launch_hotkey.o $(FW)/launch_hotkey.c
 	$(CC) -c $(CFLAGS) -o build/c64keys.o $(KEYS)/c64keys.c
-	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -I$(KEYS) -DCIA_UNIT=1 -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp build/launch_hotkey.o build/c64keys.o
+	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -I$(KEYS) -DCIA_UNIT=1 -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c -x none build/launch_hotkey.o build/c64keys.o
 
 restore: build/restore
 	./build/restore
