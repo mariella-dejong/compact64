@@ -377,6 +377,7 @@ alone.
 | `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |
 | `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
+| `controllers`, `controllers <list>` | asks all controllers, or those in the list (`u1401`, `cia1`, `cia2`, with commas), the questions of the start-up over the I2C link, at any time and whatever the `RUN` lines are; for the bench |
 | `bringup ...` | the bring-up options, see Bring-up options |
 
 The firmware also prints each event as an `event ...` line while a terminal

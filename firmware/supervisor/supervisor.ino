@@ -125,6 +125,18 @@ static bool parse_run(const char *arg, uint8_t *mask) {
     return m != 0;
 }
 
+// `controllers [<list>]`: the checks of the start-up over the I2C link, at
+// any time and whatever the RUN lines are, for the bench: there, the
+// start-up does not get this far without the clock synthesizer and rails.
+static void handle_controllers(const char *arg) {
+    uint8_t run;
+    if (!parse_run(arg, &run) || run == 0) {
+        hw_printf("error usage: controllers [u1401,cia1,cia2]\n");
+        return;
+    }
+    hw_ask_controllers(run);
+}
+
 // `bringup` and its options (#256). The state machine reads them as it
 // goes: from the next start-up on (`restart`), or for the rest of the one
 // in progress if it has not passed that step yet. The repeat mode acts at
@@ -247,6 +259,8 @@ static void handle_command(const char *line) {
     } else if (!strcmp(line, "restart")) {
         sv_request_restart(&sv);
         hw_printf("ok\n");
+    } else if (!strcmp(line, "controllers") || !strncmp(line, "controllers ", 12)) {
+        handle_controllers(line[11] ? line + 12 : "all");
     } else if (!strcmp(line, "bringup") || !strncmp(line, "bringup ", 8)) {
         handle_bringup(line[7] ? line + 8 : "");
     } else if (c64clock_parse_standard(line, &s)) {
@@ -276,7 +290,7 @@ static void handle_command(const char *line) {
         }
 #endif
     } else {
-        hw_printf("error commands: status log reset cold restart pal ntsc bringup" SV_DRIVE_HELP "\n");
+        hw_printf("error commands: status log reset cold restart pal ntsc controllers bringup" SV_DRIVE_HELP "\n");
     }
 }
 
