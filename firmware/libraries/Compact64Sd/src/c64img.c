@@ -558,3 +558,13 @@ uint32_t c64img_tap_next(c64img_tap_stream_t *s) {
     // A zero count would look like the end; it is a pulse of unknown length too.
     return cycles ? cycles : 256u * 8u;
 }
+
+uint32_t c64img_tap_tell(const c64img_tap_stream_t *s) {
+    return s->pos - (s->buf_len - s->buf_pos);
+}
+
+void c64img_tap_seek(c64img_tap_stream_t *s, uint32_t offset) {
+    s->pos = offset < s->tap->data_size ? offset : s->tap->data_size;
+    s->buf_pos = s->buf_len = 0;
+    s->status = C64IMG_OK;
+}

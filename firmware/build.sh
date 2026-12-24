@@ -9,11 +9,12 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, exerciser, cia1, cia2, clocksynth or sdcard.
+# <sketch> is u1401, exerciser, cia1, cia2, clocksynth, sdcard or datasette.
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). clocksynth builds the example of the Compact64Clock
 # library, which programs the clock synthesizer (#156). sdcard builds the
-# example of the Compact64Sd library, the supervisor's SD card (#96).
+# example of the Compact64Sd library, the supervisor's SD card (#96);
+# datasette the example of Compact64Tape, the virtual Datasette (#101).
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -82,8 +83,13 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Sd/examples/sdcard
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    datasette)
+        # Example of the virtual Datasette library (#101).
+        sketch=$here/libraries/Compact64Tape/examples/datasette
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|sdcard [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|sdcard|datasette [port]" >&2
         exit 2
         ;;
 esac
@@ -135,6 +141,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Sd" \
+    --library "$here/libraries/Compact64Tape" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then

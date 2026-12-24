@@ -14,6 +14,7 @@ contains the Pico SDK.
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
+| `libraries/Compact64Tape/` | The supervisor's virtual Datasette (#101): plays `.tap` images into the cassette port, see [Virtual Datasette](#virtual-datasette); host tests in [`tools/tape`](../tools/tape/README.md) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
@@ -58,13 +59,15 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia`, `libraries/Compact64Clock` and
-`libraries/Compact64Sd` into the `libraries` folder of your sketchbook. For
-an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
-flash; then the CPU speed above, and open the sketch.
+`libraries/Compact64Cia`, `libraries/Compact64Clock`,
+`libraries/Compact64Sd` and `libraries/Compact64Tape` into the `libraries`
+folder of your sketchbook. For an RP2354B board select "Generic RP2350" with
+chip variant RP2350B and 2 MB flash; then the CPU speed above, and open the
+sketch.
 
 The PIO programs are in `u1401/bus.pio`, `bench/exerciser/exerciser.pio`,
-`libraries/Compact64Cia/src/cia_bus.pio` and `cia/cia_bank.pio`; the Arduino
+`libraries/Compact64Cia/src/cia_bus.pio`, `cia/cia_bank.pio` and
+`libraries/Compact64Tape/src/c64tape.pio`; the Arduino
 tools do not assemble them, so the generated `.pio.h` files are in the
 repository. After changing a program, run the `pioasm` that comes with the
 core:
@@ -75,6 +78,7 @@ $pioasm -v 1 -o c-sdk firmware/u1401/bus.pio firmware/u1401/bus.pio.h
 $pioasm -v 1 -o c-sdk firmware/bench/exerciser/exerciser.pio firmware/bench/exerciser/exerciser.pio.h
 $pioasm -v 1 -o c-sdk firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/libraries/Compact64Cia/src/cia_bus.pio.h
 $pioasm -v 1 -o c-sdk firmware/cia/cia_bank.pio firmware/cia/cia_bank.pio.h
+$pioasm -v 1 -o c-sdk firmware/libraries/Compact64Tape/src/c64tape.pio firmware/libraries/Compact64Tape/src/c64tape.pio.h
 ```
 
 ## Clock synthesizer
@@ -148,6 +152,68 @@ yet.
 - **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
   and `.g64`, and the status indicator (#55).
 
+## Virtual Datasette
+
+`libraries/Compact64Tape` plays `.tap` images from the SD card into the
+cassette port (#101), as a Datasette would: the C64's own loader, or a
+turbo loader, reads them in real time. Its example `examples/datasette`
+(`build.sh datasette`) is controlled over USB serial. It has not run on
+hardware yet. The supervisor firmware (#48) builds it in only with
+`COMPACT64_DATASETTE=1` (`Compact64Tape.h`, default 0).
+
+- **Lines:** `CASS_RD` (GPIO24) and `CASS_SENSE` (GPIO25) are only ever
+  pulled low or released. `CASS_MOTOR` (GPIO26) is read; `CASS_WRT`
+  (GPIO27) is not used yet.
+- **Formats:** `.tap` versions 0, 1 and 2 (`c64img.h` of Compact64Sd). A
+  pulse is the time between two falling edges of `CASS_RD`, which is what
+  CIA 1's `~FLAG` reacts to; after each falling edge the line stays low for
+  half of the next pulse, at most 500 us. Version 0's zero byte plays as
+  2048 cycles; version 2 (half waves) plays the first half released and the
+  second low.
+- **Timing:** real time from the clock of the machine that recorded the
+  tape (the header's platform and video standard), so a PAL tape plays as
+  long on an NTSC Compact 64 as on a PAL C64. `C64TAPE_TARGET_CYCLES`
+  plays the tape's cycles as cycles of this C64's PHI2 instead, for loaders
+  that need it. A PIO state machine times the edges in steps of two system
+  clock cycles (6.7 ns at 300 MHz); the edge times are computed from the
+  start of the tape, so the rounding never adds up.
+- **Motor:** the state machine reads `CASS_MOTOR` and stops counting while
+  it is high, so a pause keeps the position to the cycle. When the motor
+  runs again the tape waits 100 ms of spin-up (`C64TAPE_SPINUP_MS`). A
+  pause during an edge's low time releases the line and does not pull it
+  low again, so no extra edge appears.
+- **PLAY:** `CASS_SENSE` is low while the virtual tape is playing. If it is
+  already low, a real Datasette is playing, and PLAY is refused. STOP, eject
+  and the end of the tape release both lines.
+- **Controls:** insert, play, stop, rewind, wind to a counter position or a
+  time, eject (`c64tape.h`). The counter approximates the Datasette's
+  three-digit counter, which counts turns of the take-up reel; its gear
+  ratio is a guess, to calibrate on a real Datasette. Winding reads the
+  image from the start; stopping keeps the position at the first edge not
+  played.
+- **Resources:** one state machine (PIO2 by default), 23 instructions, one
+  DMA channel (any free one), a shared handler on `DMA_IRQ_1`, one hardware
+  spin lock, 24 KB of RAM, all set in `c64tape_rp2350_config_t`. The spin
+  lock lets the deck run on the other core than the DMA interrupt (all
+  `c64tape_*` calls on one core). The DMA feeds the state
+  machine from a ring of 1024 edges; `c64tape_poll()` from the main loop
+  refills it from the image, and must run at least every 0.2 s during
+  playback (one turbo pulse is about 0.2 ms). If it is late, the line stays
+  released until the ring has words again, and the deck counts an underrun.
+- **Interrupts off:** the state machine and the DMA play on without the
+  CPU, but only the words the DMA has been given; its interrupt gives it
+  more when it has moved them all. Anything that keeps interrupts off or
+  parks the cores for longer than a few ms, such as erasing a flash sector
+  for the settings (#111, 45 ms typical, 400 ms at most), first calls
+  `c64tape_poll()` and goes ahead only if `c64tape_unattended_us()` covers
+  its worst case; otherwise it polls on and asks again. Right after a
+  handover that is nearly the whole ring: about 0.2 s with the fastest
+  turbo loaders, about 0.45 s with the KERNAL's format. Longer operations
+  wait until the tape is stopped, or use a larger ring
+  (`C64TAPE_RP2350_RING_LOG2`, 24 bytes of RAM per edge).
+- **Not yet:** recording (`CASS_WRT`), and the controls from the selection
+  UI (#97) or a hotkey.
+
 ## Continuous integration
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
@@ -164,9 +230,10 @@ firmware build fails instead. It:
   main board README (`tools/clock/si5351_check.py --check`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz, and the examples of the clock synthesizer
-  (`clocksynth`) and the SD card (`sdcard`), which are not published, at
-  150 MHz, each for the RP2354B board and the WeAct board, with `CLEAN=1
-  build.sh`, and fails on any compiler warning;
+  (`clocksynth`), the SD card (`sdcard`) and the virtual Datasette
+  (`datasette`), which are not published, at 150 MHz, each for the RP2354B
+  board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
+  compiler warning;
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example
