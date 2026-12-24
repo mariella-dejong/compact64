@@ -161,22 +161,34 @@ core supply from the 3.3 V, as U302 on the main board.
 
 ## Use
 
-1. Set JP1: 1-2 to power the board from USB-C, or 2-3 to power it from the
-   configuration board.
+1. Set JP1 to 1-2 (USB-C) for tests with the exerciser. On 2-3 the iCE40
+   has no supply until the configuration board is on, which is step 5, and
+   the exerciser would drive its inputs before that. Use 2-3 only for tests
+   of the loader alone.
 2. Connect the configuration board to J5 to J8 and the exerciser to J1 to
    J4, each with the four bench ribbon cables, pin 1 to pin 1.
-3. Power both WeAct boards from their own USB ports, and the test board from
-   J9 if JP1 is on 1-2.
-4. Build and upload the loader (#232) to the configuration board. It loads
-   `u301.bin` at start-up; the `CDONE` LED lights when the load succeeds.
-   Its README lists the tests: `load 100` at the default clock and at
-   25 MHz, `bad`, and the scope checks on TP3 to TP6.
-5. Send `enable 1` to the loader to turn on the iCE40's outputs
-   (`PLA_ENABLE`). The heartbeat LED blinks once the exerciser toggles
-   `~CAS`.
-6. Run the exerciser's U301 mode, which drives the inputs and compares the
-   outputs with the reference model. That mode follows now that the pinout
-   is fixed.
+3. Keep the configuration board off for now: the loader (#232) loads the
+   iCE40 as soon as it starts. Power the test board from J9, then the
+   exerciser from its own USB port. The iCE40 is not configured yet (R5
+   holds `CRESET_B` low), so its I/Os are inputs.
+4. Send `mode u301` to the exerciser (#272), and check that it answers `ok`.
+   It starts in U1401 mode, in which it drives GPIO8 to GPIO15, 24 to 28 and
+   32. Those are outputs of the iCE40, and there are no series resistors, so
+   the iCE40 must not be loaded before this step.
+5. Power the configuration board from its own USB port, with the loader
+   built and uploaded to it before. It loads `u301.bin` at start-up; the
+   `CDONE` LED lights when the load succeeds. Its README lists the tests:
+   `load 100` at the default clock and at 25 MHz, `bad`, and the scope
+   checks on TP3 to TP6.
+6. Send `enable 1` to the loader to turn on the iCE40's outputs
+   (`PLA_ENABLE`).
+7. Run `tools/bench/bench.py u301 --ex <port>` (#272). It drives the inputs
+   and compares the outputs with the reference model; see "U301 mode" in
+   `firmware/bench/README.md`. The heartbeat LED blinks while `~CAS`
+   toggles.
+
+Before the exerciser is reset, flashed or set to another mode, send `reset`
+to the loader or unplug the configuration board, and start again at step 4.
 
 ## Parts
 
