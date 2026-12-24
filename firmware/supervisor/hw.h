@@ -54,6 +54,14 @@ void hw_printf(const char *fmt, ...);
 // Lines dropped because the host did not read.
 uint32_t hw_usb_dropped(void);
 
+// Asks the controllers in `run` (SV_RUN_...) over the I2C link as the
+// start-up does and prints the result; the details are event lines.
+void hw_ask_controllers(uint8_t run);
+
+// Asks U1401 to clear its RAM (#88), waits at most timeout_ms and prints the
+// result. Only while the C64 does not run.
+void hw_clear_ram_now(uint32_t timeout_ms);
+
 // Prints the last event lines over USB serial.
 void hw_print_log(void);
 
