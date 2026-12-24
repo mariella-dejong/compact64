@@ -63,6 +63,15 @@ extern "C" {
 #define LAUNCH_PATH_MAX 256u
 #define LAUNCH_HOTKEY_MS 2000u   // reset button held this long starts the launcher
 
+// The hotkey on the USB keyboard (#12): Alt + F12, which U1501 finds in the
+// keyboard's reports (firmware/cia/launch_hotkey.h) and keeps in bit 0 of
+// its link register EVENTS until it is cleared by writing a 1 (c64link.h,
+// #229). The same numbers as LINK_ADDR_U1501, LINK_REG_EVENTS and
+// LINK_EVENT_HOTKEY there.
+#define LAUNCH_KEYS_ADDR 0x41u
+#define LAUNCH_KEYS_REG_EVENTS 0x09u
+#define LAUNCH_KEYS_EVENT_HOTKEY 0x01u
+
 // The launcher's mailbox (firmware/launcher/mailbox.inc). launch.c checks
 // these against the generated launcher.h where it is included.
 #define LAUNCH_MB_REQ 0xCF00u
@@ -128,6 +137,7 @@ typedef struct {
     const char *(*tape_insert)(void *ctx, const char *path);
     const char *(*tape_play)(void *ctx);
     uint32_t keys_ms;        // longest wait for the C64 to take a typed LOAD (3000)
+    uint32_t keys_poll_ms;   // polls of U1501's EVENTS for the USB keyboard's hotkey (50; 0: none)
 } launch_config_t;
 
 typedef struct {
@@ -170,6 +180,11 @@ typedef struct {
     // The hotkey
     bool held, fired;
     uint32_t t_held;
+    // The USB keyboard's hotkey (U1501's EVENTS)
+    uint32_t t_keys;         // last poll
+    bool keys_clearing;      // the bit read last belongs to a press already taken
+    uint32_t usb_hotkeys;    // presses taken
+    uint32_t keys_errors;    // polls or clears that failed on the link
 } launch_t;
 
 void launch_default_config(launch_config_t *cfg);
@@ -193,6 +208,12 @@ bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_onl
 // LAUNCH_HOTKEY_MS starts the launcher (#97). The press itself already
 // gave a soft reset (#88), which the launcher's own reset follows.
 void launch_button(launch_t *l, bool held, uint32_t now_ms);
+// The USB keyboard's hotkey is polled by launch_step(): every keys_poll_ms
+// while the start-up is in `running`, EVENTS of U1501 is read; a set
+// hotkey bit starts the launcher (as the button does) and is cleared. A
+// firmware without the register reads 0xFF and is left alone; a build
+// without the USB host always reads 0. A U1501 that does not answer (a
+// build with LINK=0, no chip, or in reset) only counts in keys_errors.
 
 // Splits `<image> <file>` (the arguments of run and load) after the first
 // .d64 or .t64 that a space follows: line then ends after the image, and
