@@ -5,12 +5,14 @@
 # Builds, and optionally uploads, one of the firmware sketches with arduino-cli
 # and the arduino-pico core.
 #
-#   firmware/build.sh u1401|exerciser|cia1|cia2          compile
-#   firmware/build.sh u1401|exerciser|cia1|cia2 <port>   compile and upload, for
-#                                                        example /dev/ttyACM0
+#   firmware/build.sh <sketch>          compile
+#   firmware/build.sh <sketch> <port>   compile and upload, for example
+#                                       /dev/ttyACM0
 #
+# <sketch> is u1401, exerciser, cia1, cia2 or clocksynth.
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
-# or U1601 (#182).
+# or U1601 (#182). clocksynth builds the example of the Compact64Clock
+# library, which programs the clock synthesizer (#156).
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -69,8 +71,13 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         unit=${1#cia}
         ;;
+    clocksynth)
+        # Example of the clock synthesizer library (#156), for the supervisor.
+        sketch=$here/libraries/Compact64Clock/examples/clocksynth
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2 [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth [port]" >&2
         exit 2
         ;;
 esac
@@ -120,6 +127,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --build-path "$out/build" \
     --library "$here/libraries/Compact64Bus" \
     --library "$here/libraries/Compact64Cia" \
+    --library "$here/libraries/Compact64Clock" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then
