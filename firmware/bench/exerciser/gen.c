@@ -59,7 +59,7 @@ const ex_param_ref_t ex_param_refs[] = {
     W(release, K_C_RELEASE), W(readback, K_C_READBACK), W(cacc, K_B_CACC),
     P(cia_w_idle), P(cia_w_read), P(cia_w_write), P(cia_ports), P(cia_settle), P(cia_tod), P(cia_flag),
     P(cia_serial), P(cia_cnt), P(cia_model), P(cia_cpu), P(cia_cpu_pct), P(cia_rdy), P(cia_poll), P(cia_poll_serial), P(cia_poll_min), P(cia_unit),
-    P(cia_keys_lo), P(cia_keys_hi), P(cia_pins), P(cia_pin_at), P(cia_pin_setup), P(cia_drive), P(cia_bus_ns),
+    P(cia_keys_lo), P(cia_keys_hi), P(cia_pins), P(cia_pin_at), P(cia_pin_setup), P(cia_drive), P(cia_bus_ns), P(cia_cs_at), P(cia_cs_off),
 };
 const unsigned ex_param_count = sizeof(ex_param_refs) / sizeof(ex_param_refs[0]);
 
@@ -120,6 +120,12 @@ void ex_params_default_pal(void) {
     ex_params.cia_pin_setup = 300;
     ex_params.cia_drive = 0;
     ex_params.cia_bus_ns = 1000;
+    // The board's worst case (hardware/main-board/bus-timing.md, #247): the
+    // 6510's address 95 ns after PHI2 rises, ~CS 114 ns after it through
+    // U304 and U301, and ~CS high again when AEC falls, up to 14 ns before
+    // PHI2 falls.
+    ex_params.cia_cs_at = 114;
+    ex_params.cia_cs_off = -14;
 }
 
 // NTSC (8562, 1.023 MHz).
