@@ -18,6 +18,7 @@ contains the Pico SDK.
 | `bench/ice40-loader/` | Bench sketch that loads `u301.bin` into the iCE40 test board (#225) with that library, see [bench/README.md](bench/README.md#ice40-loader) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `libraries/Compact64Tape/` | The supervisor's virtual Datasette (#101): plays `.tap` images into the cassette port, see [Virtual Datasette](#virtual-datasette); host tests in [`tools/tape`](../tools/tape/README.md) |
+| `libraries/Compact64SdUsb/` | The SD card as a USB drive for a PC (#96), next to the USB serial console, see [SD card as a USB drive](#sd-card-as-a-usb-drive) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
@@ -113,6 +114,8 @@ build, or a local build with the tool versions and the commit of
 and tools give the same ID.
 `libraries/Compact64Cia`, `libraries/Compact64Clock`,
 `libraries/Compact64Sd` and `libraries/Compact64Tape` into the `libraries`
+`libraries/Compact64Cia`, `libraries/Compact64Clock`,
+`libraries/Compact64Sd` and `libraries/Compact64SdUsb` into the `libraries`
 folder of your sketchbook. For an RP2354B board select "Generic RP2350" with
 chip variant RP2350B and 2 MB flash; then the CPU speed above, and open the
 sketch.
@@ -218,8 +221,62 @@ yet.
   uses `c64sd_lock_try()` and comes back later, or leaves the card work
   (mounting an image) to core 0. With long file names FatFs needs about
   1.1 KB of stack per call.
-- **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
-  and `.g64`, and the status indicator (#55).
+- **Not yet:** writing images, `.d71`, `.d81` and `.g64`, and the status
+  indicator (#55).
+
+### SD card as a USB drive
+
+On the supervisor's USB-C port the card is also a USB drive for a PC, next
+to the USB serial console (a composite device). The handover is in
+`c64msc.h` (Compact64Sd, plain C, host-tested); the USB side, TinyUSB's mass
+storage class, is in `libraries/Compact64SdUsb`, with the example
+`examples/usbdisk` (`build.sh usbdisk`). None of it has run on hardware yet.
+
+- **One owner at a time:** the card is either mounted by the firmware
+  (FatFs, and everything that reads it: the virtual drive, the Datasette,
+  ROM images) or the PC's, never both. A new card always goes to the
+  firmware first, which reads `/compact64.ini`.
+- **To the PC:** when a PC is attached (`VBUS_DET` on GPIO13 high and the
+  device configured) and the firmware allows it, the library calls the
+  firmware's release hook: pause what uses the card, close files,
+  `f_unmount`. The hook may answer "not yet"; the PC sees no medium until
+  it is done, then a new one.
+- **Back to the firmware:** at once when the PC ejects the drive or is
+  unplugged; when the firmware withdraws it (`c64msc_allow(false)`, for
+  example when the C64 is switched on, as the issue suggests), once the PC
+  allows medium removal and has not read or written for 1 s. A PC that
+  keeps the volume mounted (Linux prevents removal then, because it keeps
+  file system data in its cache) keeps the card, and `c64msc_pc_holds()`
+  tells the firmware to ask the user to eject it on the PC.
+  `c64msc_take_back()` takes it at once, like pulling a USB stick, for an
+  explicit user action only. Everything the PC wrote is on the card
+  before the acquire hook mounts it again. A PC that is still attached
+  after ejecting gets the drive again only after it is plugged in again
+  or loads it.
+- **Speed:** the PC's reads go through a read-ahead cache of 8 blocks (one
+  CMD18), its writes through a buffer of 8 blocks (one CMD25), written out
+  at the end of every write command. On the card side 1 MB takes about
+  0.35 s at 25 MHz, more than USB full speed carries (about 1 MB/s).
+- **Timing:** the card work for the PC runs in the USB task on core 0, an
+  interrupt that `c64msc_usb_begin()` sets to the lowest priority. While
+  the PC reads or writes, core 0's main loop can wait for one card command:
+  a few ms, up to 500 ms when the card is busy with its own housekeeping.
+  Interrupts at the default priority still run, so the supervisor (#48)
+  keeps anything with a deadline (rail checks, the reset button, power
+  loss) in an interrupt or on core 1.
+- **Both cores:** the release hook takes the SD card lock with
+  `c64sd_lock_try()` and answers "not yet" while the other core holds it;
+  the acquire hook mounts under the lock.
+- **USB stack:** Arduino-Pico's own (the default "Pico SDK" stack, and its
+  MSC class, as its FatFSUSB library uses it) is what the pipeline builds:
+  it needs no change of the supervisor's board options, and keeps `Serial`
+  as it is. The library also works with "Adafruit TinyUSB"
+  (`build.sh usbdisk-adafruit`), but that stack's own sources compile with
+  warnings, which the pipeline does not accept.
+- **Supervisor:** `c64msc_card()` on card detect events, `c64msc_host()`
+  with `c64msc_usb_attached()`, `c64msc_allow()` with its policy, and
+  `c64msc_poll()` in the main loop; the release and acquire hooks pause and
+  resume its features (`c64msc_usb.h`).
 
 ## Virtual Datasette
 
@@ -312,6 +369,9 @@ fails instead. It:
   (`datasette`), which are not published, at 150 MHz, each for the RP2354B
   board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
   compiler warning;
+  (`clocksynth`) and the SD card (`sdcard` and `usbdisk`), which are not
+  published, at 150 MHz, each for the RP2354B board and the WeAct board, with
+  `CLEAN=1 build.sh`, and fails on any compiler warning;
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example

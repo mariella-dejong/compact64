@@ -1685,6 +1685,9 @@ programs, disk images (`.d64`) and tape images (`.t64`, `.tap`) for the C64
   "card in" and debounces it for 50 ms; check the polarity on the
   prototype, it is one setting (`C64SD_DET_CARD_LEVEL`). Also check the
   `CLK` edges through R1316 at 25 MHz.
+- **USB drive (#96):** `Compact64SdUsb` offers the card to a PC on J1301
+  while the firmware does not use it, and takes `VBUS_DET` (GPIO13) high
+  together with the USB configuration as "PC attached".
 
 | Pin | Name | Net | U1301 |
 | --- | ---- | --- | ----- |
