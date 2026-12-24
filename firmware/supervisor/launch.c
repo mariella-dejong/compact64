@@ -139,6 +139,14 @@ static const char *mode_name(ul_mode_t m) {
 
 // ---- Run flow ------------------------------------------------------------------
 
+// The next session number, never 0 (U1401's at power-up).
+static uint8_t next_session(launch_t *l) {
+    if (!++l->session) {
+        l->session = 1;
+    }
+    return l->session;
+}
+
 static bool begin_run(launch_t *l, uint32_t now) {
     if (l->len < 3) {
         set_error(l, "EMPTY FILE");
@@ -151,7 +159,7 @@ static bool begin_run(launch_t *l, uint32_t now) {
         l->failures++;
         return false;
     }
-    l->session = (uint8_t)(l->session + 1u ? l->session + 1u : 1u);
+    (void)next_session(l);
     l->error_text[0] = '\0';
     l->seen_reset = false;
     l->runs++;
@@ -261,8 +269,36 @@ static const char *img_text(c64img_status_t s, FRESULT fres) {
     }
 }
 
+static void keepalive(launch_t *l) {
+    if (l->cfg.keepalive) {
+        l->cfg.keepalive(l->cfg.ctx);
+    }
+}
+
 static bool lock(launch_t *l) {
-    return c64sd_lock_wait(l->cfg.lock_ms);
+    keepalive(l);
+    const bool ok = c64sd_lock_wait(l->cfg.lock_ms);
+    keepalive(l);
+    return ok;
+}
+
+// After card work, with the lock still held and the files closed: a disk
+// error may mean that another card is in the slot, so the card is started
+// again at its next use.
+static void check_card(launch_t *l, FRESULT r) {
+    if ((r == FR_DISK_ERR || r == FR_NOT_READY) && l->cfg.card_failed) {
+        logf_(l, "launch card error, it is started again at the next use");
+        l->cfg.card_failed(l->cfg.ctx);
+    }
+}
+
+static uint32_t card_generation(launch_t *l) {
+    return l->cfg.card_generation ? l->cfg.card_generation(l->cfg.ctx) : 0;
+}
+
+// entries[] is there, and from the card that is in now.
+static bool listing_valid(launch_t *l) {
+    return l->listed && l->listed_gen == card_generation(l);
 }
 
 // path + "/" + name into out. False if it does not fit.
@@ -346,13 +382,17 @@ static bool add_file(void *ctx, const c64img_file_t *f) {
 // Fills entries[] for path and image if they are not there yet. NULL, or
 // the text of the error. Holds the card's lock throughout.
 static const char *list(launch_t *l) {
-    if (l->listed) {
+    if (listing_valid(l)) {
         return NULL;
     }
+    l->listed = false;
+    l->shown = false;
+    l->place_bad = false;
     if (!lock(l)) {
         return "CARD BUSY";
     }
     const char *err = NULL;
+    FRESULT disk = FR_OK;
     l->count = 0;
     l->truncated = false;
     const FRESULT m = l->cfg.mount ? l->cfg.mount(l->cfg.ctx) : FR_OK;
@@ -373,6 +413,7 @@ static const char *list(launch_t *l) {
             }
             if (s != C64IMG_OK) {
                 err = img_text(s, l->img.fres);
+                disk = l->img.fres;
             }
             c64media_image_close(&l->img);
         }
@@ -381,8 +422,8 @@ static const char *list(launch_t *l) {
         if (r == FR_OK) {
             c64media_entry_t e;
             while (c64media_dir_next(&l->dir, &e, &r)) {
-                if (l->cfg.keepalive && l->count % 32u == 0) {
-                    l->cfg.keepalive(l->cfg.ctx);
+                if (l->count % 32u == 0) {
+                    keepalive(l);
                 }
                 if (strlen(e.name) >= LAUNCH_NAME_MAX) {
                     logf_(l, "launch name too long, left out: %.40s...", e.name);
@@ -402,9 +443,15 @@ static const char *list(launch_t *l) {
         }
         if (r != FR_OK) {
             err = fresult_text(r);
+            disk = r;
         } else {
             qsort(l->entries, l->count, sizeof(l->entries[0]), entry_cmp);
         }
+    }
+    l->listed_gen = card_generation(l);
+    l->place_bad = err && m == FR_OK && disk != FR_DISK_ERR && disk != FR_NOT_READY && disk != FR_TIMEOUT;
+    if (m == FR_OK) {
+        check_card(l, disk);
     }
     c64sd_unlock();
     if (err) {
@@ -437,6 +484,7 @@ static const char *read_entry(launch_t *l, unsigned n) {
         return "CARD BUSY";
     }
     const char *err = NULL;
+    FRESULT disk = FR_OK;
     char full[LAUNCH_PATH_MAX];
     if (!join(full, sizeof(full), l->path, l->image[0] ? l->image : e->u.name)) {
         err = "PATH TOO LONG";
@@ -446,6 +494,7 @@ static const char *read_entry(launch_t *l, unsigned n) {
         l->len = len;
         if (r != FR_OK) {
             err = fresult_text(r);
+            disk = r;
         }
     } else {
         c64img_status_t s = c64media_image_open(&l->img, full);
@@ -456,9 +505,11 @@ static const char *read_entry(launch_t *l, unsigned n) {
         }
         if (s != C64IMG_OK) {
             err = img_text(s, l->img.fres);
+            disk = l->img.fres;
         }
         c64media_image_close(&l->img);
     }
+    check_card(l, disk);
     c64sd_unlock();
     return err;
 }
@@ -550,21 +601,20 @@ static void page(launch_t *l, uint32_t first) {
 }
 
 // Writes rsp to the C64 (from offset `from` to `to`), then RSP_SEQ = seq.
-static void answer(launch_t *l, uint8_t seq, unsigned from, unsigned to) {
+static bool answer(launch_t *l, uint8_t seq, unsigned from, unsigned to) {
     ul_status_t st;
-    l->session = (uint8_t)(l->session + 1u ? l->session + 1u : 1u);
-    ul_result_t r = ul_write_raw(l->cfg.link, l->session, (uint16_t)(LAUNCH_MB_RSP + from), l->rsp + from, to - from,
-                                 &st);
+    ul_result_t r = ul_write_raw(l->cfg.link, next_session(l), (uint16_t)(LAUNCH_MB_RSP + from), l->rsp + from,
+                                 to - from, &st);
     if (r == UL_OK) {
         l->rsp[RSP_SEQ] = seq;
-        l->session = (uint8_t)(l->session + 1u ? l->session + 1u : 1u);
-        r = ul_write_raw(l->cfg.link, l->session, LAUNCH_MB_RSP + RSP_SEQ, &l->rsp[RSP_SEQ], 1, &st);
+        r = ul_write_raw(l->cfg.link, next_session(l), LAUNCH_MB_RSP + RSP_SEQ, &l->rsp[RSP_SEQ], 1, &st);
     }
     if (r != UL_OK) {
         // The launcher times out and asks again (F1).
         logf_(l, "launch answer failed result=%s state=%u error=%s", ul_result_name(r), st.state,
               ul_error_name(st.error));
     }
+    return r == UL_OK;
 }
 
 // An error answer: RSP_STATUS and RSP_TEXT; the page fields stay.
@@ -573,12 +623,12 @@ static void answer_error(launch_t *l, uint8_t seq, const char *text) {
     logf_(l, "launch request error \"%s\"", l->error_text);
     l->rsp[RSP_STATUS] = STATUS_ERROR;
     launch_petscii(l->rsp + RSP_TEXT, l->error_text, LAUNCH_TEXT_LEN);
-    answer(l, seq, RSP_STATUS, RSP_ENTRIES);
+    (void)answer(l, seq, RSP_STATUS, RSP_ENTRIES);
 }
 
 static void answer_page(launch_t *l, uint8_t seq, uint32_t first) {
     page(l, first);
-    answer(l, seq, RSP_STATUS, LAUNCH_RSP_SIZE);
+    l->shown = answer(l, seq, RSP_STATUS, LAUNCH_RSP_SIZE);
 }
 
 static int find_entry(const launch_t *l, const char *name, uint8_t kind) {
@@ -603,10 +653,31 @@ static void request(launch_t *l, const uint8_t *req, uint32_t now) {
         return;
     }
     const char *err = list(l);
+    if (err && l->place_bad && (l->image[0] || strcmp(l->path, "/"))) {
+        // The folder or image is not on this card (any more): the root.
+        logf_(l, "launch %s: \"%s\", back to the root", l->path, err);
+        strcpy(l->path, "/");
+        l->image[0] = '\0';
+        l->select = 0;
+        err = list(l);
+    }
     if (err) {
         // A card that came back later is listed again at the next request.
         answer_error(l, seq, err);
         return;
+    }
+    if (!l->shown) {
+        if (l->select >= l->count) {
+            l->select = 0;
+        }
+        if (cmd == CMD_OPEN || cmd == CMD_RUN || cmd == CMD_LOAD) {
+            // The launcher shows a listing that is gone (another card, or an
+            // answer that did not arrive); the same index can be another
+            // program now. Send what is there instead.
+            logf_(l, "launch request for an old page, the new one is sent instead");
+            answer_page(l, seq, l->select / LAUNCH_PAGE * LAUNCH_PAGE);
+            return;
+        }
     }
     switch (cmd) {
     case CMD_LIST:
@@ -641,13 +712,14 @@ static void request(launch_t *l, const uint8_t *req, uint32_t now) {
         } else {
             strcpy(l->image, e->u.name);
         }
+        const uint32_t gen = l->listed_gen;
         l->listed = false;
         err = list(l);
         if (err) {
             strcpy(l->path, path);
             strcpy(l->image, image);
             l->listed = false;
-            (void)list(l);
+            l->shown = !list(l) && l->listed_gen == gen;  // the page it still shows
             answer_error(l, seq, err);
             break;
         }
@@ -766,6 +838,9 @@ static void serve(launch_t *l, uint32_t now) {
     if (l->served && req[REQ_SEQ] == l->last_req) {
         return;
     }
+    if (!req[REQ_CMD]) {
+        return;  // the launcher is starting: its magic is there, its first request is not
+    }
     request(l, req, now);
 }
 
@@ -846,8 +921,26 @@ void launch_step(launch_t *l, uint32_t now) {
     }
 }
 
+const char *launch_split_image(char *line) {
+    for (char *p = line; (p = strchr(p, '.')) != NULL; p++) {
+        // name_cmp() ignores case.
+        char ext[5];
+        snprintf(ext, sizeof(ext), "%.4s", p);
+        if (p[strlen(ext)] == ' ' && (!name_cmp(ext, ".d64") || !name_cmp(ext, ".t64"))) {
+            p[4] = '\0';
+            return p + 5;
+        }
+    }
+    return NULL;
+}
+
 bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load_only, uint32_t now_ms) {
     if (l->state != LAUNCH_IDLE && l->state != LAUNCH_SERVE) {
+        return false;
+    }
+    const c64media_kind_t kind = c64media_kind(path);
+    if ((kind == C64MEDIA_D64 || kind == C64MEDIA_T64) && (!inner || !inner[0])) {
+        set_error(l, "NAME A FILE IN THE IMAGE");
         return false;
     }
     if (!lock(l)) {
@@ -855,6 +948,7 @@ bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load
         return false;
     }
     const char *err = NULL;
+    FRESULT disk = FR_OK;
     const FRESULT m = l->cfg.mount ? l->cfg.mount(l->cfg.ctx) : FR_OK;
     uint32_t len = 0;
     if (m != FR_OK) {
@@ -863,6 +957,7 @@ bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load
         const FRESULT r = c64media_read_file(path, l->buf, sizeof(l->buf), &len);
         if (r != FR_OK) {
             err = fresult_text(r);
+            disk = r;
         }
     } else {
         c64img_status_t s = c64media_image_open(&l->img, path);
@@ -890,8 +985,12 @@ bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load
         }
         if (s != C64IMG_OK) {
             err = img_text(s, l->img.fres);
+            disk = l->img.fres;
         }
         c64media_image_close(&l->img);
+    }
+    if (m == FR_OK) {
+        check_card(l, disk);
     }
     c64sd_unlock();
     if (err) {
