@@ -651,11 +651,21 @@ watcher: `cia_bus_watch_ports()` calls a hook every millisecond
 `PHI2`. The
 hook looks at the NVIC's pending bit of the USB interrupt and, when it is
 set, calls TinyUSB's interrupt handler and then its task itself, with
-interrupts still held. It also runs the task for a second after the stack
+interrupts still held. The interrupt itself stays off, also while `PHI2`
+stands still, so that a panic in TinyUSB can be caught (below). It also runs the task for a second after the stack
 last had work, because an enumeration has timed steps without an interrupt;
 that includes work that began while `PHI2` stood still. The controller polls a keyboard's interrupt
 endpoint and retries its NAKs in hardware, so the CPU only works on attach,
 the enumeration and each report.
+
+A panic or a failed assert in TinyUSB ends in `usb_host.cpp` instead of
+stopping the firmware: the host starts again (see
+[firmware/README.md](../README.md), USB errors). `usb error` tests this: it
+makes the controller raise a data sequence error, which TinyUSB answers with
+`panic()`. The two calls of the hook that take the stack down and bring it up
+again are the longest ones; `work_max` shows how long core 0 was away from the
+port pins. The WeAct board cannot switch its port's power, so a keyboard there
+probably needs to be unplugged and plugged in after it.
 
 The keys of the reports go to the matrix (#12, `cia/usb_keys.c`). The report
 only notes them. The hook's next call works out the matrix word, and 40 calls
@@ -691,7 +701,8 @@ keyboard's reports), `usb rekey US` (sets the matrix up again every US
 microseconds with the same keys, so with all the work of a change but no
 effect on the batches; 0 stops it), `usb report INSTANCE HEX` (a boot
 protocol report, 8 bytes, as if a keyboard had sent it; the host stack is not
-involved), `usb unplug INSTANCE` (that keyboard goes away), `usb clear`, `usb
+involved), `usb unplug INSTANCE` (that keyboard goes away), `usb error` (a data sequence
+error in the host stack), `usb clear`, `usb
 time` (clocks of the hook and of TinyUSB's calls with nothing to do). For
 example, `dut usb report 0 0000040000000000` presses A, and `dut keys` then
 prints `0000000000000400`.

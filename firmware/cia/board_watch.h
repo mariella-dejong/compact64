@@ -27,7 +27,7 @@
 static inline void board_watch(const cia_board_t *b, uint32_t run_us) {
     static uint32_t passes, since;
     static bool looking;
-    if (usb_host_running()) {
+    if (usb_host_running() || usb_host_failed()) {
         cia_bus_watch_ports(b, PHI2_LOOK_US, run_us);
         return;
     }
