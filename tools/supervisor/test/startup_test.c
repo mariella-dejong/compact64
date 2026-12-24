@@ -410,6 +410,10 @@ static void test_held_without_u301(void) {
     run(1000);
     CHECK(sv.state == SV_HELD, "stays held: %s", sv_state_name(sv.state));
     CHECK(b.out[SV_OUT_POWER_ON] && b.clocks_on, "rails and clocks on");
+    const unsigned t0 = b.toggles[SV_OUT_HEARTBEAT];
+    run(2000);
+    const unsigned n = b.toggles[SV_OUT_HEARTBEAT] - t0;
+    CHECK(n == 20, "heartbeat at 5 Hz while it waits: %u toggles in 2 s", n);
     CHECK(b.out[SV_OUT_RESET_HOLD], "~RESET held");
     CHECK(b.first_high[SV_OUT_PLA_ENABLE] == NEVER, "PLA_ENABLE never high");
 }

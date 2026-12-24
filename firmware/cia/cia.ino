@@ -364,6 +364,10 @@ void loop() {
             link_set_status(LINK_STATUS_READY, true);
             told = true;
         }
+        // The watcher returns when the bus loop makes no more passes.
+        if (c64_core1_faulted) {
+            link_set_status(LINK_STATUS_READY, false);
+        }
 #endif
         cia_bus_watch_ports(&board, 100000, watch_run_us);
         waiting_beat();

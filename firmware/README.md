@@ -194,8 +194,11 @@ and D1603; main board README, Heartbeat LEDs), with the same patterns (#132,
 - **Fault handler** (`c64fault.h`): a HardFault or the SDK's `panic()`, on
   either core. Only the core that faulted stops. If that is core 0, core 1
   goes on serving the bus, so the C64 may still run, without the I2C link,
-  the port pins of the CIAs and U1401's driver gate. The `fault` command
-  over the console provokes one on core 0.
+  the port pins of the CIAs and U1401's driver gate. The controller then no
+  longer answers on the I2C bus, but the others still do: the handler puts
+  the I2C block into reset, as it would hold SCL low otherwise. If it is
+  core 1, the bus loop has stopped, and core 0 takes back the ready bit on
+  the link. The `fault` command over the console provokes one on core 0.
 
 ## Debug probe and OpenOCD
 

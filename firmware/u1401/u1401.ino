@@ -397,6 +397,9 @@ void loop() {
         }
         board_poll();
 #if U1401_LINK
+        if (c64_core1_faulted) {
+            link_set_status(LINK_STATUS_READY, false);  // the bus loop has stopped
+        }
         u1401_clear_poll(&clear_request, millis(), power_on_ram);
 #endif
     }

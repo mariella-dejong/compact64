@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Compact 64 contributors
 #
 # Host tests of U1401's board build (#258): the driver gate, the ROM image
-# script, the check of the ROM images for the supervisor (#52), and its request
-# to clear the RAM (#88). `make -C tools/u1401/test` builds and runs them.
+# script, the check of the ROM images for the supervisor (#52), its request to
+# clear the RAM (#88), and the fault handler of all three controllers (#132).
+# `make -C tools/u1401/test` builds and runs them.
 
 FW := ../../../firmware/u1401
 CC ?= cc
@@ -13,10 +14,11 @@ CFLAGS += -std=c11 -Wall -Wextra -Werror -I$(FW) -I$(LIBS)/Compact64Bus/src -I$(
 OUT := build
 
 .PHONY: test clean
-test: $(OUT)/test_gate $(OUT)/test_roms $(OUT)/test_clear
+test: $(OUT)/test_gate $(OUT)/test_roms $(OUT)/test_clear $(OUT)/test_fault
 	$(OUT)/test_gate
 	$(OUT)/test_roms
 	$(OUT)/test_clear
+	$(OUT)/test_fault
 	python3 -I test_rom_image.py $(FW)/rom_image.py $(OUT)/rom
 
 $(OUT)/test_gate: test_gate.c $(FW)/gate.c $(FW)/gate.h
@@ -30,6 +32,10 @@ $(OUT)/test_roms: test_roms.c $(FW)/roms.c $(FW)/roms.h $(LIBS)/Compact64Link/sr
 $(OUT)/test_clear: test_clear.c $(FW)/clear.c $(FW)/clear.h $(LIBS)/Compact64Link/src/c64link.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ test_clear.c $(FW)/clear.c
+
+$(OUT)/test_fault: test_fault.cpp stubs/sim.h $(LIBS)/Compact64Bus/src/c64fault.h
+	@mkdir -p $(OUT)
+	$(CXX) -std=c++17 -O2 -g -Wall -Wextra -Werror -Istubs -I$(LIBS)/Compact64Bus/src -o $@ test_fault.cpp
 
 clean:
 	rm -rf $(OUT)
