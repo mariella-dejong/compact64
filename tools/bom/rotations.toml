@@ -1,0 +1,59 @@
+# JLCPCB placement rotation corrections for the footprints on the main
+# board (audit.py, check T). The angle is added to KiCad's rotation in the
+# position file. The values are the ones the community tools for KiCad and
+# JLCPCB use (JLCKicadTools' cpl_rotations_db.csv and the
+# kicad-jlcpcb-tools plugin); they are not from JLCPCB. Always check the
+# placement preview after uploading. The first matching pattern wins, so
+# the longer patterns come first.
+
+[[rotation]]
+pattern = "^SOT-23-5"
+degrees = -90
+note = "same rule as SOT-23 in the community tools; check pin 1 in the preview"
+
+[[rotation]]
+pattern = "^SOT-23-6"
+degrees = -90
+note = "same rule as SOT-23 in the community tools; check pin 1 in the preview"
+
+[[rotation]]
+pattern = "^SOT-23"
+degrees = -90
+
+[[rotation]]
+pattern = "^TSOT-23"
+degrees = 180
+
+[[rotation]]
+pattern = "^SOT-89"
+degrees = 180
+
+[[rotation]]
+pattern = "^SOIC-"
+degrees = 270
+
+[[rotation]]
+pattern = "^TSSOP-"
+degrees = 270
+
+[[rotation]]
+pattern = "^TQFP-"
+degrees = 270
+
+[[rotation]]
+pattern = "^USON-10"
+degrees = 270
+
+[[rotation]]
+pattern = "^CP_Elec_6.3x7.7"
+degrees = 180
+
+[[rotation]]
+pattern = "^CP_Elec_"
+degrees = "?"
+note = "this size is not in the community list; polarized, check the preview"
+
+[[rotation]]
+pattern = "^(QFN|DHVQFN|WSON|MSOP|Texas_VQFN|Crystal_SMD|TO-252|D_SMA|D_SOD|USB_C|microSD|L_Abracon)"
+degrees = "?"
+note = "no rule known; check pin 1, the polarity or the orientation in the preview"
