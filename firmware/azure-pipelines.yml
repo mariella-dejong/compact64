@@ -9,8 +9,9 @@
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
 #                        generated register header matches the README
-#   (not published)      the example of the SD card library Compact64Sd
-#                        (#96), built so that the library compiles
+#   (not published)      the examples of the SD card libraries Compact64Sd
+#                        and Compact64SdUsb (#96), built so that the
+#                        libraries compile
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
@@ -172,7 +173,8 @@ stages:
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
                       clocksynth:rp2354b: clocksynth:weact:
-                      sdcard:rp2354b: sdcard:weact:)
+                      sdcard:rp2354b: sdcard:weact:
+                      usbdisk:rp2354b: usbdisk:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
