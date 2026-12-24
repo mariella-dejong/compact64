@@ -27,6 +27,15 @@
 // From then on cia_bus_watch_ports() serves it, also while PHI2 runs.
 void usb_host_start(void);
 bool usb_host_running(void);
+// Core 0, from the watcher's hook (cia_bus_watch_hook, every 1 ms): serves
+// the controller and the stack when they have work. In SCRATCH_Y.
+#ifdef __cplusplus
+extern "C" {
+#endif
+void usb_host_hook(void);
+#ifdef __cplusplus
+}
+#endif
 // Core 0, from loop(), while the bus stands still: the host stack's task.
 void usb_host_task(void);
 // Bench: core 0 also stays away from the pins for `clocks` clocks in every
