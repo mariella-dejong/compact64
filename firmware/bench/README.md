@@ -324,7 +324,7 @@ batch ends with a reset, so that the controller has let go before the
 exerciser drives the lines.
 
 **Port lines that change (#184):** with `cia_pins` above 0, the port lines
-on GPIO32 to GPIO39 (CIA 1: PA0, PA2, PA4 and PB0 to PB4; CIA 2: PB5 to
+on GPIO32 to GPIO39 (CIA 1: PA0, PA1, PA4 and PB0 to PB4; CIA 2: PB5 to
 PB7 and the serial bus inputs PA6 and PA7) do not keep their pulls for the
 whole batch. In `cia_pins` percent of the cycles the exerciser pulls one of
 them low or lets it go, `cia_pin_at` ns before `PHI2` rises, or at a random
