@@ -156,6 +156,16 @@ void tuh_task_ext(uint32_t, bool) {
     }
 }
 
+// The matrix, always ready: keyboard.cpp tests it.
+static uint64_t matrix_keys;
+bool board_keys_ready(void) { return true; }
+bool board_keys_begin(uint64_t keys) {
+    matrix_keys = keys;
+    return true;
+}
+bool board_keys_step(void) { return true; }
+uint64_t board_keys(void) { return matrix_keys; }
+
 // ---- RESTORE ------------------------------------------------------------------
 
 // The pin that board_restore.c drives: ~NMI, low from us or from elsewhere.
@@ -385,9 +395,10 @@ static void test_restore(void) {
     nmi_check(1, "the next keyboard's press");
 
     // Two keyboards: a report of one does not end the press on the other.
+    tuh_hid_mount_cb(1, 1, nullptr, 0);
     report(0, PAGE_UP, 0, 5000);
     report(1, KEY_A, 0, 5000);
-    report(0, PAGE_UP, 0, 5000);
+    report(0, PAGE_UP, 0, 50000);  // A reaches the matrix, and may go again
     nmi_check(1, "two keyboards");
     report(1, PAGE_UP, 0, 5000);
     nmi_check(1, "the key on the other keyboard");
