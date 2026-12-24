@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// See controllers.h.
+
+#include "controllers.h"
+
+#include <c64link.h>
+#include <c64versions.h>
+#include <stdio.h>
+
+const ct_unit_t ct_units[] = {
+    {"u1401", SV_RUN_U1401, LINK_ADDR_U1401, LINK_UNIT_U1401, U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
+    {"cia1", SV_RUN_CIA1, LINK_ADDR_U1501, LINK_UNIT_U1501, CIA_VERSION_MAJOR, CIA_VERSION_MINOR},
+    {"cia2", SV_RUN_CIA2, LINK_ADDR_U1601, LINK_UNIT_U1601, CIA_VERSION_MAJOR, CIA_VERSION_MINOR},
+};
+#define UNITS (sizeof(ct_units) / sizeof(ct_units[0]))
+const unsigned ct_unit_count = UNITS;
+
+typedef enum { NO_ANSWER, WRONG_ID, WRONG_UNIT, NOT_READY, READY } answer_t;
+
+static const char *const answers[] = {
+    [NO_ANSWER] = "no answer",
+    [WRONG_ID] = "not a Compact 64 controller",
+    [WRONG_UNIT] = "firmware of another controller",
+    [NOT_READY] = "starting",
+    [READY] = "ready",
+};
+
+// ID to STATUS in one transfer. Not ERROR after it: a read clears that.
+#define HEAD (LINK_REG_STATUS + 1u)
+
+static answer_t ask(const ct_link_t *l, const ct_unit_t *u) {
+    uint8_t r[HEAD];
+    if (l->read(u->addr, LINK_REG_ID, r, sizeof(r)) < 0) {
+        return NO_ANSWER;
+    }
+    if (r[LINK_REG_ID] != LINK_ID) {
+        return WRONG_ID;
+    }
+    if (r[LINK_REG_UNIT] != u->unit) {
+        return WRONG_UNIT;
+    }
+    return r[LINK_REG_STATUS] & LINK_STATUS_READY ? READY : NOT_READY;
+}
+
+sv_result_t ct_ready(const ct_link_t *l, uint8_t run, uint32_t now_ms, unsigned *which) {
+    static answer_t last[UNITS];
+    static uint32_t t_last;
+    static uint8_t last_run;
+    static unsigned last_which;
+    static bool waiting;
+
+    if (waiting && run == last_run && now_ms - t_last < CT_POLL_MS) {
+        *which = last_which;
+        return SV_PENDING;
+    }
+    t_last = now_ms;
+    last_run = run;
+    *which = 0;
+    for (unsigned i = 0; i < UNITS; i++) {
+        if (!(run & ct_units[i].run)) {
+            continue;
+        }
+        const answer_t a = ask(l, &ct_units[i]);
+        if (a != last[i]) {
+            char line[80];
+            snprintf(line, sizeof(line), "controllers: %s %s", ct_units[i].name, answers[a]);
+            l->log(line);
+            last[i] = a;
+        }
+        if (a != READY && *which == 0) {
+            *which = i + 1;
+        }
+    }
+    last_which = *which;
+    waiting = *which != 0;
+    return waiting ? SV_PENDING : SV_PASS;
+}
+
+static bool version_ok(const ct_link_t *l, const ct_unit_t *u) {
+    char line[112];
+    uint8_t r[LINK_REG_PROTOCOL + 1];
+    bool answered = false;
+    for (unsigned n = 0; n < CT_VERSION_TRIES && !answered; n++) {
+        answered = l->read(u->addr, LINK_REG_ID, r, sizeof(r)) >= 0 && r[LINK_REG_ID] == LINK_ID;
+    }
+    if (!answered) {
+        snprintf(line, sizeof(line), "controllers: %s does not answer the version check", u->name);
+        l->log(line);
+        return false;
+    }
+    const uint8_t major = r[LINK_REG_VERSION], minor = r[LINK_REG_MINOR], protocol = r[LINK_REG_PROTOCOL];
+    const bool ok = protocol == LINK_PROTOCOL && major == u->major && minor >= u->minor;
+    snprintf(line, sizeof(line), "controllers: %s firmware=%u.%u protocol=%u%s", u->name, major, minor, protocol,
+             ok ? "" : " refused");
+    l->log(line);
+    if (!ok) {
+        snprintf(line, sizeof(line), "controllers: %s needs firmware %u.%u or a later %u.x, protocol %u", u->name,
+                 u->major, u->minor, u->major, (unsigned)LINK_PROTOCOL);
+        l->log(line);
+    }
+    return ok;
+}
+
+sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which) {
+    *which = 0;
+    for (unsigned i = 0; i < UNITS; i++) {
+        if ((run & ct_units[i].run) && !version_ok(l, &ct_units[i]) && *which == 0) {
+            *which = i + 1;
+        }
+    }
+    return *which ? SV_FAIL : SV_PASS;
+}
