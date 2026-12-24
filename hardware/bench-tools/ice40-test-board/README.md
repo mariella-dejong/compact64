@@ -149,11 +149,12 @@ core supply from the 3.3 V, as U302 on the main board.
 
 ## Measurement aids
 
-- **`~CAS` and `~CASRAM` paths:** a 74LVC244A (U4, as U303 to U306) sits in
-  the `~CAS` input path and the `~CASRAM` output path, each with a 0 Ohm
-  bypass. As built, R9 and R11 are fitted (the direct path) and R10 and R12
-  are not. To measure the delay through a level shifter too, remove R9 and
-  R11 and fit R10 and R12.
+- **`~CAS` and `~CASRAM` paths:** both signals pass through a 74LVC244A (U4,
+  the type of U303 to U306), so that its effect is part of the measurement.
+  The `~CAS` to `~CASRAM` delay that the exerciser measures includes U4
+  twice, and the delays from `~CAS` to the other outputs and from the other
+  inputs to `~CASRAM` include it once. For U4's own delay, compare
+  `EX_~CAS` on J3 pin 8 with TP1, or TP2 with `EX_~CASRAM` on J2 pin 9.
 - **Test points:** TP1 to TP6 are 1x2 pin headers with the signal on pin 1
   and ground on pin 2, for `~CAS`, `~CASRAM`, `CRESET_B`, `SPI_SS`,
   `SPI_SCK` and `CDONE`. The BK Precision 2120 (30 MHz) is only good enough
@@ -174,7 +175,9 @@ core supply from the 3.3 V, as U302 on the main board.
 4. Send `mode u301` to the exerciser (#272), and check that it answers `ok`.
    It starts in U1401 mode, in which it drives GPIO8 to GPIO15, 24 to 28 and
    32. Those are outputs of the iCE40, and there are no series resistors, so
-   the iCE40 must not be loaded before this step.
+   the iCE40 must not be loaded before this step. U4 drives `~CASRAM`
+   (GPIO24) as soon as the test board has power, so do not start a run in
+   any other mode while the two boards are connected.
 5. Power the configuration board from its own USB port, with the loader
    built and uploaded to it before. It loads `u301.bin` at start-up; the
    `CDONE` LED lights when the load succeeds. Its README lists the tests:
@@ -213,7 +216,6 @@ All parts except the mounting holes have an LCSC part number in the
 | R4, R5 | 4.7k, 0402 | `Resistor_SMD:R_0402_1005Metric` | C25900 |
 | R6 | 10k, 0402 | `Resistor_SMD:R_0402_1005Metric` | C25744 |
 | R8 | 220, 0402 | `Resistor_SMD:R_0402_1005Metric` | C25091 |
-| R9 to R12 | 0 Ohm, 0603 (R10 and R12 not fitted) | `Resistor_SMD:R_0603_1608Metric` | C21189 |
 | C1, C2, C4 | 4.7 uF, 0603 | `Capacitor_SMD:C_0603_1608Metric` | C19666 |
 | C3 | 100 uF tantalum, case B | `Capacitor_Tantalum_SMD:CP_EIA-3528-21_Kemet-B` | C16133 |
 | C5, C6 | 1 uF, 0402 | `Capacitor_SMD:C_0402_1005Metric` | C52923 |

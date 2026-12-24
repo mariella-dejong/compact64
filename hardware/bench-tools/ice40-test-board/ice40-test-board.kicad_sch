@@ -4085,7 +4085,7 @@
 		)
 		(uuid "4d9ef8d3-6f54-5a7b-94b2-8c82120e53db")
 	)
-	(text "Page 2: the iCE40 with its decoupling, configuration\npull-ups, LEDs, test points and the optional\nlevel shifter on ~CAS and ~CASRAM. Signals connect\nto this page through the global labels."
+	(text "Page 2: the iCE40 with its decoupling, configuration\npull-ups, LEDs, test points and the level\nshifter for ~CAS and ~CASRAM. Signals connect\nto this page through the global labels."
 		(exclude_from_sim no)
 		(at 30.48 220.98 0)
 		(effects
