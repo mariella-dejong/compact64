@@ -1286,11 +1286,11 @@ waits longer, and starts again. The first digit is the kind of problem:
 | 1 | A supply rail | 1 on when it should be off, 2 `+5V` or `+3V3`, 3 VIC-II supply, 4 SID supply |
 | 2 | Clocks and chips | 1 clock synthesizer, 2 VIC-II missing or dead, 3 6510 missing or dead, 4 wrong clock frequency |
 | 3 | U301, the PLA replacement | 1 not configured |
-| 4 | A controller | 1 to 3 does not answer, 4 to 6 has outdated firmware: RAM and ROM (1, 4), CIA 1 (2, 5), CIA 2 (3, 6) |
+| 4 | A controller | 1 to 3 does not answer, 4 to 6 has firmware of the wrong version: RAM and ROM (1, 4), CIA 1 (2, 5), CIA 2 (3, 6) |
 | 5 | A ROM image is missing or damaged | 1 BASIC, 2 KERNAL, 3 character ROM |
 | 6 | The reset line | 1 does not go low, 2 stays low: unplug cartridges and devices |
 
-A chip put in the wrong way round, or one pin off, usually gives code 12, 13
+A chip put in the wrong way round, or one pin off, may give code 12, 13
 or 14. Switch off before you touch it. The reset button tries again. Each
 code, with the parts to look at, is in the
 [supervisor firmware's README](../../firmware/supervisor/README.md#status-leds-55).
