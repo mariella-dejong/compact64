@@ -295,8 +295,12 @@ void setup() {
     lc.irq = true;
 #if U1401_LOAD
     load_start();
-    lc.bulk = load_block;
-    lc.bulk_read = load_read;
+    if (!lc.bulk) {
+        // Else the handlers set above pass 0x20 to 0x23 on to these: #281
+        // and #282 have ROMS and CLEAR in the block registers as well.
+        lc.bulk = load_block;
+        lc.bulk_read = load_read;
+    }
     lc.caps |= LINK_CAPS_BULK_LOAD;
 #endif
     link_start(&lc);
