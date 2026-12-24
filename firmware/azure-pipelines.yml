@@ -61,6 +61,8 @@ trigger:
       - tools/sd/**
       # Host tests of U1401's side of the direct RAM load (Compact64Load).
       - tools/load/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
 
 pr:
   branches:
@@ -81,6 +83,8 @@ pr:
       - tools/sd/**
       # Host tests of U1401's side of the direct RAM load (Compact64Load).
       - tools/load/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
 
 pool:
   name: linux-x64
@@ -213,6 +217,8 @@ stages:
               # U1401's side of the direct RAM load (#97) against the
               # supervisor's client over a fake link.
               make -C tools/load/test
+              # The controllers' side of the supervisor's link (#229).
+              make -C tools/link/test
             displayName: Run the host tests
 
           - bash: |

@@ -241,6 +241,7 @@ firmware build fails instead. It:
 - runs the host tests of the supervisor's start-up
   (`make -C tools/supervisor/test`); an agent without `make` or `cc` fails
   the build;
+- runs the host test of the supervisor's link (`make -C tools/link/test`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz, the supervisor, the clock synthesizer
   example (`clocksynth`, not published) and the SD card example (`sdcard`,
