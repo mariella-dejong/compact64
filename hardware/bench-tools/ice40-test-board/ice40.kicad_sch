@@ -5505,7 +5505,7 @@
 		)
 		(uuid "44dee0d5-f61d-5a83-a13d-79ae1617b7a7")
 	)
-	(text_box "Layout notes (no PCB yet):\n- Solid ground plane; every ground pin of J1 to J8 connected.\n- SPI lines from J7 short, with ground next to SPI_SCK (up to 25 MHz).\n- ~CAS (J3 pin 8) and ~CASRAM (J2 pin 9) short and of similar length\n  through U4 to U1, with U4 close to U1.\n- 100 nF capacitors at their pins; U2 next to the VCC pins.\n- Silkscreen: \"Configuration\" and \"Exerciser\" at the headers with\n  the GPIO numbers, and the JP1 positions."
+	(text_box "Layout notes:\n- Solid ground plane; every ground pin of J1 to J8 connected.\n- SPI lines from J7 short, with ground next to SPI_SCK (up to 25 MHz).\n- ~CAS (J3 pin 8) and ~CASRAM (J2 pin 9) short and of similar length\n  through U4 to U1, with U4 close to U1.\n- 100 nF capacitors at their pins; U2 next to the VCC pins.\n- Silkscreen: \"Configuration\" and \"Exerciser\" at the headers with\n  the GPIO numbers, and the JP1 positions."
 		(exclude_from_sim no)
 		(at 306.07 152.4 0)
 		(size 100.33 30.48)

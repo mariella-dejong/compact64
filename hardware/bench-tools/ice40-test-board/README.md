@@ -7,8 +7,7 @@ With it, U301's configuration, logic and timing can be checked on real
 silicon before the first main boards are made. Open
 `ice40-test-board.kicad_pro` in KiCad 10.
 
-The PCB layout is not done yet. The layout notes are on page 2 of the
-schematic.
+The board is 62 x 63 mm with four copper layers; see "PCB" below.
 
 We looked for a development board with this exact chip and package, and
 found none that is affordable. Most iCE40 boards use other members of the
@@ -118,6 +117,31 @@ iCE40's outputs stay off while the loader does not drive GPIO14.
 5 V input only, the same connector as J1301 on the main board. CC1 and CC2
 have 5.1k pull-downs (R1, R2), so any USB-C supply gives 5 V. The data pins
 are not connected.
+
+## PCB
+
+- **Size and layers:** 62 x 63 mm, 1.6 mm, four layers: signals and ground
+  on the top, a solid ground plane, a 3.3 V plane, and signals and ground on
+  the bottom. All parts are on the top side.
+- **Cables:** the exerciser's headers are on the left and the configuration
+  board's on the right, so the ribbon cables of the two boards can leave to
+  opposite sides. The spacing is for 2.54 mm IDC sockets without a shroud on
+  the board, from the drawing of the Wuerth WR-BHD series (61202023021 and
+  61200823021: 30.1 mm and 14.8 mm long, 6 mm wide plus a 1 mm key). The
+  outlines of the sockets are on the `User.Drawings` layer. Neighbouring
+  sockets are 0.8 mm (end to end) and 2.5 mm (side by side) apart. Boxed headers do
+  not fit in place of the pin headers.
+- **Header orientation:** on both sides, the odd pins face the board's edge.
+  Pin 1 is at the top of each header on the left, and at the bottom of each
+  header on the right, because that side is turned by 180 degrees. Every
+  header pin of a signal has its GPIO number on the silkscreen; `G` is
+  ground.
+- **Design rules:** 0.15 mm tracks and clearance, 0.3 mm holes and 0.5 mm
+  vias at the least. `ice40-test-board.kicad_dru` allows 0.18 mm between the
+  USB-C connector's outer ground pads and its peg holes.
+- **Silkscreen:** the name, the version and the date (year/month) are on both
+  sides. The version comes from the revision in the board's title block; the
+  date is part of the text, so change both for a new version.
 
 ## Jumper
 
