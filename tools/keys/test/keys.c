@@ -4,8 +4,8 @@
 // Host test of the USB keyboard mapping (#12): every entry of both mappings
 // against tables written out here from the README, then the state: Shift
 // overrides, Shift Lock, rollover, error reports, unplugging, RESTORE and the
-// mapping switch, and last the keys through CIA 1's matrix model as the
-// KERNAL scans it.
+// mapping switch, the keys through CIA 1's matrix model, and short taps
+// against a model of the KERNAL's scan.
 
 #include <stdio.h>
 #include <string.h>
@@ -424,7 +424,7 @@ static void test_mode_switch(void) {
 }
 
 // c64keys_step() (the review of #245): a change of the keys and of Shift
-// comes in two words, each held for a KERNAL scan.
+// comes in two words, further apart than a KERNAL scan is long.
 static uint32_t t_us;
 static uint64_t step(uint32_t dt) {
     t_us += dt;
@@ -443,29 +443,81 @@ static void test_staging(void) {
     CHECK(step(20) == B(AT), "then @");
     CHECK(!c64keys_busy(&k), "done");
     keys1(LSHIFT, 0);
-    CHECK(step(1) == 0, "2 released: the key goes first");
+    CHECK(step(C64KEYS_HOLD_US - 1) == B(AT), "2 released: held for a scan");
+    CHECK(step(1) == 0, "the key goes first");
     CHECK(step(C64KEYS_STAGE_US) == B(LSHIFT), "then Shift comes back");
     keys1(0, 0);
+    step(C64KEYS_HOLD_US);
     CHECK(step(1) == 0, "Shift released: at once");
+    step(C64KEYS_STAGE_US);
     // Keys alone change at once, also several in a row.
     keys1(0, 0x04);
     CHECK(step(1) == B(A), "A at once");
     report(0, 0x04, 0x05, 0, 0, 0, 0);
     CHECK(step(1) == (B(A) | B(B)), "B at once");
     keys1(0, 0);
-    CHECK(step(1) == 0, "released at once");
+    CHECK(step(C64KEYS_HOLD_US - 2) == (B(A) | B(B)), "both too new");
+    CHECK(step(1) == B(B), "A released, B is newer");
+    CHECK(step(1) == 0, "both released");
+    // Taps shorter than the hold time come one after the other, all of them.
+    keys1(0, 0x04);
+    keys1(0, 0);
+    keys1(0, 0x05);
+    keys1(0, 0);
+    CHECK(c64keys_busy(&k), "taps that are over already are still to come");
+    CHECK(step(1) == B(A), "the first one");
+    CHECK(step(C64KEYS_HOLD_US - 1) == B(A), "still down");
+    CHECK(step(1) == B(B), "then the next one");
+    CHECK(c64keys_busy(&k), "busy with it");
+    CHECK(step(C64KEYS_HOLD_US) == 0 && !c64keys_busy(&k), "and up");
+    keys1(0, 0x04);
+    step(1);
+    step(C64KEYS_HOLD_US);
+    keys1(0, 0);
+    CHECK(step(1) == 0, "released at once after a longer press");
+    step(C64KEYS_STAGE_US);
+    keys1(LSHIFT, 0);
+    keys1(0, 0);
+    CHECK(step(1) == B(LSHIFT) && step(C64KEYS_HOLD_US - 1) == B(LSHIFT) && step(1) == 0, "a tap on Shift alone");
+    step(C64KEYS_STAGE_US);
+    // Unplugged: what is still to come does not come.
+    keys1(0, 0x04);
+    keys1(0, 0);
+    keys1(0, 0x05);
+    step(1);
+    c64keys_unplug(&k);
+    CHECK(step(C64KEYS_HOLD_US) == 0 && !c64keys_busy(&k), "unplugged with a key to come");
+    step(C64KEYS_STAGE_US);
+    // One key for another in the same report.
+    keys1(0, 0x04);
+    step(1);
+    keys1(0, 0x05);
+    CHECK(step(1) == B(A) && step(C64KEYS_HOLD_US - 1) == B(B), "not both at once");
+    keys1(0, 0);
+    step(C64KEYS_HOLD_US);
+    // More changes than the queue takes: the last word counts.
+    for (unsigned i = 0; i < 3 * C64KEYS_QUEUE; i++) {
+        keys1(0, i % 2 ? 0 : 0x04);
+    }
+    keys1(0, 0x05);
+    for (unsigned i = 0; i < 100; i++) {
+        step(C64KEYS_HOLD_US);
+    }
+    CHECK(step(1) == B(B) && !c64keys_busy(&k), "the last keys after too many changes");
     // Positional: Up held (right Shift + CRSR down), then A: right Shift goes
     // before A comes.
     c64keys_init(&k, C64KEYS_POSITIONAL);
     keys1(0, 0x52);
     CHECK(step(1) == B(RSHIFT), "Up: right Shift first");
     CHECK(step(C64KEYS_STAGE_US) == (B(CRSR_DOWN) | B(RSHIFT)), "then CRSR down");
+    step(C64KEYS_STAGE_US);
     report(0, 0x52, 0x04, 0, 0, 0, 0);
     CHECK(step(1) == B(CRSR_DOWN), "Up held, A pressed: Shift goes first");
     CHECK(step(C64KEYS_STAGE_US) == (B(CRSR_DOWN) | B(A)), "then A");
     // Unplugged: the word goes to no keys in steps too.
     c64keys_unplug(&k);
-    CHECK(step(1) == 0, "unplugged: no keys");
+    CHECK(c64keys_matrix(&k) == 0, "unplugged: no keys");
+    CHECK(step(C64KEYS_HOLD_US) == 0 && !c64keys_busy(&k), "nor on the matrix");
 
     // Whatever comes, two words in a row never differ in both the keys and
     // Shift, so a change in the middle of a scan cannot mix them.
@@ -492,8 +544,8 @@ static void test_staging(void) {
                 }
             }
         }
-        for (unsigned j = 0; j < 4; j++) {
-            last = step(C64KEYS_STAGE_US);
+        for (unsigned j = 0; j < 3 * C64KEYS_QUEUE; j++) {
+            last = step(C64KEYS_HOLD_US);
         }
         CHECK(last == c64keys_matrix(&k), "mode %d: the word reaches the matrix", mode);
     }
@@ -521,6 +573,159 @@ static void test_through_matrix(void) {
     CHECK(scan(c64keys_matrix(&k), 5) == 0x40 && scan(c64keys_matrix(&k), 1) == 0, "@: column 5 row 6, no Shift");
 }
 
+// ---- The KERNAL's scan --------------------------------------------------------
+
+// SCNKEY ($EA87): a look at all columns, then one column after the other,
+// 16 cycles for each key and 30 more for each column; `stretch` for bad lines
+// and interrupts (in percent). It takes the last key that is down, with the
+// Shift state of the same scan, and types it if it is not the one before.
+// The jiffy interrupt is CIA 1's timer: 16,421 cycles at PAL, 17,045 at NTSC.
+// The third is a program that scans once a PAL frame.
+static const struct {
+    const char *name;
+    double period_us, cycle_us;
+} scans[] = {
+    {"PAL", 16422 / 0.985248, 1 / 0.985248},
+    {"NTSC", 17046 / 1.022727, 1 / 1.022727},
+    {"PAL frame", 19656 / 0.985248, 1 / 0.985248},
+};
+
+// Reports at given times, a call of c64keys_step() every millisecond.
+typedef struct {
+    uint32_t at;
+    uint8_t mods, usage;
+} event_t;
+static const event_t *events;
+static unsigned n_events, next_event;
+static uint32_t t_step;
+static uint64_t word;
+
+static uint64_t word_at(uint32_t t) {
+    while ((int32_t)(t - t_step) >= 0) {
+        while (next_event < n_events && events[next_event].at <= t_step) {
+            keys1(events[next_event].mods, events[next_event].usage);
+            next_event++;
+        }
+        word = c64keys_step(&k, t_step);
+        t_step += 1000;
+    }
+    return word;
+}
+
+typedef struct {
+    uint8_t key;
+    bool shift;
+} typed_t;
+
+// Runs the events and scans for `us`; returns how many keys were typed.
+static unsigned type(c64keys_mode_t mode, const event_t *e, unsigned n, uint32_t us, unsigned s, unsigned stretch,
+                     uint32_t phase, typed_t *out, unsigned max) {
+    c64keys_init(&k, mode);
+    events = e;
+    n_events = n;
+    next_event = 0;
+    t_step = 0;
+    word = 0;
+    unsigned count = 0;
+    uint8_t before = 64;
+    for (double t0 = phase; t0 < us; t0 += scans[s].period_us) {
+        uint8_t key = 64;
+        bool shift = false;
+        if (word_at((uint32_t)t0)) {
+            for (unsigned c = 0; c < 8; c++) {
+                const double t = t0 + (60 + 158 * c) * scans[s].cycle_us * stretch / 100;
+                const uint8_t rows = (uint8_t)(word_at((uint32_t)t) >> (8 * c));
+                for (unsigned i = 0; i < 8; i++) {
+                    if (rows & (1u << i)) {
+                        const uint8_t code = C64KEY(c, i);
+                        if (code == C64K_LSHIFT || code == C64K_RSHIFT) {
+                            shift = true;
+                        } else if (code != C64K_CBM && code != C64K_CTRL) {
+                            key = code;
+                        }
+                    }
+                }
+            }
+        }
+        if (key != before && key != 64 && count < max) {
+            out[count++] = (typed_t){key, shift};
+        }
+        before = key;
+    }
+    return count;
+}
+
+#define PHASE_US 250u
+static void test_scan(void) {
+    static const uint32_t taps[] = {1000, 4000, 8000, 16000, 24000, 40000, 56000, 100000};
+    unsigned cases = 0, bad = 0, shifted = 0;
+    for (int mode = 0; mode < 2; mode++) {
+        for (unsigned u = 4; u < 0x64; u++) {
+            for (int pc_shift = 0; pc_shift < 3; pc_shift++) {
+                const c64keys_map_t m = c64keys_lookup((c64keys_mode_t)mode, (uint8_t)u, pc_shift > 0);
+                if (m.key >= 64 || m.key == C64K_CTRL || m.key == C64K_CBM) {
+                    continue;
+                }
+                const bool shift = m.shift == S_ON || (m.shift == S_AS && pc_shift);
+                shifted += shift;
+                for (unsigned i = 0; i < N(taps); i++) {
+                    // The PC's Shift key: none, in the same reports as the
+                    // key, or held since before it and until after it.
+                    const uint8_t mods = pc_shift ? LSHIFT : 0, held = pc_shift == 2 ? LSHIFT : 0;
+                    const event_t e[] = {
+                        {1000, held, 0}, {43000, mods, (uint8_t)u}, {43000 + taps[i], held, 0}, {180000, 0, 0}};
+                    for (unsigned s = 0; s < N(scans); s++) {
+                        for (uint32_t phase = 0; phase < 20000; phase += PHASE_US) {
+                            typed_t t[4];
+                            const unsigned stretch = phase / PHASE_US % 2 ? 100 : 250;
+                            const unsigned n =
+                                type((c64keys_mode_t)mode, e, N(e), 220000, s, stretch, phase + mode * 97, t, 4);
+                            cases++;
+                            if (n != 1 || t[0].key != m.key || t[0].shift != shift) {
+                                if (!bad++) {
+                                    printf("  %s: usage %02x mode %d Shift %d, tap %u us, phase %u: %u keys\n",
+                                           scans[s].name, u, mode, pc_shift, (unsigned)taps[i], (unsigned)phase, n);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CHECK(!bad && cases > 100000 && shifted > 20, "%u of %u taps typed wrong", bad, cases);
+
+    // Quick taps in a row: Up, A, Shift+B, F2, Left. All typed, in order.
+    static const event_t row[] = {{2000, 0, 0x52},       {12000, 0, 0}, {20000, 0, 0x04}, {30000, 0, 0},
+                                  {38000, LSHIFT, 0x05}, {48000, 0, 0}, {56000, 0, 0x3B}, {66000, 0, 0},
+                                  {74000, 0, 0x50},      {84000, 0, 0}};
+    static const typed_t want[] = {
+        {C64K_CRSR_DOWN, true}, {C64K_A, false}, {C64K_B, true}, {C64K_F1, true}, {C64K_CRSR_RIGHT, true}};
+    // And without Shift, from the first column of the scan to the last: with two of
+    // them down at once, a scan would take only the later one.
+    static const event_t plain[] = {{2000, 0, 0x28},  {10000, 0, 0}, {18000, 0, 0x04},
+                                    {26000, 0, 0},    {34000, 0, 0x14}, {42000, 0, 0}};
+    static const typed_t want_plain[] = {{C64K_RETURN, false}, {C64K_A, false}, {C64K_Q, false}};
+    for (int which = 0; which < 2; which++) {
+        const typed_t *const w = which ? want_plain : want;
+        const unsigned n_want = which ? N(want_plain) : N(want);
+        bad = 0;
+        for (unsigned s = 0; s < N(scans); s++) {
+            for (uint32_t phase = 0; phase < 20000; phase += 50) {
+                typed_t t[8];
+                const unsigned n = type(C64KEYS_POSITIONAL, which ? plain : row, which ? N(plain) : N(row), 600000, s,
+                                        150, phase, t, 8);
+                bool ok = n == n_want;
+                for (unsigned i = 0; ok && i < n; i++) {
+                    ok = t[i].key == w[i].key && t[i].shift == w[i].shift;
+                }
+                bad += !ok;
+            }
+        }
+        CHECK(!bad, "quick taps in a row (%d): %u phases wrong", which, bad);
+    }
+}
+
 int main(void) {
     static const struct {
         const char *name;
@@ -540,6 +745,7 @@ int main(void) {
         {"staged changes", test_staging},
         {"mapping switch", test_mode_switch},
         {"through the matrix", test_through_matrix},
+        {"short taps", test_scan},
     };
     for (size_t i = 0; i < N(tests); i++) {
         const unsigned f = failures;

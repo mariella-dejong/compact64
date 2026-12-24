@@ -28,12 +28,14 @@
 //   that moment: letting go of Shift before the key does not turn '@' into
 //   '2'. A Shift change on its own never types a key, as on a real C64.
 //
-// The KERNAL scans the matrix once a frame, column by column. A change of
+// The KERNAL scans the matrix 60 times a second, column by column. A change of
 // the key and of Shift in the same word can land in the middle of a scan,
-// and the KERNAL then reads the new key with the old Shift. So the word
-// that goes to board_set_keys() comes from c64keys_step(), which takes such
-// a change in two steps, each held for C64KEYS_STAGE_US: Shift first and
-// then the key on a press, the key first and then Shift on a release.
+// and the KERNAL then reads the new key with the old Shift. And a key that
+// is down for less than the time between two scans can be missed. So the
+// word that goes to board_set_keys() comes from c64keys_step(): it changes
+// Shift first and then the key on a press, the key first and then Shift on a
+// release, C64KEYS_STAGE_US apart, keeps each key down for at least
+// C64KEYS_HOLD_US, and takes the changes in their order.
 
 #ifndef C64KEYS_H
 #define C64KEYS_H
@@ -98,10 +100,19 @@ c64keys_map_t c64keys_lookup(c64keys_mode_t mode, uint8_t usage, bool pc_shift);
 
 #define C64KEYS_MAX_DOWN 32u  // keys held at once that count; more are ignored
 
-// How long c64keys_step() holds an intermediate word: two frames at PAL
-// (one KERNAL scan is a frame, 20 ms at PAL and 16.7 ms at NTSC), so that
-// at least one whole scan sees it.
-#define C64KEYS_STAGE_US 40000u
+// The least time between a change of Shift and one of the keys in the words
+// of c64keys_step(). The KERNAL decodes a key with the Shift state that it
+// reads in the same scan, so this has to be longer than one scan: about 1.3 ms
+// (some 1,270 cycles), more with bad lines and other interrupts.
+#define C64KEYS_STAGE_US 10000u
+// The least time a key stays down in those words, however short the tap: longer
+// than the time between two scans and one scan. That is 16.7 ms for the
+// KERNAL (CIA 1's timer, at PAL and NTSC), and a frame, 20 ms at PAL, for a
+// program that scans in its raster interrupt.
+#define C64KEYS_HOLD_US 25000u
+// Changes that c64keys_step() has not made yet. With more, the middle ones
+// are left out.
+#define C64KEYS_QUEUE 16u
 
 typedef struct {
     c64keys_mode_t mode;
@@ -112,11 +123,14 @@ typedef struct {
     bool shift_lock;                   // latched
     bool restore_request;              // a RESTORE press not taken yet
     uint64_t matrix;                   // the keys as they should be
-    // c64keys_step(): the word published last, and until when it is held.
+    // c64keys_step(): the word published last, and the words after it.
     uint64_t out;
-    bool holding;
-    uint32_t t_hold;
-    uint32_t stage_us;                 // C64KEYS_STAGE_US after c64keys_init()
+    uint64_t queue[C64KEYS_QUEUE];
+    uint8_t n_queue;
+    bool keys_moved, shift_moved;      // less than stage_us ago
+    uint32_t t_keys, t_shift;
+    uint32_t t_down[64];               // when each key of `out` went down
+    uint32_t stage_us, hold_us;        // C64KEYS_STAGE_US, C64KEYS_HOLD_US after c64keys_init()
 } c64keys_t;
 
 void c64keys_init(c64keys_t *k, c64keys_mode_t mode);
@@ -144,13 +158,12 @@ void c64keys_unplug(c64keys_t *k);
 static inline uint64_t c64keys_matrix(const c64keys_t *k) { return k->matrix; }
 // The word to publish with board_set_keys() at now_us (a microsecond clock
 // that may wrap). Call it after every report and then regularly, every
-// millisecond or so, until it returns c64keys_matrix(): a staged change
-// comes in two words, each held for stage_us. If board_set_keys() refuses
-// a word, keep calling and publishing the latest one; never drop it, or a
-// release can be lost.
+// millisecond or so, while c64keys_busy(): some changes come in steps, see
+// above. If board_set_keys() refuses a word, keep calling and publishing the
+// latest one; never drop it, or a release can be lost.
 uint64_t c64keys_step(c64keys_t *k, uint32_t now_us);
 // Whether c64keys_step() still has a change to make.
-static inline bool c64keys_busy(const c64keys_t *k) { return k->holding || k->out != k->matrix; }
+static inline bool c64keys_busy(const c64keys_t *k) { return k->n_queue || k->out != k->matrix; }
 // True once for each press of the RESTORE key: call board_restore().
 bool c64keys_take_restore(c64keys_t *k);
 // The HID LED output report: Caps Lock (bit 1) = Shift Lock latched,
