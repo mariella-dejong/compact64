@@ -1181,8 +1181,9 @@ GPIO1 ── R1315 4.7k ─── ~RESET                  (read back)
 - **Firmware (#88):** GPIO0 is a push-pull output, high for reset. GPIO1 is
   an input with the internal pull-up and pull-down off. The firmware drives
   GPIO0 high from its start, before `POWER_ON`, and releases it at least
-  500 ms after `POWER_ON` (the old power-on pulse), once the rails, the clocks
-  and U301 are up; it checks on GPIO1 that the line is low while held and high
+  500 ms after `POWER_ON` (the old power-on pulse) and 100 ms after `PHI0` and
+  `PHI2` were found good, once the rails and U301 are up; it checks on GPIO1
+  that the line is low while held and high
   after the release. A soft reset holds `~RESET` low for 500 ms, or as long
   as the reset button is held; the reset button and a USB command trigger
   it. Holding the button for 2 s makes it a cold reset, in which U1401

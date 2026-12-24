@@ -41,7 +41,7 @@ Nothing of this has run on a board yet.
 | `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
 | `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the ROM image check (#52) and the version check (#53) | all passed | 41 to 43 after 2 s; 51 to 53; 44 to 46 |
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
-| `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON` | 500 ms | |
+| `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON`, and at least 100 ms after `PHI0` and `PHI2` were found good | both | |
 | `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
 | `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is only logged | | rails: 12, 13, 14 |
 | `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61, 62 |
@@ -86,6 +86,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Count window | 10 ms per clock | about 9850 edges at PAL, enough for 0.5 % |
 | Frequency tolerance | 0.5 % | PAL and NTSC are 3.8 % apart; the crystals are within 0.01 % |
 | `~RESET` after `POWER_ON` | at least 500 ms | the old power-on pulse of U20B (#88), for disk drives and cartridges |
+| `~RESET` after the clocks | at least 100 ms | the controllers drive the bus only after 50 ms of `~CAS` or `PHI2` (#262, #276), and the 6510 needs them from its first cycle. It counts when the controllers take more than about 400 ms to become ready |
 | `~RESET` release check | 10 ms | R201 (1k) pulls the line up in microseconds |
 | Soft reset pulse | 500 ms | the same as the power-on reset, so that every device on the line sees a full reset |
 | Button debounce | 20 ms | the level must be stable this long |
