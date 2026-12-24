@@ -94,15 +94,21 @@ falling edges, and core 0 checks the count every millisecond
 (`u1401/gate.c`):
 
 - The drivers go on after 50 ms in a row with 800 to 2600 edges per ms. The
-  board makes about 1970 at PAL and 2045 at NTSC, the bench exerciser about
-  985 while it runs batches.
+  board makes about 1970 at PAL and 2045 at NTSC.
 - They go off after 2 ms in a row outside that range, for example when
   `~CAS` stops.
 
 The supervisor (#235) holds `~RESET` for at least 100 ms after it found the
-clocks good, so the pins are driven before the 6510 starts. The serial command `gate [auto|open|closed]` shows the gate and can
-force it, for the bench: the exerciser pauses between batches, so use
-`gate open` there for ordinary runs. Host tests of the gate are in
+clocks good, so the pins are driven before the 6510 starts.
+
+The serial command `gate [auto|open|closed]` shows the gate and can force it,
+for the bench. The gate does not open by itself during the exerciser's runs:
+a batch gives about 985 edges per ms, but lasts only about 0.5 ms, and
+`~CAS` stops between batches. So use `gate open` there for ordinary runs. To
+see the gate open and close by itself, it needs a continuous `~CAS`, which no
+exerciser command gives: load a small sketch on the exerciser's board that
+makes a square wave of about 985 kHz on GPIO47 with a PWM slice and leaves
+all other pins as inputs. Host tests of the gate are in
 [`tools/u1401/test`](../tools/u1401/test) (`make -C tools/u1401/test`).
 
 **ROM images.** The BASIC, KERNAL and character ROM images are embedded at
