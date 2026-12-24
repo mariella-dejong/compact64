@@ -52,7 +52,7 @@ static volatile uint32_t *bank_dma_write, *bank_dma_trigger;
 
 static void bank_init(void) {
     pio_claim_sm_mask(BANK_PIO, 1u << BANK_SM);
-    // The access sampled when cia_rise samples it (#247).
+    // The access sampled when cia_cycle samples it (#247).
     static uint16_t ins[sizeof(cia_bank_program_instructions) / sizeof(uint16_t)];
     memcpy(ins, cia_bank_program_instructions, sizeof(ins));
     cia_bus_set_sample(ins, cia_bank_offset_pre, cia_bank_offset_pre2);

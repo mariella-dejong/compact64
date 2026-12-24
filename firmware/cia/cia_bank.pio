@@ -11,7 +11,7 @@
 ; fetch in the next phi1 is from the new bank: U1401 needs the bank about
 ; 160 ns after the fall, and the bus loop on core 1 sets the port lines
 ; hundreds of ns later. The access is sampled once ~CS is valid, as in
-; cia_rise (cia_bus.pio: CIA_BUS_SAMPLE_CLOCKS after PHI2 rises, set at load
+; cia_cycle (cia_bus.pio: CIA_BUS_SAMPLE_CLOCKS after PHI2 rises, set at load
 ; time with the delays at `pre` and `pre2`, #247), so that little is left to
 ; do after the fall: D1 and D0 of the write pick the entry of the RX FIFO, used as four registers, with the
 ; pin directions (1 pulls the line low) after the write: bits 0 and 1 for a
