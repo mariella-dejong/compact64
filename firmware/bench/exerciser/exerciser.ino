@@ -44,7 +44,7 @@ static void dut_con_end() {
 // dut LINE: sends LINE to the DUT's console and prints what it answers,
 // until it has been quiet for 20 ms (1 s for the first character).
 static void dut_relay(const char *line) {
-    if (u301_on || !ex_engine_cia()) {
+    if (!ex_engine_cia()) {
         Serial.println("error dut: CIA mode only");
         return;
     }
@@ -399,18 +399,23 @@ static void u301_print_timing(const u301_timing_t &r, uint32_t settle_ns) {
                   (unsigned long)settle_ns);
     for (unsigned k = 0; k < U301_N_OUTPUTS; k++) {
         const u301_tout_t &t = r.o[k];
-        if (!t.n[0] && !t.n[1] && !t.late && !t.glitch) {
+        const uint32_t glitches = t.glitch_low + t.glitch_high + t.glitch_steps;
+        if (!t.n[0] && !t.n[1] && !t.late && !glitches) {
             continue;
         }
-        char b[4][16];
+        char b[6][16];
         Serial.printf("u301 tout name=%s fall_n=%lu fall_min=%ld fall_max=%ld fall_min_ns=%s fall_max_ns=%s "
                       "rise_n=%lu rise_min=%ld rise_max=%ld rise_min_ns=%s rise_max_ns=%s early=%lu late=%lu "
-                      "glitch=%lu\n",
+                      "glitch=%lu low=%lu high=%lu steps=%lu glitch_len=%lu glitch_len_ns=%s glitch_end=%ld "
+                      "glitch_end_ns=%s\n",
                       u301_output_names[k], (unsigned long)t.n[0], (long)t.min[0], (long)t.max[0],
                       ns_text(b[0], u301_tenths_ns(t.min[0])), ns_text(b[1], u301_tenths_ns(t.max[0])),
                       (unsigned long)t.n[1], (long)t.min[1], (long)t.max[1],
                       ns_text(b[2], u301_tenths_ns(t.min[1])), ns_text(b[3], u301_tenths_ns(t.max[1])),
-                      (unsigned long)t.early, (unsigned long)t.late, (unsigned long)t.glitch);
+                      (unsigned long)t.early, (unsigned long)t.late, (unsigned long)glitches,
+                      (unsigned long)t.glitch_low, (unsigned long)t.glitch_high, (unsigned long)t.glitch_steps,
+                      (unsigned long)t.glitch_len, ns_text(b[4], u301_tenths_ns((int32_t)t.glitch_len)),
+                      (long)t.glitch_end, ns_text(b[5], u301_tenths_ns(t.glitch_end)));
     }
     Serial.println("end");
 }
@@ -468,9 +473,10 @@ static void u301_command(int argc, char **argv) {
     } else if (!strcmp(sub, "cal")) {
         const uint32_t reps = argc > 2 ? strtoul(argv[2], nullptr, 0) : 64;
         uint32_t lo, hi;
-        if (u301_cal(reps, &lo, &hi)) {
-            Serial.printf("u301 cal min=%lu max=%lu cal=%ld\n", (unsigned long)lo, (unsigned long)hi,
-                          (long)u301_cal_clocks);
+        bool at_most;
+        if (u301_cal(reps, &lo, &hi, &at_most)) {
+            Serial.printf("u301 cal min=%lu max=%lu cal=%ld at_most=%u\n", (unsigned long)lo, (unsigned long)hi,
+                          (long)u301_cal_clocks, (unsigned)at_most);
         } else {
             Serial.println("error no wire from GPIO42 to GPIO43, or the samplers do not see A12 change in step");
         }
@@ -636,9 +642,11 @@ static void handle_command(char *line) {
                       (unsigned long)next_seed, ex_mark_enabled() ? "on" : "off", mode_name());
     } else if (!strcmp(cmd, "mode") && argc == 2 && !strcmp(argv[1], "u301")) {
         if (!u301_on) {
-            // Core 1's I2C master and the DUT console use pins of this mode.
-            link_stop();
-            dut_con_end();
+            const char *why = u301_hw_claim();
+            if (why) {
+                Serial.printf("error %s\n", why);
+                return;
+            }
             ex_engine_release();
             u301_hw_enter();
             u301_on = true;
@@ -648,7 +656,8 @@ static void handle_command(char *line) {
         u301_command(argc, argv);
     } else if (u301_on && (!strcmp(cmd, "run") || !strcmp(cmd, "trace") || !strcmp(cmd, "cal") ||
                            !strcmp(cmd, "pulse") || !strcmp(cmd, "pull") || !strcmp(cmd, "mark") ||
-                           !strcmp(cmd, "i2c"))) {
+                           // PIO2 and GPIO40 to GPIO43, which U301 mode has:
+                           !strcmp(cmd, "dut") || !strcmp(cmd, "i2c"))) {
         Serial.println("error not in mode u301");
     } else if (!strcmp(cmd, "mode") && argc == 2 && (!strcmp(argv[1], "cia") || !strcmp(argv[1], "u1401"))) {
         if (strcmp(argv[1], "cia")) {

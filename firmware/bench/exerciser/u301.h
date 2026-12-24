@@ -11,7 +11,9 @@
 //   - timing: one input toggles with PIO, and each output is sampled every
 //     PIO clock after the edge, for the delay from the edge to each output
 //     that changes (min and max per output and edge), late outputs, and
-//     glitches on outputs that should not change.
+//     glitches. A glitch need not be a fault: the logic makes some itself
+//     (hardware/main-board/cpld/ice40/glitches.txt). The exerciser reports
+//     them with their direction and length, and bench.py judges.
 //
 // The GPIO map is the "Exerciser header" of the test board's issue; it must
 // match the board as built. The hardware side is in u301_hw.c (PIO2);
@@ -45,8 +47,13 @@ uint32_t u301_outputs_of(uint64_t gpio);
 
 // --- Hardware: u301_hw.c on the exerciser, the software U301 in the sim.
 
-void u301_hw_enter(void);        // all pins for U301 mode, inputs idle
-void u301_hw_leave(void);        // every pin an input again
+// First, while the bus engine still has the pins: the PIO state machines and
+// programs. NULL, or why not: something else of the exerciser has PIO2 or
+// the I2C pins.
+const char *u301_hw_claim(void);
+void u301_hw_enter(void);        // then all pins for U301 mode, inputs idle
+// Every pin an input again, and the PIO programs and state machines free.
+void u301_hw_leave(void);
 void u301_hw_put(uint64_t gpio); // the input pins (u301_gpio_of()) at once
 uint64_t u301_hw_get(void);      // GPIO0 to GPIO47
 void u301_hw_wait_ns(uint32_t ns);
@@ -54,13 +61,14 @@ uint32_t u301_hw_sys_hz(void);
 // Timing trials. u301_hw_edge_begin() hands `gpio` to PIO. Each
 // u301_hw_edge() sets it to !level, holds that `settle` clocks, sets it to
 // `level` at clock 0, and returns GPIO0 to GPIO47 at clocks k + 2 to k + 5
-// (k a multiple of 4). u301_hw_edge_end() gives the pin back, at its last
-// level. u301_hw_sync() first measures where the samplers are against the
+// (k a multiple of 4, from u301_hw_first_k()). u301_hw_edge_end() gives the
+// pin back, at its last level. u301_hw_sync() first measures where the samplers are against the
 // edge, on edges of A12 (GPIO20, which every sampler sees); false if that
 // fails.
 bool u301_hw_sync(void);
 void u301_hw_edge_begin(unsigned gpio);
-void u301_hw_edge(bool level, uint32_t settle, uint32_t k, uint64_t s[4]);
+int32_t u301_hw_first_k(void);  // after u301_hw_sync(): 0, or -4 (samples from clock -2)
+void u301_hw_edge(bool level, uint32_t settle, int32_t k, uint64_t s[4]);
 void u301_hw_edge_end(void);
 
 // --- Tests.
@@ -102,8 +110,12 @@ typedef struct {
     uint32_t n[2];
     int32_t min[2], max[2];
     uint32_t early;   // already at the new level in the first sample (clock 2)
-    uint32_t late;    // still at the old level at the end of the window
-    uint32_t glitch;  // left its level and came back
+    uint32_t late;    // at the wrong level at the end of the window
+    // Glitches: edges after which it left its level and came back (low, high:
+    // which way), or reached its new level in more than one step (steps).
+    uint32_t glitch_low, glitch_high, glitch_steps;
+    uint32_t glitch_len;  // the longest, from its first to its last change, in clocks
+    int32_t glitch_end;   // the latest last change, as a delay
 } u301_tout_t;
 
 typedef struct {
@@ -127,8 +139,10 @@ void u301_timing(unsigned input, uint32_t count, uint32_t seed, uint32_t window,
 // The calibration offset: the clocks from an edge to the first sample that
 // shows it through a wire from GPIO42 to GPIO43 (min and max over both
 // edges, `reps` each). Returns false without a wire. u301_timing()
-// subtracts u301_cal_clocks.
-bool u301_cal(uint32_t reps, uint32_t *min, uint32_t *max);
+// subtracts u301_cal_clocks. *at_most: the first sample showed the edge
+// already, so the offset may be shorter than *min, and the delays longer
+// than u301_timing() then says.
+bool u301_cal(uint32_t reps, uint32_t *min, uint32_t *max, bool *at_most);
 extern int32_t u301_cal_clocks;
 
 // Clocks to tenths of ns.

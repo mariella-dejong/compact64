@@ -159,19 +159,48 @@ static uint32_t xorshift(uint32_t *s) {
     return *s = x;
 }
 
+static uint32_t u301_glitches(const u301_tout_t *t) {
+    return t->glitch_low + t->glitch_high + t->glitch_steps;
+}
+
+// The output changed first at sample `from` and last at sample `to`.
+static void glitch(const u301_timing_t *r, u301_tout_t *t, int32_t from, int32_t to) {
+    const int32_t end = to + 2 - r->cal;
+    if (!u301_glitches(t) || end > t->glitch_end) {
+        t->glitch_end = end;
+    }
+    if ((uint32_t)(to - from) > t->glitch_len) {
+        t->glitch_len = (uint32_t)(to - from);
+    }
+}
+
 // The samples of one output after an edge from level a to level b.
 static void analyse(u301_timing_t *r, unsigned o, const uint64_t *s, uint32_t window, unsigned shift, unsigned a,
                     unsigned b) {
     u301_tout_t *t = &r->o[o];
     if (a == b) {
+        int32_t from = -1, to = -1;
         for (uint32_t j = 0; j < window; j++) {
             if (((s[j] >> shift) & 1u) != a) {
-                t->glitch++;
-                if (o == U301_O_N_CASRAM && a) {
-                    r->casram_low++;
-                }
-                return;
+                from = from < 0 ? (int32_t)j : from;
+                to = (int32_t)j + 1;
             }
+        }
+        if (from < 0) {
+            return;
+        }
+        if (o == U301_O_N_CASRAM && a) {
+            r->casram_low++;
+        }
+        if (to == (int32_t)window) {
+            t->late++;  // it did not come back
+            return;
+        }
+        glitch(r, t, from, to);
+        if (a) {
+            t->glitch_low++;
+        } else {
+            t->glitch_high++;
         }
         return;
     }
@@ -190,7 +219,8 @@ static void analyse(u301_timing_t *r, unsigned o, const uint64_t *s, uint32_t wi
     }
     for (int32_t j = 0; j < last_wrong; j++) {
         if (((s[j] >> shift) & 1u) == b) {
-            t->glitch++;  // showed the new level, and then the old one again
+            glitch(r, t, j, last_wrong + 1);  // showed the new level, and then the old one again
+            t->glitch_steps++;
             break;
         }
     }
@@ -245,7 +275,7 @@ void u301_timing(unsigned input, uint32_t count, uint32_t seed, uint32_t window,
             u301_hw_put(u301_gpio_of(va));
             uint64_t s[U301_MAX_WINDOW];
             for (uint32_t k = 0; k < window; k += 4) {
-                u301_hw_edge(level, settle, k, &s[k]);
+                u301_hw_edge(level, settle, (int32_t)k, &s[k]);
                 r->trials++;
             }
             for (unsigned o = 0; o < U301_N_OUTPUTS; o++) {
@@ -257,29 +287,33 @@ void u301_timing(unsigned input, uint32_t count, uint32_t seed, uint32_t window,
     u301_hw_edge_end();
 }
 
-bool u301_cal(uint32_t reps, uint32_t *min, uint32_t *max) {
+bool u301_cal(uint32_t reps, uint32_t *min, uint32_t *max, bool *at_most) {
     init();
     const uint32_t settle = clocks_of_ns(100);
     bool ok = true;
     *min = ~0u;
     *max = 0;
+    *at_most = false;
     if (!u301_hw_sync()) {
         return false;
     }
+    // From before the edge if the samplers can: u301_timing()'s first sample
+    // is at clock 2, and the edge may come through the wire sooner.
+    const int32_t first = u301_hw_first_k();
     u301_hw_edge_begin(U301_GPIO_CAL_OUT);
     for (uint32_t rep = 0; rep < reps && ok; rep++) {
         for (unsigned e = 0; e < 2; e++) {
             const unsigned level = 1u - e;
             uint64_t s[16];
             for (uint32_t k = 0; k < 16; k += 4) {
-                u301_hw_edge(level, settle, k, &s[k]);
+                u301_hw_edge(level, settle, first + (int32_t)k, &s[k]);
             }
             uint32_t d = 0;
             while (d < 16 && ((s[d] >> U301_GPIO_CAL_IN) & 1u) != level) {
                 d++;
             }
             // A wire: from the first sample that shows the edge on, all do.
-            bool steady = d < 16;
+            bool steady = d < 16 && first + (int32_t)d + 2 >= 0;  // not before the edge
             for (uint32_t j = d; j < 16 && steady; j++) {
                 steady = ((s[j] >> U301_GPIO_CAL_IN) & 1u) == level;
             }
@@ -287,7 +321,8 @@ bool u301_cal(uint32_t reps, uint32_t *min, uint32_t *max) {
                 ok = false;
                 break;
             }
-            d += 2;
+            *at_most |= d == 0;
+            d = (uint32_t)(first + (int32_t)d + 2);
             if (d < *min) {
                 *min = d;
             }

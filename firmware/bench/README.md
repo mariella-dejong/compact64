@@ -974,6 +974,11 @@ the two never drive the same line:
    drives is then an input on the exerciser, and the 21 inputs are outputs.
 3. Load the iCE40 and set `PLA_ENABLE` high on the configuration board.
 
+`mode u301` needs PIO2 and GPIO40 to GPIO43 for itself. It answers with an
+error, and changes no pin, if another part of the exerciser has them (a
+console to the DUT or I2C traffic), and those commands are refused in U301
+mode.
+
 Do the same after an exerciser reset. `mode u1401` or `mode cia` give the
 pins back to the bus engine: unload or hold the iCE40 in reset first.
 
@@ -984,8 +989,8 @@ pins back to the bus engine: unload or hold the iCE40 in reset first.
 | `u301 state` | `PLA_ENABLE`, the heartbeat and the outputs as they are |
 | `u301 logic [first] [count] [settle_ns]` | Every vector from `first` (default all 2^21), each held `settle_ns` (default 100) before the outputs are read and compared; prints `u301 logic` with the error count, a `u301 out` line per output with errors, up to eight `u301 fail` lines (vector, outputs read, expected, difference; bit n is output n of `OUTPUT_ORDER` in `ref_u301.py`) and `end`. With `PLA_ENABLE` low every output is expected high; `enable_changed` counts vectors where it differed from the start |
 | `u301 heartbeat [edges] [settle_ns]` | `edges` rising edges of `~CAS` (default 4 x 2^20), the other inputs at 0; the heartbeat must change every 2^20 rising edges (`good`), and never at another interval (`bad`) |
-| `u301 timing <input> [count] [seed] [window] [settle_ns]` | The delays from the edges of one input (a name from `ref_u301.VECTOR_BITS`, e.g. `n_cas`, `a12`) to every output: `count` settings of the other 20 inputs (default 4096 at random from `seed`; 0: all 2^20 in order), both edges each, every output sampled every clock for `window` clocks (default 48, at most 64) after the edge. Prints `u301 timing` and a `u301 tout` line per output that changed or failed: per edge (`fall_` and `rise_` are the output's edge) the count `n` and the `min` and `max` delay in clocks and ns, `early` (already changed in the first sample, 2 clocks after the edge: at most that), `late` (not changed within the window) and `glitch` (an output that should not change, or that changed back). `casram_low` counts low pulses on `~CASRAM` where it should stay high. `count 0` should take under a minute per input at 300 MHz (an estimate) |
-| `u301 cal [reps]` | The exerciser's own delay from an edge to a sample, through a wire from GPIO42 to GPIO43 (both open on the test board); `u301 timing` subtracts it. `u301 cal set <clocks>` sets it without the wire |
+| `u301 timing <input> [count] [seed] [window] [settle_ns]` | The delays from the edges of one input (a name from `ref_u301.VECTOR_BITS`, e.g. `n_cas`, `a12`) to every output: `count` settings of the other 20 inputs (default 4096 at random from `seed`; 0: all 2^20 in order), both edges each, every output sampled every clock for `window` clocks (default 48, at most 64) after the edge. Prints `u301 timing` and a `u301 tout` line per output that changed or failed: per edge (`fall_` and `rise_` are the output's edge) the count `n` and the `min` and `max` delay in clocks and ns, `early` (already changed in the first sample, 2 clocks after the edge: at most that), `late` (not changed within the window, or did not come back), and `glitch`, the edges with a glitch: `low` and `high` for an output that should not change and left its level that way for a moment, `steps` for one that went back once more on its way to the new level; `glitch_len` is the longest, from its first to its last change, and `glitch_end` the latest end. `casram_low` counts low pulses on `~CASRAM` where it should stay high. `count 0` should take under a minute per input at 300 MHz (an estimate) |
+| `u301 cal [reps]` | The exerciser's own delay from an edge to a sample, through a wire from GPIO42 to GPIO43 (both open on the test board); `u301 timing` subtracts it. It samples from 2 clocks before the edge if the samplers start early enough. If they cannot, and the edge is in the first sample (clock 2) already, it says `at_most=1`: the offset may be shorter, and the delays then come out too short by as much. `u301 cal set <clocks>` sets it without the wire |
 
 How the timing works: a PIO block sees only 32 GPIOs, so three take part.
 PIO2 makes the edge on the input (GPIO base 0 or 16, whichever holds it), and
@@ -1009,8 +1014,25 @@ at 300 MHz) all of them fit.
 `timing` for every input (`--only`, `--inputs`, `--count 0` for all
 settings, `--cal` with the wire, `--csv` for the delays per input and
 output). It prints a table of the delays per input and output and `u301:
-pass` or `FAIL`: a pass needs no logic error, a heartbeat change every
-2^20 edges, and no late output, glitch or `~CASRAM` low pulse.
+pass` or `FAIL`. A pass needs:
+
+- `PLA_ENABLE` high. Low, every output is high and nothing switches, so the
+  run would test nothing: it stops at once and fails. `--expect-disabled`
+  tests that state on purpose, and fails if `PLA_ENABLE` is high.
+- No logic error, and a heartbeat change every 2^20 edges.
+- No late output.
+- No glitch on `~CASRAM`. U1401 times its accesses with the edges of
+  `~CASRAM`, so no pulse there is harmless.
+- No other glitch that the design cannot explain. U301's logic makes a few
+  short pulses itself, for example a high one on `~COLORAM` when `AEC` rises
+  with a colour RAM address (`hardware/main-board/cpld/README.md`,
+  Glitches). Such a pulse is not a fault of the chip. The run prints it and
+  goes on if the pair of input and output is in
+  `hardware/main-board/cpld/ice40/glitches.txt` for that direction, if it
+  is no longer than the design's paths differ (`span`, plus one sample),
+  and if it is over by the longest of them (`last`, plus 10 ns for the
+  exerciser's pads, the cables and one sample). Nothing on the board may
+  use the output before that time, as a normal change can take as long.
 
 ## Simulation
 
@@ -1026,9 +1048,12 @@ vectors, the heartbeat and the timing test, which finds the model's delays
 (also for an input and an output in different PIO windows); that the logic
 test finds a wrong equation and a single wrong vector; that `PLA_ENABLE` low
 passes with all outputs high; that the timing test sees a low pulse on
-`~CASRAM` and an output later than the window; that the heartbeat test sees
+`~CASRAM`, an output later than the window and one that does not come back,
+and gives the direction, length and end of a glitch; that the heartbeat test sees
 a counter of the wrong length; and the calibration with and without the
-wire. The PIO programs themselves (`u301.pio`) are not simulated.
+wire. `u301_judge_test.py` checks the verdict of `bench.py u301` with a
+stand-in for the exerciser: what passes, and what fails for which reason.
+The PIO programs themselves (`u301.pio`) are not simulated.
 `make -C tools/bench/sim u301-ref` compares the C reference model with
 `ref_u301.py` for all 2^21 vectors (about a minute).
 

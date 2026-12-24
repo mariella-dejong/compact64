@@ -33,6 +33,8 @@ Requires pyserial.
 import argparse
 import bisect
 import csv
+import math
+import os
 import random
 import sys
 import time
@@ -791,6 +793,47 @@ U301_INPUTS = ("n_cas", "n_loram", "n_hiram", "n_charen", "n_va14", "a15", "a14"
                "r_w", "n_exrom", "n_game", "va5", "va4", "a8", "a9", "a10", "a11", "n_dma")
 
 
+# What the routed design can do by itself (glitches.py there says how the list
+# is made).
+U301_GLITCHES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hardware", "main-board",
+                             "cpld", "ice40", "glitches.txt")
+# Added to the design's longest delay for the end of a glitch, in ns: the
+# exerciser's pads if --cal was not used, the cables, and one sample.
+U301_END_SLACK_NS = 10.0
+
+
+def u301_glitch_list(path=U301_GLITCHES):
+    """{(input, output): {"low", "high", "steps": can it, "last", "span": ns}}"""
+    with open(path) as fh:
+        rows = [line.split() for line in fh if line.strip() and not line.startswith("#")]
+    return {(r["input"], r["output"]): {**{k: r[k] != "0" for k in ("low", "high", "steps")},
+                                        "last": float(r["last"]), "span": float(r["span"])}
+            for r in (dict(zip(rows[0], row)) for row in rows[1:])}
+
+
+def u301_glitch_faults(name, f, known, clock_ns):
+    """Why the glitches of a `u301 tout` line are faults: a list, empty if the
+    design explains all of them."""
+    if f["glitch"] == "0":
+        return []
+    if f["name"] == "n_casram":
+        # U1401 starts and ends its accesses with the edges of ~CASRAM, so it
+        # has no time at which a pulse is harmless.
+        return ["glitch on ~CASRAM"]
+    pair = known.get((name, f["name"]))
+    faults = [f"{what} the design cannot make" for key, what in
+              (("low", "low pulse"), ("high", "high pulse"), ("steps", "extra step"))
+              if f[key] != "0" and not (pair and pair[key])]
+    if pair:
+        # One sample more than the span can cover, and one for the pads.
+        most = math.ceil(pair["span"] / clock_ns) + 1
+        if int(f["glitch_len"]) > most:
+            faults.append(f"glitch of {f['glitch_len']} clocks, at most {most} explained")
+        if float(f["glitch_end_ns"]) > pair["last"] + U301_END_SLACK_NS:
+            faults.append(f"glitch until {f['glitch_end_ns']} ns, the longest path takes {pair['last']} ns")
+    return faults
+
+
 def cmd_u301(args):
     """The U301 mode of the exerciser (firmware/bench/README.md): the logic
     for every input vector, the heartbeat, and the delay from each input's
@@ -804,13 +847,21 @@ def cmd_u301(args):
           + ("" if hz >= 300_000_000 else " (build it with FREQ=300 for 3.3 ns)"))
     state = fields(ex.command("u301 state", until=("u301",))[-1])
     print(f"PLA_ENABLE {state['enable']}, heartbeat {state['heartbeat']}")
-    if state["enable"] != "1":
-        print("PLA_ENABLE is low: all outputs are expected high (the configuration board holds it low?)")
+    enable = "0" if args.expect_disabled else "1"
+    if state["enable"] != enable:
+        # Low, every output is high and nothing switches: that tests nothing.
+        print(f"u301: FAIL: PLA_ENABLE is {state['enable']}, expected {enable} (`enable 1` on the configuration "
+              "board, or --expect-disabled to test the disabled state)")
+        return 1
+    known = u301_glitch_list()
     only = set(args.only.split(",")) if args.only else {"logic", "heartbeat", "timing"}
     ok = True
     if args.cal:
         line = ex.command(f"u301 cal {args.reps}", until=("u301",))[-1]
         print(line)
+        if fields(line).get("at_most", "0") != "0":
+            print("The wire's edge was there at the first sample already: the calibration is at most this, and "
+                  "the delays below may be up to that much too short.")
     elif args.cal_clocks is not None:
         ex.command(f"u301 cal set {args.cal_clocks}")
     if "logic" in only:
@@ -818,7 +869,7 @@ def cmd_u301(args):
         for line in lines[:-1]:
             print(line)
         f = fields(lines[0])
-        good = f["errors"] == "0" and f["enable_changed"] == "0"
+        good = f["errors"] == "0" and f["enable_changed"] == "0" and f["enable"] == enable
         print("logic:", "pass" if good else "FAIL")
         ok &= good
     if "heartbeat" in only:
@@ -829,28 +880,39 @@ def cmd_u301(args):
         ok &= good
     rows = []
     if "timing" in only:
+        explained = 0
         inputs = U301_INPUTS if args.inputs == "all" else args.inputs.split(",")
         print(f"\n{'input':<9} {'output':<10} {'fall ns':>13} {'rise ns':>13} {'n':>8} early late glitch")
         for name in inputs:
             lines = ex.command(f"u301 timing {name} {args.count} {args.seed} {args.window} {args.settle}")
             head = fields(lines[0])
-            if head["casram_low"] != "0" or head["enable_changed"] != "0":
+            if head["casram_low"] != "0" or head["enable_changed"] != "0" or head["enable"] != enable:
                 ok = False
-                print(f"{name}: casram_low={head['casram_low']} enable_changed={head['enable_changed']}: FAIL")
+                print(f"{name}: casram_low={head['casram_low']} enable={head['enable']} "
+                      f"enable_changed={head['enable_changed']}: FAIL")
             for line in lines[1:-1]:
                 f = fields(line)
                 n_f, n_r = int(f["fall_n"]), int(f["rise_n"])
                 fall = f"{f['fall_min_ns']}-{f['fall_max_ns']}" if n_f else "-"
                 rise = f"{f['rise_min_ns']}-{f['rise_max_ns']}" if n_r else "-"
-                bad = int(f["late"]) + int(f["glitch"])
-                ok &= bad == 0
+                faults = u301_glitch_faults(name, f, known, 1e9 / hz)
+                if f["late"] != "0":
+                    faults.insert(0, "late")
+                ok &= not faults
+                explained += int(f["glitch"]) if not faults else 0
+                note = f"  FAIL: {'; '.join(faults)}" if faults else ""
+                if f["glitch"] != "0":
+                    note = (f"  ({f['low']} low, {f['high']} high, {f['steps']} steps, up to {f['glitch_len_ns']} ns, "
+                            f"over at {f['glitch_end_ns']} ns)") + note
                 print(f"{name:<9} {f['name']:<10} {fall:>13} {rise:>13} {n_f + n_r:>8} {f['early']:>5} {f['late']:>4} "
-                      f"{f['glitch']:>6}" + ("  FAIL" if bad else ""))
+                      f"{f['glitch']:>6}" + note)
                 rows.append({"input": name, "output": f["name"], **{k: f[k] for k in (
                     "fall_n", "fall_min", "fall_max", "fall_min_ns", "fall_max_ns", "rise_n", "rise_min", "rise_max",
-                    "rise_min_ns", "rise_max_ns", "early", "late", "glitch")}, "cal": head["cal"], "sys_hz": hz})
+                    "rise_min_ns", "rise_max_ns", "early", "late", "glitch", "low", "high", "steps", "glitch_len", "glitch_end")}, "cal": head["cal"], "sys_hz": hz})
         print("\nDelays in clocks from the edge less the calibration (cal), first sample at clock 2: "
               "`early` counts edges whose output had changed by then.")
+        print(f"{explained} glitches that the design explains (hardware/main-board/cpld/ice40/glitches.txt): "
+              "not counted as faults.")
     if args.csv and rows:
         write_csv(args.csv, rows)
     print("u301:", "pass" if ok else "FAIL")
@@ -944,6 +1006,8 @@ def main():
     up.add_argument("--cal", action="store_true", help="calibrate first, with a wire from GPIO42 to GPIO43")
     up.add_argument("--reps", type=int, default=64, help="cal: edges each way")
     up.add_argument("--cal-clocks", type=int, help="calibration offset in clocks, without the wire")
+    up.add_argument("--expect-disabled", action="store_true",
+                    help="test with PLA_ENABLE low: every output high (a normal run fails then)")
     up.add_argument("--csv", help="write the timing per input and output to this file")
     args = ap.parse_args()
     handler = {"info": cmd_info, "run": cmd_run, "sweep": cmd_sweep, "shmoo": cmd_shmoo, "cal": cmd_cal,
