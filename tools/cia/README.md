@@ -11,7 +11,7 @@ make -C tools/cia/test lorenz   # Lorenz test suite only
 make -C tools/cia/test core     # the bus loop's model against the reference
 make -C tools/cia/test busrules # the bus rules of the bench's 6510 traffic
 make -C tools/cia/test matrix   # CIA 1's keyboard matrix
-make -C tools/cia/test usbhost  # the hook of CIA 1's USB host
+make -C tools/cia/test usbhost  # the hook of CIA 1's USB host, and its start on the board
 make -C tools/cia/test keyboard # the USB keyboard, from its reports to the port lines
 make -C tools/cia/test restore  # RESTORE's pulse on ~NMI
 ```

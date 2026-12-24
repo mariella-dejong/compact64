@@ -122,6 +122,9 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
 
 #if CIA_USB_HOST
 #include "watch_hook.h"  // here, so that its place in SCRATCH_Y stays
+#if !BENCH
+#include "board_watch.h"
+#endif
 #endif
 
 static void print_info() {
@@ -360,12 +363,6 @@ void loop() {
     static size_t len = 0;
 
     if (core1_ready) {
-#if CIA_USB_HOST && !BENCH
-        // The keyboard port, once board_init() has set up its pins, and
-        // before the watcher, which does not return while PHI2 runs. On the
-        // bench `usb on` starts it: the port is on the PC there.
-        usb_host_start();
-#endif
 #if CIA_LINK
         static bool told = false;
         if (!told) {
@@ -373,7 +370,12 @@ void loop() {
             told = true;
         }
 #endif
+#if CIA_USB_HOST && !BENCH
+        board_watch(&board, watch_run_us);  // also starts the USB host
+#else
+        // On the bench `usb on` starts the host: the port is on the PC there.
         cia_bus_watch_ports(&board, 100000, watch_run_us);
+#endif
     }
 #if CIA_USB_HOST
     usb_host_task();  // first: it also ends a pulse of RESTORE that is still on
