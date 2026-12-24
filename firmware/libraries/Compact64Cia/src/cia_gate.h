@@ -8,12 +8,14 @@
 // (main board README, CIA 1 and CIA 2, Power and back-feeding). U1401 has
 // the same gate on ~CAS (#262).
 //
-// The controllers cannot see the rails, but they see PHI2: the VIC-II makes
-// it without a stop once it has CAN+5V and its clock, also before a 6510 is
-// fitted. Core 1's bus loop makes one pass per PHI2 cycle, so core 0 counts
+// The controllers cannot see the rails, but they see PHI2: the 6510 makes it
+// from the VIC-II's PHI0, without a stop, once +5V and CAN+5V are up and the
+// clock runs. Without a 6510 there is no PHI2 and the gate stays closed; for
+// a test without one, it has to be forced open (cia_board.gate_mode in
+// firmware/cia/cia.ino). Core 1's bus loop makes one pass per PHI2 cycle, so core 0 counts
 // passes in windows of about 1 ms. The gate opens after `on_ms` of windows
 // in a row with a plausible and steady rate, and closes after `off_ms` of
-// windows in a row without one. A floating PHI2 (VIC-II unpowered) rarely
+// windows in a row without one. A floating PHI2 (6510 unpowered) rarely
 // gives a plausible rate in a window, and never a steady one for `on_ms`.
 //
 // Plain C without the Pico SDK, so that tools/cia/test runs it on the host.
@@ -40,9 +42,11 @@ extern "C" {
 #ifndef CIA_GATE_MAX_JUMP
 #define CIA_GATE_MAX_JUMP 32u
 #endif
-// Time in a row to open and to close. The supervisor holds ~RESET for
-// 500 ms after POWER_ON, so 50 ms costs nothing: the model still gets its
-// reset after the gate opens.
+// Time in a row to open and to close. The supervisor holds ~RESET for at
+// least 100 ms after it found PHI0 and PHI2 good (reset_clocks_ms in
+// firmware/supervisor/startup.c), so the gate is open and the model gets its
+// reset before the 6510 starts. The 500 ms after POWER_ON alone would not do:
+// the clocks may start later than that.
 #ifndef CIA_GATE_ON_MS
 #define CIA_GATE_ON_MS 50u
 #endif
@@ -50,9 +54,10 @@ extern "C" {
 #define CIA_GATE_OFF_MS 2u
 #endif
 // A window shorter than this waits for more. One longer than the maximum
-// (core 0 was in the watcher while PHI2 ran) never counts towards opening,
-// but an open gate closes at once if its rate is not plausible: edges on
-// PHI2 that are not a clock can keep the watcher from seeing it stop.
+// (core 0 was in the watcher while PHI2 ran) never counts towards opening.
+// If its rate is not plausible, it counts as a bad one: an open gate closes
+// at once, and a closed one starts again with its on_ms. Edges on PHI2 that
+// are not a clock can keep the watcher from seeing it stop.
 #define CIA_GATE_WINDOW_US 1000u
 #define CIA_GATE_WINDOW_MAX_US 10000u
 
@@ -67,7 +72,7 @@ typedef struct {
     uint32_t good_us, bad_us;  // time in a row with and without a plausible, steady rate
     uint32_t opens, closes;    // since start
     uint32_t rate;             // cycles per ms in the last window counted
-    uint32_t skipped;          // windows too long to count (and plausible, or the gate closed)
+    uint32_t skipped;          // windows too long to count, with a plausible rate
 } cia_gate_t;
 
 // The defaults above.

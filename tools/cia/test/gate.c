@@ -215,6 +215,36 @@ int main(void) {
         }
     }
 
+    // Long windows with the gate closed. A wrong rate starts the 50 ms again;
+    // a right one does not count, but the next window is compared with it.
+    {
+        cia_gate_t g;
+        cia_gate_init(&g);
+        for (unsigned k = 0; k < cfg.on_ms - 1; k++) {
+            cia_gate_step(&g, &cfg, 985, 1000);
+        }
+        CHECK(!cia_gate_step(&g, &cfg, 30000, 1000000u) && !g.open && g.skipped == 0, "49 ms, then a second at 30 kHz");
+        for (unsigned k = 0; k < cfg.on_ms - 1; k++) {
+            cia_gate_step(&g, &cfg, 985, 1000);
+        }
+        CHECK(!g.open && g.opens == 0, "49 ms more: still closed");
+        cia_gate_step(&g, &cfg, 985, 1000);
+        CHECK(g.open, "50 ms after the wrong rate: open");
+        for (unsigned i = 0; i < 2; i++) {
+            const uint32_t rate = i ? 1100 : 985;
+            cia_gate_init(&g);
+            for (unsigned k = 0; k < 30; k++) {
+                cia_gate_step(&g, &cfg, 985, 1000);
+            }
+            cia_gate_step(&g, &cfg, rate * 20, 20000);
+            CHECK(!g.open && g.skipped == 1 && g.rate == rate, "20 ms at %u per ms: not counted, rate %u", rate, g.rate);
+            for (unsigned k = 0; k < cfg.on_ms - 30; k++) {
+                cia_gate_step(&g, &cfg, 985, 1000);
+            }
+            CHECK(g.open == (i == 0), "30 ms, a long window at %u per ms, 20 ms: open %d", rate, g.open);
+        }
+    }
+
     // Power cycles: open and close again and again, counted.
     {
         cia_gate_t g;
