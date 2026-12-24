@@ -47,7 +47,7 @@
 // CIA 1 with the USB host (#228): the USB port is the keyboard's, so the
 // bench's console is a UART through the exerciser (its `dut` command), on
 // GPIO42 (TX) and GPIO43 (RX), which U1501 leaves free on the board too.
-#include <Adafruit_TinyUSB.h>
+#include "tinyusb.h"  // Adafruit_TinyUSB.h without its header warnings
 #define CONSOLE Serial2
 #define CONSOLE_TX 42
 #define CONSOLE_RX 43
@@ -314,6 +314,9 @@ void setup() {
     lc.unit = CIA_UNIT == 1 ? LINK_UNIT_U1501 : LINK_UNIT_U1601;
     lc.version = CIA_VERSION_MAJOR;
     lc.minor = CIA_VERSION_MINOR;
+#if CIA_USB_HOST
+    lc.caps = LINK_CAPS_HOTKEY;  // the launcher hotkey in EVENTS (launch_hotkey.h)
+#endif
     lc.cycles = link_cycles;
     link_start(&lc);
     cia_bus_fast_low_hi = 1u << (LINK_GPIO_SCL - 32);

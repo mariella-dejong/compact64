@@ -9,7 +9,10 @@
 // its 16-byte receive FIFO is full. So a late core 0 makes a transaction
 // slower but never loses a byte.
 //
-// Nothing runs from flash, so that core 0 does not wait on it.
+// link_service() and what it calls, and link_settings(), do not run from
+// flash, so that core 0 does not wait on it. The start and the calls that
+// are not on that path (link_set_status(), link_set_event(), link_stats(),
+// link_clear()) do.
 
 #include "c64link.h"
 
@@ -35,9 +38,10 @@
 #define KNOWN                                                                                       \
     ((1u << LINK_REG_ID) | (1u << LINK_REG_UNIT) | (1u << LINK_REG_VERSION) | (1u << LINK_REG_MINOR) | \
      (1u << LINK_REG_PROTOCOL) | (1u << LINK_REG_CAPS) | (1u << LINK_REG_STATUS) |                    \
-     (1u << LINK_REG_ERROR) | (1u << LINK_REG_SETTINGS) | (1u << LINK_REG_SCRATCH) |                 \
-     (0xFu << LINK_REG_CYCLES) | (0xFu << LINK_REG_SINK_OK) | (1u << LINK_REG_SINK))
-#define WRITABLE ((1u << LINK_REG_SETTINGS) | (1u << LINK_REG_SCRATCH))
+     (1u << LINK_REG_ERROR) | (1u << LINK_REG_SETTINGS) | (1u << LINK_REG_EVENTS) |                  \
+     (1u << LINK_REG_SCRATCH) | (0xFu << LINK_REG_CYCLES) | (0xFu << LINK_REG_SINK_OK) |               \
+     (1u << LINK_REG_SINK))
+#define WRITABLE ((1u << LINK_REG_SETTINGS) | (1u << LINK_REG_EVENTS) | (1u << LINK_REG_SCRATCH))
 
 volatile bool DATA link_busy;
 
@@ -127,7 +131,11 @@ static void WARM data(uint8_t d) {
             reject(LINK_ERR_TOO_LONG);
         }
     } else if (ptr < REGS && (WRITABLE >> ptr) & 1u) {
-        regs[ptr] = d;
+        if (ptr == LINK_REG_EVENTS) {
+            regs[ptr] &= (uint8_t)~d;  // write 1 to clear
+        } else {
+            regs[ptr] = d;
+        }
         if (ptr == LINK_REG_SETTINGS) {
             regs[LINK_REG_STATUS] &= (uint8_t)~LINK_STATUS_TAKEN;
             settings_new = true;
@@ -250,6 +258,12 @@ void link_set_status(uint8_t bits, bool on) {
     } else {
         regs[LINK_REG_STATUS] &= (uint8_t)~bits;
     }
+    restore_interrupts(irqs);
+}
+
+void link_set_event(uint8_t bits) {
+    const uint32_t irqs = save_and_disable_interrupts();
+    regs[LINK_REG_EVENTS] |= bits;
     restore_interrupts(irqs);
 }
 

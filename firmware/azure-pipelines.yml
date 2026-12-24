@@ -3,7 +3,8 @@
 #
 #   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
-#                        RP2354B and WeAct
+#                        RP2354B and WeAct, and CIA 1 with the USB keyboard host
+#                        (cia1-usbhost)
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
 #   ice40-loader-firmware  the bench loader for U301's iCE40 (#86), with
 #                        u301.bin embedded, RP2354B and WeAct
@@ -108,6 +109,8 @@ trigger:
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # The host test of the link and the launcher hotkey.
+      - tools/link/**
 
 pr:
   branches:
@@ -135,6 +138,8 @@ pr:
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # The host test of the link and the launcher hotkey.
+      - tools/link/**
 
 pool:
   name: linux-x64
@@ -324,11 +329,22 @@ stages:
 
           - bash: |
               set -euo pipefail
+              make -C tools/link/test
+            displayName: Test the link and the launcher hotkey on the host
+
+          - bash: |
+              set -euo pipefail
+              python3 -B firmware/warnings/test.py
+            displayName: Test the check of the compiler warnings
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
-              : > "${LOG}"
+              FAILED=0
               # build.sh target:board:clock in MHz (empty: the sketch's own)
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
+                      cia1-usbhost:rp2354b:300 cia1-usbhost:weact:300
                       exerciser:rp2354b: exerciser:weact:
                       clocksynth:rp2354b: clocksynth:weact:
                       keymap:rp2354b: keymap:weact: ice40-loader:rp2354b:
@@ -339,14 +355,14 @@ stages:
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
-                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
+                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee "${LOG}"
                 echo "##[endgroup]"
+                # arduino-cli doesn't fail on warnings; we do. The warnings of
+                # the core's Adafruit TinyUSB library in cia1-usbhost are
+                # listed in firmware/warnings; any difference fails (check.py).
+                python3 -B firmware/warnings/check.py "${SKETCH}" "${LOG}" || FAILED=1
               done
-              # arduino-cli doesn't fail on warnings; we do.
-              if grep -E ': warning:' "${LOG}"; then
-                echo "Compiler warnings (see above)" >&2
-                exit 1
-              fi
+              exit "${FAILED}"
             displayName: Compile all sketches
             env:
               # build.sh ice40-loader embeds this file (u301_image.py).
@@ -367,6 +383,8 @@ stages:
                       weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
                       weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
+                      rp2354b/cia1-usbhost-300mhz:cia:cia-firmware:cia1-usbhost-rp2354b-300mhz
+                      weact/cia1-usbhost-300mhz:cia:cia-firmware:cia1-usbhost-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
                       weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
                       rp2354b/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-rp2354b-150mhz
