@@ -302,16 +302,13 @@ because the 856x has no published AC table.
 
 Findings, at PAL and 100 % unless stated:
 
-- **CIA controllers (firmware):** U1501 and U1601 take one sample of
-  `~CS`, A0 to A3 and `R/~W` when `PHI2` rises. On the board `~CIA1` and
-  `~CIA2` can only fall after `AEC` rises and the 6510 drives its address,
-  so that sample always sees `~CS` high: 15 to 107 ns too early. The bench
-  drives `~CS` in phase 1 and could not show this. The 6526 times a read
-  from the later of `PHI2` rising and `~CS` falling, so the firmware has to
-  wait for `~CS` while `PHI2` is high (#247). The register read leaves 58
-  ns (40 ns at NTSC), and 2 ns too few at NTSC and 110 %: the read driver
-  takes 3 PIO clocks longer for each byte it skips in its FIFO entry, up to
-  300 ns from the rise to D.
+- **CIA controllers (firmware):** on the board `~CIA1` and `~CIA2` can
+  only fall after `AEC` rises and the 6510 drives its address, up to 114 ns
+  after `PHI2` rises. U1501 and U1601 take their one sample of `~CS`, A0 to
+  A3 and `R/~W` 133 ns after the rise (#247), which leaves 19 ns at every
+  speed. The register read leaves 58 ns (40 ns at NTSC), and 2 ns too few
+  at NTSC and 110 %: the read driver takes 3 PIO clocks longer for each
+  byte it skips in its FIFO entry, up to 300 ns from the rise to D.
 - **VIC-II bank switch:** with the 1.5k pull-ups (#214) and 40 pF a
   released `~VA14` or `~VA15` leaves 50 ns, with 100 pF only 5 ns, and less
   than nothing at 110 %. U1401 could take the bank from the write to
