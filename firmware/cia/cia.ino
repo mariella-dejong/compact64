@@ -312,7 +312,8 @@ static void handle_command(char *line) {
         // for a keyboard's work; usb rekey US: sets the matrix up again
         // with the same keys (0: stops); usb report INSTANCE HEX: a boot
         // report as from a keyboard (plugged in with the first one), without
-        // the host stack; usb unplug INSTANCE; usb clear: the counters.
+        // the host stack; usb unplug INSTANCE; usb error: a data
+        // sequence error in the host stack; usb clear: the counters.
         const char *v1 = strtok(nullptr, " \t");
         if (arg && !strcmp(arg, "on")) {
             usb_host_start();
@@ -345,6 +346,8 @@ static void handle_command(char *line) {
             usb_keys_unplug(strtoul(v1, nullptr, 0));
             CONSOLE.println("ok");
             return;
+        } else if (arg && !strcmp(arg, "error")) {
+            usb_host_error();
         } else if (arg && !strcmp(arg, "clear")) {
             usb_host_clear();
         } else if (arg && !strcmp(arg, "time")) {
@@ -357,7 +360,7 @@ static void handle_command(char *line) {
                            (unsigned long)t[2], (unsigned long)t[3], (unsigned long)t[4], (unsigned long)t[5]);
             return;
         } else if (arg) {
-            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time]");
+            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|error|clear|time]");
             return;
         }
         usb_host_report(CONSOLE);
@@ -424,7 +427,7 @@ static void handle_command(char *line) {
     } else {
         CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] gate [auto|open|closed] sync bypass|normal bootsel"
 #if CIA_USB_HOST
-                       " usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time] restore key"
+                       " usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|error|clear|time] restore key"
 #endif
 #if CIA_LINK
                        " link [clear|off|on]"

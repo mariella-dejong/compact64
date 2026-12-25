@@ -57,7 +57,7 @@ static inline void watch_limits(uint32_t gate_mode, bool gate_open, uint32_t wat
 static inline void board_watch(const cia_board_t *b, uint32_t idle_us, uint32_t run_us) {
     static uint32_t passes, since;
     static bool looking;
-    if (usb_host_running()) {
+    if (usb_host_running() || usb_host_failed()) {
         cia_bus_watch_ports(b, idle_us, run_us);
         return;
     }

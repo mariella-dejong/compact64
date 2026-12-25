@@ -23,10 +23,13 @@
 #ifdef __cplusplus
 #include <Print.h>
 
-// Core 0: powers the keyboard port (USB_EN) and starts the host stack.
-// From then on cia_bus_watch_ports() serves it, also while PHI2 runs.
+// Core 0: starts the host stack and powers the keyboard port (USB_EN).
+// From then on cia_bus_watch_ports() serves it, also while PHI2 runs. An
+// error in the stack releases all keys and starts it again (usb_host.cpp).
 void usb_host_start(void);
 bool usb_host_running(void);
+// It could not start again after an error, and stays off.
+bool usb_host_failed(void);
 // Core 0, from the watcher's hook (cia_bus_watch_hook, every 1 ms): serves
 // the controller and the stack when they have work. In SCRATCH_Y.
 #ifdef __cplusplus
@@ -36,8 +39,10 @@ void usb_host_hook(void);
 #ifdef __cplusplus
 }
 #endif
-// Core 0, from loop(), while the bus stands still: the host stack's task.
+// Core 0, from loop(), while the bus stands still: the same.
 void usb_host_task(void);
+// Bench: a data sequence error, as if the controller had raised it.
+void usb_host_error(void);
 // Bench: core 0 also stays away from the pins for `clocks` clocks in every
 // `every`-th call of the hook, as a stand-in for the work of a keyboard's
 // reports (0: none). Works with the host stack off too.
