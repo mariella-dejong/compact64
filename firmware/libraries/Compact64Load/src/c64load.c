@@ -416,6 +416,14 @@ static uint32_t commit(c64load_t *t, uint32_t saved) {
     return saved;
 }
 
+// Milliseconds from `since` to `now`, at least 0. The I2C interrupt may store
+// a time while the poll runs that is newer than the poll's own `now`; without
+// the sign that would look like 49 days.
+static uint32_t elapsed_ms(uint32_t now, uint32_t since) {
+    const int32_t d = (int32_t)(now - since);
+    return d > 0 ? (uint32_t)d : 0u;
+}
+
 // Right after the KERNAL's interrupt, see c64load.h; or at any time if
 // there is no wait, or no interrupt seen for tick_timeout_ms (the
 // interrupt off: nothing writes then).
@@ -424,7 +432,7 @@ static bool in_quiet_time(const c64load_t *t, uint32_t now) {
         return true;
     }
     if (!t->tick_seen || now - t->t_tick > t->cfg.tick_timeout_ms) {
-        return now - t->t_commit > t->cfg.tick_timeout_ms;
+        return elapsed_ms(now, t->t_commit) > t->cfg.tick_timeout_ms;
     }
     const uint32_t since = now - t->t_tick;
     return since >= t->cfg.tick_delay_ms && since <= t->cfg.tick_late_ms;
@@ -466,7 +474,7 @@ void c64load_poll(c64load_t *t, uint32_t now) {
     }
 
     uint32_t saved = lock(t);
-    if (t->state == C64LOAD_RECEIVING && now - t->t_chunk > t->cfg.chunk_timeout_ms) {
+    if (t->state == C64LOAD_RECEIVING && elapsed_ms(now, t->t_chunk) > t->cfg.chunk_timeout_ms) {
         fail(t, C64LOAD_E_TIMEOUT);
     }
     if (crc_done && t->commit_pending && !t->crc_checked && gen == t->generation) {
@@ -495,7 +503,7 @@ void c64load_poll(c64load_t *t, uint32_t now) {
             t->stats.commits++;
         }
         t->stats.commit_tick_ms = t->tick_seen ? now - t->t_tick : ~0u;
-    } else if (now - t->t_commit > t->cfg.ready_timeout_ms) {
+    } else if (elapsed_ms(now, t->t_commit) > t->cfg.ready_timeout_ms) {
         fail(t, C64LOAD_E_NO_READY);
     }
     unlock(t, saved);

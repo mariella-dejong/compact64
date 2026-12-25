@@ -755,6 +755,25 @@ static void test_protocol(void) {
     run_ms(5000);
     CHECK(status().state == UL_STATE_COMPLETE, "still complete after 5 s");
 
+    // The I2C interrupt stores a newer time than the one the poll began with.
+    f.poll_between = false;
+    CHECK(ul_begin(&link, 10, 0x3000, 256) == UL_OK, "BEGIN");
+    c64load_poll(&t, now - 1);
+    CHECK(status().state == UL_STATE_RECEIVING, "BEGIN during a poll: no timeout, state %u", status().state);
+    CHECK(ul_chunk(&link, 0, data, 256) == UL_OK && ul_begin(&link, 11, 0x3000, 1000) == UL_OK &&
+              ul_chunk(&link, 0, data, 256) == UL_OK,
+          "a chunk");
+    c64load_poll(&t, now - 1);
+    CHECK(status().state == UL_STATE_RECEIVING, "chunk during a poll: no timeout, state %u", status().state);
+    CHECK(ul_begin(&link, 12, 0x3000, 256) == UL_OK && ul_chunk(&link, 0, data, 256) == UL_OK &&
+              ul_commit(&link, 12, UL_MODE_NONE, 0, c64load_crc32(0, data, 256)) == UL_OK,
+          "a COMMIT");
+    c64load_poll(&t, now - 1);
+    CHECK(status().state == UL_STATE_WAITING, "COMMIT during a poll: still waiting, state %u error %u", status().state,
+          status().error);
+    CHECK(ul_abort(&link, 12) == UL_OK, "ABORT");
+    f.poll_between = true;
+
     // PEEK.
     memcpy(&ram[0xFFC0], data, 64);
     uint8_t p[64];
