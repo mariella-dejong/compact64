@@ -175,6 +175,16 @@ synchronizer.
    to 160 ns at 100 % PAL and up to 140 ns at 110 % (the VIC-II address
    comes sooner); 7 at 170 ns and 100 %, then more and more.
 
+10. **The bank from the writes (#241, an option):** a U1401 build with
+    `DEFS=BUS_BANK_SOURCE=1` takes the bank from the 6510's writes to CIA
+    2's PRA and DDRA, which it sees on the bus, instead of from `~VA14` and
+    `~VA15`; `BUS_BANK_SOURCE=2` takes it from the pins and also works it out
+    from the writes, to compare (`info` shows `bank=pins`, `writes` or
+    `compare`; `stats` counts `bank_writes`, `bank_mismatch` and
+    `bank_fixes`). Run step 9 with `--set bank_writes=1`; with
+    `bank_writes=2` the pins stay low, so that only a build that uses the
+    writes passes. `make -C tools/bench/sim` plays both against a model.
+
 ## Exerciser commands
 
 | Command | Does |
@@ -225,6 +235,7 @@ README timing notes, to be replaced by measurements on the prototype (#158).
 | `bank` | 4 | VIC-II bank 0 to 3; 4 picks one per batch |
 | `bank_switch` | 0 | Percent of cycles in which the bank changes, as after a write to CIA 2's `$DD00`: the VIC-II reads of that cycle are from the new bank |
 | `bank_at` | 100 | ... ns after `PHI2` falls at which `~VA14` and `~VA15` change |
+| `bank_writes` | 0 | 1: each bank switch is also a 6510 write to CIA 2's PRA or DDRA (`$DDx0`, `$DDx2`, no select) in the cycle before, the first two cycles of a batch set DDRA and PRA, and an eighth of the RAM writes go to those addresses in RAM; 2: the same, but `~VA14` and `~VA15` stay low; 0: the pins only. For a U1401 build that takes the bank from the writes (see below) |
 | `w_*` | | Weights of the half-cycle kinds (`gen.h`) |
 | `cia_*` | | CIA mode only, see [CIA mode](#cia-mode) |
 
