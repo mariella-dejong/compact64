@@ -145,6 +145,15 @@ static void __not_in_flash_func(outputs)(uint32_t levels, uint32_t changed) {
     }
 }
 
+// What outputs() writes for these levels.
+static void __not_in_flash_func(lines)(uint32_t levels, uint32_t oe[4]) {
+    const uint32_t low = lines_low(levels), high = low ^ LINES;
+    oe[0] = high << LINE0;
+    oe[1] = low << LINE0;
+    oe[2] = high >> (32 - LINE0);
+    oe[3] = low >> (32 - LINE0);
+}
+
 // in and in_hi hold only the port lines (the masks below). Without keys:
 // the lines; the loop leaves out those that the port pulls low.
 static uint32_t __not_in_flash_func(pins)(uint32_t in, uint32_t in_hi, uint32_t levels) {
@@ -209,6 +218,7 @@ static uint32_t no_timer_pins;
 const cia_board_t board = {.pins = pins,
                            .pins_levels = pins_keys,
                            .outputs = outputs,
+                           .lines = lines,
                            .refresh = refresh,
                            .in_mask = IN_MASK,
                            .in_mask_hi = IN_HI_MASK,
