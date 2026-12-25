@@ -39,7 +39,7 @@ Python 3 with numpy and matplotlib. `out/` is not committed.
 | Low-frequency limit (-3 dB) | | 11.5 Hz | 2.5 Hz |
 | Click at power-up | 0.24 V | 1.35 V | below 0.1 mV |
 | Click at power-down | 0.03 V | 0.47 V | 0.08 V (see below) |
-| Click when switched off and on again within 0.5 s | 0.24 V | 2.3 V | below 0.1 mV |
+| Click when switched on again 0.5 s after switching off | 0.24 V | 2.3 V | below 0.1 mV (shorter: see below) |
 
 The power-down click of C depends on how close to its input `U902`
 (CJ78M09) keeps regulating, because `+9V` and with it the SID's output level
@@ -48,6 +48,21 @@ start to fall before UVP mutes the driver:
 | Dropout of U902 | 1.5 V | 1.7 V | 2.0 V | 2.5 V |
 | --------------- | ----- | ----- | ----- | ----- |
 | Click at power-down | 6 mV | 21 mV | 83 mV | 185 mV |
+
+The table comes from `power.cir` with the 2 V in the line of `B9` changed
+by hand.
+
+An interruption shorter than about 0.2 s clicks with C too. The Mute
+capacitor empties through its diode only when `+9V` is gone, so the driver
+plays again at once while the SID's level is still moving. The circuit of #9
+needs a change so that the capacitor is also emptied when UVP trips. These
+come from `power.cir` with an earlier second switch-on in the line of `V12`:
+
+| Power back after | `12V_IN_SW` fell to | Click, B | Click, C |
+| ---------------- | ------------------- | -------- | -------- |
+| 50 ms | 8 V | 0.43 V | 0.16 V |
+| 100 ms | 4 V | 1.25 V | 0.63 V |
+| 200 ms | 0 V | 2.3 V | 0.08 V, from the power-down |
 
 Without Mute and UVP, C clicks with 1.5 V at power-up and 0.9 V at
 power-down. With UVP on `+9V` (7.1 V) instead of `12V_IN_SW`, it clicks
