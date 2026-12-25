@@ -22,6 +22,7 @@
 #include "fatfs/ff.h"
 #include "images.h"
 #include "launch.h"
+#include "tape.h"
 #include "launch_card.h"
 #include "u1401_load.h"
 
@@ -75,6 +76,24 @@ static struct {
     uint16_t raw_base[8];
     uint32_t raw_len[8];
     bool raw_seq_last_ok;  // when RSP_SEQ was written, the rest was already there
+    // The screen editor and BASIC, for the .tap entries (#100): takes one
+    // key every 5 ms from the keyboard buffer; a line LOAD starts a tape
+    // load (which then takes no more keys).
+    bool editor;
+    char line[16];
+    size_t line_len;
+    bool loading;
+    uint32_t t_key, t_load;
+    // The cassette port
+    bool sense;              // CASS_SENSE low: PLAY pressed
+    unsigned plays_early;    // PLAY pressed while BASIC was not in a tape LOAD
+    unsigned tape_inserts;
+    char tape_path[LAUNCH_PATH_MAX];
+    uint32_t t_play;
+    bool play_loading;       // BASIC was in LOAD when PLAY was pressed
+    uint8_t play_ndx;        // keys left in the buffer then
+    unsigned plays;
+    const char *play_error;  // the play hook fails with this
 } m;
 
 static void model_reset(void) {
@@ -133,10 +152,31 @@ static void commit_now(void) {
     m.commits++;
 }
 
+static void editor_tick(void) {
+    if (!m.editor || !m.running || !m.ready || m.loading || !m.ram[0xC6] || now - m.t_key < 5) {
+        return;
+    }
+    m.t_key = now;
+    const char c = (char)m.ram[0x0277];
+    memmove(&m.ram[0x0277], &m.ram[0x0278], 9);
+    m.ram[0xC6]--;
+    if (c == '\r') {
+        m.line[m.line_len] = '\0';
+        if (!strcmp(m.line, "LOAD")) {
+            m.loading = true;
+            m.t_load = now;
+        }
+        m.line_len = 0;
+    } else if (m.line_len < sizeof(m.line) - 1) {
+        m.line[m.line_len++] = c;
+    }
+}
+
 static void model_tick(void) {
     if (!m.running && now - m.t_reset >= 30) {
         m.running = true;  // ~RESET released
     }
+    editor_tick();
     if (m.running && !m.ready && !m.started && !m.never_ready && now - m.t_reset >= m.boot_ms) {
         m.ready = true;
     }
@@ -164,6 +204,8 @@ static void c64_reset(void *ctx) {
     m.running = false;
     m.ready = false;
     m.started = false;
+    m.loading = false;
+    m.line_len = 0;
     m.t_reset = now;
     m.resets++;
 }
@@ -464,6 +506,66 @@ static void make_card(void) {
     memcpy(longname, "/Games/", 7);
     strcpy(longname + 110, ".prg");
     put(longname, high_prg, high_len);
+}
+
+// ---- The virtual Datasette (tape.c) on a port without timing ---------------------------
+
+static c64tape_deck_t deck;
+static c64tape_port_t port;
+static uint32_t tring[64];
+static c64tape_mark_t tmarks[32];
+static uint32_t twritten;
+static sv_tape_t tape;
+
+static void p_start(void *ctx) {
+    (void)ctx;
+    twritten = 0;
+}
+static void p_stop(void *ctx) {
+    (void)ctx;
+}
+static void p_written(void *ctx, uint32_t words) {
+    (void)ctx;
+    twritten = words;
+}
+static uint32_t p_played(void *ctx) {
+    (void)ctx;
+    return twritten;
+}
+static bool p_idle(void *ctx) {
+    (void)ctx;
+    return false;
+}
+static bool p_sense_low(void *ctx) {
+    (void)ctx;
+    return m.sense;
+}
+static void p_sense_drive(void *ctx, bool low) {
+    (void)ctx;
+    if (low && !m.loading) {
+        m.plays_early++;  // the KERNAL's interrupt would run the motor at READY
+    }
+    m.sense = low;
+}
+static bool p_motor_on(void *ctx) {
+    (void)ctx;
+    return m.loading;
+}
+
+static const char *hook_insert(void *ctx, const char *path) {
+    (void)ctx;
+    m.tape_inserts++;
+    snprintf(m.tape_path, sizeof(m.tape_path), "%s", path);
+    return sv_tape_insert(&tape, path);
+}
+
+static const char *hook_play(void *ctx) {
+    (void)ctx;
+    m.t_play = now;
+    m.play_loading = m.loading;
+    m.play_ndx = m.ram[0xC6];
+    m.plays++;
+    return m.play_error ? m.play_error : sv_tape_play(&tape);
 }
 
 // ---- The service ---------------------------------------------------------------------
@@ -957,6 +1059,163 @@ static void test_hotkey(void) {
     CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
 }
 
+// The service with the Datasette's hooks, a tape deck and the editor model.
+static void tape_service(void) {
+    service_reset();
+    if (tape.open) {
+        (void)sv_tape_eject(&tape);
+    }
+    port = (c64tape_port_t){NULL,   p_start,     p_stop,        p_written,  p_played,
+                            p_idle, p_sense_low, p_sense_drive, p_motor_on, NULL};
+    c64tape_config_t tc;
+    c64tape_default_config(&tc, 150000000u, C64TAPE_PAL_PHI2_HZ);
+    c64tape_deck_init(&deck, &port, &tc, tring, tmarks, 64);
+    sv_tape_config_t cfg;
+    sv_tape_default_config(&cfg);
+    cfg.deck = &deck;
+    cfg.mount = mount;
+    cfg.log = log_line;
+    sv_tape_init(&tape, &cfg);
+    l.cfg.tape_insert = hook_insert;
+    l.cfg.tape_play = hook_play;
+    m.editor = true;
+}
+
+// After a tape run: reset, LOAD typed, PLAY once BASIC was in LOAD.
+static void check_tape_run(const char *what, unsigned resets, bool load_only) {
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !l.error_text[0], "%s: %s", what, l.error_text);
+    CHECK(m.resets == resets + 1, "%s: the C64 is reset", what);
+    CHECK(!strcmp(m.tape_path, "/Games/A_tape.tap") && !strcmp(tape.path, "/Games/A_tape.tap"), "%s: %s in the deck",
+          what, m.tape_path);
+    CHECK(deck.state == C64TAPE_PLAYING && m.sense, "%s: PLAY pressed: %s", what, sv_tape_state_name(deck.state));
+    CHECK(m.plays == 1 && m.play_loading && m.plays_early == 0, "%s: PLAY only once BASIC was in LOAD", what);
+    CHECK(m.t_play - m.t_load <= 2 * l.cfg.poll_ms, "%s: PLAY %u ms after LOAD", what, m.t_play - m.t_load);
+    if (load_only) {
+        CHECK(m.play_ndx == 0 && m.ram[0xC6] == 0, "%s: only LOAD typed", what);
+    } else {
+        CHECK(m.play_ndx == 4 && !memcmp(&m.ram[0x0277], "RUN\r", 4), "%s: RUN waits in the buffer for the end of LOAD",
+              what);
+    }
+    const unsigned last = (m.raw_commits - 1) % 8;
+    CHECK(m.raw_base[last] == 0xC6 && m.raw_len[last] == 1, "%s: NDX written last, alone", what);
+}
+
+static void tape_request(uint8_t cmd, uint16_t arg) {
+    lseq++;
+    m.ram[LAUNCH_MB_REQ + 1] = cmd;
+    m.ram[LAUNCH_MB_REQ + 2] = (uint8_t)arg;
+    m.ram[LAUNCH_MB_REQ + 3] = (uint8_t)(arg >> 8);
+    m.ram[LAUNCH_MB_REQ] = lseq;
+}
+
+static void test_tape(void) {
+    char t[40];
+    // Without the Datasette's hooks a .tap is refused.
+    model_reset();
+    service_reset();
+    CHECK(!launch_run_path(&l, "/Games/A_tape.tap", NULL, false, now) && !strcmp(l.error_text, "NO DATASETTE"),
+          "no hooks: %s", l.error_text);
+
+    // `run x.tap` over USB: LOAD and RUN typed.
+    model_reset();
+    tape_service();
+    CHECK(launch_run_path(&l, "/Games/A_tape.tap", NULL, false, now), "run a .tap");
+    CHECK(l.state == LAUNCH_RESET && deck.state == C64TAPE_STOPPED && !m.sense, "in the deck, not playing yet");
+    check_tape_run("run", 0, false);
+    CHECK(!strcmp(m.typed, ""), "the keys came in mode none: %s", m.typed);
+
+    // `load x.tap`: only LOAD.
+    model_reset();
+    tape_service();
+    CHECK(launch_run_tape(&l, "/Games/A_tape.tap", true, now), "load a .tap");
+    check_tape_run("load", 0, true);
+
+    // From the launcher: RUN (Return) on the .tap entry.
+    model_reset();
+    tape_service();
+    m.editor = false;  // the launcher's SYS stays in the buffer: the model takes keys only for the tape
+    start_launcher();
+    CHECK(ask(1, 0) && ask(2, (uint16_t)find("GAMES")), "into GAMES");
+    const int tap = find("A\xA4TAPE.TAP");
+    CHECK(tap >= 0, "the .tap is listed");
+    unsigned resets = m.resets;
+    m.ram[0xC6] = 0;
+    m.editor = true;
+    tape_request(4, (uint16_t)tap);
+    run_ms(100);
+    CHECK(m.ram[LAUNCH_MB_RSP] != lseq, "no answer to RUN");
+    check_tape_run("launcher RUN", resets, false);
+    CHECK(l.select == (uint16_t)tap, "the selection stays on the tape");
+
+    // LOAD (L) on it.
+    m.editor = false;
+    m.plays = 0;
+    sv_tape_stop(&tape);
+    m.loading = false;
+    start_launcher();
+    CHECK(ask(1, 0xFFFF) && find("A\xA4TAPE.TAP") == tap, "back in GAMES");
+    resets = m.resets;
+    m.ram[0xC6] = 0;
+    m.editor = true;
+    tape_request(5, (uint16_t)tap);
+    check_tape_run("launcher LOAD", resets, true);
+
+    // A damaged .tap: the launcher shows the error and goes on.
+    static const uint8_t junk[30] = "C64-TAPE-RAX";
+    put("/Games/broken.tap", junk, sizeof(junk));
+    m.editor = false;
+    sv_tape_stop(&tape);
+    m.loading = false;
+    l.listed = false;
+    start_launcher();
+    CHECK(ask(1, 0xFFFF), "the folder again");
+    const int broken = find("BROKEN.TAP");
+    resets = m.resets;
+    CHECK(broken >= 0 && ask(4, (uint16_t)broken) && r8(1) == 1, "RUN on a damaged .tap is answered");
+    text_at(LAUNCH_MB_RSP + 16, 32, t);
+    CHECK(!strcmp(t, "DAMAGED TAP FILE") && m.resets == resets && l.state == LAUNCH_SERVE, "%s, no reset, served", t);
+    CHECK(deck.state == C64TAPE_EMPTY, "nothing in the deck");
+    f_unlink("/Games/broken.tap");
+    l.listed = false;
+
+    // BASIC never takes the keys (a program that ignores the keyboard):
+    // no PLAY, the tape stays stopped.
+    model_reset();
+    tape_service();
+    m.editor = false;
+    CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now), "run");
+    CHECK(run_until_state(LAUNCH_TAPE, 10000), "keys typed: %s", launch_state_name(l.state));
+    CHECK(run_until_state(LAUNCH_IDLE, 4000) && !strcmp(l.error_text, "LOAD NOT TYPED"), "%s", l.error_text);
+    CHECK(m.plays == 0 && deck.state == C64TAPE_STOPPED && !m.sense, "no PLAY");
+
+    // A reset before the C64 took the keys.
+    model_reset();
+    tape_service();
+    m.editor = false;
+    CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now) && run_until_state(LAUNCH_TAPE, 10000), "run");
+    c64_reset(NULL);
+    CHECK(run_until_state(LAUNCH_IDLE, 100) && !strcmp(l.error_text, "RESET BEFORE LOAD"), "%s", l.error_text);
+    CHECK(m.plays == 0, "no PLAY");
+
+    // PLAY refused (a real Datasette holds it down).
+    model_reset();
+    tape_service();
+    m.play_error = "PLAY IS ALREADY PRESSED";
+    CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now), "run");
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !strcmp(l.error_text, "PLAY IS ALREADY PRESSED"), "%s",
+          l.error_text);
+
+    // Not a .tap, not there.
+    model_reset();
+    tape_service();
+    CHECK(!launch_run_tape(&l, "/zork.prg", false, now) && !strcmp(l.error_text, "NOT A TAP FILE"), "%s",
+          l.error_text);
+    CHECK(!launch_run_tape(&l, "/Games/none.tap", false, now) && !strcmp(l.error_text, "NOT FOUND"), "%s",
+          l.error_text);
+    CHECK(m.resets == 0, "no reset for those");
+    (void)sv_tape_eject(&tape);
+}
+
 // ---- Tests of the card: slow cards, and another card in the slot ---------------------
 
 static card_model_t slot;       // the card in the slot
@@ -997,6 +1256,14 @@ static void slot_failed(void *ctx) {
 static uint32_t slot_generation(void *ctx) {
     (void)ctx;
     return lcard.generation;
+}
+
+// The Datasette closes its image here (tape_hw_card_gone(), #100).
+static unsigned unmountings;
+static bool still_mounted;
+static void unmounting(void) {
+    unmountings++;
+    still_mounted = lcard.mounted;
 }
 
 // Card i into the slot: it knows nothing of what the last card was told.
@@ -1157,6 +1424,23 @@ static void test_card(void) {
     title(t);
     CHECK(!strcmp(t, "/") && find("GAMES") == 0, "the root of the other card: %s", t);
 
+    // Files are closed before the card goes: when it is taken out, after a
+    // disk error, and when a removal is only seen at the next use.
+    lcard.unmounting = unmounting;
+    take_out();
+    loop_ms(100);
+    CHECK(unmountings == 1 && still_mounted && !lcard.mounted, "taken out: files closed first");
+    insert(1);
+    loop_ms(100);
+    CHECK(ask(1, 0) && r8(1) == 0 && unmountings == 1, "LIST");
+    lcard.removed = true;
+    lcard.generation++;
+    CHECK(ask(1, 0) && r8(1) == 0 && unmountings == 2 && still_mounted, "a removal seen at the next use");
+    slot_failed(NULL);
+    CHECK(unmountings == 3 && still_mounted, "after a disk error");
+    lcard.unmounting = NULL;
+    CHECK(ask(1, 0) && r8(1) == 0, "LIST");
+
     // The entry of a page that is current still runs.
     CHECK(ask(2, 0) && find("AA OTHER.PRG") == 0, "/Games");
     lseq++;
@@ -1189,7 +1473,7 @@ int main(int argc, char **argv) {
     } tests[] = {
         {"CRC", test_crc},           {"load client", test_client}, {"run flow", test_run},
         {"launcher service", test_launcher}, {"hotkey", test_hotkey},  {"card", test_card},
-         {"PETSCII names", test_petscii},
+        {"tape entries", test_tape}, {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;

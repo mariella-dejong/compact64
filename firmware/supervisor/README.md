@@ -19,6 +19,8 @@ everything off (#111).
 | `launch.c`, `launch.h` | The run flow and the launcher service of #97, in plain C |
 | `launch_card.c`, `launch_card.h` | The SD card for them: start, mount, removal, and the watchdog meanwhile, in plain C |
 | `launch_hw.cpp`, `launch_hw.h` | The I2C transport and the card's bus on the board |
+| `tape.c`, `tape.h` | The virtual Datasette of #100 over Compact64Tape and the SD card, in plain C |
+| `tape_hw.cpp`, `tape_hw.h` | The deck on the cassette lines, PIO2 and a DMA channel |
 
 Build it with `firmware/build.sh supervisor` (150 MHz; see
 [../README.md](../README.md)). The state machine has no Pico SDK calls, so
@@ -216,7 +218,8 @@ page. If the new card does not have the folder or image, the launcher goes
 to the root.
 
 The service ends at `QUIT`, when the launcher's magic is gone, or at a
-soft reset. A `.tap` gives "TAP: USE THE DATASETTE" (#101).
+soft reset. `RUN` or `LOAD` on a `.tap` goes to the virtual Datasette
+(see below); `OPEN` on one gives "TAP: USE THE DATASETTE".
 
 **Protocol with U1401.** On the I2C link of #229 (U1401 at 0x40, block
 registers 0x20 to 0x2F), little endian, as `u1401_load.h` defines it:
@@ -259,6 +262,66 @@ does not exist yet, nor have the I2C timings been measured (#229). Until
 so a soft reset is not possible and the run flow stops with "NO RESET". Nothing of this
 has run on a board.
 
+## Virtual Datasette (#100)
+
+The supervisor plays `.tap` images from the SD card into the cassette
+port with the Compact64Tape library of #101
+([../libraries/Compact64Tape](../libraries/Compact64Tape)): GPIO24
+`CASS_RD` and GPIO25 `CASS_SENSE` open drain (low only), GPIO26
+`CASS_MOTOR` as an input (low = motor on), GPIO27 `CASS_WRT` unused, as in
+the main board README's pin table (`pins.h` names them, and `tape_hw.cpp`
+checks the library's pin numbers against it). The deck takes one state
+machine of PIO2 (the start-up's edge counter is on PIO0), one DMA channel
+with its interrupt on `DMA_IRQ_1` of core 0, one spin lock and 24 KB of
+RAM for its ring of 1024 edges. The logic is plain C (`tape.c`);
+`make -C tools/supervisor/test` runs it on the PIO model and the KERNAL
+loader model of `tools/tape/test`, with the images on a FAT RAM disk.
+
+**Starting a tape.** The launcher's `RUN` (Return) or `LOAD` (L) on a
+`.tap`, or `run`/`load` of a `.tap` over USB:
+
+1. The tape goes into the deck, rewound and stopped (an error, for
+   example a damaged file, is shown by the launcher, which goes on).
+2. A soft reset; at READY, U1401 writes `LOAD`, Return (and for `RUN`
+   also `RUN`, Return, as Shift+RUN/STOP types) into the keyboard buffer
+   at `$0277` in a commit of mode none, then their number into `NDX`
+   (`$C6`) in a RAW write of its own.
+3. Once the C64 has taken `LOAD` and Return (`NDX` went down by five,
+   read with `PEEK` every 20 ms), the supervisor presses PLAY. BASIC's
+   `LOAD` is then waiting at "PRESS PLAY ON TAPE"; `RUN` stays in the
+   buffer until the load is done.
+
+PLAY is pressed only after `LOAD` because the KERNAL's interrupt runs the
+motor whenever PLAY is down and no tape routine is active: a tape that
+plays at READY would run past its first header before `LOAD` is typed. If
+the C64 does not take the keys within 3 s ("LOAD NOT TYPED") or is reset
+first, PLAY is not pressed and the tape stays in the deck.
+
+`tape <path>` puts a tape in and presses PLAY at once, for a C64 that
+already shows "PRESS PLAY ON TAPE" (type `LOAD` first, as with a real
+Datasette).
+
+**While it plays.** The image stays open and the deck reads it from the
+main loop, at most 256 edges per pass. Every read holds the card's lock:
+`tape` and PLAY wait for it at most 200 ms, the main loop only tries and
+comes back at the next pass (the ring holds at least 0.2 s of the fastest
+turbo tape). When the card is taken out the tape comes out first. The
+tape stops at its end (PLAY comes up, as on a Datasette), and when the C64
+is switched off or faults; a soft reset keeps PLAY down.
+
+**Flash writes (#243).** Erasing a 4 KB sector of the supervisor's flash
+keeps the interrupts of core 0 off for up to 400 ms, and with them the
+DMA interrupt that hands the ring to the DMA. `tape_hw_flash_wait()` is
+the rule: it polls the deck until it plays on by itself for the write's
+worst case (`SV_TAPE_ERASE_US`, 400 ms, or `SV_TAPE_PROGRAM_US`, 3 ms,
+plus 5 ms), feeding the watchdog, and gives up after 1.2 s. A KERNAL tape
+gives such a window right after each handover of the ring; a turbo tape
+never does for an erase, so a settings save then waits until the tape is
+stopped. #243's settings code is not on this branch: once both are in,
+its `flash_begin()` calls `tape_hw_flash_wait()` with the operation's
+worst case and refuses the write when it returns false (the save then
+answers `ok not-saved=...`).
+
 ## USB serial commands
 
 | Command | Answer |
@@ -269,11 +332,14 @@ has run on a board.
 | `restart` | everything off, then a new start-up |
 | `pal`, `ntsc` | the standard for the next start-up |
 | `launch` | start the launcher (as the reset button held for 2 s) |
-| `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error |
+| `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error; a `.tap` goes to the Datasette, with `LOAD` (and `RUN`) typed |
+| `tape <path>` | put the `.tap` into the Datasette and press PLAY (the C64 must be running) |
+| `tape play`, `tape stop`, `tape eject` | press PLAY, press STOP, take the tape out |
+| `tape status` | state, file, counter, position, motor, `CASS_SENSE`, end, underruns, missed card locks, flash writes allowed and refused, last error |
 
 `status` also prints a `launch` line: the service's state, the folder and
 image the launcher shows, the selection, runs, failures, requests, whether
-the card is mounted, and the last error.
+the card is mounted, and the last error, and the `tape status` line.
 
 The firmware also prints each event as an `event ...` line while a terminal
 is connected.

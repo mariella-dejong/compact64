@@ -3181,6 +3181,12 @@ by Bwack, with help from Der Alte Bastler).
     read and sense lines high, so the C64 sees no tape and no key. RP2350
     erratum E9 does not matter here, because these strong external pull-ups
     override a latched pin.
+  - **Firmware (#101):** the `Compact64Tape` library (`firmware/README.md`,
+    Virtual Datasette) drives `CASS_RD` from a PIO state machine and
+    `CASS_SENSE` from SIO, both open drain, and reads `CASS_MOTOR` in the
+    state machine. While the 6510 has no power, `CASS_MOTOR` may read low
+    (motor on); the deck only moves after PLAY, which the supervisor should
+    only allow while the C64 runs.
   - **Real Datasette:** both share the lines. Sense is pulled low by either
     one without conflict. The 1530's read output is believed to be open
     collector (the C64 provides the pull-up); this still has to be
