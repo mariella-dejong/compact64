@@ -87,6 +87,35 @@ void bus_rebuild_tables(void) {
     }
 }
 
+static inline __attribute__((always_inline)) void poke(uint32_t addr, uint8_t value) {
+    volatile uint8_t *const ram = &bus_ram[addr];
+    volatile uint8_t *const vic = vic_byte(addr);
+    *ram = value;
+    // Core 1 writes bus_ram first and the VIC-II's copy second. If it wrote
+    // this byte meanwhile, its value is in bus_ram: copy what bus_ram holds
+    // until it stays, so that both copies end up the same.
+    uint8_t v;
+    do {
+        v = *ram;
+        *vic = v;
+    } while (*ram != v);
+}
+
+void bus_poke(uint32_t addr, uint8_t value) { poke(addr & (C64_RAM_SIZE - 1u), value); }
+
+uint32_t bus_vic_mismatches(bool repair) {
+    uint32_t n = 0;
+    for (uint32_t a = 0; a < C64_RAM_SIZE; a++) {
+        if (*vic_byte(a) != bus_ram[a]) {
+            n++;
+            if (repair) {
+                bus_poke(a, bus_ram[a]);
+            }
+        }
+    }
+    return n;
+}
+
 // Loads `value` into the OSR (and Y, if `y`) of a state machine.
 static void sm_load(PIO pio, uint sm, uint32_t value, bool y) {
     pio_sm_put_blocking(pio, sm, value);
@@ -401,5 +430,12 @@ void __not_in_flash_func(bus_run)(void) {
         // ~CHAROM: char_drive.
         while (!(sio->gpio_in & C64_LO_CHAROM)) {
         }
+    }
+}
+
+// At the end of the file, so that bus_run() keeps its address in RAM.
+void __no_inline_not_in_flash_func(bus_poke_block)(uint32_t addr, const uint8_t *src, uint32_t n) {
+    for (; n && addr < C64_RAM_SIZE; n--) {
+        poke(addr++, *src++);
     }
 }

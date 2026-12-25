@@ -9,10 +9,13 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, exerciser, cia1, cia2, clocksynth, sdcard or
-# supervisor. cia1 and cia2 build the CIA controller firmware (firmware/cia)
-# for U1501 or U1601 (#182). clocksynth builds the example of the
-# Compact64Clock library, which programs the clock synthesizer (#156).
+# <sketch> is u1401, exerciser, cia1, cia2, cia1-usbhost, clocksynth, sdcard
+# or supervisor. cia1 and cia2 build the CIA controller firmware (firmware/cia)
+# for U1501 or U1601 (#182). cia1-usbhost builds CIA 1 with the USB host for
+# the keyboard (#228); it has no USB serial, so its upload needs the board in
+# its bootloader (the `bootsel` command, bench/README.md). clocksynth
+# builds the example of the Compact64Clock library, which programs the
+# clock synthesizer (#156).
 # sdcard builds the example of the Compact64Sd library, the supervisor's SD
 # card (#96). supervisor embeds the C64-side launcher (#97), from
 # LAUNCHER_H or built with cc65 (CC65), see launcher/README.md.
@@ -24,6 +27,11 @@
 #
 # FREQ sets the clock of U1401 and the CIA controllers in MHz (default 150,
 # the RP2350's rating; the Arduino core offers overclocks up to 300).
+#
+# LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
+# (#229), for comparisons.
+# LOAD=0 builds u1401 with the link but without the direct RAM load
+# (Compact64Load, #97).
 #
 # TRACE_PINS=1 builds U1401 with the trace pins (BUS_TRACE_PINS in
 # u1401/bus.h): GPIO44 and GPIO45 show where the bus loop is.
@@ -59,6 +67,11 @@ case ${1:-} in
         # U1401 runs at the RP2350's rated 150 MHz (README, Timing).
         sketch=$here/u1401
         fqbn=$board,freq=${FREQ:-150}
+        if [ "${LINK:-1}" != 1 ]; then
+            flags="-DU1401_LINK=0 -DU1401_LOAD=0"
+        elif [ "${LOAD:-1}" != 1 ]; then
+            flags="-DU1401_LOAD=0"  # the link without the direct RAM load (#97)
+        fi
         ;;
     exerciser)
         # 250 MHz gives the exerciser 4 ns steps.
@@ -73,6 +86,14 @@ case ${1:-} in
         sketch=$here/cia
         fqbn=$board,freq=${FREQ:-150}
         unit=${1#cia}
+        ;;
+    cia1-usbhost)
+        # CIA 1 with TinyUSB's host stack on its USB port, for the keyboard
+        # (#228); its console is a UART (cia/usb_host.h).
+        sketch=$here/cia
+        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
+        unit=1
+        flags="-DCIA_USB_HOST=1"
         ;;
     supervisor)
         # The supervisor U1301 (#46, #48), with the launcher embedded (#97).
@@ -91,18 +112,33 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|clocksynth|sdcard|supervisor [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|cia1-usbhost|clocksynth|sdcard|supervisor [port]" >&2
         exit 2
         ;;
 esac
 
 out=$here/build/${BOARD:-rp2354b}/$1
+if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
+    out=$out-nolink
+elif [ "$1" = u1401 ] && [ "${LOAD:-1}" != 1 ]; then
+    out=$out-noload
+fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
     out=$out-${FREQ}mhz
 fi
 extra=()
 if [ -n "${unit:-}" ]; then
     flags="$flags -DCIA_UNIT=$unit"
+    # The supervisor's I2C link (#229), served by the port pin watcher's
+    # hooks; LINK=0 builds the controller without it, for comparisons.
+    if [ "${LINK:-1}" = 1 ]; then
+        flags="$flags -DCIA_LINK=1 -DCIA_WATCH_HOOK=1"
+    else
+        out=$out-nolink
+        if [ "$1" = cia1-usbhost ]; then
+            flags="$flags -DCIA_WATCH_HOOK=1"
+        fi
+    fi
 fi
 # launcher.h (the C64-side launcher as a C array, #97) goes into the output
 # folder, not into the repository: from LAUNCHER_H (the launcher.h of the
@@ -155,6 +191,8 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Sd" \
+    --library "$here/libraries/Compact64Link" \
+    --library "$here/libraries/Compact64Load" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then

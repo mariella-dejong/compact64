@@ -1,7 +1,9 @@
 # Compact 64 firmware: builds every sketch under firmware/ for both bench
 # boards and publishes the images as pipeline artifacts:
 #
-#   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
+#   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct;
+#                        its side of the direct RAM load (#97) is tested on
+#                        the host first (tools/load/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
@@ -63,6 +65,10 @@ trigger:
       - tools/supervisor/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # Host tests of U1401's side of the direct RAM load (Compact64Load).
+      - tools/load/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
 
 pr:
   branches:
@@ -84,6 +90,10 @@ pr:
       - tools/supervisor/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # Host tests of U1401's side of the direct RAM load (Compact64Load).
+      - tools/load/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
 
 pool:
   name: linux-x64
@@ -213,6 +223,11 @@ stages:
               # The supervisor's start-up state machine against a model of
               # the board (#48); a few seconds.
               make -C tools/supervisor/test
+              # U1401's side of the direct RAM load (#97) against the
+              # supervisor's client over a fake link.
+              make -C tools/load/test
+              # The controllers' side of the supervisor's link (#229).
+              make -C tools/link/test
             displayName: Run the host tests
 
           - bash: |

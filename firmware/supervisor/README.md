@@ -235,14 +235,25 @@ registers 0x20 to 0x2F), little endian, as `u1401_load.h` defines it:
 - **Errors:** 1 chunk CRC, 2 sequence, 3 range, 4 file CRC, 5 no READY
   within 5 s, 6 BASIC pointers (`TXTTAB` not `$0801` or keys in the
   buffer), 7 no chunk for 1 s while receiving, 8 command (unknown, wrong
-  session, or COMMIT before every byte is in), 9 verify after the copy.
+  session, or COMMIT before every byte is in), 9 verify after the copy,
+  10 the RAM was cleared before the commit was done.
   After a chunk error U1401 stays in "receiving" with the error set and
   `next` at the chunk it wants; the supervisor sends again from there, at
   most three times in a row. A complete session waits for COMMIT; it is
   not dropped after 1 s.
 - **Flags:** bit 0 BASIC idle at READY now, bit 1 `REQ_SEQ` changed since
   the last status read, bit 2 the launcher's magic `LNCH` is in RAM, bit 3
-  the program started (the input loop stopped after the mode's keys).
+  the program started (the editor took the mode's keys: the keyboard
+  buffer is empty again).
+- **READY** is read from the C64's RAM (cursor blinking, keyboard buffer
+  empty, cursor in column 0, `READY.` on the row above), see
+  [../README.md](../README.md#direct-ram-load); it counts only once it has
+  gone away since BEGIN, so a load that waits for READY needs the reset
+  that the run flow gives.
+- **Unknown registers:** #229's target cannot NACK a byte, so a write to a
+  register it does not have is ACKed, dropped and flagged in its ERROR
+  register (0x07). The client does not rely on NACKs: it checks the load's
+  status.
 - **Modes of COMMIT:** 0 RAW (copy at once, nothing else; for the
   mailbox), 1 none, 2 BASIC, 3 SYS, 4 autostart, as in the design's table.
   Modes 1 to 4 wait for READY.
@@ -253,8 +264,9 @@ checks the CRC-32 and copies, so a RAW commit reads WAITING for a moment
 before COMMITTED (the client reads the status every 1 ms, for at most
 50 ms).
 
-**What is missing.** U1401's side of these registers (on #229's target)
-does not exist yet, nor have the I2C timings been measured (#229). Until
+**What is missing.** U1401's side is `libraries/Compact64Load` (#97), on
+#229's target; `make -C tools/load/test` runs it against this client. The
+I2C timings have not been measured (#229). Until
 #257 loads U301, the start-up ends in `held` and never reaches `running`,
 so a soft reset is not possible and the run flow stops with "NO RESET". Nothing of this
 has run on a board.

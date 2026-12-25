@@ -90,6 +90,7 @@ typedef enum {
     UL_E_TIMEOUT = 7,      // no chunk for 1 s: session dropped
     UL_E_COMMAND = 8,      // unknown command, wrong session or mode, or COMMIT too early
     UL_E_VERIFY = 9,       // the RAM did not read back right after the copy
+    UL_E_CLEARED = 10,     // a cold reset cleared the RAM before the commit was done
 } ul_error_t;
 
 // LOAD_STATUS flags.

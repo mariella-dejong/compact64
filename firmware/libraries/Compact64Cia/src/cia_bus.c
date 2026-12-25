@@ -45,6 +45,12 @@ static uint32_t *tr_p = cia_bus_trace[0];
 static volatile uint32_t cia_bus_tod_edges;
 volatile bool cia_bus_tod_pin;
 volatile uint32_t __scratch_y("cia_watch_data") cia_bus_poll_run_us = 1000000;
+#if CIA_WATCH_HOOK
+void (*volatile __scratch_y("cia_watch_data") cia_bus_watch_hook)(void);
+volatile uint32_t __scratch_y("cia_watch_data") cia_bus_hook_us = 1000;
+bool (*volatile __scratch_y("cia_watch_data") cia_bus_watch_fast)(void);
+volatile uint32_t __scratch_y("cia_watch_data") cia_bus_fast_low_hi;
+#endif
 volatile bool cia_bus_irq_push_pull;
 volatile bool cia_bus_serial_push_pull;
 
@@ -392,6 +398,10 @@ void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void
     restore_interrupts(irqs);
 }
 
+uint32_t __attribute__((noinline, section(".scratch_y.cia_passes"))) cia_bus_passes(void) {
+    return ((volatile loop_t *)&L)->passes;
+}
+
 void cia_bus_clear_stats(void) {
     const uint32_t irqs = save_and_disable_interrupts();
     cia_bus_poll();
@@ -454,14 +464,17 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
                                                                                     uint32_t us, uint32_t run_us) {
     static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, state, t_poll, t_beat;
     static uint32_t (*__scratch_y("cia_watch_data") pins_fn)(uint32_t, uint32_t, uint32_t);
+#if CIA_WATCH_HOOK
+    static uint32_t __scratch_y("cia_watch_data") t_hook;
+#endif
     const uint32_t in_mask = board->in_mask, in_mask_hi = board->in_mask_hi, pins_only = board->pins_only;
     const uint32_t t0 = time_us_32();
     // Interrupts wait while PHI2 runs: they would take core 0 away for
     // microseconds, and a read in that time would see old pins. They run
     // when the bus stands still (between the bench's batches). What core 0
     // has to do while PHI2 runs, it does every 16 looks, one thing at a
-    // time: a TOD edge, cia_bus_poll() (every cia_bus_poll_run_us), or the
-    // heartbeat.
+    // time: a TOD edge, cia_bus_poll() (every cia_bus_poll_run_us), the
+    // hooks (CIA_WATCH_HOOK), or the heartbeat.
 #if CIA_BUS_AWAY
     static uint32_t __scratch_y("cia_watch_data") c_left;
     static bool __scratch_y("cia_watch_data") left_running;
@@ -470,6 +483,15 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     if (left_running && DWT_CYCCNT - c_left > cia_bus_stats.away) {
         cia_bus_stats.away = DWT_CYCCNT - c_left;
     }
+#endif
+#if CIA_WATCH_HOOK
+    // Taken once per call, so that the test costs no loads: a change takes
+    // effect at the next call.
+    bool (*const fast)(void) = cia_bus_watch_fast;
+    const uint32_t fast_low_hi = cia_bus_fast_low_hi;
+    void (*const hook)(void) = cia_bus_watch_hook;
+    const uint32_t hook_us = cia_bus_hook_us;
+    bool fast_busy = true;  // a STOP may have come since the last call: SCL is high after it
 #endif
     const uint32_t irqs = save_and_disable_interrupts();
     uint32_t passes_seen = ~0u, t_moved = t0;
@@ -527,9 +549,26 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
         } else if (now - t_poll >= (idle ? CIA_BUS_POLL_US : cia_bus_poll_run_us)) {
             t_poll = now;
             cia_bus_poll();
+#if CIA_WATCH_HOOK
+        } else if (hook && now - t_hook >= hook_us &&
+                   (idle || (sio_hw->gpio_in & (1u << CIA_GPIO_PHI2)))) {
+            // While PHI2 runs, only in its high half: every change made
+            // up to 300 ns before this rise is in the image already, and
+            // one made from now on counts for the next cycle's read, so
+            // the hook has the rest of the cycle before it is late.
+            t_hook = now;
+            hook();
+#endif
         } else if (now - t_beat >= 500000u) {
             t_beat = now;
             sio_hw->gpio_hi_togl = board->heartbeat_hi;
+#if CIA_WATCH_HOOK
+        } else if (fast && (fast_busy || (~sio_hw->gpio_hi_in & fast_low_hi)) &&
+                   (idle || (sio_hw->gpio_in & (1u << CIA_GPIO_PHI2)))) {
+            // Last, so that it cannot hold up the others; in the same half
+            // of PHI2 as the hook.
+            fast_busy = fast();
+#endif
         }
         if (idle ? (nvic_hw->ispr[0] & nvic_hw->iser[0]) || (nvic_hw->ispr[1] & nvic_hw->iser[1]) || now - t0 >= us
                  : run_us && now - t0 >= run_us) {
