@@ -222,6 +222,12 @@ to the loader or unplug the configuration board, and start again at step 4.
 All parts except the mounting holes have an LCSC part number in the
 `LCSC Part #` field.
 
+`BOM Comment` holds the part's name or value for the BOM, as the schematic's
+values, such as "Probe", do not always name a part. KiCad's BOM export
+(Tools > Generate Bill of Materials) is set up for JLCPCB: it has the columns
+`Designator`, `Comment`, `Footprint` and `JLCPCB Part#`, and leaves out the
+mounting holes.
+
 | Ref | Part | Footprint | LCSC |
 | --- | ---- | --------- | ---- |
 | U1 | ICE40HX1K-VQ100 | `Package_QFP:TQFP-100_14x14mm_P0.5mm` | C1519043 |
