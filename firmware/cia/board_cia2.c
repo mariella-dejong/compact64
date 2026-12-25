@@ -25,6 +25,13 @@
 const char board_name[] = "cia2";
 const unsigned board_heartbeat_gpio = 47;  // also in board.heartbeat_hi
 
+// D0 to D7, CNT, SP, ~PC, PA2, ~VA14, ~VA15, ~NMI, PB0 to PB7, DATA and
+// CLK in, and the inputs of the serial bus driver U1602 (GPIO36, GPIO38,
+// GPIO39; R1610 to R1612 keep them low, the bus released, while undriven).
+const uint32_t board_gate_lo = (0xFFu << CIA_GPIO_D0) | (1u << CIA_GPIO_CNT) | (1u << CIA_GPIO_SP) |
+                               (0xFu << CIA2_GPIO_PC) | (1u << CIA_GPIO_IRQ) | (0x1Fu << CIA2_GPIO_PB0);
+const uint32_t board_gate_hi = 0xFFu;  // PB5 to PB7, GPIO35 to GPIO39
+
 // Open-drain lines in GPIO0 to GPIO31 and GPIO32 to GPIO47. The VIC-II bank
 // (PA0, PA1) is the bank state machine's (below).
 #define LO_PA (1u << CIA2_GPIO_PA2)

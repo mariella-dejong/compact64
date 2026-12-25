@@ -43,6 +43,8 @@ trigger:
       - firmware/**
       # The exerciser compiles m6502.h from here (build.sh).
       - tools/cia/third_party/chips/**
+      # The host tests of the CIA firmware.
+      - tools/cia/test/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
@@ -61,6 +63,8 @@ pr:
       - firmware/**
       # The exerciser compiles m6502.h from here (build.sh).
       - tools/cia/third_party/chips/**
+      # The host tests of the CIA firmware.
+      - tools/cia/test/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
@@ -176,6 +180,18 @@ stages:
               # under a second.
               make -C tools/keys/test
             displayName: Test the USB keyboard mapping on the host
+
+          - bash: |
+              set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null || ! command -v g++ >/dev/null; then
+                echo "##vso[task.logissue type=error]No make, cc or g++ on this agent: the host tests need them"
+                exit 1
+              fi
+              # The 6526 model, the bus loop's model, the keyboard matrix, the
+              # driver gate (#276), and the USB keyboard from its reports to
+              # the port lines; half a minute.
+              make -C tools/cia/test
+            displayName: Test the CIA firmware on the host
 
           - bash: |
               set -euo pipefail

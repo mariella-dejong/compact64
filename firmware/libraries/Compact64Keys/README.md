@@ -267,4 +267,4 @@ releases it, together with every other key.
   in. The positional mapping does not depend on the layout.
 - USB hubs and more than one keyboard: this is for the USB host code (#228).
   More than one keyboard can each have a `c64keys_t`, and their key words
-  can be ORed together.
+  can be ORed together, as `firmware/cia/usb_keys.c` does.

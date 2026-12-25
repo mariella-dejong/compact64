@@ -26,12 +26,26 @@ extern const unsigned board_heartbeat_gpio;
 // Pins of the controller, all released. Before cia_bus_init().
 void board_init(void);
 
+// The pins that lead to the C64 and that the firmware can drive (bit n for
+// GPIOn, _hi for GPIO32 up): the board builds' driver gate holds them
+// undriven until PHI2 runs (#276, cia_gate.h). Not the I2C link, the
+// heartbeat LED or U1501's USB port.
+extern const uint32_t board_gate_lo, board_gate_hi;
+
 #if CIA_UNIT == 1
 // Core 0, CIA 1: the pressed keys of the matrix, bit 8 * column + row
 // (cia_matrix.h), from the end of the next cycle on. False, and nothing
 // changes, while the last keys still wait for that cycle (no PHI2).
 bool board_set_keys(uint64_t keys);
 uint64_t board_keys(void);
+// The same in short steps, for the port pin watcher's hook:
+// board_keys_begin(), false as above, and then board_keys_step() until it
+// returns true: core 1 has the keys from the end of the next cycle on. Another
+// begin, or board_set_keys(), in between starts over.
+bool board_keys_begin(uint64_t keys);
+bool board_keys_step(void);
+// Core 1 has taken up the last keys.
+bool board_keys_ready(void);
 // Core 0, CIA 1: RESTORE, a pulse on ~NMI for each press (restore.h). A
 // press only asks for it. The turns make it: the first one pulls ~NMI low,
 // the first one after 20 us releases it. A turn returns in how many

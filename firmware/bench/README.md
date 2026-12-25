@@ -382,6 +382,32 @@ is clean that way up to `speed=40`. A build for the board itself
 (`BOARD=rp2354b`) starts with open drain and the TOD reference from its
 crystal.
 
+**Driver gate (#276):** the board build also keeps every pin that leads to
+the C64 undriven until `PHI2` has run steadily for 50 ms, and releases them
+again 2 ms after it stops. It counts core 1's passes, one per cycle, in
+windows of 1 ms: 800 to 1400 per ms, at most 32 per ms from one window to
+the next. It counts with `~RESET` low too, so that it can open before the
+6510 starts. While the gate is open, the watcher returns once a second for a
+check of the rate, so that noise or a wrong clock on `PHI2`, which look to
+the watcher as if `PHI2` ran, close the gate too. Only the pads' output
+enable overrides change, so the bus loop and the watcher keep their timing.
+The bench build starts with the gate open,
+because the bench stops `PHI2` between batches. On the bench, the command
+`gate [auto|open|closed]` shows the gate and can force it. `gate closed`
+leaves every read undriven, and `gate auto` stays closed through the
+pauses between batches. The pins are in `board_gate_lo` and `board_gate_hi`
+(`firmware/cia/board_cia1.c`, `board_cia2.c`), and the state is at the
+symbol `cia_board` for a debug probe, as `u1401_board` is (#262).
+
+`PHI2` comes from the 6510. **Without a 6510 the gate of a board build never
+opens**, although `PHI0` and `~CAS` run. To test a CIA's pins without one,
+with the rails up, force it with a debug probe: `gate_mode` is the word at
+`cia_board` + 0x10 (`arm-none-eabi-nm cia.ino.elf | grep cia_board` gives the
+address). In OpenOCD, `mww <address + 0x10> 1` opens the gate, 2 closes it and
+0 goes back to automatic; the firmware takes it within a second. Or build with
+`DEFS=CIA_GATE_MODE=1`. Never with the rails off: the controller would then
+feed the unpowered chips.
+
 The exerciser starts in U1401 mode, in which it drives pins that the
 controllers drive too (GPIO46 on CIA 1, GPIO47 on CIA 2). So send it
 `mode cia` after it starts and before the controller's firmware runs, and
@@ -493,8 +519,8 @@ rise of `PHI2` in CIA mode. `outputs` moves the sample point over the cycle
 after a change and prints how many changes the output pins do not show yet.
 `cal`, `trace` and `timings` are U1401 only.
 
-**CIA 1's keyboard matrix (#183):** the controller takes its keys from its
-serial link until the USB keyboard exists (#12): `keys <hex>`, 16 hex digits,
+**CIA 1's keyboard matrix (#183):** besides the USB keyboard (#12, see CIA 1's
+USB host below), the controller takes keys from its serial link: `keys <hex>`, 16 hex digits,
 bit 8 * column + row (column c on PA bit c, row r on PB bit r; RETURN is
 `0000000000000002`), takes effect at the end of the next cycle; `keys` alone
 prints them. `restore` pulls `~NMI` (GPIO27) low for 20 us, unless it is low
@@ -655,10 +681,16 @@ interrupts still held. It also runs the task for a second after the stack
 last had work, because an enumeration has timed steps without an interrupt;
 that includes work that began while `PHI2` stood still. The controller polls a keyboard's interrupt
 endpoint and retries its NAKs in hardware, so the CPU only works on attach,
-the enumeration and each report. The matrix gets no keys from it yet
-(#12).
+the enumeration and each report.
 
-RESTORE does work (#92): Page Up on the keyboard gives one pulse on `~NMI`
+The keys of the reports go to the matrix (#12, `cia/usb_keys.c`). The report
+only notes them. The hook's next call works out the matrix word, and 40 calls
+after that, 2 us or more apart, each set up a part of the matrix tables (an
+estimated 200 to 350 clocks each, from the instructions; not measured). The
+last one hands them to core 1 at once, which takes them at the end of a
+cycle. `keys` in the `usb` line counts the changes.
+
+RESTORE (#92): Page Up on the keyboard gives one pulse on `~NMI`
 per press. Core 0 does not wait for the pulse, as it does for the console's
 `restore`: one call of the hook pulls `~NMI` low and asks for the next call
 20 us later, which releases it, and the port pins are served in between.
@@ -681,8 +713,14 @@ task runs, the clocks of the calls that had work, reports, the last
 report), `usb on` (keyboard port power and the host stack), `usb poll US`
 (the hook's period), `usb load CLOCKS [EVERY]` (core 0 also stays away for
 CLOCKS clocks in every EVERY-th call of the hook: a stand-in for a
-keyboard's reports), `usb clear`, `usb time` (clocks of the hook and of
-TinyUSB's calls with nothing to do).
+keyboard's reports), `usb rekey US` (sets the matrix up again every US
+microseconds with the same keys, so with all the work of a change but no
+effect on the batches; 0 stops it), `usb report INSTANCE HEX` (a boot
+protocol report, 8 bytes, as if a keyboard had sent it; the host stack is not
+involved), `usb unplug INSTANCE` (that keyboard goes away), `usb clear`, `usb
+time` (clocks of the hook and of TinyUSB's calls with nothing to do). For
+example, `dut usb report 0 0000040000000000` presses A, and `dut keys` then
+prints `0000000000000400`.
 
 Measured at 300 MHz and 1.20 V with `DEFS=CIA_BUS_AWAY=1`, no device on the
 DUT's USB port (it stays plugged into the PC, which is a host too, so

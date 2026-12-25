@@ -9,14 +9,22 @@
 
 #include "board.h"
 #include "usb_host.h"
+#include "usb_keys.h"
 
 // Every cia_bus_hook_us (1 ms) in the high half of PHI2: the USB host, and
-// the pulse of RESTORE, which a report may ask for (#92). The pulse comes
-// first and has a call for itself, so that the host's work never makes it
-// longer. In SCRATCH_Y, with the watcher.
+// what its reports ask for: the pulse of RESTORE (#92) and new keys in the
+// matrix (#12). The pulse comes first and has a call for itself, so that the
+// other work never makes it longer; so has each step of the keys. In
+// SCRATCH_Y, with the watcher.
 static uint32_t __attribute__((noinline, section(".scratch_y.watch_hook"))) watch_hook(void) {
     if (board_restore_busy()) {
         const uint32_t wait = board_restore_turn();
+        if (wait) {
+            return wait;
+        }
+    }
+    if (usb_keys_work) {
+        const uint32_t wait = usb_keys_turn();
         if (wait) {
             return wait;
         }
