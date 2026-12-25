@@ -205,6 +205,10 @@ def test_delay_div_warning():
 def test_timeouts():
     t = ins.command_timeout_s
     check(t("rec ch=5 rate=1000 trig=rise timeout_ms=600000 every=1") >= 630, "rec: its own timeout")
+    check(t("rec ch=5 rate=1000 trig=none timeout_ms=10000 every=1") >= 30 + 10 + 163,
+          "rec: the recording on top of the trigger wait")
+    check(t("rec ch=5,6 rate=1000 frames=50000 trig=rise timeout_ms=10000 every=1") >= 30 + 10 + 100,
+          "rec: frames of two channels")
     check(t("cap width=8 div=65535 samples=327680 trig=none ch=0 timeout_ms=1000") >= 30 + 1 + 143,
           "cap: the capture time at 150 MHz on top of the trigger wait")
     check(t("cap width=8 div=65535 trig=none ch=0 timeout_ms=1000") >= 30 + 1 + 143, "cap: the whole buffer")

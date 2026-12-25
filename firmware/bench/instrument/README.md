@@ -107,14 +107,16 @@ recording is missing or damaged.
 | `count` | `gate_ms` (1000), `mask` (0xf: inputs) | `count gate_us=… c0=… hz0=… …`, a `ratio cA/cB=…` line for each pair, `end` |
 | `test` | frequency in Hz, or `off` (at 300 MHz: 18 Hz to 150 MHz) | `test hz=… div=… wrap=…`: a square wave on GPIO8 |
 | `cap` | `width` 8 or 16 (16), `div` (1), `samples` (the buffer), `trig` `none` `rise` `fall` `high` `low` `pattern` (none), `ch` trigger input (0), `pmask` and `pvalue` for `pattern`, `mask` inputs to report (0xffff), `max` lines (100000), `timeout_ms` (1000) | `cap width=… rate_hz=… samples=… timeout=… stall=… first=…`, a `t <sample> <value>` line per change, `end transitions=… truncated=…` |
-| `rec` | `ch` up to three ADC channels, ascending (5,6,7), `rate` conversions per second (500000), `frames` (the buffer), `pre` frames before the trigger (a tenth), `trig` `none` `rise` `fall` `gpio_rise` `gpio_fall` (none), `tchan` index in `ch` (0) and `level` 0 to 4095 (2048) for `rise` and `fall`, `dch` sampler input for the `gpio_` triggers (0), `every` (1), `timeout_ms` (10000) | `rec ch=… rate_hz=… frame_hz=… frames=… triggered=… overflow=… errors=…`, an `a <frame> <codes>` line per frame (frame 0 is the trigger), `end` |
+| `rec` | `ch` up to three ADC channels, ascending (5,6,7), `rate` conversions per second (500000), `frames` (the buffer), `pre` frames before the trigger (a tenth), `trig` `none` `rise` `fall` `gpio_rise` `gpio_fall` (none), `tchan` index in `ch` (0) and `level` 0 to 4095 (2048) for `rise` and `fall`, `dch` sampler input for the `gpio_` triggers (0), `every` (1), `timeout_ms` (10000) | `rec ch=… rate_hz=… frame_hz=… frames=… triggered=… timeout=… overflow=… errors=…`, an `a <frame> <codes>` line per frame (frame 0 is the trigger), `end` |
 
 `stall=1` means that the DMA did not keep up during the capture and samples
 are missing. Use a larger `div` or 8 inputs. The state machine runs on for a
 few clocks after the last sample until it is stopped; a stall then loses
 nothing and is not reported. `timeout_ms` is the wait for the trigger; the
 firmware adds the capture's own time (samples × `div` system clocks), and
-the host script waits that long plus 30 s for the output. A `pattern` trigger is checked by core 1 in a
+the host script waits that long plus 30 s for the output. A `rec` with
+`timeout=1` found no trigger in that time and gives the last frames before it;
+once triggered, it always records all its frames. A `pattern` trigger is checked by core 1 in a
 loop, so it starts the capture some 20 to 50 ns after the pattern appears.
 The edge and level triggers start it in the PIO, within three clocks. The
 sync output (GPIO24) goes high with the first sample, as a scope trigger.
