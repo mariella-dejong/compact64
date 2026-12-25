@@ -9,6 +9,10 @@
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
 #                        generated register header matches the README
+#   (not published)      the example of the USB keyboard mapping library
+#                        Compact64Keys (#12), built so that the library
+#                        compiles; the mapping has host tests
+#                        (tools/keys/test)
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
@@ -27,8 +31,9 @@
 # enforce that. The condition on the stage below only catches a setting that
 # was turned on by mistake.
 #
-# Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` (3.11 or later, for the timing job) on PATH.
+# Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`
+# (3.11 or later, for the timing job), `make` and a C compiler (`cc`) on
+# PATH; the host tests fail without them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -48,6 +53,8 @@ trigger:
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
+      # Host tests of the USB keyboard mapping (Compact64Keys).
+      - tools/keys/**
 
 pr:
   branches:
@@ -65,6 +72,8 @@ pr:
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
+      # Host tests of the USB keyboard mapping (Compact64Keys).
+      - tools/keys/**
 
 pool:
   name: linux-x64
@@ -153,17 +162,32 @@ stages:
 
           - bash: |
               set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
+              fi
+              # The USB keyboard mapping (#12): every entry of both mappings,
+              # Shift handling, staging, rollover and error reports; well
+              # under a second.
+              make -C tools/keys/test
+            displayName: Test the USB keyboard mapping on the host
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
-              # build.sh target:board:clock in MHz (empty: the sketch's own)
+              # build.sh target:board:clock in MHz (empty: the sketch's own)[:DEFS,
+              # comma separated: a tuning build, compiled only, into a -tune folder]
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
+                      u1401:weact:300:BUS_BANK_SOURCE=1
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
-                      clocksynth:rp2354b: clocksynth:weact:)
+                      clocksynth:rp2354b: clocksynth:weact:
+                      keymap:rp2354b: keymap:weact:)
               for b in "${BUILDS[@]}"; do
-                IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
-                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
-                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
+                IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
+                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
+                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" DEFS="${DEFS//,/ }" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
                 echo "##[endgroup]"
               done
               # arduino-cli doesn't fail on warnings; we do.
