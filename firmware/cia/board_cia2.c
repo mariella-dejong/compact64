@@ -10,6 +10,8 @@
 
 #if CIA_UNIT == 2
 
+#include <string.h>
+
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
@@ -57,7 +59,13 @@ static volatile uint32_t *bank_dma_write, *bank_dma_trigger;
 
 static void bank_init(void) {
     pio_claim_sm_mask(BANK_PIO, 1u << BANK_SM);
-    const uint off = pio_add_program(BANK_PIO, &cia_bank_program);
+    // The access sampled when cia_cycle samples it (#247).
+    static uint16_t ins[sizeof(cia_bank_program_instructions) / sizeof(uint16_t)];
+    memcpy(ins, cia_bank_program_instructions, sizeof(ins));
+    cia_bus_set_sample(ins, cia_bank_offset_pre, cia_bank_offset_pre2);
+    pio_program_t prog = cia_bank_program;
+    prog.instructions = ins;
+    const uint off = pio_add_program(BANK_PIO, &prog);
     pio_sm_config c = cia_bank_program_get_default_config(off);
     sm_config_set_in_pin_base(&c, 0);
     sm_config_set_in_pin_count(&c, 27);
