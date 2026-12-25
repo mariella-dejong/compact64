@@ -6946,6 +6946,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "ICE40HX1K-VQ100"
+			(at 63.5 81.28 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "78"
 			(uuid "fe0d1e3a-3640-5f18-888a-f84248be28f8")
 		)
@@ -7399,6 +7410,17 @@
 			)
 		)
 		(property "LCSC Part #" "C1519043"
+			(at 149.86 81.28 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "ICE40HX1K-VQ100"
 			(at 149.86 81.28 0)
 			(hide yes)
 			(show_name no)
@@ -7872,6 +7894,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "ICE40HX1K-VQ100"
+			(at 236.22 81.28 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "78"
 			(uuid "e9819e36-1c1f-5c2a-8cb3-80ccf7ea0153")
 		)
@@ -8325,6 +8358,17 @@
 			)
 		)
 		(property "LCSC Part #" "C1519043"
+			(at 322.58 73.66 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "ICE40HX1K-VQ100"
 			(at 322.58 73.66 0)
 			(hide yes)
 			(show_name no)
@@ -8798,6 +8842,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "220R"
+			(at 134.62 114.3 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "947807ab-d039-5261-a810-68a496603d9e")
 		)
@@ -8880,6 +8935,17 @@
 			)
 		)
 		(property "LCSC Part #" "C2286"
+			(at 134.62 121.92 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "KT-0603R"
 			(at 134.62 121.92 0)
 			(hide yes)
 			(show_name no)
@@ -9049,6 +9115,17 @@
 			)
 		)
 		(property "LCSC Part #" "C1519043"
+			(at 182.88 182.88 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "ICE40HX1K-VQ100"
 			(at 182.88 182.88 0)
 			(hide yes)
 			(show_name no)
@@ -9435,6 +9512,17 @@
 			)
 		)
 		(property "LCSC Part #" "C25900"
+			(at 162.56 200.66 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "4.7k"
 			(at 162.56 200.66 0)
 			(hide yes)
 			(show_name no)
@@ -9845,6 +9933,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "10k"
+			(at 205.74 172.72 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "a9320327-f28a-505b-93c3-f3841f25f85b")
 		)
@@ -10004,6 +10103,17 @@
 			)
 		)
 		(property "LCSC Part #" "C8545"
+			(at 248.92 198.12 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "2N7002"
 			(at 248.92 198.12 0)
 			(hide yes)
 			(show_name no)
@@ -10186,6 +10296,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "KT-0603R"
+			(at 251.46 189.23 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "ecf064d7-f7fe-5b20-a1e5-d62ef8d7dddf")
 		)
@@ -10268,6 +10389,17 @@
 			)
 		)
 		(property "LCSC Part #" "C11702"
+			(at 251.46 181.61 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "1k"
 			(at 251.46 181.61 0)
 			(hide yes)
 			(show_name no)
@@ -10447,6 +10579,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 287.02 154.94 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "e29f1e46-e3aa-5a58-93d3-c0239ea9f822")
 		)
@@ -10606,6 +10749,17 @@
 			)
 		)
 		(property "LCSC Part #" "C32713268"
+			(at 287.02 167.64 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
 			(at 287.02 167.64 0)
 			(hide yes)
 			(show_name no)
@@ -10785,6 +10939,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 287.02 180.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "a055820c-12cb-5743-be7b-a9931edb1e30")
 		)
@@ -10954,6 +11119,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 287.02 193.04 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "5d2a500a-659c-58dd-845f-a5bb45fd2c32")
 		)
@@ -11111,6 +11287,17 @@
 			)
 		)
 		(property "LCSC Part #" "C6079"
+			(at 76.2 195.58 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "74LVC244APW,118"
 			(at 76.2 195.58 0)
 			(hide yes)
 			(show_name no)
@@ -11498,6 +11685,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 109.22 170.18 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "718170cc-55ec-5c72-9d88-90d42cec2fae")
 		)
@@ -11657,6 +11855,17 @@
 			)
 		)
 		(property "LCSC Part #" "C32713268"
+			(at 48.26 193.04 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
 			(at 48.26 193.04 0)
 			(hide yes)
 			(show_name no)
@@ -11913,6 +12122,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 165.1 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "9cd1736d-58b4-51eb-b510-7b1f9a1ef8dd")
 		)
@@ -12072,6 +12292,17 @@
 			)
 		)
 		(property "LCSC Part #" "C1525"
+			(at 177.8 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
 			(at 177.8 236.22 0)
 			(hide yes)
 			(show_name no)
@@ -12251,6 +12482,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 190.5 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "32788a92-2de8-56c6-a76d-f6c250a5654c")
 		)
@@ -12410,6 +12652,17 @@
 			)
 		)
 		(property "LCSC Part #" "C1525"
+			(at 203.2 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
 			(at 203.2 236.22 0)
 			(hide yes)
 			(show_name no)
@@ -12589,6 +12842,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 215.9 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "ac32f2b5-c3fd-52fc-8fbe-65a4bd52c7c2")
 		)
@@ -12758,6 +13022,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 228.6 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "126602db-fec3-54bf-96a2-606ade55750c")
 		)
@@ -12917,6 +13192,17 @@
 			)
 		)
 		(property "LCSC Part #" "C1525"
+			(at 241.3 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
 			(at 241.3 236.22 0)
 			(hide yes)
 			(show_name no)
@@ -13173,6 +13459,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 259.08 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "7ccf9896-2486-5537-89bb-2c62fb4b5fa6")
 		)
@@ -13332,6 +13629,17 @@
 			)
 		)
 		(property "LCSC Part #" "C1525"
+			(at 271.78 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
 			(at 271.78 236.22 0)
 			(hide yes)
 			(show_name no)
@@ -13511,6 +13819,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 284.48 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "c35abca8-bf99-5b51-bad9-5a81f6e9cf93")
 		)
@@ -13670,6 +13989,17 @@
 			)
 		)
 		(property "LCSC Part #" "C1525"
+			(at 297.18 236.22 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
 			(at 297.18 236.22 0)
 			(hide yes)
 			(show_name no)

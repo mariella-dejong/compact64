@@ -173,6 +173,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "ICE40HX1K-VQ100"
+			(at 0 0 90)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "805b7580-0468-4184-9742-53698493a7fc")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/ff6832a3-1cfb-5d9f-abad-095aed461570")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -1381,6 +1393,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "PZ-2.54-2*10-8.5-ZZ"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "55269a5f-e7f5-4c33-919b-3c7f3fb806fd")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/4226954e-3299-5cc9-a1c6-723acbf30789")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr through_hole)
@@ -1798,6 +1822,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "2e784376-3ef0-4632-945b-814fd4c84ebf")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*10-8.5-ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5ab91749-06ff-4672-8250-600b59416675")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2229,6 +2265,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "dda9bb09-af22-4626-aa9c-f4a53592f8ed")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/52648dc3-3b95-52ae-bb1c-2af6b070b392")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -2384,6 +2432,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "25263d00-7fc8-47b0-89a9-013f8c6363a5")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "089b0298-9b98-461e-9a26-d5f0d963dd5f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -2634,6 +2694,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "bdb489b1-9ab8-4889-ac7c-90d26262ec78")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/276da821-00f5-5e75-a1b1-aaa9610d4064")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -2870,6 +2942,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "0a0a8707-c646-430e-a62e-d5111222fe6d")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*04-8.5-ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "7c58d744-51a9-4b40-8993-e7bf04740d08")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3193,6 +3277,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "51233a88-4484-4116-ac8e-9f75d7a1b8ed")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/b40cb0d5-e282-55f5-8d79-9c1ce30d9bc8")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -3436,6 +3532,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "5.1k"
+			(at 0 0 90)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "40f9d122-2fe3-4b07-af61-7315952c19c8")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/c1d5af32-0c1e-5cb2-8d9e-dfc58038259b")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -3590,6 +3698,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "9dd85dfc-dfef-48a9-a4e3-74b08a39a5ef")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 270)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "50eb9163-b5dc-4900-bec0-74581fb5795f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -3752,6 +3872,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "a0fb81b4-59d6-429c-9037-9235e53897c8")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a7d4b921-6d3d-4268-918d-12ed57c0ee9a")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4105,6 +4237,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "99ffab2f-6345-4058-b34f-2fdfb29c8a18")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*10-8.5-ZZ"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "9def41c0-392f-414c-b51f-430c534aba55")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -4528,6 +4672,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "AMS1117-3.3"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "47d8f7bd-af42-438d-9ace-10223ce4fbf2")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/ddebc816-3443-52d1-9fe5-96637ce2cb62")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -4805,6 +4961,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 90)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5024f770-c3db-486e-8ba7-9ec1dde4143e")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/93cdc5e4-db80-5d33-a27d-1b82176ffefa")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -4967,6 +5135,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "4.7uF 16V X5R"
+			(at 0 0 90)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "f49ec2ac-afdd-428a-b7e5-96a9c77be0d8")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/2bbcb5d1-99c9-5282-ba0f-f645f8a57620")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -5121,6 +5301,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "d5b7c5eb-582b-462a-ba6d-5ab0a65da8cf")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c04ee8f4-ec2a-46ca-8984-fdfec813d74b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5290,6 +5482,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "4.7k"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3b2d11a9-e06d-49c1-86e1-fb8722aa2fee")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/f7776fd6-5287-5af8-9249-21349748718c")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -5444,6 +5648,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "4229e3d9-a9db-46c1-8e22-0ea1ba3b3fea")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0e3cf3a6-feae-4019-9cb2-4fce475ac3f9")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5606,6 +5822,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "9f29ff30-945c-4231-b95a-bbda5c9181c4")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "KT-0603R"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "995a5763-c2d4-4293-b4df-cfbfd889e7a7")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -5824,6 +6052,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "4.7uF 16V X5R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "6fdb5f78-032f-4d2c-af18-1049463e5445")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/e9de008d-a34f-5da7-b171-4ab4cdb3d44a")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -5978,6 +6218,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "eb34b135-d0a7-49b5-b164-d9d7eecb5e9f")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "4.7k"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "26c83ba2-0aae-443f-88c2-c61ec0960501")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6140,6 +6392,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "2f3890d0-7e9a-40af-b8df-ede381f5268c")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "KT-0603R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8967866e-a16d-4dc5-8263-a87eaf9f6633")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6350,6 +6614,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "0ee610e8-598b-40ac-93af-44ecc2cd67bf")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*04-8.5-ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "4fda74ce-714e-4b75-819f-d0c4ec67e127")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -6673,6 +6949,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "HX PZ2.54-1x3P ZZ"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d8b8b1fc-b82b-4d34-b58f-4a33f5affc4f")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/d99ac055-f4aa-5ac0-9603-e1c4107af77e")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr through_hole)
@@ -6917,6 +7205,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "42ca233d-589f-4ac0-9f01-726facf5da91")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "74LVC244APW,118"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "d2851aa2-a09e-4302-9035-a8c83c0c81bf")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -7462,6 +7762,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "16bb79ca-6add-4893-8d3c-deaf6705849e")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/da939150-22e3-5b57-b388-c73ce562f662")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -7617,6 +7929,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "8b9e7c8b-94c1-4d0a-8f49-7b64fffcbfe5")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "TLV75512PDRVR"
+			(at 0 0 270)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "84831537-2eab-43b6-9bd9-2b5b74a6499c")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8072,6 +8396,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "1uF 25V X5R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0f58862f-4244-492d-800e-dbd07f0c5175")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/58ec4ac2-1bdb-50d4-9771-cbd74b004fc9")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -8226,6 +8562,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "9224f919-7ea2-4cb3-8850-5a18d5245c43")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "1k"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "766f94d6-39fc-437c-a6dc-4044d70cccba")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8497,6 +8845,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "b6269f26-81a1-441d-8d09-38ee867b3ab4")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*10-8.5-ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "456c6feb-73a8-48d5-839f-80b08bcf6664")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -8928,6 +9288,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "1k"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "01c1c6cc-de07-45c0-b13c-e57c30c8008b")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/87dba2a0-12d2-5c55-9c83-e7cf1e11938c")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -9083,6 +9455,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "8167654d-b8df-4e03-a424-970901584c30")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "2N7002"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "5ae0f25f-8f1e-4881-bbc4-6a181175c9a3")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9472,6 +9856,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "9aeb65f2-ad94-429c-8d41-9c025b798c82")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/51752c7c-c4e9-51c7-95b6-eb2e7c28e59e")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -9627,6 +10023,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "066ec1fb-1535-4230-8590-d4c32edf072a")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c8245106-6f0f-4ed3-a05e-d1a3e707869b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -9877,6 +10285,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 90)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0d7d0ce6-f0a1-4cb3-9fbe-60dafa625221")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/080db05a-e5cf-5cf9-916e-e37ea9aa5099")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -10032,6 +10452,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "e483498a-8c06-4302-ac9f-ed8585bbe007")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*04-8.5-ZZ"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "a79cc141-7cab-479f-ab4e-dd6ace1b42c4")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10355,6 +10787,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "KT-0603R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "7d48a483-97d5-4aa7-b504-f469a955339b")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/c998997f-1f0d-54d8-b6de-3ffffcae3efa")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -10566,6 +11010,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "10k"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "723af940-6907-4af0-bf82-d89b2e86386b")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/4e99e96e-e6ef-55f6-bab8-919663ddb083")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -10721,6 +11177,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "3cf85c07-44ce-4473-bd1b-44a8ba566d7a")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "28b9d0cb-c57d-4af3-92c3-feb017fe32e8")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -10890,6 +11358,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "5.1k"
+			(at 0 0 90)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c0968dbb-0e08-41ba-98c2-293ea6c3faea")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/efe9e94d-e632-5cfb-badb-5c5e7bd7fd4c")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -11051,6 +11531,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 270)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "3b5f6692-420d-4cd6-9e05-46d5c9929da2")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/71842168-91f5-59b3-965c-ae917c909843/d7217e5a-603c-56ce-9dfd-b85777dbd01f")
 		(sheetname "iCE40")
 		(sheetfile "ice40.kicad_sch")
@@ -11199,6 +11691,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "1fd9dc11-8736-4a80-821c-001f0fbf3035")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "HC-TYPE-C-16P-01A"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "8302d0ae-10ff-412e-8ad8-d6a75dfc13f0")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -11660,6 +12164,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "4.7uF 16V X5R"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "ac33559b-4f92-42ba-9cb5-0ebc4d934d58")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/f2cae3bc-36f7-5671-9cda-fd0a55ee58ae")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -11814,6 +12330,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "1e2c11fa-10c1-4401-b520-39f10543438d")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "100nF 16V X7R"
+			(at 0 0 90)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "c572e63b-d818-4666-9439-48e6b4222b7b")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -11976,6 +12504,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "3d4452ce-1d7b-44cc-b7a9-7d3cc0c544db")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*04-8.5-ZZ"
+			(at 0 0 0)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "0f24084b-4331-44c7-af37-1bca832c3c8f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -12299,6 +12839,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "1uF 25V X5R"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "fbd295f7-965d-4ec5-a039-8e62ace7eaaa")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/5a8a3698-0b78-5e95-9e71-9ae24a121cd3")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -12453,6 +13005,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "eb2becd6-552e-4fe3-9879-9f80987f46cb")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "HX PZ2.54-1x2P ZZ"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "502670ed-9b75-444f-a8f5-523ef2b4bb9f")
 			(effects
 				(font
 					(size 1.27 1.27)
@@ -12703,6 +13267,18 @@
 				)
 			)
 		)
+		(property "BOM Comment" "TAJB107K006RNJ"
+			(at 0 0 90)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "31796741-ac13-492b-95ea-f6c689d931eb")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
 		(path "/d3d003f2-0e81-53f1-a8fb-719d090bc3e7")
 		(sheetfile "ice40-test-board.kicad_sch")
 		(attr smd)
@@ -12906,6 +13482,18 @@
 			(layer "F.Fab")
 			(hide yes)
 			(uuid "47b16f75-d727-4e17-9128-f01b4a800112")
+			(effects
+				(font
+					(size 1.27 1.27)
+					(thickness 0.15)
+				)
+			)
+		)
+		(property "BOM Comment" "220R"
+			(at 0 0 180)
+			(layer "F.Fab")
+			(hide yes)
+			(uuid "61ba647c-786c-4485-a25e-04fcc56a6349")
 			(effects
 				(font
 					(size 1.27 1.27)
