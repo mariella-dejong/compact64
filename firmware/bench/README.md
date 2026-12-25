@@ -175,6 +175,16 @@ synchronizer.
    to 160 ns at 100 % PAL and up to 140 ns at 110 % (the VIC-II address
    comes sooner); 7 at 170 ns and 100 %, then more and more.
 
+10. **The bank from the writes (#241, an option):** a U1401 build with
+    `DEFS=BUS_BANK_SOURCE=1` takes the bank from the 6510's writes to CIA
+    2's PRA and DDRA, which it sees on the bus, instead of from `~VA14` and
+    `~VA15`; `BUS_BANK_SOURCE=2` takes it from the pins and also works it out
+    from the writes, to compare (`info` shows `bank=pins`, `writes` or
+    `compare`; `stats` counts `bank_writes`, `bank_mismatch` and
+    `bank_fixes`). Run step 9 with `--set bank_writes=1`; with
+    `bank_writes=2` the pins stay low, so that only a build that uses the
+    writes passes. `make -C tools/bench/sim` plays both against a model.
+
 ## Exerciser commands
 
 | Command | Does |
@@ -226,6 +236,7 @@ README timing notes, to be replaced by measurements on the prototype (#158).
 | `bank` | 4 | VIC-II bank 0 to 3; 4 picks one per batch |
 | `bank_switch` | 0 | Percent of cycles in which the bank changes, as after a write to CIA 2's `$DD00`: the VIC-II reads of that cycle are from the new bank |
 | `bank_at` | 100 | ... ns after `PHI2` falls at which `~VA14` and `~VA15` change |
+| `bank_writes` | 0 | 1: each bank switch is also a 6510 write to CIA 2's PRA or DDRA (`$DDx0`, `$DDx2`, no select) in the cycle before, the first two cycles of a batch set DDRA and PRA, and an eighth of the RAM writes go to those addresses in RAM; 2: the same, but `~VA14` and `~VA15` stay low; 0: the pins only. For a U1401 build that takes the bank from the writes (see below) |
 | `w_*` | | Weights of the half-cycle kinds (`gen.h`) |
 | `cia_*` | | CIA mode only, see [CIA mode](#cia-mode) |
 
@@ -464,9 +475,43 @@ the firmware is; a released line is checked after `cia_settle`.
 | `cia_pin_setup` | 300 | ... ns before `PHI2` rises from which a read of PRA or PRB must show a change (T_PS) |
 | `cia_drive` | 0 | CIA 2, 6510 traffic, `cia_ports 1`: percent of batches with a fast loader and a drive on the serial bus (see above) |
 | `cia_bus_ns` | 1000 | ... ns from the end of a cycle in which CIA 2 changes its serial outputs to the change on CLK and DATA in |
+| `cia_cs_at` | 114 | ns after `PHI2` rises at which `~CS` falls, A0 to A3 and `R/~W` `t_pla` before it, as on the board (#247, see below); -1: as before #247, the address `t_addr` into the first half of the cycle and `~CS` `t_pla` later |
+| `cia_cs_off` | -14 | `cia_cs_at` 0 or more: ns after `PHI2` falls at which `~CS` rises again (negative: before the fall) |
 
 `half_ns`, `t_addr`, `t_pla`, `t_dv`, `t_dhold`, `t_setup`, `t_pre_start`,
-`t_pre_end`, `speed`, `cycles` and the sample mode work as in U1401 mode.
+`t_pre_end`, `speed`, `cycles` and the sample mode work as in U1401 mode
+(`t_addr` only with `cia_cs_at` -1).
+
+**`~CS` after the rise (#247):** on the board the 6510 drives its address
+only once AEC is high, and U301 decodes `~CIA1` and `~CIA2` from it, so
+`~CS` falls up to about 114 ns after `PHI2` rises (the worst case of
+`hardware/main-board/bus-timing.md`, #241), and rises again when AEC falls,
+up to about 14 ns before `PHI2` falls. In the first half of the cycle the
+VIC-II has the bus: A0 to A3 then carry its address and `R/~W` is high. The
+default `cia_cs_at` and `cia_cs_off` play that. Until #247 the bench set the
+address and `~CS` in the first half of the cycle, and the controllers took
+their one look at the access when `PHI2` rose. They now look
+`CIA_BUS_SAMPLE_CLOCKS` (40, 133 ns at 300 MHz) after the rise
+(`firmware/libraries/Compact64Cia/src/cia_bus.h`; the DUT's `info` shows it as
+`sample`), and still take the register image for a read 71 clocks after the
+rise, as core 0's port watcher expects. `bench.py sweep cia_cs_at` finds the
+latest `~CS` that still works; a build with
+`DEFS=CIA_BUS_SAMPLE_CLOCKS=2` looks at the rise, about as before, for a
+comparison: it should pass with `cia_cs_at` -1 and fail with the default.
+
+Measured with the firmware of #247 at 300 MHz and 1.20 V, `~CS` at its
+default time:
+
+- No errors at 40, 60 and 100 % PAL and at 100 % NTSC on either controller:
+  1,000 programs per speed, and 4,000 at 100 % PAL.
+- 110 % PAL: none in 7,000 programs on CIA 2; on CIA 1, 3 of 7,000 programs
+  have one wrong read each.
+- 110 % NTSC and 120 % PAL are too fast: 19 and 87 errors in 1,000 programs
+  on CIA 2, 56 and 156 on CIA 1.
+- `sweep cia_cs_at` at 110 %: no errors up to 128 ns, nearly every access
+  wrong from 132 ns.
+- `sweep t_setup` (how long before the fall of `PHI2` the exerciser takes
+  read data): no errors up to 150 ns at 110 % and 190 ns at 100 %.
 
 **Running:** give `bench.py` `--mode cia`:
 
@@ -485,7 +530,7 @@ tools/bench/bench.py drive --mode cia --ex <port> --dut <port> --batches 1000 --
 `speeds` runs the batches at each speed and prints the errors of each check
 and the DUT's counters: `overruns` (cycles it lost), `missed` (it was too
 late for a read) and `lagging` (passes of its loop that ended after the next
-cycle had begun). `shmoo` takes its sample point from the
+cycle was over, too; before #247: had begun). `shmoo` takes its sample point from the
 rise of `PHI2` in CIA mode. `outputs` moves the sample point over the cycle
 after a change and prints how many changes the output pins do not show yet.
 `cal`, `trace` and `timings` are U1401 only.
@@ -511,7 +556,9 @@ Measured at 300 MHz and 1.20 V, 100 key sets of 20 batches each: no errors at
 At 110 %, 38 of the 43 sets with keys in rows 6 or 7 have errors in other
 registers or late pins, in the few programs that make PB6 or PB7 a timer
 output that toggles every few cycles: every toggle then changes the lines of
-the matrix, which the loop has to work out again. Without keys, both
+the matrix, which the loop has to work out again. With the firmware of #247
+it is all 43, again none at 100 % and every read of PRA and PRB right.
+Without keys, both
 controllers stayed without errors at 100 % and 110 % (1,000 programs each, on
 two seed ranges; for the firmware since #184, see below). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
 pull-up adds the rise).
@@ -582,22 +629,30 @@ blinks the heartbeat (`cia_board_t.heartbeat_hi`). Results at 300 MHz and
   with either.
 - TOD from the crystal: 19,999.999 us at 50 Hz and 16,666.666 us at 60 Hz.
 
+Core 0's other work (the time, TOD, the poll, the heartbeat) took up to 85
+clocks at once with the first bus loop of #247. On CIA 1, `pins` then found 5
+late reads in about 11,600 at 110 % and 1 at 100 %. It now does it in four steps, with
+looks at the pins between them. Since then `pins` finds no late read at 40,
+100 and 110 % on either controller, and `drive` none at 40, 100, 110 and
+120 %.
+
 **Output timing:** measured with `outputs` (the command above) at 300 MHz,
 1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of
 the write:
 
 | Pins | Changes | Most by | All by |
 | ---- | ------: | ------: | -----: |
-| CIA 1 port lines | 169 | 350 | 450 |
-| CIA 2 serial bus outputs | 65 | 400 | 450 |
-| CIA 2 port lines | 189 | 400 | 600 |
-| CIA 2 VIC-II bank (`~VA14`, `~VA15`) | 69 | 50 | 50 |
-| CIA 2 `~PC` | 484 | 250 | 400 |
-| `CNT` and `SP` | 11018 | 350 | 800 |
+| CIA 1 port lines | 169 | 400 | 500 |
+| CIA 2 serial bus outputs | 65 | 400 | 500 |
+| CIA 2 port lines | 144 | 400 | 500 |
+| CIA 2 VIC-II bank (`~VA14`, `~VA15`) | 70 | 50 | 50 |
+| CIA 2 `~PC` | 484 | 250 | 500 |
+| `CNT` and `SP` | 5745 | 250 | 800 |
 
-A write's pass runs the model's clock before the data comes (#205), which
-makes the port lines after a write about 50 ns later than before, and
-everything else sooner. The datasheet of the 1 MHz 6526 allows at most
+The controller works out a write's outputs before `PHI2` falls, from the
+data as they are about 85 clocks after the rise, and again after the fall if
+the data have changed since then (#247). A write to a port register is the
+exception: its data go into the model after the fall. The datasheet of the 1 MHz 6526 allows at most
 960 ns (T_PD, output delay from `PHI2`).
 
 The `CNT` and `SP` row is from serial programs (`--set cia_poll=100 --set
@@ -615,8 +670,9 @@ board; the custom glue IC of later boards has quirks that this board does
 not need). The bus loop sets the port lines 400 to 600 ns after `PHI2`
 falls, too late for that fetch: U1401 needs the bank within about 160 ns
 (see step 9 of [Running](#running)). So a state machine on PIO1 sets
-`~VA14` and `~VA15` itself (`firmware/cia/cia_bank.pio`). At the rise it
-looks whether the access is a write to PRA or DDRA; when `PHI2` falls, D1
+`~VA14` and `~VA15` itself (`firmware/cia/cia_bank.pio`). After the rise,
+when the read driver looks at the access (#247), it looks whether it is a
+write to PRA or DDRA; when `PHI2` falls, D1
 and D0 of the write pick one of four words: the lines to pull low after the
 write. The bank lines then follow 50 ns after the fall, at 100 % and 110 %.
 These are falling edges. On the board the 4.7k pull-ups to +5V add about
@@ -627,8 +683,7 @@ a released line.
 The four words depend on PRA and DDRA, so the CPU changes them after a
 write to either (`cia_board_t.port_a`): a DMA channel copies them from a
 table of all 16 cases, and the CPU also sets the lines once more. It does
-so in the next cycle's wait for the fall of `PHI2`, or at the end of that
-cycle's pass if it has no time to wait: done at the end of the write's own
+so at the end of the next cycle's pass: done at the end of the write's own
 pass, it made `CNT` and `SP` late at 110 % in one program of 1,000. A 6510
 writes to `$DD00` or `$DD02` again 3 cycles later at the earliest. The
 random accesses of `cia_cpu 0` can come sooner; the lines are then wrong
@@ -759,3 +814,12 @@ In U1401 mode:
 - The real timing of the 6510, the VIC-II and the CPLD; the margins measured
   here say how much of it the firmware can absorb.
 - The EEPROM and the I2C link to the supervisor.
+
+## iCE40 test board
+
+U301, the iCE40HX1K that replaces the PLA, is tested on its own small board:
+[`hardware/bench-tools/ice40-test-board`](../../hardware/bench-tools/ice40-test-board)
+(#271). It has U301's chip on U301's pins, a configuration side for the
+board that runs the iCE40 loader (#232) with the supervisor's GPIO numbers,
+and an exerciser side with the bench cable pinout and the GPIO map of its
+README. Both sides use the bench ribbon cables, GPIOn to GPIOn.

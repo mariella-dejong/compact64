@@ -35,6 +35,7 @@ enum {
     K_C_RELEASE,  // 6510 reads RAM, then the exerciser checks the release (sense wires)
     K_C_READBACK, // 6510 reads back a recent RAM or colour RAM write
     K_B_CACC,     // bad line: VIC-II c-access in the 6510 half (AEC low)
+    K_C_IO_W,     // 6510 writes CIA 2's PRA or DDRA (bank_writes; not picked by weight)
     K_COUNT
 };
 
@@ -76,6 +77,8 @@ typedef struct {
     int32_t bank;         // VIC-II bank 0 to 3, or 4 for a random bank per batch
     int32_t bank_switch;  // percent of cycles in which the bank changes, as after a write to CIA 2's $DD00
     int32_t bank_at;      // ... ns after PHI2 falls (the cycle starts) at which ~VA14 and ~VA15 change
+    int32_t bank_writes;  // 1: each bank switch is a 6510 write to CIA 2 ($DDx0, $DDx2) in the cycle
+                          //   before; 2: the same, but ~VA14 and ~VA15 stay low (bank 3); 0: pins only
     int32_t weight[K_COUNT];
     // CIA mode (gen_cia.c).
     int32_t cia_w_idle;   // weights: cycle without an access to the CIA,
@@ -104,6 +107,9 @@ typedef struct {
     int32_t cia_drive;    // CIA 2, 6510 traffic, cia_ports: percent of batches with a fast loader and a drive
                           //   on the serial bus (cia_drive.h); CLK and DATA in then follow the bus
     int32_t cia_bus_ns;   // ... ns from the end of a cycle to the C64's change on the bus (6526 T_PD and U1602)
+    int32_t cia_cs_at;    // ns after PHI2 rises at which ~CS falls (A0 to A3 and R/~W t_pla before), as on
+                          //   the board (#247); -1: as before, the address t_addr into phase 1
+    int32_t cia_cs_off;   // cia_cs_at >= 0: ns after PHI2 falls at which ~CS rises (negative: before it)
 } ex_params_t;
 
 typedef struct {
