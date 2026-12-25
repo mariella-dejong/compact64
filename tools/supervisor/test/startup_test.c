@@ -548,6 +548,14 @@ static void test_ntsc(void) {
 }
 
 static void test_soft_reset(void) {
+    // A `reset` during the start-up is dropped, not kept for later.
+    board_reset();
+    start();
+    CHECK(run_until(SV_RESET_WAIT, 3000), "state %s", sv_state_name(sv.state));
+    sv_request_reset(&sv);
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    run(50);
+    CHECK(sv.state == SV_RUNNING && sv.soft_resets == 0, "no late reset: %s", sv_state_name(sv.state));
     board_reset();
     start();
     CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
