@@ -228,19 +228,24 @@ values, such as "Probe", do not always name a part. KiCad's BOM export
 `Designator`, `Comment`, `Footprint` and `JLCPCB Part#`, and leaves out the
 mounting holes.
 
+JLCPCB has its own origin and zero rotation for some packages. The footprints
+whose names end in `_Aligned` follow them, so the position file fits without
+corrections. When you replace a part, compare its footprint with the drawing
+of the new part number at LCSC, and check JLCPCB's preview before ordering.
+
 | Ref | Part | Footprint | LCSC |
 | --- | ---- | --------- | ---- |
-| U1 | ICE40HX1K-VQ100 | `Package_QFP:TQFP-100_14x14mm_P0.5mm` | C1519043 |
+| U1 | ICE40HX1K-VQ100 | `compact64:TQFP-100_14x14mm_P0.5mm_Aligned` | C1519043 |
 | U2 | TLV75512PDRV | `Package_SON:WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm` | C2866903 |
-| U3 | AMS1117-3.3 | `Package_TO_SOT_SMD:SOT-223-3_TabPin2` | C6186 |
-| U4 | 74LVC244APW | `Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm` | C6079 |
-| Q1 | 2N7002 | `Package_TO_SOT_SMD:SOT-23` | C8545 |
+| U3 | AMS1117-3.3 | `compact64:SOT-223-3_TabPin2_Aligned` | C6186 |
+| U4 | 74LVC244APW | `compact64:TSSOP-20_4.4x6.5mm_P0.65mm_Aligned` | C6079 |
+| Q1 | 2N7002 | `compact64:SOT-23_Aligned` | C8545 |
 | D1 to D3 | Red LED, 0603 | `LED_SMD:LED_0603_1608Metric` | C2286 |
-| J1, J2, J5, J6 | 2x10 pin header, 2.54 mm | `Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical` | C53207342 |
-| J3, J4, J7, J8 | 2x4 pin header, 2.54 mm | `Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical` | C53207328 |
+| J1, J2, J5, J6 | 2x10 pin header, 2.54 mm | `compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned` | C492427 |
+| J3, J4, J7, J8 | 2x4 pin header, 2.54 mm | `compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned` | C53207328 |
 | J9 | USB-C receptacle, HCTL HC-TYPE-C-16P-01A | `compact64:USB_C_Receptacle_HCTL_HC-TYPE-C-16P-01A_Aligned` | C2894897 |
-| JP1 | 1x3 pin header and a jumper | `Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical` | C32713269 |
-| TP1 to TP6 | 1x2 pin header | `Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical` | C32713268 |
+| JP1 | 1x3 pin header and a jumper | `compact64:PinHeader_1x03_P2.54mm_Vertical_Aligned` | C32713269 |
+| TP1 to TP6 | 1x2 pin header | `compact64:PinHeader_1x02_P2.54mm_Vertical_Aligned` | C32713268 |
 | R1, R2 | 5.1k, 0402 | `Resistor_SMD:R_0402_1005Metric` | C25905 |
 | R3, R7 | 1k, 0402 | `Resistor_SMD:R_0402_1005Metric` | C11702 |
 | R4, R5 | 4.7k, 0402 | `Resistor_SMD:R_0402_1005Metric` | C25900 |
