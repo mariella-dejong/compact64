@@ -697,7 +697,8 @@ U1001 (3V3 buck) ─────────────────────
     stays below `+5V`, which is made from that same input.
 - **What it does not give:** no hold-up time. Once `+5V` collapses,
   `+3V3` follows within milliseconds, so the firmware must tolerate a
-  sudden loss of power (#111).
+  sudden loss of power (#111). How it does that is in the
+  [supervisor firmware](../../firmware/supervisor/README.md#power-loss-111).
 - **Parts:** U1002 ME6211C33M5G-N (C82942, 500 mA, about 120 mV dropout
   at 100 mA, SOT-23-5, CE tied to VIN); D1001 SS34 (C8678, 3 A, 40 V
   Schottky, SMA); C1014 and C1015 (1 uF, C52923) on its input and output,
@@ -1180,10 +1181,13 @@ GPIO1 ── R1315 4.7k ─── ~RESET                  (read back)
 - **Firmware (#88):** GPIO0 is a push-pull output, high for reset. GPIO1 is
   an input with the internal pull-up and pull-down off. The firmware drives
   GPIO0 high from its start, before `POWER_ON`, and releases it at least
-  500 ms after `POWER_ON` (the old power-on pulse), once the rails, the clocks
-  and U301 are up; it checks on GPIO1 that the line is low while held and high
-  after the release. A soft reset holds `~RESET` low for 500 ms; the reset
-  button and a USB command trigger it. Resets from other sources are only
+  500 ms after `POWER_ON` (the old power-on pulse) and 100 ms after `PHI0` and
+  `PHI2` were found good, once the rails and U301 are up; it checks on GPIO1
+  that the line is low while held and high
+  after the release. A soft reset holds `~RESET` low for 500 ms, or as long
+  as the reset button is held; the reset button and a USB command trigger
+  it. Holding the button for 5 s makes it a cold reset, in which U1401
+  clears the RAM over the link (#229). Resets from other sources are only
   logged. See the
   [supervisor firmware](../../firmware/supervisor/README.md#reset-button-and-other-resets-88).
 

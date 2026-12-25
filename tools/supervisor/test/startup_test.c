@@ -34,6 +34,7 @@ typedef struct {
     bool rail_lost[3];      // drops now
     bool vic, cpu;          // chips fitted
     int32_t phi0_ppm;       // PHI0 error
+    uint32_t count_ms;      // time that counting PHI0 or PHI2 takes
     bool clocks_on;
     uint32_t t_clocks_on;
     int programmed;         // standard programmed, -1 none
@@ -61,9 +62,19 @@ typedef struct {
     // this rail and run the watch this often from sv_hw_count_edges().
     int lose_while_counting;
     bool verbose;
+    sv_boot_reason_t boot_reason;
+    uint32_t activity;
+    sv_result_t clear_result;  // after clear_pending polls
+    unsigned clear_pending;
+    unsigned clear_starts, clear_polls;
+    bool clear_reset_low;      // ~RESET was low at every clear call
 } board_t;
 
 static board_t b;
+
+// The controllers drive the bus after 50 ms of ~CAS or PHI2 (#262, #276; up
+// to 52 ms with their windows). With some reserve.
+#define CLOCKS_BEFORE_RELEASE_MS 100u
 
 static void board_reset(void) {
     memset(&b, 0, sizeof(b));
@@ -84,6 +95,9 @@ static void board_reset(void) {
     b.phi0_hz = 985249;
     b.t_u301 = NEVER;
     b.t_ready_first = NEVER;
+    b.boot_reason = SV_BOOT_POWER_ON;
+    b.clear_result = SV_PASS;
+    b.clear_reset_low = true;
 }
 
 static bool rail(unsigned i) {
@@ -98,6 +112,7 @@ static bool rail(unsigned i) {
 }
 
 static unsigned run_unpowered;
+static unsigned released_early;
 
 uint32_t sv_hw_now_ms(void) {
     return b.now;
@@ -109,6 +124,10 @@ void sv_hw_set(sv_out_t out, bool level) {
     }
     if (level != b.out[out]) {
         b.toggles[out]++;
+    }
+    if (out == SV_OUT_RESET_HOLD && !level && b.out[out] &&
+        (!b.clocks_on || b.now - b.t_clocks_on < CLOCKS_BEFORE_RELEASE_MS)) {
+        released_early++;  // the controllers may not drive the bus yet (checked after every test)
     }
     if (out == SV_OUT_RUN_U1401 && level && !b.out[out]) {
         b.cdone_at_run = b.cdone;
@@ -155,6 +174,7 @@ uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) {
             sv_watch_tick(&sv);
         }
     }
+    b.now += b.count_ms;
     const bool running = b.clocks_on && rail(1) && b.vic;
     if (!running || (in == SV_IN_PHI2 && !(b.cpu && rail(0)))) {
         return 0;
@@ -213,6 +233,30 @@ sv_result_t sv_hw_rom_check(unsigned *which) {
 sv_result_t sv_hw_version_check(unsigned *which) {
     *which = 3;
     return b.version_result;
+}
+
+sv_result_t sv_hw_clear_ram(bool start) {
+    if (start) {
+        b.clear_starts++;
+    } else {
+        b.clear_polls++;
+    }
+    if (sv_hw_get(SV_IN_RESET_LINE)) {
+        b.clear_reset_low = false;
+    }
+    if (b.clear_pending) {
+        b.clear_pending--;
+        return SV_PENDING;
+    }
+    return b.clear_result;
+}
+
+uint32_t sv_hw_activity(void) {
+    return b.activity;
+}
+
+sv_boot_reason_t sv_hw_boot_reason(void) {
+    return b.boot_reason;
 }
 
 void sv_hw_log(const char *line) {
@@ -637,6 +681,51 @@ static void test_controllers(void) {
     CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_CIA2_VERSION, "version: error %d", sv.error);
 }
 
+// The clocks start only once the controllers are ready. However late that is,
+// ~RESET stays low long enough for them to see the clocks and drive the bus,
+// in every start-up. The soft reset leaves the clocks on.
+static void test_late_controllers(void) {
+    for (unsigned ms = 0; ms < 2000; ms += ms >= 300 && ms < 560 ? 1 : 50) {
+        board_reset();
+        b.count_ms = ms % 2 ? 10 : 0;
+        b.ready_pending = ms;
+        start();
+        CHECK(run_until(SV_RUNNING, 4000), "ready after %u ms: %s", ms, sv_state_name(sv.state));
+        const uint32_t power = b.last_low[SV_OUT_RESET_HOLD] - b.first_high[SV_OUT_POWER_ON];
+        const uint32_t clocks = b.last_low[SV_OUT_RESET_HOLD] - b.t_clocks_on;
+        CHECK(power >= 500 && clocks >= CLOCKS_BEFORE_RELEASE_MS,
+              "ready after %u ms: ~RESET released %lu ms after POWER_ON, %lu ms after the clocks", ms,
+              (unsigned long)power, (unsigned long)clocks);
+        CHECK(power <= 510 || clocks <= CLOCKS_BEFORE_RELEASE_MS + 40, "and not much later: %lu, %lu ms",
+              (unsigned long)power, (unsigned long)clocks);
+    }
+    // A soft reset: the clocks go on, so the gates stay open.
+    const uint32_t t_clocks = b.t_clocks_on;
+    sv_request_reset(&sv);
+    run(2);
+    CHECK(sv.state == SV_SOFT_RESET && b.clocks_on, "soft reset: %s", sv_state_name(sv.state));
+    CHECK(run_until(SV_RUNNING, 1000) && b.t_clocks_on == t_clocks, "the clocks never stopped");
+    // A cold reset too.
+    b.clear_pending = 30;
+    sv_request_cold_reset(&sv);
+    run(2);
+    CHECK(sv.state == SV_SOFT_RESET && sv.cold && b.clocks_on, "cold reset: %s", sv_state_name(sv.state));
+    CHECK(run_until(SV_RUNNING, 1000) && b.t_clocks_on == t_clocks, "the clocks never stopped");
+    // A restart, also out of a soft reset: the clocks stop and start again.
+    for (unsigned i = 0; i < 2; i++) {
+        if (i) {
+            sv_request_reset(&sv);
+            run(100);
+        }
+        b.ready_pending = 1500;
+        const uint32_t before = b.t_clocks_on;
+        sv_request_restart(&sv);
+        run(2);
+        CHECK(!b.clocks_on && b.out[SV_OUT_RESET_HOLD], "restart: clocks off, ~RESET low");
+        CHECK(run_until(SV_RUNNING, 4000) && b.t_clocks_on > before, "restarted: %s", sv_state_name(sv.state));
+    }
+}
+
 static void test_restart_from_fault(void) {
     board_reset();
     b.vic = false;
@@ -652,6 +741,217 @@ static void test_restart_from_fault(void) {
     run(1);
     safe_off("restart");
     CHECK(run_until(SV_RUNNING, 3000), "restarted over USB: %s", sv_state_name(sv.state));
+}
+
+// Presses the button for `ms`, then releases it.
+static void press(uint32_t ms) {
+    b.button = true;
+    run(ms);
+    b.button = false;
+}
+
+// How long ~RESET reads low from now on, until it is released (or `max`).
+static uint32_t reset_low_for(uint32_t max) {
+    uint32_t n = 0;
+    while (n < max && !sv_hw_get(SV_IN_RESET_LINE)) {
+        sv_step(&sv);
+        b.now++;
+        n++;
+    }
+    return n;
+}
+
+static void test_reset_button_held(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    // Held 4.9 s: ~RESET low as long, and not a cold reset.
+    b.button = true;
+    run(4900);
+    CHECK(sv.state == SV_SOFT_RESET && !sv_hw_get(SV_IN_RESET_LINE), "held: %s", sv_state_name(sv.state));
+    b.button = false;
+    CHECK(run_until(SV_RUNNING, 1000), "released: %s", sv_state_name(sv.state));
+    CHECK(sv.cold_resets == 0 && b.clear_starts == 0, "not cold: %lu", (unsigned long)sv.cold_resets);
+}
+
+static void test_cold_reset_button(void) {
+    board_reset();
+    b.clear_pending = 30;
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    const unsigned toggles = b.toggles[SV_OUT_LED_RDY];
+    b.button = true;
+    run(5500);
+    CHECK(sv.cold && b.clear_starts == 1, "cold after 5 s: %d %u", sv.cold, b.clear_starts);
+    CHECK(b.toggles[SV_OUT_LED_RDY] - toggles >= 4, "RDY blinks at 5 Hz once armed: %u toggles",
+          b.toggles[SV_OUT_LED_RDY] - toggles);
+    CHECK(!sv_hw_get(SV_IN_RESET_LINE), "~RESET still low while held");
+    b.button = false;
+    CHECK(run_until(SV_RUNNING, 1000), "released: %s", sv_state_name(sv.state));
+    CHECK(b.clear_reset_low, "the RAM was cleared with ~RESET low");
+    CHECK(b.clear_polls == 30, "polled until done: %u", b.clear_polls);
+    CHECK(sv.cold_resets == 1 && sv.soft_resets == 1, "one cold reset: %lu %lu", (unsigned long)sv.cold_resets,
+          (unsigned long)sv.soft_resets);
+    CHECK(b.out[SV_OUT_LED_RDY], "RDY on again");
+}
+
+static void test_cold_reset_usb(void) {
+    board_reset();
+    b.clear_pending = 50;
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    sv_request_cold_reset(&sv);
+    run(2);  // RUNNING takes the request, SOFT_RESET starts the clearing
+    CHECK(sv.state == SV_SOFT_RESET && b.clear_starts == 1, "started: %s %u", sv_state_name(sv.state),
+          b.clear_starts);
+    CHECK(b.out[SV_OUT_LED_ACT], "ACT on while U1401 clears");
+    const uint32_t low = reset_low_for(2000) + 2;
+    CHECK(low >= 495 && low <= 505, "~RESET low %lu ms: the soft reset pulse", (unsigned long)low);
+    CHECK(run_until(SV_RUNNING, 100) && b.clear_reset_low, "running: %s", sv_state_name(sv.state));
+    // U1401 does not finish: given up after 500 ms, still a reset.
+    board_reset();
+    b.clear_pending = 100000;
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    sv_request_cold_reset(&sv);
+    run(1);
+    CHECK(run_until(SV_RUNNING, 2000), "timeout: %s", sv_state_name(sv.state));
+    CHECK(b.clear_polls >= 499 && b.clear_polls <= 501, "polled for 500 ms: %u", b.clear_polls);
+    // No link yet: a soft reset.
+    board_reset();
+    b.clear_result = SV_SKIP;
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    sv_request_cold_reset(&sv);
+    run(1);
+    CHECK(run_until(SV_RUNNING, 2000) && sv.soft_resets == 1, "skipped: %s", sv_state_name(sv.state));
+    // Not while starting.
+    board_reset();
+    start();
+    run(50);
+    sv_request_cold_reset(&sv);
+    CHECK(run_until(SV_RUNNING, 3000) && sv.soft_resets == 0 && b.clear_starts == 0,
+          "a request during the start-up is dropped: %lu", (unsigned long)sv.soft_resets);
+}
+
+static void test_power_dip(void) {
+    board_reset();
+    b.boot_reason = SV_BOOT_BROWN_OUT;
+    start();
+    CHECK(sv.boot_reason == SV_BOOT_BROWN_OUT, "boot reason %s", sv_boot_reason_name(sv.boot_reason));
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    run(11000);
+    // The input dips: CAN+5V goes first, the supervisor survives.
+    b.rail_lost[1] = true;
+    run(3);
+    CHECK(sv.state == SV_FAULT && sv.error == SV_ERR_CAN5V, "fault %d", sv.error);
+    safe_off("dip");
+    CHECK(!sv_flash_write_allowed(&sv), "no flash writes right after the drop");
+    b.rail_lost[1] = false;
+    run(500);
+    CHECK(sv.state == SV_FAULT, "waits 1 s: %s", sv_state_name(sv.state));
+    run(600);
+    CHECK(sv.state != SV_FAULT && sv.dip_restarts == 1, "restarted by itself: %s", sv_state_name(sv.state));
+    CHECK(run_until(SV_RUNNING, 3000), "running again: %s", sv_state_name(sv.state));
+    CHECK(sv_flash_write_allowed(&sv), "flash writes allowed again");
+    // A short run: no restart.
+    run(2000);
+    b.rail_lost[0] = true;
+    run(3);
+    b.rail_lost[0] = false;
+    run(5000);
+    CHECK(sv.state == SV_FAULT && sv.error == SV_ERR_PGOOD, "after 2 s of running it stays off: %s",
+          sv_state_name(sv.state));
+    // At most three in a row.
+    board_reset();
+    start();
+    unsigned restarts = 0;
+    for (unsigned i = 0; i < 5; i++) {
+        if (!run_until(SV_RUNNING, 4000)) {
+            break;
+        }
+        run(10500);
+        b.rail_lost[2] = true;
+        run(3);
+        b.rail_lost[2] = false;
+        run(1100);
+        if (sv.state != SV_FAULT) {
+            restarts++;
+        }
+    }
+    CHECK(restarts == 3 && sv.state == SV_FAULT && sv.error == SV_ERR_9V, "%u restarts, then off", restarts);
+    // The button starts it again, and resets the count.
+    press(40);
+    CHECK(run_until(SV_RUNNING, 3000) && sv.dip_restarts == 0, "button: %s", sv_state_name(sv.state));
+}
+
+static void test_flash_write_allowed(void) {
+    board_reset();
+    start();
+    run(5);
+    CHECK(!sv_flash_write_allowed(&sv), "not during the start-up: %s", sv_state_name(sv.state));
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    CHECK(sv_flash_write_allowed(&sv), "while running");
+    b.rail_lost[1] = true;  // between two steps
+    CHECK(!sv_flash_write_allowed(&sv), "not with CAN+5V low");
+    b.rail_lost[1] = false;
+    sv_request_reset(&sv);
+    run(1);
+    CHECK(!sv_flash_write_allowed(&sv), "not during a soft reset");
+    board_reset();
+    b.u301_result = SV_SKIP;
+    start();
+    CHECK(run_until(SV_HELD, 3000) && sv_flash_write_allowed(&sv), "held: %s", sv_state_name(sv.state));
+}
+
+static void test_act_led(void) {
+    board_reset();
+    start();
+    run(3);
+    b.activity++;  // during the start-up: not shown
+    run(20);
+    CHECK(!b.out[SV_OUT_LED_ACT], "activity not shown while starting (%s)", sv_state_name(sv.state));
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    run(200);
+    CHECK(!b.out[SV_OUT_LED_ACT], "off when idle");
+    b.activity++;
+    run(1);
+    CHECK(b.out[SV_OUT_LED_ACT], "on with a byte of the drive");
+    run(98);
+    CHECK(b.out[SV_OUT_LED_ACT], "still on after 99 ms");
+    run(2);
+    CHECK(!b.out[SV_OUT_LED_ACT], "off 100 ms after it");
+    // A load: a byte every 2 ms keeps it on.
+    unsigned off = 0;
+    for (unsigned i = 0; i < 500; i++) {
+        if (i % 2 == 0) {
+            b.activity++;
+        }
+        run(1);
+        off += !b.out[SV_OUT_LED_ACT];
+    }
+    CHECK(off == 0, "steady during a load: off %u ms", off);
+}
+
+static void test_panic_levels(void) {
+    bool out[SV_OUT_COUNT];
+    sv_panic_levels(out);
+    CHECK(out[SV_OUT_RESET_HOLD] && !out[SV_OUT_POWER_ON] && !out[SV_OUT_PLA_ENABLE], "safe: ~RESET held, rails off");
+    CHECK(!out[SV_OUT_RUN_U1401] && !out[SV_OUT_RUN_CIA1] && !out[SV_OUT_RUN_CIA2], "controllers in reset");
+    CHECK(out[SV_OUT_HEARTBEAT] && out[SV_OUT_LED_ERR] && !out[SV_OUT_LED_RDY] && !out[SV_OUT_LED_ACT],
+          "heartbeat and ERR steady on");
+    // No state of the state machine looks like that: ERR is never steady
+    // on, and the heartbeat always blinks.
+    board_reset();
+    b.vic = false;
+    start();
+    CHECK(run_until(SV_FAULT, 3000), "state %s", sv_state_name(sv.state));
+    unsigned on = 0;
+    for (unsigned i = 0; i < 10000; i++) {
+        run(1);
+        on += b.out[SV_OUT_LED_ERR] && b.out[SV_OUT_HEARTBEAT];
+    }
+    CHECK(on < 10000 && b.toggles[SV_OUT_HEARTBEAT] > 10, "a fault blinks: %u", on);
 }
 
 int main(int argc, char **argv) {
@@ -680,7 +980,15 @@ int main(int argc, char **argv) {
         {"rails stuck on", test_rails_stuck_on},
         {"rails still up at boot", test_rails_still_up_at_boot},
         {"controllers, ROM and versions", test_controllers},
+        {"controllers ready late", test_late_controllers},
         {"restart from a fault", test_restart_from_fault},
+        {"reset button held", test_reset_button_held},
+        {"cold reset by the button", test_cold_reset_button},
+        {"cold reset over USB", test_cold_reset_usb},
+        {"power dip", test_power_dip},
+        {"flash writes", test_flash_write_allowed},
+        {"ACT LED", test_act_led},
+        {"panic levels", test_panic_levels},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;
@@ -688,8 +996,11 @@ int main(int argc, char **argv) {
         board_reset();
         b.verbose = verbose;
         run_unpowered = 0;
+        released_early = 0;
         tests[i].fn();
         CHECK(run_unpowered == 0, "%s: a RUN line went high with a rail off, %u times", tests[i].name, run_unpowered);
+        CHECK(released_early == 0, "%s: ~RESET released too soon after the clocks, %u times", tests[i].name,
+              released_early);
         if (failures != before) {
             printf("  %d failed\n", failures - before);
         }

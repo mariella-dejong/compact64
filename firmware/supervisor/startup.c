@@ -30,6 +30,24 @@ const char *sv_state_name(sv_state_t state) {
     return (unsigned)state < SV_STATE_COUNT ? state_names[state] : "?";
 }
 
+static const char *const boot_names[SV_BOOT_REASON_COUNT] = {
+    [SV_BOOT_UNKNOWN] = "unknown",     [SV_BOOT_POWER_ON] = "power-on", [SV_BOOT_BROWN_OUT] = "brown-out",
+    [SV_BOOT_RUN_PIN] = "run-pin",     [SV_BOOT_WATCHDOG] = "watchdog", [SV_BOOT_DEBUGGER] = "debugger",
+    [SV_BOOT_GLITCH] = "glitch",
+};
+
+const char *sv_boot_reason_name(sv_boot_reason_t reason) {
+    return (unsigned)reason < SV_BOOT_REASON_COUNT ? boot_names[reason] : "?";
+}
+
+static sv_error_t rail_missing(void);
+
+// The start-up sequence: it drives ACT itself; in the other states ACT
+// shows activity.
+static bool starting(sv_state_t state) {
+    return state <= SV_RELEASE_CHECK;
+}
+
 void sv_default_config(sv_config_t *cfg) {
     *cfg = (sv_config_t){
         .standard = 0,
@@ -43,10 +61,18 @@ void sv_default_config(sv_config_t *cfg) {
         .count_window_us = 10000,
         .freq_tolerance_ppm = 5000,
         .reset_min_ms = 500,
+        .reset_clocks_ms = 100,
         .release_check_ms = 10,
         .soft_reset_ms = 500,
         .debounce_ms = 20,
         .clock_attempts = 2,
+        .cold_press_ms = 5000,
+        .clear_ram_timeout_ms = 500,
+        .dip_min_run_ms = 10000,
+        .dip_restart_ms = 1000,
+        .dip_restarts_max = 3,
+        .flash_quiet_ms = 1000,
+        .act_hold_ms = 100,
     };
 }
 
@@ -199,6 +225,8 @@ void sv_init(sv_t *sv, const sv_config_t *cfg) {
     }
     sv->state = SV_BOOT;
     sv->t_state = sv_hw_now_ms();
+    sv->boot_reason = sv_hw_boot_reason();
+    sv->act_count = sv_hw_activity();
 }
 
 void sv_request_reset(sv_t *sv) {
@@ -207,6 +235,26 @@ void sv_request_reset(sv_t *sv) {
 
 void sv_request_restart(sv_t *sv) {
     sv->restart_request = true;
+}
+
+void sv_request_cold_reset(sv_t *sv) {
+    sv->cold_request = true;
+}
+
+bool sv_flash_write_allowed(const sv_t *sv) {
+    if (sv->state != SV_RUNNING && sv->state != SV_HELD && sv->state != SV_FAULT) {
+        return false;
+    }
+    if (sv->rails_on && rail_missing() != SV_ERR_NONE) {
+        return false;
+    }
+    return !sv->rail_dropped || sv_hw_now_ms() - sv->t_rail_drop >= sv->cfg.flash_quiet_ms;
+}
+
+void sv_panic_levels(bool out[SV_OUT_COUNT]) {
+    for (unsigned i = 0; i < SV_OUT_COUNT; i++) {
+        out[i] = i == SV_OUT_RESET_HOLD || i == SV_OUT_LED_ERR || i == SV_OUT_HEARTBEAT;
+    }
 }
 
 // Debounced button: true once, on a press.
@@ -276,9 +324,12 @@ static void update_leds(sv_t *sv, uint32_t now) {
     bool rdy = false, err = false, fast;
     switch (sv->state) {
     case SV_RUNNING:
-    case SV_SOFT_RESET:
         rdy = true;
-        fast = sv->state == SV_SOFT_RESET;
+        fast = false;
+        break;
+    case SV_SOFT_RESET:
+        rdy = sv->cold ? (t / 100) % 2 == 0 : true;  // a cold reset: RDY blinks at 5 Hz
+        fast = true;
         break;
     case SV_HELD:
         rdy = (t / 1000) % 2 == 0;  // 0.5 Hz
@@ -295,9 +346,60 @@ static void update_leds(sv_t *sv, uint32_t now) {
     }
     set(sv, SV_OUT_LED_RDY, rdy);
     set(sv, SV_OUT_LED_ERR, err);
+    // ACT (#55, #99): the start-up sequence drives it for its own steps;
+    // in the other states it shows activity, stretched to act_hold_ms so
+    // that a single byte is visible.
+    const uint32_t a = sv_hw_activity();
+    if (a != sv->act_count) {
+        sv->act_count = a;
+        if (!starting(sv->state)) {
+            sv->t_act = now;
+            sv->act_seen = true;
+        }
+    }
+    if (!starting(sv->state)) {
+        set(sv, SV_OUT_LED_ACT,
+            sv->clear == 1 || (sv->act_seen && now - sv->t_act < sv->cfg.act_hold_ms));
+    }
     // #132: about 1 Hz when running normally (also while showing a fault),
     // about 5 Hz while waiting. From the main loop, so a hang stops it.
     set(sv, SV_OUT_HEARTBEAT, fast ? (now / 100) % 2 : (now / 500) % 2);
+}
+
+// RAM clearing of a cold reset (#88). Gives up after clear_ram_timeout_ms:
+// the reset goes on as a soft reset, which is no danger.
+static void step_clear(sv_t *sv, uint32_t now) {
+    sv_result_t r;
+    if (sv->clear == 0) {
+        sv->clear = 1;
+        sv->t_clear = now;
+        sv->cold_resets++;
+        r = sv_hw_clear_ram(true);
+    } else if (sv->clear == 1) {
+        r = sv_hw_clear_ram(false);
+    } else {
+        return;
+    }
+    switch (r) {
+    case SV_PASS:
+        logf_("cold reset: RAM cleared after_ms=%lu", (unsigned long)(now - sv->t_clear));
+        sv->clear = 2;
+        break;
+    case SV_SKIP:
+        logf_("cold reset: RAM not cleared, no link to U1401 yet (#229)");
+        sv->clear = 2;
+        break;
+    case SV_FAIL:
+        logf_("cold reset: U1401 reports an error, RAM not cleared");
+        sv->clear = 2;
+        break;
+    case SV_PENDING:
+        if (now - sv->t_clear >= sv->cfg.clear_ram_timeout_ms) {
+            logf_("cold reset: RAM not cleared within %lu ms", (unsigned long)sv->cfg.clear_ram_timeout_ms);
+            sv->clear = 2;
+        }
+        break;
+    }
 }
 
 static void step_state(sv_t *sv, uint32_t now) {
@@ -319,6 +421,12 @@ static void step_state(sv_t *sv, uint32_t now) {
         sv->rails_on = false;
         sv->u301_loaded = false;
         sv->error = SV_ERR_NONE;
+        sv->run_valid = false;
+        sv->act_seen = false;
+        if (!sv->booted) {
+            sv->booted = true;
+            logf_("boot reason=%s", sv_boot_reason_name(sv->boot_reason));
+        }
         enter(sv, SV_RAILS_DOWN, now);
         sv->t_mark = now;
         break;
@@ -445,6 +553,7 @@ static void step_state(sv_t *sv, uint32_t now) {
                 break;
             }
         }
+        sv->t_clocks = sv_hw_now_ms();  // counting took 20 ms
         // #48, #86: U301's outputs on once +5V is good and before ~RESET is
         // released, so that the 6510 starts with RDY, CAEC and the selects.
         if (sv->u301_loaded && sv_hw_get(SV_IN_CDONE)) {
@@ -455,8 +564,12 @@ static void step_state(sv_t *sv, uint32_t now) {
 
     case SV_RESET_WAIT:
         // #88: at least the 0.5 s of the old power-on reset (U20B), for
-        // disk drives and cartridges.
-        if (now - sv->t_power < c->reset_min_ms) {
+        // disk drives and cartridges. And long enough after the clocks
+        // came: the controllers drive the bus only after 50 ms of ~CAS
+        // (U1401, #262) or PHI2 (the CIAs, #276), and the 6510 needs them
+        // from its first cycle. The clocks start only when the controllers
+        // are ready, which may take longer than reset_min_ms.
+        if (now - sv->t_power < c->reset_min_ms || now - sv->t_clocks < c->reset_clocks_ms) {
             break;
         }
         if (!sv->out[SV_OUT_PLA_ENABLE]) {
@@ -470,6 +583,10 @@ static void step_state(sv_t *sv, uint32_t now) {
     case SV_RELEASE_CHECK:
         if (sv_hw_get(SV_IN_RESET_LINE)) {
             sv->ext_reset = false;
+            if (!sv->run_valid) {  // a start-up, not a soft reset
+                sv->run_valid = true;
+                sv->t_run = now;
+            }
             enter(sv, SV_RUNNING, now);
         } else if (t >= c->release_check_ms) {
             fault(sv, SV_ERR_RESET_STUCK, now);
@@ -477,11 +594,14 @@ static void step_state(sv_t *sv, uint32_t now) {
         break;
 
     case SV_RUNNING:
-        if (button_pressed(sv, now) || sv->reset_request) {
+        if (button_pressed(sv, now) || sv->reset_request || sv->cold_request) {
             sv->reset_request = false;
+            sv->cold = sv->cold_request;
+            sv->cold_request = false;
+            sv->clear = 0;
             sv->soft_resets++;
             set(sv, SV_OUT_RESET_HOLD, true);
-            logf_("soft reset n=%lu", (unsigned long)sv->soft_resets);
+            logf_("soft reset n=%lu%s", (unsigned long)sv->soft_resets, sv->cold ? " cold" : "");
             enter(sv, SV_SOFT_RESET, now);
             break;
         }
@@ -499,9 +619,20 @@ static void step_state(sv_t *sv, uint32_t now) {
         break;
 
     case SV_SOFT_RESET:
-        (void)button_pressed(sv, now);  // a press during the pulse does nothing
+        // ~RESET stays low while the button is held; held for
+        // cold_press_ms, it becomes a cold reset (#88). Another press
+        // during the pulse does nothing.
+        (void)button_pressed(sv, now);
         sv->reset_request = false;
-        if (t < c->soft_reset_ms) {
+        sv->cold_request = false;
+        if (!sv->cold && sv->button && t >= c->cold_press_ms) {
+            sv->cold = true;
+            logf_("cold reset: the button was held %lu ms", (unsigned long)t);
+        }
+        if (sv->cold) {
+            step_clear(sv, now);
+        }
+        if (t < c->soft_reset_ms || sv->button || sv->clear == 1) {
             break;
         }
         if (sv_hw_get(SV_IN_RESET_LINE)) {
@@ -509,6 +640,7 @@ static void step_state(sv_t *sv, uint32_t now) {
             break;
         }
         set(sv, SV_OUT_RESET_HOLD, false);
+        sv->cold = false;
         enter(sv, SV_RELEASE_CHECK, now);
         break;
 
@@ -519,8 +651,19 @@ static void step_state(sv_t *sv, uint32_t now) {
 
     case SV_FAULT:
         sv->reset_request = false;
+        sv->cold_request = false;
         if (button_pressed(sv, now)) {
             logf_("restart by the reset button");
+            sv->restart_pending = false;
+            sv->dip_restarts = 0;
+            enter(sv, SV_BOOT, now);
+        } else if (sv->restart_pending && (int32_t)(now - sv->t_restart) >= 0) {
+            // #111: the rails dropped after a long run, most likely a dip
+            // of the input that the supervisor survived. Try again, a few
+            // times at most, so that a real fault does not cycle.
+            sv->restart_pending = false;
+            sv->dip_restarts++;
+            logf_("restart after a power dip n=%u", sv->dip_restarts);
             enter(sv, SV_BOOT, now);
         }
         break;
@@ -534,16 +677,29 @@ void sv_step(sv_t *sv) {
     const uint32_t now = sv_hw_now_ms();
     if (sv->restart_request) {
         sv->restart_request = false;
+        sv->restart_pending = false;
+        sv->dip_restarts = 0;
         shut_down(sv);
         logf_("restart");
         enter(sv, SV_BOOT, now);
     }
     // #48, #111: once the rails are up, a rail that drops switches
     // everything off. The timer interrupt has already done the urgent part.
+    // If the input is failing, CAN+5V goes first (its regulator drops out
+    // at about 10 V in), and the supervisor follows within milliseconds; if
+    // it is still there afterwards, it was a dip.
     if (sv->rails_on) {
         const sv_error_t missing = sv->watch.tripped;
         if (missing != SV_ERR_NONE) {
+            const bool long_run = (sv->state == SV_RUNNING || sv->state == SV_SOFT_RESET) && sv->run_valid &&
+                                  now - sv->t_run >= sv->cfg.dip_min_run_ms;
+            sv->rail_dropped = true;
+            sv->t_rail_drop = now;
             fault(sv, missing, now);
+            if (long_run && sv->dip_restarts < sv->cfg.dip_restarts_max) {
+                sv->restart_pending = true;
+                sv->t_restart = now + sv->cfg.dip_restart_ms;
+            }
         }
     }
     step_state(sv, now);

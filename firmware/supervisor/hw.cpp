@@ -3,20 +3,27 @@
 //
 // The supervisor's hardware for the start-up state machine (sv_hw.h): its
 // pins (pins.h), the clock synthesizer (Compact64Clock), a PIO edge counter
-// for PHI0 and PHI2, and the hooks for the pieces that come later.
+// for PHI0 and PHI2, and the hooks for the pieces that come later. Also the
+// brown-out detector, the reset reason, the settings in flash (#111) and
+// the fault handler (#132).
 
 #include <Arduino.h>
 #include <Compact64Clock.h>
 
 #include <stdarg.h>
 
+#include "drive.h"
 #include "edge_count.pio.h"
+#include "hardware/flash.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/structs/powman.h"
 #include "hardware/watchdog.h"
 #include "pico/time.h"
 #include "hw.h"
+#include "pico/multicore.h"
 #include "pins.h"
+#include "settings.h"
 #include "sv_hw.h"
 
 // In the order of sv_out_t and sv_in_t (startup.h).
@@ -42,6 +49,8 @@ static int clock_standard = C64CLOCK_STANDARD_DEFAULT;
 #define LOG_LINES 32
 static char log_ring[LOG_LINES][120];
 static unsigned log_next, log_count;
+
+static void bod_init(void);
 
 static void output(uint pin, bool level) {
     gpio_init(pin);  // SIO, input, output latch low
@@ -78,10 +87,192 @@ void hw_init(void) {
         input(in_pins[i]);
     }
 
+    bod_init();
     c64clock_bus_init(i2c0, 400000);
 
     count_sm = pio_claim_unused_sm(count_pio, true);
     count_offset = pio_add_program(count_pio, &edge_count_program);
+}
+
+// ---- Brown-out detector and reset reason (#111) ----
+
+// POWMAN BOD watches the core supply DVDD (1.10 V from the RP2350's own
+// regulator). The firmware keeps it on at its reset value, 0.946 V: the
+// regulator holds DVDD until +3V3 is far below what the flash and the I/O
+// need, so a higher level would not see a sagging +3V3 any earlier, and
+// would only risk resets from load steps on DVDD. Set here in case
+// anything before this firmware changed it.
+#define HW_BOD_VSEL 0x0bu  // 0.946 V
+
+static void bod_init(void) {
+    powman_hw->bod = POWMAN_PASSWORD_BITS | (HW_BOD_VSEL << POWMAN_BOD_VSEL_LSB) | POWMAN_BOD_EN_BITS;
+}
+
+// ---- Settings in flash (#111) ----
+
+// Two sectors at the end of the flash: the 4 KB that arduino-pico keeps for
+// its EEPROM library (not used here) and the sector below it. The sketch
+// is far below them; settings_ok says whether that holds.
+extern "C" uint8_t _EEPROM_start;
+extern "C" uint8_t __flash_binary_end;
+extern "C" uint8_t _FS_start;
+extern "C" uint8_t _FS_end;
+static bool settings_ok;
+static sv_store_t store;
+
+static uint32_t slot_offset(unsigned slot) {
+    return (uint32_t)((uintptr_t)&_EEPROM_start - XIP_BASE) - (1u - slot) * SV_FLASH_SLOT_SIZE;
+}
+
+static int f_read(void *, unsigned slot, uint32_t off, void *buf, size_t len) {
+    memcpy(buf, (const void *)(XIP_BASE + slot_offset(slot) + off), len);
+    return 0;
+}
+
+// Set by the fault handler on core 1; core 0 then holds core 1 in reset
+// before it writes the flash, as the handler's loop runs from flash.
+static volatile bool core1_faulted;
+#if SV_DRIVE
+static bool core1_stopped;
+#endif
+static sv_t *watch_sv;  // from hw_watch_start()
+
+bool hw_core1_faulted(void) {
+    return core1_faulted;
+}
+
+// While the flash erases or programs, nothing may run from it. Core 1 (the
+// virtual drive) goes on from RAM and keeps answering the bus
+// (drive_flash_hold); after a fault on core 1 it is held in reset instead.
+// Then interrupts off on this core, which also stops the rail watch: a
+// sector erase takes about 45 ms, at most 400 ms. False: no write.
+static bool flash_begin(void) {
+    if (watch_sv && !sv_flash_write_allowed(watch_sv)) {
+        return false;  // a rail dropped since the save began
+    }
+#if SV_DRIVE
+    if (core1_faulted && !core1_stopped) {
+        multicore_reset_core1();
+        core1_stopped = true;
+        sv_hw_log("core 1 held in reset after its fault, for a flash write");
+    }
+    if (!core1_stopped && !drive_flash_hold(true, 10)) {
+        sv_hw_log("flash write skipped: core 1 did not answer");
+        return false;
+    }
+#endif
+    hw_watchdog_feed();  // an erase takes up to 400 ms of the 500 ms
+    noInterrupts();
+    return true;
+}
+
+static void flash_end(void) {
+    interrupts();
+#if SV_DRIVE
+    if (!core1_stopped) {
+        (void)drive_flash_hold(false, 0);
+    }
+#endif
+}
+
+static int f_erase(void *, unsigned slot) {
+    if (!flash_begin()) {
+        return -1;
+    }
+    flash_range_erase(slot_offset(slot), SV_FLASH_SLOT_SIZE);
+    flash_end();
+    return 0;
+}
+
+// Also checks the rails before each page: the rail watch could not run
+// during the erase, and a rail that dropped then stops the save here (the
+// store keeps the previous copy, see settings.h).
+static int f_program(void *, unsigned slot, uint32_t off, const void *data, size_t len) {
+    if (len != SV_FLASH_PAGE || off % SV_FLASH_PAGE) {
+        return -1;
+    }
+    if (!flash_begin()) {
+        return -1;
+    }
+    flash_range_program(slot_offset(slot) + off, (const uint8_t *)data, len);
+    flash_end();
+    return 0;
+}
+
+static const sv_flash_t flash_if = {nullptr, f_read, f_erase, f_program};
+
+void hw_settings_load(sv_settings_t *s) {
+    // The sketch, and a filesystem if a board menu gives arduino-pico one
+    // (_FS_start to _FS_end, right below _EEPROM_start), must end below
+    // the two sectors.
+    settings_ok = (uintptr_t)&__flash_binary_end <= XIP_BASE + slot_offset(0) &&
+                  (&_FS_start == &_FS_end || (uintptr_t)&_FS_end <= XIP_BASE + slot_offset(0));
+    if (!settings_ok) {
+        sv_settings_default(s);
+        sv_hw_log("settings: the firmware reaches into the settings sectors; defaults");
+        return;
+    }
+    const int slot = sv_store_load(&store, &flash_if);
+    *s = store.cur;
+    char line[80];
+    snprintf(line, sizeof(line), "settings slot=%d seq=%lu standard=%u drive=%u", slot, (unsigned long)store.seq,
+             s->standard, s->drive_device);
+    sv_hw_log(line);
+}
+
+int hw_settings_save(const sv_settings_t *s) {
+    return settings_ok ? sv_store_save(&store, s) : -3;
+}
+
+void hw_settings_info(int *slot, uint32_t *seq) {
+    *slot = store.slot;
+    *seq = store.seq;
+}
+
+// ---- Fault handler (#132) ----
+
+// A HardFault, and with it the SDK's panic() (its breakpoint escalates to
+// one without a debugger), ends here. The state machine no longer watches
+// the rails, so everything goes off in the order of shut_down(), ERR and
+// the heartbeat stay on, and the reset button restarts the supervisor.
+// Only register writes: no I2C, no USB, no flash writes.
+extern "C" void isr_hardfault(void) {
+    gpio_put(SV_PIN_SER_CLK_IN, false);  // release the serial bus
+    gpio_put(SV_PIN_SER_DATA_IN, false);
+    if (get_core_num() == 1) {
+        // The virtual drive's core: core 0 still watches the system, and
+        // holds this core in reset before it writes the flash.
+        core1_faulted = true;
+        for (;;) {
+            __wfe();
+        }
+    }
+    // The watchdog would restart the supervisor, and with it the system,
+    // again and again if the fault comes back: stay off until the button.
+    hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
+    multicore_reset_core1();
+    bool out[SV_OUT_COUNT];
+    sv_panic_levels(out);
+    static const sv_out_t order[] = {
+        SV_OUT_RESET_HOLD, SV_OUT_PLA_ENABLE, SV_OUT_RUN_U1401, SV_OUT_RUN_CIA1, SV_OUT_RUN_CIA2,
+        SV_OUT_POWER_ON,   SV_OUT_LED_RDY,    SV_OUT_LED_ACT,   SV_OUT_LED_ERR,  SV_OUT_HEARTBEAT,
+    };
+    static_assert(sizeof(order) / sizeof(order[0]) == SV_OUT_COUNT, "every output");
+    for (sv_out_t o : order) {
+        gpio_put(out_pins[o], out[o]);
+    }
+    uint32_t t_press = 0;
+    bool pressed = false;
+    for (;;) {
+        if (!gpio_get(SV_PIN_RESET_REQ)) {
+            pressed = false;
+        } else if (!pressed) {
+            pressed = true;
+            t_press = time_us_32();
+        } else if (time_us_32() - t_press >= 20000) {
+            watchdog_reboot(0, 0, 0);
+        }
+    }
 }
 
 void hw_set_standard(int standard) {
@@ -105,6 +296,7 @@ static bool watch_cb(repeating_timer_t *t) {
 }
 
 void hw_watch_start(sv_t *sv) {
+    watch_sv = sv;
     // A negative delay: from the start of one call to the next.
     add_repeating_timer_us(-(int64_t)SV_WATCH_TICK_US, watch_cb, sv, &watch_timer);
 }
@@ -172,6 +364,46 @@ void hw_print_log(void) {
 }
 
 extern "C" {
+
+sv_boot_reason_t sv_hw_boot_reason(void) {
+    const uint32_t r = powman_hw->chip_reset;
+    if (r & POWMAN_CHIP_RESET_HAD_GLITCH_DETECT_BITS) {
+        return SV_BOOT_GLITCH;
+    }
+    if (r & POWMAN_CHIP_RESET_HAD_BOR_BITS) {
+        return SV_BOOT_BROWN_OUT;
+    }
+    if (r & POWMAN_CHIP_RESET_HAD_POR_BITS) {
+        return SV_BOOT_POWER_ON;
+    }
+    if (r & POWMAN_CHIP_RESET_HAD_RUN_LOW_BITS) {
+        return SV_BOOT_RUN_PIN;
+    }
+    if (r & (POWMAN_CHIP_RESET_HAD_WATCHDOG_RESET_PSM_BITS | POWMAN_CHIP_RESET_HAD_WATCHDOG_RESET_SWCORE_BITS |
+             POWMAN_CHIP_RESET_HAD_WATCHDOG_RESET_POWMAN_BITS | POWMAN_CHIP_RESET_HAD_WATCHDOG_RESET_POWMAN_ASYNC_BITS)) {
+        return SV_BOOT_WATCHDOG;
+    }
+    if (r & (POWMAN_CHIP_RESET_HAD_DP_RESET_REQ_BITS | POWMAN_CHIP_RESET_HAD_RESCUE_BITS |
+             POWMAN_CHIP_RESET_HAD_HZD_SYS_RESET_REQ_BITS)) {
+        return SV_BOOT_DEBUGGER;
+    }
+    return SV_BOOT_UNKNOWN;
+}
+
+// TODO(#229): ask U1401 over I2C0 to clear its RAM and colour RAM, then poll
+// until it reports done.
+sv_result_t sv_hw_clear_ram(bool start) {
+    (void)start;
+    return SV_SKIP;
+}
+
+uint32_t sv_hw_activity(void) {
+#if SV_DRIVE
+    return drive_activity();
+#else
+    return 0;
+#endif
+}
 
 uint32_t sv_hw_now_ms(void) {
     return millis();
