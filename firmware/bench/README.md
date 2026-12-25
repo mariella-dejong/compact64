@@ -793,7 +793,10 @@ cables: `u301 cal` measures the pads.
 
 The iCE40's timing report (`hardware/main-board/cpld/ice40/timing.txt`)
 gives `~CAS` to `~CASRAM` through the delay chain 19.7 to 26.3 ns, and the
-other paths up to about 14 ns. With the default window of 48 clocks (160 ns
+other paths up to about 14 ns. On the test board both signals pass through
+the buffer U4 (74LVC244A), so the measured delay from `~CAS` to `~CASRAM` is
+longer by two passes of U4, and any other delay from `~CAS` or to `~CASRAM` by
+one. The board's README says how to measure U4 alone. With the default window of 48 clocks (160 ns
 at 300 MHz) all of them fit.
 
 `tools/bench/bench.py u301 --ex <port>` runs it all: `logic`, `heartbeat` and
