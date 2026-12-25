@@ -32,6 +32,7 @@
 #endif
 // The firmware version in the link's VERSION and MINOR registers.
 #include <c64versions.h>
+#include "clear.h"
 #include "gate.h"
 #include "roms.h"
 #include "hardware/gpio.h"
@@ -176,18 +177,30 @@ static void print_stats() {
 // The board build's ROM images (bench build: the test pattern of `fill`).
 static void load_images(void) {
 #if U1401_BOARD
-    memset(bus_ram, 0, C64_RAM_SIZE);
-    memset(bus_color, 0, C64_COLOR_SIZE);
     memcpy(bus_rom, u1401_rom_image, C64_ROM_SIZE);
     u1401_board.rom_stub_mask = U1401_ROM_STUB_MASK;
-    bus_rebuild_tables();
 #endif
+}
+
+// RAM and colour RAM as after U1401's own power-on: zeros in the board
+// build, the test pattern in the bench build. Also for a cold reset (#88),
+// while core 1 serves the VIC-II.
+static void power_on_ram(void) {
+    if (U1401_BOARD) {
+        memset(bus_ram, 0, C64_RAM_SIZE);
+        memset(bus_color, 0, C64_COLOR_SIZE);
+        bus_rebuild_tables();
+    } else {
+        fill_memory(1);
+    }
 }
 
 #if U1401_LINK
 // What the supervisor reads from LINK_REG_ROMS (#52). The bench build has no
 // ROM images: all zeros, so the supervisor refuses to start with it.
 static u1401_roms_t roms;
+// The supervisor's request for a cold reset (#88).
+static u1401_clear_t clear_request;
 
 // The block registers (0x20 to 0x2F), from the link's interrupt on core 0.
 // U1401_LOAD comes with the direct RAM load (#97, #268), which has 0x20 to
@@ -198,10 +211,17 @@ static uint8_t link_block_read(uint8_t reg, uint32_t index) {
         return load_read(reg, index);
     }
 #endif
-    return reg == LINK_REG_ROMS ? u1401_roms_read(&roms, index) : 0xFF;
+    switch (reg) {
+    case LINK_REG_ROMS:
+        return u1401_roms_read(&roms, index);
+    case LINK_REG_CLEAR:
+        return u1401_clear_read(&clear_request, index);
+    default:
+        return 0xFF;
+    }
 }
 
-// A write to a register that takes none: the supervisor finds that in ERROR.
+// A write that is refused: the supervisor finds that in ERROR.
 static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8_t sum) {
 #if U1401_LOAD
     if (reg < LINK_REG_ROMS) {
@@ -209,10 +229,21 @@ static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8
         return;
     }
 #endif
-    (void)data;
-    (void)len;
     (void)sum;
-    link_reject(u1401_block_error(reg));
+    const uint8_t error =
+        reg == LINK_REG_CLEAR ? u1401_clear_write(&clear_request, data, len) : u1401_block_error(reg);
+    if (error) {
+        link_reject(error);
+    }
+}
+
+// A cold reset. A load that still waits for its commit must not write into
+// the clean RAM (#97).
+static void clear_ram(void) {
+    power_on_ram();
+#if U1401_LOAD
+    c64load_ram_cleared(&load);
+#endif
 }
 #endif
 
@@ -319,11 +350,8 @@ static void handle_command(char *line) {
 }
 
 void setup() {
-    if (U1401_BOARD) {
-        load_images();
-    } else {
-        fill_memory(1);
-    }
+    load_images();
+    power_on_ram();
     gate_config = u1401_gate_default_config();
     u1401_gate_init(&gate);
     bus_ready = true;
@@ -374,6 +402,9 @@ void loop() {
 #endif
         }
         board_poll();
+#if U1401_LINK
+        u1401_clear_poll(&clear_request, millis(), clear_ram);
+#endif
     }
     if (!BUS_TRACE_PINS && millis() - last_beat >= 500) {
         last_beat = millis();

@@ -237,9 +237,15 @@ loop runs from flash.
   - U1401 keeps serving the VIC-II meanwhile.
   - Nothing survives, not even a program that hooks the reset through
     "CBM80" at $8004.
-  - If U1401 is not done within 500 ms, reports an error, or the link is
-    not there yet, the supervisor logs it and the reset goes on as a soft
-    reset.
+  - The request goes to the link register `CLEAR` with a number, which
+    U1401 repeats in its answer; a request that got lost is sent again.
+  - The RAM is never cleared once the 6510 can run. The supervisor keeps
+    `~RESET` low until the clear is done, or for 500 ms, and sends no
+    request in the last 100 ms of them. U1401 drops a request that it cannot
+    begin within 20 ms (`clear.h`), so one that was held up anywhere does no
+    harm.
+  - If U1401 is not done within 500 ms, or does not run (`bringup run`),
+    the supervisor logs it and the reset goes on as a soft reset.
 - **Other sources:** a low `~RESET` while the supervisor does not hold it
   is logged (`ext_resets` in `status`), and nothing else happens.
 - **RAM:** U1401 does not see `~RESET`, so a soft reset keeps the RAM; only
@@ -338,7 +344,6 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 | Hook | Issue | Until then |
 | ---- | ----- | ---------- |
 | `sv_hw_u301_load()` | #86 (loader library in progress) | U301 stays unconfigured, so the start-up ends in `held` with `~RESET` low |
-| `sv_hw_clear_ram()` | #229 | a cold reset is a soft reset (logged) |
 | PAL/NTSC setting | #96, #156 | PAL; `ntsc` over USB for the next `restart` |
 
 ## Bring-up options (#256)
@@ -392,6 +397,7 @@ alone.
 | `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 | `controllers`, `controllers <list>` | asks all controllers, or those in the list (`u1401`, `cia1`, `cia2`, with commas), the questions of the start-up over the I2C link, at any time and whatever the `RUN` lines are; for the bench |
+| `controllers clear` | only in `held` and `fault`: has U1401 clear its RAM and prints how long that took; for the bench (`cold` is the normal way) |
 | `bringup ...` | the bring-up options, see Bring-up options |
 
 The firmware also prints each event as an `event ...` line while a terminal
