@@ -5,6 +5,7 @@
 
 #include "startup.h"
 
+#include <c64heartbeat.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -395,7 +396,7 @@ static void update_leds(sv_t *sv, uint32_t now) {
     // the repeat mode it is the scope trigger instead, high while POWER_ON
     // is (#256).
     if (!sv->cfg.repeat_on_ms) {
-        set(sv, SV_OUT_HEARTBEAT, fast ? (now / 100) % 2 : (now / 500) % 2);
+        set(sv, SV_OUT_HEARTBEAT, c64_heartbeat_level(now, fast));
     }
 }
 

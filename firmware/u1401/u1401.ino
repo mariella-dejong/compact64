@@ -23,6 +23,9 @@
 
 #include <Compact64Bus.h>
 
+#include <c64fault.h>
+#include <c64heartbeat.h>
+
 #include "bus.h"
 #ifndef U1401_LINK
 #define U1401_LINK 1  // the supervisor's I2C link (#229)
@@ -47,6 +50,11 @@
 #endif
 
 C64BUS_CORE_VOLTAGE()
+
+// A fault of either core: the heartbeat LED steady on (#132). The gate
+// stops with core 0; the bus loop on core 1 goes on, until the supervisor
+// takes RUN low.
+C64_FAULT_HANDLER(C64_GPIO_HEARTBEAT)
 
 static volatile bool bus_ready = false;       // core 0 to core 1: memory filled
 static volatile bool bus_pins_ready = false;  // core 1 to core 0: pins set up
@@ -121,6 +129,11 @@ static uint32_t cas_skipped;  // windows too long to count (u1401_gate_window)
 static void set_gate(bool open) {
     bus_set_drivers(open);
     u1401_board.gate_open = open;
+}
+
+// ~CAS ran in the last window: the VIC-II has its rail and its clocks.
+static bool cas_runs(void) {
+    return u1401_board.cas_per_ms >= gate_config.min_edges;
 }
 
 // Applies a new drive strength; every 1 ms, counts ~CAS and steps the gate. In the
@@ -325,6 +338,11 @@ static void handle_command(char *line) {
                           (unsigned long)pio0->sm[sm].pinctrl, (unsigned long)pio0->sm[sm].addr);
         }
         Serial.println("ok");
+    } else if (!strcmp(cmd, "fault")) {
+        // Tests the fault handler: core 0 stops, until RUN goes low.
+        Serial.println("ok");
+        Serial.flush();
+        __builtin_trap();
     } else if (!strcmp(cmd, "info")) {
         print_info();
 #if U1401_LINK
@@ -341,7 +359,7 @@ static void handle_command(char *line) {
                       (unsigned long)ls.blocks);
 #endif
     } else {
-        Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] gate [auto|open|closed] peek addr regs"
+        Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] gate [auto|open|closed] peek addr regs fault"
 #if U1401_LINK
                        " link [clear]"
 #endif
@@ -403,10 +421,14 @@ void loop() {
         }
         board_poll();
 #if U1401_LINK
+        if (c64_core1_faulted) {
+            link_set_status(LINK_STATUS_READY, false);  // the bus loop has stopped
+        }
         u1401_clear_poll(&clear_request, millis(), clear_ram);
 #endif
     }
-    if (!BUS_TRACE_PINS && millis() - last_beat >= 500) {
+    // Fast while waiting for ~CAS, that is for the rails and the VIC-II.
+    if (!BUS_TRACE_PINS && millis() - last_beat >= c64_heartbeat_half_ms(!cas_runs())) {
         last_beat = millis();
         sio_hw->gpio_hi_togl = C64_HI_HEARTBEAT;
     }

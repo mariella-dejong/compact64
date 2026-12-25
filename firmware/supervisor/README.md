@@ -196,7 +196,8 @@ D1301 on GPIO32 (bring-up boards only) toggles from the main loop: about
 5 Hz while the start-up waits (and in `held` and `soft-reset`), about 1 Hz
 while running or showing a fault. A loop that hangs stops it. In the repeat
 mode of the bring-up options it is the scope trigger instead (see Bring-up
-options).
+options). The other controllers use the same patterns, see
+[firmware/README.md](../README.md#heartbeat-leds).
 
 **Steady on** means the fault handler: a HardFault, or a `panic()` of the
 SDK (its breakpoint becomes a HardFault without a debugger). The handler
