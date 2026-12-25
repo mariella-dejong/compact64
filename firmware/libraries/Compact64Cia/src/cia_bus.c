@@ -74,6 +74,10 @@ static inline void count_pass(uint32_t start, uint32_t ready, bool waited) {
 static volatile uint32_t cia_bus_tod_edges;
 volatile bool cia_bus_tod_pin;
 volatile uint32_t __scratch_y("cia_watch_data") cia_bus_poll_run_us = 1000000;
+#if CIA_WATCH_HOOK
+void (*volatile __scratch_y("cia_watch_data") cia_bus_watch_hook)(void);
+volatile uint32_t __scratch_y("cia_watch_data") cia_bus_hook_us = 1000;
+#endif
 volatile bool cia_bus_irq_push_pull;
 volatile bool cia_bus_serial_push_pull;
 
@@ -532,6 +536,9 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
                                                                                     uint32_t us, uint32_t run_us) {
     static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, t_poll, t_beat;
     static uint32_t (*__scratch_y("cia_watch_data") pins_fn)(uint32_t, uint32_t, uint32_t);
+#if CIA_WATCH_HOOK
+    static uint32_t __scratch_y("cia_watch_data") t_hook;
+#endif
     const uint32_t in_mask = board->in_mask, in_mask_hi = board->in_mask_hi, pins_only = board->pins_only;
     const uint32_t t0 = time_us_32();
     // Interrupts wait while PHI2 runs: they would take core 0 away for
@@ -539,8 +546,9 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     // when the bus stands still (between the bench's batches). What core 0
     // has to do while PHI2 runs, it does every 16 looks, in four steps with
     // looks between them, as all of it at once takes about 85 clocks: the
-    // time and whether the bus runs, a TOD edge, cia_bus_poll() (every
-    // cia_bus_poll_run_us) or the heartbeat, and whether to return.
+    // time and whether the bus runs; a TOD edge; one of cia_bus_poll() (every
+    // cia_bus_poll_run_us), the hook (CIA_WATCH_HOOK) and the heartbeat; and
+    // whether to return.
 #if CIA_BUS_AWAY
     static uint32_t __scratch_y("cia_watch_data") c_left;
     static bool __scratch_y("cia_watch_data") left_running;
@@ -615,6 +623,16 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
             if (now - t_poll >= (idle ? CIA_BUS_POLL_US : cia_bus_poll_run_us)) {
                 t_poll = now;
                 cia_bus_poll();
+#if CIA_WATCH_HOOK
+            } else if (cia_bus_watch_hook && now - t_hook >= cia_bus_hook_us &&
+                       (idle || (sio_hw->gpio_in & (1u << CIA_GPIO_PHI2)))) {
+                // While PHI2 runs, only in its high half: every change made
+                // up to 300 ns before this rise is in the image already, and
+                // one made from now on counts for the next cycle's read, so
+                // the hook has the rest of the cycle before it is late.
+                t_hook = now;
+                cia_bus_watch_hook();
+#endif
             } else if (now - t_beat >= 500000u) {
                 t_beat = now;
                 sio_hw->gpio_hi_togl = board->heartbeat_hi;

@@ -64,6 +64,28 @@ class Port:
                 return out
 
 
+class Relay:
+    """The console of a DUT whose USB port is not free (CIA 1 with the USB
+    host, #228), through the exerciser's `dut` command and a UART on GPIO42
+    and GPIO43 (`--dut ex`)."""
+
+    def __init__(self, ex):
+        self.ex = ex
+
+    def command(self, line, until=("end",)):
+        return self.ex.command("dut " + line, until)
+
+
+def open_dut(args, ex):
+    """The DUT's port: its own, or the exerciser's relay with `--dut ex`."""
+    if not args.dut:
+        return None
+    if args.dut == "ex":
+        ex.command("mode cia")  # the relay works in CIA mode only
+        return Relay(ex)
+    return Port(args.dut)
+
+
 def fields(line):
     """Parses `word key=value key=value ...`."""
     word, _, rest = line.partition(" ")
@@ -123,7 +145,7 @@ def apply_sets(ex, sets):
 
 def prepare(args):
     ex = Port(args.ex)
-    dut = Port(args.dut) if args.dut else None
+    dut = open_dut(args, ex)
     ex.command(f"mode {args.mode}")
     ex.command("ntsc" if args.ntsc else "pal")
     if args.mode == "u1401":  # the memory model; a CIA has none
@@ -157,7 +179,7 @@ def cmd_info(args):
     print(ex.command("info", until=("info",))[-1])
     print("\n".join(ex.command("get")[:-1]))
     if args.dut:
-        print(Port(args.dut).command("info", until=("info",))[-1])
+        print(open_dut(args, ex).command("info", until=("info",))[-1])
 
 
 def cmd_run(args):
@@ -767,7 +789,8 @@ def write_csv(path, rows):
 def main():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--ex", required=True, help="serial port of the exerciser")
-    common.add_argument("--dut", help="serial port of the board under test")
+    common.add_argument("--dut", help="serial port of the board under test, or `ex` for its console "
+                        "through the exerciser (CIA 1 with the USB host)")
     common.add_argument("--mode", choices=("u1401", "cia"), default="u1401",
                         help="exerciser mode: U1401 (#159) or a CIA controller (#182)")
     common.add_argument("--seed", type=int, default=1, help="test pattern seed (fill)")

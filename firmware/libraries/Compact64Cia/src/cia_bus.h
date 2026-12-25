@@ -238,6 +238,20 @@ void cia_bus_run(cia_t *cia, const cia_board_t *board) __attribute__((noreturn))
 // at the last look.
 void cia_bus_watch_ports(const cia_board_t *board, uint32_t us, uint32_t run_us);
 
+// Core 0, in a build with CIA_WATCH_HOOK 1 (CIA 1 with the USB host, #228):
+// cia_bus_watch_ports() also calls cia_bus_watch_hook, if it is set, every
+// cia_bus_hook_us microseconds, while PHI2 runs too, in its turn with the
+// TOD edges, the poll and the heartbeat. The port pins wait while it runs,
+// so it must be short: the build with CIA_BUS_AWAY 1 counts it in `away`.
+// Other builds leave the watcher as it is.
+#ifndef CIA_WATCH_HOOK
+#define CIA_WATCH_HOOK 0
+#endif
+#if CIA_WATCH_HOOK
+extern void (*volatile cia_bus_watch_hook)(void);
+extern volatile uint32_t cia_bus_hook_us;
+#endif
+
 // Core 0: the registers at the end of a cycle, four to a word, register 4n
 // in bits 0 to 7 of word n. For debugging. False if PHI2 stands still.
 bool cia_bus_image(uint32_t out[4]);

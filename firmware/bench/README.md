@@ -58,7 +58,7 @@ board from its own USB port; do not connect `3V3` or `VBUS` between them.
 | 33, 34 | `~VA14`, `~VA15` | exerciser to DUT | |
 | 35 | `AEC` | exerciser to DUT | |
 | 36 to 39 | `COLORD0` to `COLORD3` | DUT to exerciser | 330 Ohm in series |
-| 40 to 43 | | | Unused: inputs without pulls on both boards. On the exerciser, GPIO42 and GPIO43 are the sense inputs of the release check |
+| 40 to 43 | | | Unused: inputs without pulls on both boards. On the exerciser, GPIO42 and GPIO43 are the sense inputs of the release check; in CIA mode they can be the console UART of CIA 1's USB host build (`dut`) |
 | 44 | | | Unused: an input on both boards |
 | 45 | | | DUT heartbeat output. The exerciser leaves it an input unless `mark on` |
 | 46, 47 | `PHI2`, `~CAS` | exerciser to DUT | |
@@ -201,6 +201,7 @@ synchronizer.
 | `mode u1401\|cia` | Bus and checks for U1401 (the default) or a CIA controller, see [CIA mode](#cia-mode); `trace` and `cal` work in U1401 mode only |
 | `pulse <gpio> [ms]` | CIA mode: prints `armed`, waits up to `ms` (default 1000) for a low pulse on the pin, and prints its length (`pulse low_ns=`) |
 | `pull <hex>` | CIA mode: holds the port lines in the mask (bit n for GPIOn) low, `pull 0` lets go |
+| `dut <line>` | CIA mode: sends the line to the DUT's console UART (GPIO43, from PIO2) and prints its answer (GPIO42), for a DUT whose USB port is a host; see CIA 1's USB host below |
 
 `result` reports `moved` and `max_move_ns`: one list cannot change its pins
 more often than every three clocks (12 ns), so when two edges of different
@@ -691,6 +692,91 @@ at 100 % and from 600 to 770 at 110 %, without errors; at 115 % to 130 %
 both builds have about the same errors (0, 0, 6 and 929 against 0, 1, 6
 and 928 before). CIA 1's loop does not test for it (`CIA_CORE_PORT_A` is 0
 in a build for CIA 1) and is the same as before.
+
+**CIA 1's USB host (#228):** U1501's USB port is the keyboard's host on the
+board (J1501), so TinyUSB's host stack has to run next to the bus loop
+(core 1) and the port pin watcher (core 0). `firmware/build.sh cia1-usbhost`
+builds CIA 1 with Arduino-Pico's "Adafruit TinyUSB Host (native)" stack
+([`cia/usb_host.cpp`](../cia/usb_host.cpp)). Core 0 serves it from the
+watcher: `cia_bus_watch_ports()` calls a hook every millisecond
+(`CIA_WATCH_HOOK`, only in this build), in the high half of `PHI2`. The
+hook looks at the NVIC's pending bit of the USB interrupt and, when it is
+set, calls TinyUSB's interrupt handler and then its task itself, with
+interrupts still held. It also runs the task for a second after the stack
+last had work, because an enumeration has timed steps without an interrupt;
+that includes work that began while `PHI2` stood still. The controller polls a keyboard's interrupt
+endpoint and retries its NAKs in hardware, so the CPU only works on attach,
+the enumeration and each report. The matrix gets no keys from it yet
+(#12).
+
+That build has no USB serial. Its console is a UART on GPIO42 (TX) and
+GPIO43 (RX), which U1501 leaves free on the board too, and the exerciser
+relays it: `dut <line>` (CIA mode only) sends the line on GPIO43 from PIO2
+and prints the answer it gets on GPIO42. The straight cable already
+connects both, so no wiring changes. `bench.py ... --dut ex` uses the relay.
+To upload, `dut bootsel` sends the DUT to its USB bootloader (in every CIA
+build), and the `.uf2` goes on its drive. A host build that hears nothing on
+its console in the first two minutes goes there by itself.
+
+DUT commands of the host build: `usb` (counters: hook calls, interrupts,
+task runs, the clocks of the calls that had work, reports, the last
+report), `usb on` (keyboard port power and the host stack), `usb poll US`
+(the hook's period), `usb load CLOCKS [EVERY]` (core 0 also stays away for
+CLOCKS clocks in every EVERY-th call of the hook: a stand-in for a
+keyboard's reports), `usb clear`, `usb time` (clocks of the hook and of
+TinyUSB's calls with nothing to do).
+
+Measured at 300 MHz and 1.20 V with `DEFS=CIA_BUS_AWAY=1`, no device on the
+DUT's USB port (it stays plugged into the PC, which is a host too, so
+nothing attaches). `pins` with 500 batches, `cia_cpu_pct=100`, `cia_pins`
+50, late reads of PRA and PRB of about 2,891 per step, for changes 450,
+400, 350 ns before the rise and at random times; programs with errors of
+1,000 from seed 9300000:
+
+| Build | `away` | Late at 100 % | Late at 110 % | Programs, 100 / 110 % |
+| ----- | -----: | ------------: | ------------: | --------------------: |
+| `cia1`, as on main | 66 to 68 | 0 0 0 0 | 0 0 1 0 | 0 / 0 |
+| `cia1-usbhost`, stack off | 72 to 75 | 0 1 0 0 | 0 1 3 0 | 0 / 0 |
+| `cia1-usbhost`, stack on, hook every 1 ms | 125 to 128 | 0 1 0 1 | 1 1 2 1 | 0 / 0 |
+| ... hook every 100 us | 125 to 132 | 0 0 0 0 | 2 2 4 0 | 0 / - |
+| ... every 1 ms, only in the high half of `PHI2` (as built) | 127 to 128 | 0 0 0 0 | 1 3 2 0 | - |
+
+With no device, the controller raised no interrupt in about 1.2 million
+hook calls, and core 1's counters did not move (`lagging` about 775 at
+100 % and 1,685 at 110 %, no `missed`, no `overruns`). What the stack costs
+then is the hook itself, about 55 clocks (a read of the NVIC's pending
+register is slow; `usb_hw->ints` and the timer were slower, 135 to 144
+`away`). The late reads at 110 % are at the edge the bench measures with
+any build: changes 350 to 400 ns before the rise.
+
+A keyboard's report takes the hook microseconds: TinyUSB's interrupt
+handler runs from flash, 48 clocks when it is in the flash cache and 1,611
+(5.4 us) when it is not, its task 280 clocks with nothing to do. The stand-in
+load shows what time away costs (late reads at 400 ns, 350 ns, random; the
+hook every 1 ms, so EVERY 1 is 1,000 times a second):
+
+| Load | Every | Late at 100 % | Late at 110 % |
+| ---: | ----: | ------------: | ------------: |
+| 150 clocks (0.5 us) | 1 | 0 0 0 | 3 3 0 |
+| 300 (1 us) | 1 | 1 1 0 | 2 1 0 |
+| 1,500 (5 us) | 1 | 4 5 6 | 6 6 6 |
+| 6,000 (20 us) | 1 | 31 43 31 | 41 39 36 |
+| 6,000 (20 us) | 8 | 11 6 8 | 5 4 5 |
+| 30,000 (100 us) | 8 | 22 36 26 | 31 44 26 |
+
+So the late reads grow with the time core 0 spends away per second: about
+1 % of the reads for 20 ms a second, with a port line that changes in half
+of all cycles. A late read shows the line as it was at most that long
+before (one report's work), and only for a change made while the hook
+worked. A keyboard sends a report when a key goes down or up, so typing
+fast makes some 20 reports a second. If each takes 5 us, core 0 is away
+for 0.01 % of the time, and a joystick that moves five times a second gives
+one late read in about half an hour, a few microseconds late. That is not visible to a program, but it is not 0 either: the
+bench's own check cannot pass at full strength while a keyboard types.
+Ways to 0 are firmware work for #12 (for example the report's work split
+over several cycles, or the port lines that only joysticks drive watched by
+a PIO state machine), not a board change. Not measured yet: a keyboard
+attached, which needs a USB-C OTG adapter and a keyboard (#228).
 
 **Not covered** in CIA mode: code run from the CIA's registers and DMA from
 the expansion port (see above); the rise time of the open-drain lines with the
