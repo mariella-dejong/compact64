@@ -14,6 +14,7 @@ contains the Pico SDK.
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
+| `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
@@ -42,11 +43,22 @@ firmware/build.sh clocksynth                # the clock synthesizer example
 firmware/build.sh supervisor                # the supervisor U1301
 firmware/build.sh supervisor-drive          # ... with the virtual drive (#99)
 make -C tools/supervisor/test               # its start-up, drive and settings, on the host
+FREQ=300 BOARD=weact firmware/build.sh cia1-usbhost  # CIA 1 with the USB keyboard host (#228)
 ```
+
+`cia1-usbhost` uses the core's "Adafruit TinyUSB Host (native)" USB stack:
+the USB port is a host, so the build has no USB serial (its bench console
+and uploads are in [bench/README.md](bench/README.md), CIA 1's USB host).
+The pipeline does not build it yet, as the Adafruit TinyUSB library itself
+compiles with warnings.
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).
+`LINK=0` builds `u1401`, `cia1` or `cia2` without the supervisor's I2C
+link (#229), for comparisons. (The CIA builds need `-DCIA_LINK=1
+-DCIA_WATCH_HOOK=1` for the link, as the library reads the second too;
+`build.sh` sets both.)
 The port may be a link such as `/dev/serial/by-id/...`. U1401 and the CIA
 controllers run at 150 MHz, the RP2350's rated speed, unless `FREQ` (in MHz)
 says otherwise; the bench needs about 300 (bench/README.md). The exerciser
@@ -61,8 +73,8 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia` and `libraries/Compact64Clock` into the `libraries`
-folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock` and
+`libraries/Compact64Link` into the `libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 
@@ -128,6 +140,7 @@ firmware build fails instead. It:
 - runs the host tests of the supervisor's start-up
   (`make -C tools/supervisor/test`); an agent without `make` or `cc` fails
   the build;
+- runs the host test of the supervisor's link (`make -C tools/link/test`);
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz, the supervisor (without and with the
   virtual drive) and the clock synthesizer

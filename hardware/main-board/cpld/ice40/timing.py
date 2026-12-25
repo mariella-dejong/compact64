@@ -30,8 +30,12 @@ import tempfile
 DEVICE = "hx1k"
 PACKAGE = "vq100"
 
-# Delay of the 74LVC244A input buffers in front of U301 (U303, U304, U306),
-# 3.3 V, about 1.5 ns at best and 6 ns at worst (#219).
+# Delay of the 74LVC244A input buffers in front of U301 (U303, U304, U306):
+# Nexperia 74LVC244A rev. 8, table 7, nAn to nYn at VCC = 3.0 V to 3.6 V,
+# CL = 50 pF and RL = 500 Ohm, -40 to +85 C: 1.5 ns min, 2.9 ns typical,
+# 5.9 ns max, rounded up to 6 (#219, checked in #226). The -40 to +125 C
+# column (7.5 ns max) does not apply to the board. U301's inputs load the
+# buffers far less than 50 pF, so the real delays are shorter.
 BUFFER_IN_NS = (1.5, 6.0)
 
 

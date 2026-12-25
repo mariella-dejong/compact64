@@ -11,10 +11,347 @@
 
 #include "engine.h"
 #include "gen.h"
+#include "hardware/i2c.h"
+#include "hardware/pio.h"
 #include "hardware/sync.h"
 #include "hardware/vreg.h"
 
 C64BUS_CORE_VOLTAGE()
+
+// The console of a board under test whose USB port is not free (CIA 1
+// with the USB host, #228): a UART on GPIO42 (from the DUT) and GPIO43 (to
+// it), on PIO2, in CIA mode only (in U1401 mode GPIO42 and GPIO43 are the
+// release check's sense inputs). Started by the first `dut` command.
+#define DUT_CON_RX 42
+#define DUT_CON_TX 43
+static SerialPIO dut_con(DUT_CON_TX, DUT_CON_RX, 512);
+static bool dut_con_on = false;
+
+static void dut_con_end() {
+    if (dut_con_on) {
+        dut_con.end();
+        gpio_init(DUT_CON_RX);
+        gpio_init(DUT_CON_TX);
+        dut_con_on = false;
+    }
+}
+
+// dut LINE: sends LINE to the DUT's console and prints what it answers,
+// until it has been quiet for 20 ms (1 s for the first character).
+static void dut_relay(const char *line) {
+    if (!ex_engine_cia()) {
+        Serial.println("error dut: CIA mode only");
+        return;
+    }
+    if (!dut_con_on) {
+        pio_set_gpio_base(pio2, 16);  // so that SerialPIO takes PIO2, which the engine leaves free
+        dut_con.begin(115200);
+        dut_con_on = true;
+        // The DUT may have seen a stray character when the pin became an
+        // output: end that line first, and drop its answer below.
+        dut_con.print('\n');
+        for (uint32_t t0 = millis(), t = t0; millis() - t < 30u && millis() - t0 < 500u;) {
+            if (dut_con.available()) {
+                (void)dut_con.read();
+                t = millis();
+            }
+        }
+    }
+    while (dut_con.available()) {
+        (void)dut_con.read();
+    }
+    dut_con.print(line);
+    dut_con.print('\n');
+    bool any = false;
+    for (uint32_t t = millis();;) {
+        if (dut_con.available()) {
+            Serial.write((uint8_t)dut_con.read());
+            any = true;
+            t = millis();
+        } else if (millis() - t >= (any ? 20u : 1000u)) {
+            break;
+        }
+    }
+    if (!any) {
+        Serial.println("error no answer from the DUT");
+    }
+}
+
+// The supervisor's side of the I2C link (#229), on core 1, so that it runs
+// during the batches: I2C0 on GPIO40 (SDA) and GPIO41 (SCL), the pins of the
+// link on the board, with internal pull-ups (and those of CIA mode). Two
+// kinds of traffic:
+//   regs: write SCRATCH, then read registers 0x00 to 0x0F (register number,
+//         repeated start, 16 bytes); check ID and SCRATCH.
+//   bulk: 256-byte writes to SINK (0x1F) back to back, as #97's chunks; every
+//         16 blocks, read SINK_OK and SINK_BAD and check that the target got
+//         them all.
+#define LINK_SDA 40
+#define LINK_SCL 41
+#define LINK_TIMEOUT_US 20000
+#define LINK_SINK 0x1F
+#define LINK_SINK_OK 0x18
+typedef struct {
+    uint32_t rounds, errors, naks, timeouts, bad_data;
+    uint32_t w_min, w_max, w_sum;  // the write's time, us (bulk: a block)
+    uint32_t r_min, r_max, r_sum;  // the read's time, us
+    // The bus at the last timeout (link_error()): SDA, SCL, and I2C0's
+    // IC_STATUS and IC_RAW_INTR_STAT.
+    uint32_t to_sda, to_scl, to_status, to_raw;
+} link_stats_t;
+static volatile link_stats_t lk;
+static volatile uint32_t lk_khz = 0, lk_addr = 0x41, lk_gap_us = 0;
+static volatile bool lk_bulk = false;
+static volatile bool lk_restart = false;
+static volatile bool lk_on_bus = false;  // core 1 is in a round
+
+static void link_clear_stats() {
+    memset((void *)&lk, 0, sizeof(lk));
+    lk.w_min = lk.r_min = ~0u;
+}
+
+static void link_error(int rc) {
+    lk.errors++;
+    if (rc == PICO_ERROR_TIMEOUT) {
+        // Who holds the bus? The SDK also waits for a STOP that never comes
+        // when this master lost the arbitration (it saw SDA low where it
+        // sent a 1). Both lines are high then.
+        lk.timeouts++;
+        lk.to_sda = gpio_get(LINK_SDA);
+        lk.to_scl = gpio_get(LINK_SCL);
+        lk.to_status = i2c0_hw->status;
+        lk.to_raw = i2c0_hw->raw_intr_stat;
+    } else {
+        lk.naks++;
+    }
+    lk_restart = true;  // the bus may be left in a transaction
+}
+
+static void link_time(uint32_t t, volatile uint32_t *mn, volatile uint32_t *mx, volatile uint32_t *sum) {
+    *sum += t;
+    *mn = t < *mn ? t : *mn;
+    *mx = t > *mx ? t : *mx;
+}
+
+// Register `reg`, then `n` bytes read after a repeated start. Its time in
+// the read figures.
+static bool link_read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t n) {
+    const uint32_t t0 = time_us_32();
+    int rc = i2c_write_timeout_us(i2c0, addr, &reg, 1, true, LINK_TIMEOUT_US);
+    if (rc == 1) {
+        rc = i2c_read_timeout_us(i2c0, addr, buf, n, false, LINK_TIMEOUT_US);
+        rc = rc == (int)n ? 1 : rc < 0 ? rc : PICO_ERROR_GENERIC;
+    } else if (rc >= 0) {
+        rc = PICO_ERROR_GENERIC;
+    }
+    if (rc != 1) {
+        link_error(rc);
+        return false;
+    }
+    link_time(time_us_32() - t0, &lk.r_min, &lk.r_max, &lk.r_sum);
+    return true;
+}
+
+// SINK_OK and SINK_BAD.
+static bool link_sink_counts(uint8_t addr, uint32_t *ok, uint32_t *bad) {
+    uint8_t b[4];
+    if (!link_read(addr, LINK_SINK_OK, b, 4)) {
+        return false;
+    }
+    *ok = b[0] | (uint32_t)b[1] << 8;
+    *bad = b[2] | (uint32_t)b[3] << 8;
+    return true;
+}
+
+void setup1() {
+    link_clear_stats();
+}
+
+// Core 0: stops the traffic and waits until core 1 is off the bus. A round
+// takes at most three timeouts of 20 ms, or its gap.
+static void link_stop() {
+    lk_khz = 0;
+    __dmb();
+    while (lk_on_bus) {
+        tight_loop_contents();
+    }
+}
+
+static void link_round();
+
+void loop1() {
+    lk_on_bus = true;
+    __dmb();  // before lk_khz is read: link_stop() then sees one or the other
+    if (lk_khz) {
+        link_round();
+    }
+    __dmb();
+    lk_on_bus = false;
+}
+
+static void link_round() {
+    static uint8_t seq = 0;
+    static uint32_t base_ok, base_bad, sent;
+    static bool based = false;
+    const uint8_t addr = (uint8_t)lk_addr;
+    if (lk_restart) {
+        // The standard recovery: up to nine clocks until a target that holds
+        // SDA low lets go, then a STOP.
+        gpio_init(LINK_SDA);
+        gpio_init(LINK_SCL);
+        gpio_pull_up(LINK_SDA);
+        gpio_pull_up(LINK_SCL);
+        for (int i = 0; i < 9 && !gpio_get(LINK_SDA); i++) {
+            gpio_set_dir(LINK_SCL, GPIO_OUT);  // low (the output latch is 0)
+            sleep_us(5);
+            gpio_set_dir(LINK_SCL, GPIO_IN);
+            sleep_us(5);
+        }
+        gpio_set_dir(LINK_SDA, GPIO_OUT);
+        sleep_us(5);
+        gpio_set_dir(LINK_SDA, GPIO_IN);  // SDA rises while SCL is high: STOP
+        sleep_us(5);
+        const uint32_t khz = lk_khz;
+        if (!khz) {
+            return;  // stopped meanwhile
+        }
+        i2c_init(i2c0, khz * 1000u);
+        gpio_set_function(LINK_SDA, GPIO_FUNC_I2C);
+        gpio_set_function(LINK_SCL, GPIO_FUNC_I2C);
+        gpio_pull_up(LINK_SDA);
+        gpio_pull_up(LINK_SCL);
+        lk_restart = false;
+        based = false;
+    }
+    const uint8_t v = ++seq;
+    if (lk_bulk) {
+        if (!based) {
+            based = link_sink_counts(addr, &base_ok, &base_bad);
+            sent = 0;
+            return;
+        }
+        static uint8_t blk[1 + 256];
+        uint8_t sum = 0;
+        blk[0] = LINK_SINK;
+        for (uint32_t i = 1; i < 256; i++) {
+            blk[i] = (uint8_t)(v + i);
+            sum += blk[i];
+        }
+        blk[256] = (uint8_t)-sum;
+        const uint32_t t0 = time_us_32();
+        const int rc = i2c_write_timeout_us(i2c0, addr, blk, sizeof(blk), false, LINK_TIMEOUT_US);
+        if (rc != (int)sizeof(blk)) {
+            link_error(rc);
+            return;
+        }
+        link_time(time_us_32() - t0, &lk.w_min, &lk.w_max, &lk.w_sum);
+        lk.rounds++;
+        if (++sent % 16 == 0) {
+            uint32_t ok, bad;
+            if (link_sink_counts(addr, &ok, &bad) &&
+                (((ok - base_ok) & 0xFFFFu) != (sent & 0xFFFFu) || bad != base_bad)) {
+                lk.bad_data++;
+                based = false;  // count again from here
+            }
+        }
+    } else {
+        const uint8_t w[2] = {0x0F, v};
+        const uint32_t t0 = time_us_32();
+        const int rc = i2c_write_timeout_us(i2c0, addr, w, 2, false, LINK_TIMEOUT_US);
+        if (rc != 2) {
+            link_error(rc);
+            return;
+        }
+        link_time(time_us_32() - t0, &lk.w_min, &lk.w_max, &lk.w_sum);
+        uint8_t buf[16];
+        if (!link_read(addr, 0x00, buf, sizeof(buf))) {
+            return;
+        }
+        if (buf[0] != 0xC6 || buf[15] != v) {
+            lk.bad_data++;
+        }
+        lk.rounds++;
+    }
+    if (lk_gap_us) {
+        sleep_us(lk_gap_us);
+    }
+}
+
+// i2c KHZ [ADDR [GAP_US [regs|bulk]]]: start (KHZ 0 stops) the link traffic
+// on core 1; without arguments, its counters. i2c clear: the counters. And
+// single transactions, below.
+static void link_command(int argc, char **argv) {
+    if (argc >= 4 && (!strcmp(argv[1], "w") || !strcmp(argv[1], "r"))) {
+        // i2c w ADDR REG [BYTE...] / i2c r ADDR REG [N]: one transaction at
+        // 100 kHz, with the traffic stopped.
+        link_stop();
+        i2c_init(i2c0, 100000);
+        gpio_set_function(LINK_SDA, GPIO_FUNC_I2C);
+        gpio_set_function(LINK_SCL, GPIO_FUNC_I2C);
+        gpio_pull_up(LINK_SDA);
+        gpio_pull_up(LINK_SCL);
+        const uint8_t addr = (uint8_t)strtoul(argv[2], nullptr, 0);
+        uint8_t buf[33];
+        buf[0] = (uint8_t)strtoul(argv[3], nullptr, 0);
+        int rc;
+        if (argv[1][0] == 'w') {
+            size_t n = 1;
+            for (int i = 4; i < argc && n < sizeof(buf); i++) {
+                buf[n++] = (uint8_t)strtoul(argv[i], nullptr, 0);
+            }
+            rc = i2c_write_timeout_us(i2c0, addr, buf, n, false, LINK_TIMEOUT_US);
+            Serial.printf("i2c w rc=%d of %u\n", rc, (unsigned)n);
+        } else {
+            size_t n = argc >= 5 ? strtoul(argv[4], nullptr, 0) : 1;
+            n = n > 32 ? 32 : n;
+            rc = i2c_write_timeout_us(i2c0, addr, buf, 1, true, LINK_TIMEOUT_US);
+            if (rc == 1) {
+                rc = i2c_read_timeout_us(i2c0, addr, buf + 1, n, false, LINK_TIMEOUT_US);
+            }
+            Serial.printf("i2c r rc=%d", rc);
+            for (size_t i = 0; rc > 0 && i < (size_t)rc; i++) {
+                Serial.printf(" %02x", buf[1 + i]);
+            }
+            Serial.println();
+        }
+        gpio_init(LINK_SDA);
+        gpio_init(LINK_SCL);
+        return;
+    }
+    if (argc >= 2 && !strcmp(argv[1], "clear")) {
+        const uint32_t khz = lk_khz;
+        link_stop();
+        link_clear_stats();
+        lk_khz = khz;
+    } else if (argc >= 2) {
+        const uint32_t khz = strtoul(argv[1], nullptr, 0);
+        link_stop();
+        if (argc >= 3) {
+            lk_addr = strtoul(argv[2], nullptr, 0);
+        }
+        lk_gap_us = argc >= 4 ? strtoul(argv[3], nullptr, 0) : 0;
+        lk_bulk = argc >= 5 && !strcmp(argv[4], "bulk");
+        if (khz) {
+            link_clear_stats();
+            lk_restart = true;
+            lk_khz = khz;
+        } else {
+            gpio_init(LINK_SDA);
+            gpio_init(LINK_SCL);
+        }
+    }
+    const uint32_t n = lk.rounds;
+    Serial.printf("i2c khz=%lu addr=0x%02lx gap_us=%lu kind=%s rounds=%lu errors=%lu naks=%lu timeouts=%lu "
+                  "bad_data=%lu write_us=%lu/%lu/%lu read_us=%lu/%lu/%lu "
+                  "to_sda=%lu to_scl=%lu to_status=0x%02lx to_raw=0x%04lx\n",
+                  (unsigned long)lk_khz, (unsigned long)lk_addr, (unsigned long)lk_gap_us, lk_bulk ? "bulk" : "regs",
+                  (unsigned long)n, (unsigned long)lk.errors, (unsigned long)lk.naks, (unsigned long)lk.timeouts,
+                  (unsigned long)lk.bad_data, (unsigned long)(n ? lk.w_min : 0), (unsigned long)(n ? lk.w_sum / n : 0),
+                  (unsigned long)lk.w_max, (unsigned long)(lk.r_max ? lk.r_min : 0),
+                  (unsigned long)(lk.r_max ? lk.r_sum / (lk_bulk ? (n / 16 ? n / 16 : 1) : n ? n : 1) : 0),
+                  (unsigned long)lk.r_max, (unsigned long)lk.to_sda, (unsigned long)lk.to_scl,
+                  (unsigned long)lk.to_status, (unsigned long)lk.to_raw);
+}
 
 static uint32_t next_seed = 1;
 static uint32_t pattern_seed = 1;
@@ -156,6 +493,10 @@ static void pulse(uint32_t gpio, uint32_t timeout_ms) {
 }
 
 static void handle_command(char *line) {
+    if (!strncmp(line, "dut ", 4)) {
+        dut_relay(line + 4);
+        return;
+    }
     char *argv[6] = {};
     int argc = 0;
     for (char *t = strtok(line, " \t"); t && argc < 6; t = strtok(nullptr, " \t")) {
@@ -171,6 +512,9 @@ static void handle_command(char *line) {
                       (unsigned long)next_seed, ex_mark_enabled() ? "on" : "off",
                       ex_engine_cia() ? "cia" : "u1401");
     } else if (!strcmp(cmd, "mode") && argc == 2 && (!strcmp(argv[1], "cia") || !strcmp(argv[1], "u1401"))) {
+        if (strcmp(argv[1], "cia")) {
+            dut_con_end();
+        }
         ex_engine_set_cia(!strcmp(argv[1], "cia"));
         if (ex_engine_cia()) {
             ex_cia_go_idle();
@@ -212,14 +556,16 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "pull") && argc == 2 && ex_engine_cia()) {
         ex_set_pulls(strtoull(argv[1], nullptr, 16));  // port lines to hold low, by GPIO
         Serial.println("ok");
+    } else if (!strcmp(cmd, "i2c")) {
+        link_command(argc, argv);
     } else if (!strcmp(cmd, "cal") && argc >= 5 && !ex_engine_cia()) {
         calibrate(strtoul(argv[1], nullptr, 0), strtoul(argv[2], nullptr, 0), strtol(argv[3], nullptr, 0),
                   strtol(argv[4], nullptr, 0), argc > 5 ? strtoul(argv[5], nullptr, 0) : 64);
     } else {
         Serial.println("error commands: info get set <name> <value> pal ntsc fill [seed] "
                        "run [batches] [seed] trace [cycles] [step] [phase] [seed] cal <out> <in> <from> <to> [reps] "
-                       "mark on|off mode u1401|cia pulse <gpio> [ms] pull <hex> "
-                       "(trace and cal: u1401 only; pulse and pull: cia only)");
+                       "mark on|off mode u1401|cia pulse <gpio> [ms] pull <hex> dut <line> i2c [khz [addr [gap_us [regs|bulk]]]|clear|w addr reg bytes|r addr reg n] "
+                       "(trace and cal: u1401 only; pulse, pull and dut: cia only)");
     }
 }
 
