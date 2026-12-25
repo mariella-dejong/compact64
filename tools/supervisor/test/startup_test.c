@@ -68,9 +68,19 @@ typedef struct {
     unsigned clear_pending;
     unsigned clear_starts, clear_polls;
     bool clear_reset_low;      // ~RESET was low at every clear call
+    // Bring-up options (#256).
+    uint8_t ready_run, version_run;  // the RUN mask the hooks were asked with
+    unsigned rom_calls;
+    unsigned seq_high[SV_OUT_COUNT];  // last time each output went high
+    uint32_t t_high[SV_OUT_COUNT];
+    unsigned power_ups;
+    uint32_t t_power_up[16], t_power_down[16];  // POWER_ON edges, the first 16
+    unsigned power_downs;
+    bool trigger_ok;  // the heartbeat rose just before every POWER_ON in repeat mode
 } board_t;
 
 static board_t b;
+static sv_t sv;
 
 // The controllers drive the bus after 50 ms of ~CAS or PHI2 (#262, #276; up
 // to 52 ms with their windows). With some reserve.
@@ -98,6 +108,7 @@ static void board_reset(void) {
     b.boot_reason = SV_BOOT_POWER_ON;
     b.clear_result = SV_PASS;
     b.clear_reset_low = true;
+    b.trigger_ok = true;
 }
 
 static bool rail(unsigned i) {
@@ -119,6 +130,7 @@ uint32_t sv_hw_now_ms(void) {
 }
 
 void sv_hw_set(sv_out_t out, bool level) {
+    const bool was = b.out[out];
     if (out == SV_OUT_POWER_ON && level != b.out[out]) {
         b.t_power_change = b.now;
     }
@@ -144,6 +156,30 @@ void sv_hw_set(sv_out_t out, bool level) {
         b.last_low[out] = b.now;
         b.seq_low[out] = ++b.seq;
     }
+    if (level && !was) {
+        b.seq_high[out] = ++b.seq;
+        b.t_high[out] = b.now;
+    }
+    if (out == SV_OUT_POWER_ON && level != was) {
+        if (level) {
+            if (b.power_ups < 16) {
+                b.t_power_up[b.power_ups] = b.now;
+            }
+            b.power_ups++;
+            // In repeat mode GPIO32 is the scope trigger: it must have
+            // risen in this same millisecond, just before.
+            if (sv.cfg.repeat_on_ms &&
+                !(b.out[SV_OUT_HEARTBEAT] && b.t_high[SV_OUT_HEARTBEAT] == b.now &&
+                  b.seq_high[SV_OUT_HEARTBEAT] < b.seq_high[SV_OUT_POWER_ON])) {
+                b.trigger_ok = false;
+            }
+        } else {
+            if (b.power_downs < 16) {
+                b.t_power_down[b.power_downs] = b.now;
+            }
+            b.power_downs++;
+        }
+    }
 }
 
 bool sv_hw_get(sv_in_t in) {
@@ -165,7 +201,6 @@ bool sv_hw_get(sv_in_t in) {
     }
 }
 
-static sv_t sv;
 
 uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) {
     if (b.lose_while_counting) {
@@ -213,7 +248,8 @@ sv_result_t sv_hw_u301_load(void) {
     return b.u301_result;
 }
 
-sv_result_t sv_hw_controllers_ready(unsigned *which) {
+sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
+    b.ready_run = run;
     if (b.t_ready_first == NEVER) {
         b.t_ready_first = b.now;
     }
@@ -226,11 +262,13 @@ sv_result_t sv_hw_controllers_ready(unsigned *which) {
 }
 
 sv_result_t sv_hw_rom_check(unsigned *which) {
+    b.rom_calls++;
     *which = 2;
     return b.rom_result;
 }
 
-sv_result_t sv_hw_version_check(unsigned *which) {
+sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) {
+    b.version_run = run;
     *which = 3;
     return b.version_result;
 }
@@ -658,6 +696,191 @@ static void test_rails_still_up_at_boot(void) {
           (unsigned long)(b.first_high[SV_OUT_POWER_ON] - t_boot));
 }
 
+// ---- Bring-up options (#256) ----
+
+static void test_bringup_defaults(void) {
+    sv_config_t c;
+    sv_default_config(&c);
+    CHECK(!sv_bringup_active(&c), "no bring-up option on by default");
+    CHECK(c.run_mask == SV_RUN_ALL && !c.skip_phi0 && !c.skip_phi2 && !c.hold && c.repeat_on_ms == 0,
+          "defaults: all RUN lines, both checks, no hold, no repeat");
+    c.hold = true;
+    CHECK(sv_bringup_active(&c), "hold counts as an option");
+    // The normal start with the defaults asks the hooks for all three.
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    CHECK(b.ready_run == SV_RUN_ALL && b.version_run == SV_RUN_ALL && b.rom_calls == 1,
+          "hooks asked for all controllers: %u %u, ROM %u", b.ready_run, b.version_run, b.rom_calls);
+}
+
+static void test_bringup_skip_checks(void) {
+    // No VIC-II: no PHI0 and so no PHI2. With both checks skipped the
+    // start-up goes on with the rails and clocks on.
+    board_reset();
+    b.vic = false;
+    start();
+    sv.cfg.skip_phi0 = sv.cfg.skip_phi2 = true;
+    CHECK(run_until(SV_RUNNING, 3000), "no VIC-II, both skipped: %s error %d", sv_state_name(sv.state), sv.error);
+    CHECK(sv.phi0_count == 0 && sv.phi2_count == 0, "counted anyway: %lu %lu", (unsigned long)sv.phi0_count,
+          (unsigned long)sv.phi2_count);
+    // Only PHI0 skipped: the 6510 check still runs and finds no PHI2.
+    board_reset();
+    b.vic = false;
+    start();
+    sv.cfg.skip_phi0 = true;
+    CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_NO_PHI2, "no VIC-II, PHI0 skipped: error %d", sv.error);
+    safe_off("PHI0 skipped, no PHI2");
+    // PHI0 skipped with a VIC-II: PHI2 is checked against the standard.
+    board_reset();
+    start();
+    sv.cfg.skip_phi0 = true;
+    CHECK(run_until(SV_RUNNING, 3000), "PHI0 skipped, VIC-II fitted: %s", sv_state_name(sv.state));
+    board_reset();
+    b.phi0_ppm = 20000;  // 2 %: the wrong crystal, PHI2 follows it
+    start();
+    sv.cfg.skip_phi0 = true;
+    CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_NO_PHI2,
+          "PHI0 skipped, PHI2 2 %% off the standard: error %d", sv.error);
+    // No 6510: the PHI2 check skipped, the PHI0 check still runs.
+    board_reset();
+    b.cpu = false;
+    start();
+    sv.cfg.skip_phi2 = true;
+    CHECK(run_until(SV_RUNNING, 3000), "no 6510, PHI2 skipped: %s error %d", sv_state_name(sv.state), sv.error);
+    board_reset();
+    b.cpu = false;
+    b.vic = false;
+    start();
+    sv.cfg.skip_phi2 = true;
+    CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_NO_PHI0, "PHI2 skipped, no VIC-II: error %d", sv.error);
+}
+
+static void test_bringup_run_mask(void) {
+    board_reset();
+    start();
+    sv.cfg.run_mask = SV_RUN_U1401;
+    CHECK(run_until(SV_RUNNING, 3000), "U1401 only: %s", sv_state_name(sv.state));
+    CHECK(b.out[SV_OUT_RUN_U1401] && b.first_high[SV_OUT_RUN_CIA1] == NEVER && b.first_high[SV_OUT_RUN_CIA2] == NEVER,
+          "RUN only for U1401");
+    CHECK(b.first_high[SV_OUT_RUN_U1401] > b.first_high[SV_OUT_POWER_ON], "and after the rails");
+    CHECK(b.ready_run == SV_RUN_U1401 && b.version_run == SV_RUN_U1401 && b.rom_calls == 1,
+          "hooks asked for U1401 only: %u %u, ROM %u", b.ready_run, b.version_run, b.rom_calls);
+    board_reset();
+    start();
+    sv.cfg.run_mask = SV_RUN_CIA1 | SV_RUN_CIA2;
+    CHECK(run_until(SV_RUNNING, 3000), "the CIA controllers only: %s", sv_state_name(sv.state));
+    CHECK(b.first_high[SV_OUT_RUN_U1401] == NEVER && b.out[SV_OUT_RUN_CIA1] && b.out[SV_OUT_RUN_CIA2],
+          "RUN for CIA 1 and CIA 2");
+    CHECK(b.rom_calls == 0, "no ROM check without U1401: %u", b.rom_calls);
+    board_reset();
+    start();
+    sv.cfg.run_mask = 0;
+    CHECK(run_until(SV_RUNNING, 3000), "no controller: %s", sv_state_name(sv.state));
+    CHECK(b.first_high[SV_OUT_RUN_U1401] == NEVER && b.first_high[SV_OUT_RUN_CIA1] == NEVER &&
+              b.first_high[SV_OUT_RUN_CIA2] == NEVER,
+          "no RUN line");
+    sv_request_restart(&sv);
+    run(1);
+    safe_off("restart with no controller");
+}
+
+static void test_bringup_hold(void) {
+    board_reset();
+    start();
+    sv.cfg.hold = true;
+    CHECK(run_until(SV_HELD, 3000), "held on request: %s", sv_state_name(sv.state));
+    run(2000);
+    CHECK(sv.state == SV_HELD, "stays held: %s", sv_state_name(sv.state));
+    CHECK(b.out[SV_OUT_POWER_ON] && b.clocks_on && b.out[SV_OUT_RESET_HOLD], "rails and clocks on, ~RESET held");
+    CHECK(b.out[SV_OUT_PLA_ENABLE], "PLA_ENABLE high: U301 is loaded");
+    CHECK(sv_flash_write_allowed(&sv), "settings can be saved while held");
+    sv.cfg.hold = false;
+    sv_request_restart(&sv);
+    CHECK(run_until(SV_RUNNING, 3000), "without hold after a restart: %s", sv_state_name(sv.state));
+}
+
+static void test_bringup_repeat(void) {
+    board_reset();
+    start();
+    sv.cfg.repeat_on_ms = 700;
+    sv.cfg.repeat_off_ms = 300;
+    run(6000);
+    CHECK(b.power_ups >= 4, "repeats: %u power-ups in 6 s, n=%lu", b.power_ups, (unsigned long)sv.repeats);
+    CHECK(sv.repeats == b.power_ups, "counted: %lu", (unsigned long)sv.repeats);
+    CHECK(b.trigger_ok, "GPIO32 rises just before each POWER_ON");
+    unsigned bad_on = 0, bad_off = 0;
+    for (unsigned i = 0; i + 1 < b.power_ups && i < 15; i++) {
+        if (b.t_power_down[i] - b.t_power_up[i] != 700) {
+            bad_on++;
+        }
+        // Off for 300 ms, then rails-down (the rails read off by then, and
+        // 100 ms more), the clock and U301 steps: at least 400 ms.
+        if (b.t_power_up[i + 1] - b.t_power_down[i] < 400) {
+            bad_off++;
+        }
+    }
+    CHECK(bad_on == 0, "each power-up lasts 700 ms: %u wrong, the first %lu", bad_on,
+          (unsigned long)(b.t_power_down[0] - b.t_power_up[0]));
+    CHECK(bad_off == 0, "and the rails are off at least 400 ms in between: %u wrong, the first %lu", bad_off,
+          (unsigned long)(b.t_power_up[1] - b.t_power_down[0]));
+    CHECK(b.out[SV_OUT_HEARTBEAT] == b.out[SV_OUT_POWER_ON], "GPIO32 follows POWER_ON");
+    // The reset button during the off time ends the repeat mode; the next
+    // start-up is a normal one.
+    CHECK(run_until(SV_REPEAT_OFF, 2000), "state %s", sv_state_name(sv.state));
+    b.button = true;
+    run(30);
+    b.button = false;
+    CHECK(sv.cfg.repeat_on_ms == 0, "repeat mode ended by the button");
+    CHECK(run_until(SV_RUNNING, 3000), "a normal start: %s", sv_state_name(sv.state));
+    const unsigned n = b.power_ups;
+    run(3000);
+    CHECK(sv.state == SV_RUNNING && b.power_ups == n, "and it stays on: %s", sv_state_name(sv.state));
+    // A fault ends the repeat as well: everything off, the code on ERR.
+    board_reset();
+    b.vic = false;
+    start();
+    sv.cfg.repeat_on_ms = 700;
+    sv.cfg.repeat_off_ms = 300;
+    CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_NO_PHI0, "no VIC-II in repeat mode: error %d", sv.error);
+    run(3000);
+    CHECK(sv.state == SV_FAULT && b.power_ups == 1, "stays in fault: %s, %u power-ups", sv_state_name(sv.state),
+          b.power_ups);
+    safe_off("repeat mode fault");
+    CHECK(sv.cfg.repeat_on_ms == 0, "the fault ended the repeat mode: %lu", (unsigned long)sv.cfg.repeat_on_ms);
+    {
+        // The heartbeat blinks again while the fault shows (README, LEDs).
+        const unsigned h = b.toggles[SV_OUT_HEARTBEAT];
+        run(3000);
+        CHECK(b.toggles[SV_OUT_HEARTBEAT] - h >= 5, "heartbeat in fault: %u toggles in 3 s",
+              b.toggles[SV_OUT_HEARTBEAT] - h);
+    }
+    // Recovered with the reset button, the board stays on (review of #263).
+    b.vic = true;
+    b.button = true;
+    run(30);
+    b.button = false;
+    CHECK(run_until(SV_RUNNING, 3000), "a normal start after the fault: %s", sv_state_name(sv.state));
+    {
+        const unsigned n = b.power_ups;
+        run(4000);
+        CHECK(sv.state == SV_RUNNING && b.power_ups == n, "and it stays on: %s, %u more power-ups",
+              sv_state_name(sv.state), b.power_ups - n);
+    }
+    // A short on time (20 ms) cuts the start-up before PLA_ENABLE and the
+    // release of ~RESET, for the rail ramps alone.
+    board_reset();
+    start();
+    sv.cfg.repeat_on_ms = 20;
+    sv.cfg.repeat_off_ms = 200;
+    run(3000);
+    CHECK(b.power_ups >= 3 && b.first_high[SV_OUT_PLA_ENABLE] == NEVER && b.out[SV_OUT_RESET_HOLD] &&
+              b.toggles[SV_OUT_RESET_HOLD] == 1,
+          "20 ms on: %u power-ups, never PLA_ENABLE high or ~RESET released (%u, %u)", b.power_ups,
+          b.first_high[SV_OUT_PLA_ENABLE] == NEVER, b.toggles[SV_OUT_RESET_HOLD]);
+    CHECK(b.trigger_ok, "the trigger before each POWER_ON");
+}
+
 static void test_controllers(void) {
     board_reset();
     b.ready_pending = 300;  // 300 ms
@@ -982,6 +1205,11 @@ int main(int argc, char **argv) {
         {"controllers, ROM and versions", test_controllers},
         {"controllers ready late", test_late_controllers},
         {"restart from a fault", test_restart_from_fault},
+        {"bring-up defaults", test_bringup_defaults},
+        {"bring-up: skip the PHI0 and PHI2 checks", test_bringup_skip_checks},
+        {"bring-up: RUN lines", test_bringup_run_mask},
+        {"bring-up: held on request", test_bringup_hold},
+        {"bring-up: repeat mode", test_bringup_repeat},
         {"reset button held", test_reset_button_held},
         {"cold reset by the button", test_cold_reset_button},
         {"cold reset over USB", test_cold_reset_usb},
