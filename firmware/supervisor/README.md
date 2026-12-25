@@ -191,8 +191,20 @@ an old answer and an old `LNCH` that an earlier run left in RAM.
 
 **Hotkey.** The reset button held for 2 s starts the launcher. The press
 itself already gave the soft reset of #88; the launcher's own reset
-follows it, 2 s after the press. A key on the USB keyboard (#12) would need a status bit of
-U1501 on the link (#229); not done yet.
+follows it, 2 s after the press. On the USB keyboard (#12) the hotkey is **Alt + F12** (either
+Alt key). Neither key gives a C64 key in #12's key mapping, so no C64
+program can see it. U1501 finds the hotkey in the keyboard's reports and
+sets bit 0 of its link register `EVENTS` (0x09 at address 0x41, #229).
+While the start-up is in `running`, `launch_step()` reads that register
+every 50 ms. A set bit starts the launcher, the same as the button, and the
+supervisor then clears it by writing a 1. The bit stays set until it is
+cleared, so a failed poll loses nothing. A press during a run is taken and
+ignored, and logged. If the clear fails, the next poll clears the same
+press again without starting the launcher twice. A U1501 firmware without
+the register reads 0xFF and is left alone. A build without the USB host has
+the register, and it always reads 0: no hotkeys, and no errors. Only a U1501
+that does not answer at all (a build with `LINK=0`, no chip, or no firmware)
+counts in `keys_errors` of the `launch` status line, next to `usb_hotkeys`.
 
 **Launcher service.** While the launcher runs, the supervisor reads U1401's
 status every 20 ms. A new request (`REQ_SEQ`) is read with `PEEK` and
