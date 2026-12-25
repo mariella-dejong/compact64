@@ -142,8 +142,8 @@ in FatFs, the generic FAT and exFAT file system module by ChaN:
 - Source: <http://elm-chan.org/fsw/ff/>
 - Imported version: R0.16, archive `ff16.zip`, in
   [`firmware/libraries/Compact64Sd/src/fatfs`](firmware/libraries/Compact64Sd/src/fatfs);
-  only the configuration file `ffconf.h` is changed (listed in the
-  folder's README)
+  with the two official patches for R0.16 in `ff.c` and changes in the
+  configuration file `ffconf.h` (listed in the folder's README)
 - Copyright (C) 2025, ChaN, all right reserved
 - Licence: the FatFs licence, a BSD-style licence with one condition; the
   text is in
