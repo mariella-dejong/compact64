@@ -219,6 +219,17 @@ extern volatile bool cia_bus_serial_push_pull;
 // Pins and PIO. Call from core 1 before cia_bus_run().
 void cia_bus_init(void);
 
+// The driver gate of the board builds (#276, cia_gate.h): the pins in
+// these masks (bit n for GPIOn, and GPIO32 up in _hi) have their output
+// enable forced off, whatever the PIO, SIO or bus loop set. Set them before
+// cia_bus_init(), which forces them off before the state machines start;
+// 0 (the bench builds) leaves every pin as it was. Only the pad overrides
+// change, so the bus loop and cia_bus_watch_ports() keep their timing.
+extern uint32_t cia_bus_hold_lo, cia_bus_hold_hi;
+// Core 0: force the output enables of those pins off (true), or give them
+// back (false).
+void cia_bus_hold(bool on);
+
 // Bypass the input synchronizers of the bus pins (saves two clocks, at the
 // risk of a metastable read on an edge).
 void cia_bus_set_sync_bypass(bool on);
@@ -237,6 +248,10 @@ void cia_bus_run(cia_t *cia, const cia_board_t *board) __attribute__((noreturn))
 // an interrupt is pending. A read of PRA or PRB shows the pins as they were
 // at the last look.
 void cia_bus_watch_ports(const cia_board_t *board, uint32_t us, uint32_t run_us);
+
+// Core 0: core 1's passes so far, one per cycle of PHI2 (for the link's
+// status, #229).
+uint32_t cia_bus_passes(void);
 
 // Core 0: the registers at the end of a cycle, four to a word, register 4n
 // in bits 0 to 7 of word n. For debugging. False if PHI2 stands still.

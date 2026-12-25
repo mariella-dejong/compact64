@@ -169,6 +169,10 @@ void cia_bus_init(void) {
     sm_config_set_clkdiv_int_frac8(&c, 1, 0);
     pio_sm_init(pio0, SM_CYCLE, off, &c);
 
+    // The board builds' gate (#276): nothing drives before core 0 opens it.
+    if (cia_bus_hold_lo | cia_bus_hold_hi) {
+        cia_bus_hold(true);
+    }
     pio_set_sm_mask_enabled(pio0, (1u << SM_READ) | (1u << SM_CYCLE), true);
 
     // The bus loop gets the bus fabric first.
@@ -457,6 +461,21 @@ void __attribute__((noinline, section(".scratch_y.cia_poll"))) cia_bus_poll(void
     restore_interrupts(irqs);
 }
 
+uint32_t __attribute__((noinline, section(".scratch_y.cia_passes"))) cia_bus_passes(void) {
+    return ((volatile loop_t *)&L)->passes;
+}
+
+uint32_t cia_bus_hold_lo, cia_bus_hold_hi;
+
+void cia_bus_hold(bool on) {
+    for (uint gpio = 0; gpio < 48; gpio++) {
+        const uint32_t m = gpio < 32 ? cia_bus_hold_lo >> gpio : cia_bus_hold_hi >> (gpio - 32);
+        if (m & 1u) {
+            gpio_set_oeover(gpio, on ? GPIO_OVERRIDE_LOW : GPIO_OVERRIDE_NORMAL);
+        }
+    }
+}
+
 void cia_bus_clear_stats(void) {
     const uint32_t irqs = save_and_disable_interrupts();
     cia_bus_poll();
@@ -466,11 +485,12 @@ void cia_bus_clear_stats(void) {
 
 // ~RESET: the model, the port outputs, CNT, SP and ~PC as after a reset. The
 // caller shows the image. Each pass with ~RESET low comes here, but only the
-// first does all of it: it takes longer than a cycle, and with a few such
-// passes in a row the cycle sampler's FIFO, which holds four cycles, would
-// overflow. Nothing changes the model until ~RESET is high again, so the
-// others only set the port outputs again (CIA 2's bank lines follow a write
-// even then).
+// first does all of it: it takes longer than a cycle. A few such passes in a
+// row would overflow the cycle sampler's FIFO, which holds four cycles, and
+// the missed cycles would be too many for the board builds' gate (cia_gate.h),
+// which counts passes. Nothing changes the model until ~RESET is high again,
+// so the others only set the port outputs again (CIA 2's bank lines follow a
+// write even then).
 static void __attribute__((noinline)) __not_in_flash_func(reset)(cia_t *cia, cia_core_t *k, const cia_board_t *board) {
     L.tod_seen = cia_bus_tod_edges;  // TOD stands still in a reset
     if (L.in_reset) {
