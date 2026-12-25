@@ -257,6 +257,18 @@ of the new part number at LCSC, and check JLCPCB's preview before ordering.
 | C7 to C17 | 100 nF, 0402 | `Capacitor_SMD:C_0402_1005Metric` | C1525 |
 | H1 to H4 | M2.5 mounting hole | `MountingHole:MountingHole_2.7mm_M2.5_ISO7380` | |
 
+## Manufacturing files
+
+`dfm/<version>/` holds the files exported for JLCPCB for each version of the
+board:
+
+- `gerbers/`: Gerber layers, PTH and NPTH drill files and the Gerber job file
+- `bom.csv`: bill of materials
+- `ice40-test-board-all-pos.csv`: component placement (CPL) file, with
+  JLCPCB's column headers
+
+`*.csv` is git-ignored, so add the BOM and CPL files with `git add -f`.
+
 ## Licence
 
 Copyright (c) 2026 Mariella de Jong and contributors.
