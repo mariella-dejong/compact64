@@ -22,17 +22,21 @@
 
 #if CIA_USB_HOST
 
-#include <Adafruit_TinyUSB.h>
+#include "tinyusb.h"  // Adafruit_TinyUSB.h without its header warnings
 #include <string.h>
 
 #include "c64cia_pins.h"
 #include "cia_bus.h"
+#include "launch_hotkey.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
 #include "hardware/structs/nvic.h"
 #include "hardware/structs/usb.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
+#if CIA_LINK
+#include <c64link.h>
+#endif
 
 #define DEMCR (*(volatile uint32_t *)0xE000EDFCu)
 #define DWT_CTRL (*(volatile uint32_t *)0xE0001000u)
@@ -56,6 +60,7 @@ typedef struct {
     uint32_t work_sum;   // all of them, in clocks
     uint32_t loads;      // stand-in loads (usb_host_load())
     uint32_t mounts, umounts, reports;
+    uint32_t hotkeys;    // presses of the launcher hotkey (launch_hotkey.h)
     uint8_t last[8];     // the last report
     uint8_t last_len;
 } usb_stats_t;
@@ -66,6 +71,8 @@ static bool __scratch_y("usb_host_data") busy;  // the stack may have work witho
 static uint32_t __scratch_y("usb_host_data") busy_until;
 static bool __scratch_y("usb_host_data") handed_over;  // with busy: BUSY_US counts from the next hook call
 static uint32_t __scratch_y("usb_host_data") load_clocks, load_every, load_n;
+static launch_hotkeys_t hotkeys;  // one state for each HID instance
+static_assert(CFG_TUH_HID <= LAUNCH_HOTKEY_INSTANCES, "launch_hotkey.h has too few instances");
 
 // The quick path looks only at the NVIC's pending bit of the controller's
 // interrupt, which is set while PRIMASK holds it off too, and is in the
@@ -222,12 +229,13 @@ void usb_host_report(Print &out) {
     const usb_stats_t s = st;
     restore_interrupts(irqs);
     out.printf("usb host=%s poll_us=%lu calls=%lu ints=%lu tasks=%lu work=%lu work_max=%lu work_sum=%lu "
-               "load=%lu every=%lu loads=%lu connected=%u mounts=%lu umounts=%lu reports=%lu last=",
+               "load=%lu every=%lu loads=%lu connected=%u mounts=%lu umounts=%lu reports=%lu hotkeys=%lu last=",
                running ? "on" : "off", (unsigned long)cia_bus_hook_us, (unsigned long)s.calls,
                (unsigned long)s.ints, (unsigned long)s.tasks, (unsigned long)s.work, (unsigned long)s.work_max,
                (unsigned long)s.work_sum, (unsigned long)load_clocks, (unsigned long)load_every,
                (unsigned long)s.loads, running && (usb_hw->sie_status & USB_SIE_STATUS_SPEED_BITS) ? 1u : 0u,
-               (unsigned long)s.mounts, (unsigned long)s.umounts, (unsigned long)s.reports);
+               (unsigned long)s.mounts, (unsigned long)s.umounts, (unsigned long)s.reports,
+               (unsigned long)s.hotkeys);
     for (unsigned i = 0; i < s.last_len; i++) {
         out.printf("%02x", s.last[i]);
     }
@@ -240,11 +248,15 @@ void usb_host_clear(void) {
     memset(&st, 0, sizeof(st));
     st.mounts = keep.mounts;  // what is attached stays known
     st.umounts = keep.umounts;
+    st.hotkeys = keep.hotkeys;
     restore_interrupts(irqs);
 }
 
-// TinyUSB's HID host callbacks, from its task: count the reports and keep
-// the last one. The matrix gets no keys from here yet (#12).
+// TinyUSB's HID host callbacks, from its task: count the reports, keep the
+// last one, and watch a keyboard's reports for the launcher hotkey, which
+// goes to the supervisor through the link's EVENTS register. The matrix
+// gets no keys from here yet (#12). TinyUSB asks for the boot protocol
+// (its default), so a keyboard's reports have the boot layout.
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_report, uint16_t desc_len) {
     (void)desc_report;
     (void)desc_len;
@@ -254,7 +266,7 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
 
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
     (void)dev_addr;
-    (void)instance;
+    launch_hotkeys_unplug(&hotkeys, instance);
     st.umounts++;
 }
 
@@ -262,6 +274,14 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
     st.reports++;
     st.last_len = (uint8_t)(len < sizeof(st.last) ? len : sizeof(st.last));
     memcpy(st.last, report, st.last_len);
+    if (tuh_hid_interface_protocol(dev_addr, instance) == HID_ITF_PROTOCOL_KEYBOARD &&
+        tuh_hid_get_protocol(dev_addr, instance) == HID_PROTOCOL_BOOT &&
+        launch_hotkeys_report(&hotkeys, instance, report, len)) {
+        st.hotkeys++;
+#if CIA_LINK
+        link_set_event(LINK_EVENT_HOTKEY);
+#endif
+    }
     tuh_hid_receive_report(dev_addr, instance);
 }
 

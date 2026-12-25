@@ -65,8 +65,9 @@ build/drive: drive.c $(EX)/cia_drive.c $(EX)/cia_drive.h $(EX)/cia_cpu.c $(EX)/c
 usbhost: build/usbhost
 	./build/usbhost
 
-build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h | build
-	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp
+build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h $(FW)/launch_hotkey.c $(FW)/launch_hotkey.h | build
+	$(CC) -c $(CFLAGS) -o build/launch_hotkey.o $(FW)/launch_hotkey.c
+	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp build/launch_hotkey.o
 
 build:
 	mkdir -p build

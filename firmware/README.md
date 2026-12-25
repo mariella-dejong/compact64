@@ -45,8 +45,23 @@ firmware/build.sh clocksynth                # the clock synthesizer example
 `cia1-usbhost` uses the core's "Adafruit TinyUSB Host (native)" USB stack:
 the USB port is a host, so the build has no USB serial (its bench console
 and uploads are in [bench/README.md](bench/README.md), CIA 1's USB host).
-The pipeline does not build it yet, as the Adafruit TinyUSB library itself
-compiles with warnings.
+The core's Adafruit TinyUSB library warns in its own sources and in a
+header (`cdc_host.h`). Our files include it only through
+`cia/tinyusb.h`, which turns that header's warning off around the include.
+The warnings that remain, all in the library's own code, are listed in
+`warnings/cia1-usbhost.txt`. The pipeline compares each build with that list
+(`warnings/check.py`) and fails on any difference, so a new warning at a
+place in the library, for example from one of its macros that we use, is not
+hidden. A new version of the core needs a new list (`--update`).
+
+**Launcher hotkey.** `cia1-usbhost` watches the USB keyboard for **Alt + F12**
+(either Alt key) and sets bit 0 of the link's `EVENTS` register (0x09,
+`c64link.h`). The supervisor polls that register, starts the launcher (#97),
+and clears the bit by writing a 1 to it. Neither key gives a C64 key in the
+key mapping of #12, so no C64 program can see the hotkey or type anything
+with it. `firmware/cia/launch_hotkey.h` has the exact rule, and
+`tools/link/test` is its host test. The `usb` console line counts the
+presses as `hotkeys=`.
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
@@ -130,11 +145,15 @@ firmware build fails instead. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
-- runs the host test of the supervisor's link (`make -C tools/link/test`);
-- builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz, the exerciser at 250 MHz and the clock synthesizer example
-  (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
-  WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
+- runs the host tests of the supervisor's link and the launcher hotkey
+  (`make -C tools/link/test`) and of the warning check
+  (`warnings/test.py`);
+- builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1`, `cia2` and
+  `cia1-usbhost`) at 300 MHz, the exerciser at 250 MHz and the clock
+  synthesizer example (`clocksynth`, not published) at 150 MHz, each for the
+  RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on
+  any compiler warning that is not in the sketch's list in `warnings/`
+  (only `cia1-usbhost` has one, for the core's Adafruit TinyUSB library);
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example

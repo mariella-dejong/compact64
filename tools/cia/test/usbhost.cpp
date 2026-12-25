@@ -56,6 +56,8 @@ void gpio_put(unsigned, bool) {}
 void Print::printf(const char *, ...) {}
 void Print::println(const char *) {}
 bool tuh_hid_receive_report(uint8_t, uint8_t) { return true; }
+uint8_t tuh_hid_interface_protocol(uint8_t, uint8_t) { return HID_ITF_PROTOCOL_KEYBOARD; }
+uint8_t tuh_hid_get_protocol(uint8_t, uint8_t) { return HID_PROTOCOL_BOOT; }
 // Weak in TinyUSB too.
 __attribute__((weak)) void tuh_event_hook_cb(uint8_t, uint32_t, bool) {}
 
