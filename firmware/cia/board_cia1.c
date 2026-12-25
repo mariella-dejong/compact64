@@ -115,32 +115,34 @@ static __force_inline uint32_t lines_low(uint32_t levels) {
 }
 
 // When PB6 or PB7 has keys, the loop calls outputs() for every change of
-// them as timer outputs, which can be every other cycle. So outputs() works
-// out the lines for all four of their levels whenever anything else
-// changes, and such a call only looks them up.
+// them as timer outputs, which can be every other cycle. So outputs() keeps
+// the lines for each of their four levels once it has worked them out, until
+// anything else changes. It works out one at a time, as the pins are due.
 static uint32_t timer_low[4];  // by PB6 and PB7, the other levels as at the last full call
-static bool timer_low_ok;
+static uint32_t timer_low_known;
 
-static void __not_in_flash_func(outputs)(uint32_t levels, uint32_t changed) {
-    uint32_t low;
-    if (!matrix_now->keyed) {
-        low = pull_pa[levels & 0xFFu] | pull_pb[(levels >> 8) & 0x1Fu];  // as fast as without the matrix
-    } else if (timer_low_ok && !(changed & ~0xC000u)) {
-        low = timer_low[(levels >> 14) & 3u];
-    } else {
-        low = lines_low(levels);
-        timer_low_ok = (matrix_now->keyed & 0xC000u) != 0;
-        if (timer_low_ok) {
-            for (uint32_t i = 0; i < 4; i++) {
-                timer_low[i] = lines_low((levels & ~0xC000u) | (i << 14));
-            }
-        }
-    }
+static __force_inline void pull_low(uint32_t low) {
     const uint32_t high = low ^ LINES;
     sio_hw->gpio_oe_clr = high << LINE0;
     sio_hw->gpio_oe_set = low << LINE0;
     sio_hw->gpio_hi_oe_clr = high >> (32 - LINE0);
     sio_hw->gpio_hi_oe_set = low >> (32 - LINE0);
+}
+
+static void __not_in_flash_func(outputs)(uint32_t levels, uint32_t changed) {
+    if (!matrix_now->keyed) {
+        pull_low(pull_pa[levels & 0xFFu] | pull_pb[(levels >> 8) & 0x1Fu]);  // as fast as without the matrix
+    } else {
+        if (changed & ~0xC000u) {
+            timer_low_known = 0;
+        }
+        const uint32_t i = (levels >> 14) & 3u;
+        if (!(timer_low_known & (1u << i))) {
+            timer_low_known |= 1u << i;
+            timer_low[i] = lines_low(levels);
+        }
+        pull_low(timer_low[i]);
+    }
 }
 
 // in and in_hi hold only the port lines (the masks below). Without keys:
@@ -161,7 +163,7 @@ static uint32_t __not_in_flash_func(pins_keys)(uint32_t in, uint32_t in_hi, uint
 
 static uint32_t __not_in_flash_func(refresh)(void) {
     matrix_now = &matrix[matrix_next];
-    timer_low_ok = false;  // the loop calls outputs() for all levels next
+    timer_low_known = 0;  // the loop calls outputs() for all levels next
     return matrix_now->keyed;
 }
 
