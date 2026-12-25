@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "cia_core.h"
+#include "cia_pass.h"
 
 static uint32_t rng;
 
@@ -56,8 +57,7 @@ typedef struct {
     uint32_t levels;
     bool cnt_pin, sp_pin;  // as the loop last set them
     bool irq, pc;
-    bool cnt_prev, flag_prev;
-    unsigned long first, late;  // writes before and after the clock
+    uint32_t prev, cnt_sp;  // the last word, and CNT and SP as last set (cia_pass_edges())
 } dut_t;
 
 static void dut_init(dut_t *d, cia_model_t model) {
@@ -69,44 +69,78 @@ static void dut_init(dut_t *d, cia_model_t model) {
     d->image[2] = cia_core_tod_word(&d->cia);
     d->image[1] = d->k.counters;
     d->image[3] = d->k.ctrl;
-    d->cnt_prev = d->flag_prev = true;
+    d->prev = EDGES;  // as cia_bus_run() starts
+    d->cnt_sp = d->k.sr_out;
     d->cnt_pin = d->sp_pin = true;
 }
 
-// One pass of the bus loop. access: -1 none, else the register.
-static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool cnt, bool sp, bool flag) {
-    d->irq = cia_core_irq(&d->k);
-    d->pc = reg == CIA_PRB;
-    unsigned chg = 0;
-    const bool rise = cnt && !d->cnt_prev;
-    const cia_core_before_t before = cia_core_before(&d->k);
-    bool late = false;
-    if (reg >= 0 && !write) {
-        chg = cia_core_read_effects(&d->k, &d->cia, (unsigned)reg);
-    } else if (reg >= 0) {
-        late = !cia_core_write_first(&d->k, (unsigned)reg, rise);
-        if (!late) {
-            chg = cia_core_write(&d->k, &d->cia, (unsigned)reg, v, cnt);
-            d->first++;
-        }
+// The first word of a cycle as cia_cycle pushes it (GPIO0 to GPIO26), after
+// PHI2 rises: the access and CNT, SP, ~FLAG, ~RESET (high) and PHI2 (high) at
+// their levels, and anything on the other pins: D, A0 to A3 and R/~W without
+// ~CS, the controller pins and ~IRQ.
+static uint32_t access_word(int reg, bool write, bool cnt, bool sp, bool flag) {
+    uint32_t s = rnd() & (CIA_S_D | (0xFu << CIA_GPIO_A0) | (0x7Fu << 14) | (1u << CIA_GPIO_IRQ) | CIA_S_RW) &
+                 ~(uint32_t)CIA_S_RESET;
+    s |= (1u << CIA_GPIO_PHI2) | CIA_S_RESET | (cnt ? CIA_S_CNT : 0) | (sp ? CIA_S_SP : 0) | (flag ? CIA_S_FLAG : 0);
+    if (reg < 0) {
+        return s | CIA_S_CS;
     }
+    s = (s & ~((0xFu << CIA_GPIO_A0) | CIA_S_RW)) | ((uint32_t)reg << CIA_GPIO_A0);
+    return write ? s : s | CIA_S_RW;
+}
+
+// The second word, when PHI2 falls: D0 to D7 of a write, and anything on the
+// other pins, as the loop uses only those.
+static uint32_t data_word(uint8_t v) { return (rnd() & 0x07FFFF00u) | v; }
+
+// The edges of CNT and ~FLAG, and the clock.
+static unsigned dut_clock(dut_t *d, uint32_t s, uint32_t edges) {
     uint32_t step = 0;
-    if (cnt != d->cnt_prev) {
-        step = cia_core_cnt(&d->k, &d->cia, cnt, sp);
+    if (edges & CIA_S_CNT) {
+        step = cia_core_cnt(&d->k, &d->cia, s & CIA_S_CNT, s & CIA_S_SP);
     }
-    if (d->flag_prev && !flag) {
+    if (edges & ~s & CIA_S_FLAG) {
         cia_core_flag(&d->k);
     }
-    chg |= cia_core_clock(&d->k, &d->cia, step);
-    if (late) {
-        chg |= cia_core_write_late(&d->k, &d->cia, &before, (unsigned)reg, v, cnt, rise, sp);
-        d->late++;
+    return cia_core_clock(&d->k, &d->cia, step);
+}
+
+// One pass of the bus loop (cia_bus_run()), in its order. access: -1 none,
+// else the register.
+static void dut_cycle(dut_t *d, int access, bool write, uint8_t v, bool tod, bool cnt_pin, bool sp_pin, bool flag) {
+    d->irq = cia_core_irq(&d->k);
+    unsigned chg = 0;
+    uint32_t s = access_word(access, write, cnt_pin, sp_pin, flag);
+    const uint32_t edges = cia_pass_edges(&s, &d->prev, EDGES | EDGE_OTHER, d->cnt_sp);
+    d->pc = false;
+    bool ports = false;  // a write to a port register: after the clock
+    if (!(s & CIA_S_CS)) {
+        const unsigned reg = cia_s_reg(s);
+        d->pc = reg == CIA_PRB;
+        if (s & CIA_S_RW) {
+            chg = cia_core_read_effects(&d->k, &d->cia, reg);
+        } else {
+            ports = reg <= CIA_DDRB;
+            if (!ports && cia_core_can_redo(reg) && (rnd() & 1u)) {
+                // First with other data than at the fall.
+                cia_core_saved_t before;
+                cia_core_save(&before, &d->k, &d->cia);
+                (void)cia_core_write(&d->k, &d->cia, reg, rnd() & CIA_S_D, s & CIA_S_CNT);
+                (void)dut_clock(d, s, edges);
+                cia_core_restore(&before, &d->k, &d->cia);
+            }
+            if (!ports) {
+                chg = cia_core_write(&d->k, &d->cia, reg, data_word(v) & CIA_S_D, s & CIA_S_CNT);
+            }
+        }
+    }
+    chg |= dut_clock(d, s, edges);
+    if (ports) {
+        chg |= cia_core_write_port(&d->k, &d->cia, cia_s_reg(s), data_word(v) & CIA_S_D);
     }
     if (tod) {
         chg |= cia_core_tod(&d->k, &d->cia);
     }
-    d->cnt_prev = cnt;
-    d->flag_prev = flag;
     if (chg & CIA_CORE_LEVELS) {
         d->levels = cia_core_levels(&d->k);
     }
@@ -114,6 +148,9 @@ static void dut_cycle(dut_t *d, int reg, bool write, uint8_t v, bool tod, bool c
         const bool drives = cia_core_serial_drives(&d->k);
         d->cnt_pin = !drives || (d->k.sr_out & CIA_CORE_CNT);
         d->sp_pin = !drives || (d->k.sr_out & CIA_CORE_SP);
+        // As show_serial_now(): the next pass takes CNT as set here.
+        d->prev |= cia_pass_own_cnt(&d->k);
+        d->cnt_sp = d->k.sr_out;
     }
     d->image[1] = d->k.counters;
     d->image[3] = d->k.ctrl;
@@ -147,7 +184,6 @@ static int compare(const dut_t *d, const cia_t *r, unsigned seed, unsigned cycle
 int main(int argc, char **argv) {
     const unsigned seeds = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1000;
     const unsigned n = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 0) : 20000;
-    unsigned long first = 0, late = 0;
     unsigned long total = 0, underflows = 0, starts = 0, bytes = 0, alarms = 0;
     int failed = 0;
     for (unsigned seed = 1; seed <= seeds && !failed; seed++) {
@@ -160,8 +196,7 @@ int main(int argc, char **argv) {
         // its direction switched at any time.
         const bool serial = seed % 4u == 0;
         // Every fourth other one writes the timers' control registers and
-        // latches back to back, with fast CNT edges: writes that come after
-        // the clock in the bus loop (cia_core_write_late()).
+        // latches back to back, with fast CNT edges.
         const bool controls = seed % 4u == 2;
         const cia_model_t model = (seed % 3u) ? CIA_MODEL_6526 : CIA_MODEL_8521;
         dut_t d;
@@ -203,8 +238,11 @@ int main(int argc, char **argv) {
                 }
             }
             // In half of the seeds both models see their own CNT, as on the
-            // board.
-            const bool cnt_in = cnt && ((seed & 8u) || r.cnt_out);
+            // board. While the CIA drives CNT (serial output) no one else
+            // pulls it low, as in a C64, and the line is its own: the bus
+            // loop takes it from what it set (cia_pass_own_cnt()).
+            const bool out = r.ta.cr & 0x40u;
+            const bool cnt_in = out ? r.cnt_out : cnt && ((seed & 8u) || r.cnt_out);
             r.cnt_in = cnt_in;
             r.flag_in = flag;
             r.sp_in = sp;
@@ -228,13 +266,10 @@ int main(int argc, char **argv) {
             total++;
             failed |= compare(&d, &r, seed, c);
         }
-        first += d.first;
-        late += d.late;
     }
     (void)starts;
     printf("core: %lu cycles, %lu underflows, %lu serial bytes, %lu cycles with an alarm\n", total, underflows, bytes,
            alarms);
-    printf("core: %lu writes before the clock, %lu after it\n", first, late);
     printf(failed ? "core: FAIL\n" : "core: all cycles match the reference\n");
     return failed;
 }
