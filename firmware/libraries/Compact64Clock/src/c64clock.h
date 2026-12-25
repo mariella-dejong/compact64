@@ -99,9 +99,9 @@ void c64clock_bus_recover(i2c_inst_t *i2c);
 // Programs the synthesizer for `standard` with its outputs disabled (low):
 // waits for the end of its power-up (a part that does not acknowledge yet
 // counts as still powering up), writes the register sequence, waits for
-// PLLA to lock and reads every configuration register back (registers 22,
-// 23 and 24 only in the bits the 10-pin part has). The outputs stay
-// disabled; c64clock_set_outputs() enables them. `report` may be NULL.
+// PLLA to lock and reads every configuration register back, except the
+// bits that the 10-pin part does not have and reserved bits (the masks are in
+// c64clock_regs.h). The outputs stay disabled; c64clock_set_outputs() enables them. `report` may be NULL.
 c64clock_error_t c64clock_program(i2c_inst_t *i2c, c64clock_standard_t standard, c64clock_report_t *report);
 
 // Reads the configuration registers back and compares them with `standard`,
