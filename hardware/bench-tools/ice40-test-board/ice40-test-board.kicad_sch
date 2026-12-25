@@ -7977,7 +7977,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned"
 			(at 172.72 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -8010,7 +8010,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C53207342"
+		(property "LCSC Part #" "C492427"
 			(at 172.72 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -8021,7 +8021,7 @@
 				)
 			)
 		)
-		(property "BOM Comment" "PZ-2.54-2*10-8.5-ZZ"
+		(property "BOM Comment" "PZ254V-12-20P"
 			(at 172.72 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -8506,7 +8506,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned"
 			(at 68.58 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -8539,7 +8539,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C53207342"
+		(property "LCSC Part #" "C492427"
 			(at 68.58 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -8550,7 +8550,7 @@
 				)
 			)
 		)
-		(property "BOM Comment" "PZ-2.54-2*10-8.5-ZZ"
+		(property "BOM Comment" "PZ254V-12-20P"
 			(at 68.58 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -9017,7 +9017,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned"
 			(at 68.58 149.86 0)
 			(hide yes)
 			(show_name no)
@@ -9136,7 +9136,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned"
 			(at 172.72 127 0)
 			(hide yes)
 			(show_name no)
@@ -9640,7 +9640,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned"
 			(at 172.72 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -9673,7 +9673,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C53207342"
+		(property "LCSC Part #" "C492427"
 			(at 172.72 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -9684,7 +9684,7 @@
 				)
 			)
 		)
-		(property "BOM Comment" "PZ-2.54-2*10-8.5-ZZ"
+		(property "BOM Comment" "PZ254V-12-20P"
 			(at 172.72 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -9795,7 +9795,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned"
 			(at 172.72 149.86 0)
 			(hide yes)
 			(show_name no)
@@ -10394,7 +10394,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned"
 			(at 68.58 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -10427,7 +10427,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C53207342"
+		(property "LCSC Part #" "C492427"
 			(at 68.58 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -10438,7 +10438,7 @@
 				)
 			)
 		)
-		(property "BOM Comment" "PZ-2.54-2*10-8.5-ZZ"
+		(property "BOM Comment" "PZ254V-12-20P"
 			(at 68.58 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -11063,7 +11063,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_1x03_P2.54mm_Vertical_Aligned"
 			(at 356.87 69.85 0)
 			(hide yes)
 			(show_name no)
@@ -11168,7 +11168,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-223-3_TabPin2"
+		(property "Footprint" "compact64:SOT-223-3_TabPin2_Aligned"
 			(at 308.61 69.85 0)
 			(hide yes)
 			(show_name no)
@@ -11525,7 +11525,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned"
 			(at 68.58 127 0)
 			(hide yes)
 			(show_name no)
