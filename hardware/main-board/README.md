@@ -1266,6 +1266,36 @@ the firmware (#55), see the
 RDY blinks during the start-up and is on while the C64 runs; after a failed
 start-up ERR flashes a two-digit error code.
 
+What the LEDs say, without any tools:
+
+| PWR | RDY | ERR | What it means | What to do |
+| --- | --- | --- | ------------- | ---------- |
+| off | off | off | No power | Check the power adapter and the switch |
+| on | off | off | The supervisor does not run | Its firmware is missing: load it over USB |
+| on | blinks quickly (twice a second) | off | Starting up; takes a few seconds at most | Wait |
+| on | on | off | The C64 runs | |
+| on | flickers (five times a second) | off | Cold reset, after holding the reset button for 2 s | Release the button |
+| on | blinks slowly (one second on, one second off) | off | Start-up stopped on purpose with the C64 in reset (bring-up option, or U301 without its configuration) | See the supervisor firmware |
+| on | off | flashes in two groups | Start-up refused, or switched off after a fault | Count the flashes, see below |
+| on | off | on, steady | The supervisor's firmware crashed; everything is switched off | Press the reset button |
+
+ERR flashes the first digit, waits a second, flashes the second digit,
+waits longer, and starts again. The first digit is the kind of problem:
+
+| First digit | Problem | Second digit |
+| ----------- | ------- | ------------ |
+| 1 | A supply rail | 1 on when it should be off, 2 `+5V` or `+3V3`, 3 VIC-II supply, 4 SID supply |
+| 2 | Clocks and chips | 1 clock synthesizer, 2 VIC-II missing or dead, 3 6510 missing or dead, 4 wrong clock frequency |
+| 3 | U301, the PLA replacement | 1 not configured |
+| 4 | A controller | 1 to 3 does not answer, 4 to 6 has firmware of the wrong version: RAM and ROM (1, 4), CIA 1 (2, 5), CIA 2 (3, 6) |
+| 5 | A ROM image is missing or damaged | 1 BASIC, 2 KERNAL, 3 character ROM |
+| 6 | The reset line | 1 does not go low, 2 stays low: unplug cartridges and devices |
+
+A chip put in the wrong way round, or one pin off, may give code 12, 13
+or 14. Switch off before you touch it. The reset button tries again. Each
+code, with the parts to look at, is in the
+[supervisor firmware's README](../../firmware/supervisor/README.md#status-leds-55).
+
 - **PWR in hardware:** `+5V` only comes up after the supervisor's firmware
   switches the rails on (#47), so a power LED on `+5V` would stay dark
   exactly when the firmware is missing or a check fails. The PWR LED runs
