@@ -39,7 +39,7 @@ Nothing of this has run on a board yet.
 | `clock` | Programs the clock synthesizer for the standard (PAL by default) with its outputs disabled, waits for the PLL to lock and reads the registers back (Compact64Clock, #156). Two attempts | programmed | 21 |
 | `u301` | Loads U301's configuration (#86) and checks `CDONE`. This comes before the controllers run, so that they never see U301's unconfigured outputs | loaded, or no loader yet | 31 |
 | `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
-| `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the ROM image check (#52) and the version check (#53) | all passed | 41 to 43 after 2 s; 51 to 53; 44 to 46 |
+| `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the version check (#53) and the ROM image check (#52) | all passed | 41 to 43 after 2 s; 44 to 46; 51 to 53 |
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
 | `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON` | 500 ms | |
 | `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
@@ -130,8 +130,8 @@ Code 21 is two flashes, a pause, one flash.
 | 24 | `PHI0` at the wrong frequency | the dot clock, the PAL/NTSC setting |
 | 31 | U301 not configured (`CDONE` low after loading) | U301, its SPI lines |
 | 41, 42, 43 | U1401, U1501 or U1601 did not report ready within 2 s | that controller's firmware, the I2C bus; `log` shows what it answered |
-| 44, 45, 46 | U1401, U1501 or U1601 runs outdated or unknown firmware (#53) | `log` shows its version and the one needed; flash it, see [Controllers](#controllers-over-i2c-229-53) |
-| 51, 52, 53 | BASIC, KERNAL or character ROM image missing or invalid (#52) | the images in U1403 |
+| 44, 45, 46 | U1401, U1501 or U1601 runs outdated or unknown firmware (#53) | `log` shows its version and the one needed; flash it, see [Controllers](#controllers-over-i2c-229-52-53) |
+| 51, 52, 53 | BASIC, KERNAL or character ROM image missing or invalid (#52) | the images U1401 was built with; `log` names them |
 | 61 | `~RESET` reads high while Q1301 should hold it low | Q1301, R1313, R1315 |
 | 62 | `~RESET` stays low after the release | J1309 (hold C64 reset) fitted? A device on the user port, serial bus or expansion port |
 
@@ -141,7 +141,7 @@ can do this. The one exception is a rail that drops after the system has
 run for 10 s: that is most likely a dip of the input, and the supervisor
 starts again by itself, see [Power loss](#power-loss-111).
 
-## Controllers over I2C (#229, #53)
+## Controllers over I2C (#229, #52, #53)
 
 Once their `RUN` lines are high, the supervisor asks U1401, U1501 and U1601
 over the I2C link (`c64link.h`), while `~RESET` is held low
@@ -161,6 +161,15 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   file. So images of one commit always match. A change that the supervisor
   or the system needs raises the minor version there; a change that an
   older supervisor cannot work with raises the major version.
+- **ROM images:** U1401 checks its BASIC, KERNAL and character ROM images
+  against the CRC-32 that `u1401/rom_image.py` stored at build time, and
+  reports the result, with the ROM ID, in the link register `ROMS`. An
+  image that is missing or wrong is code 51, 52 or 53, and the rails go
+  off. The bench build of U1401 has no images, so it is refused with 51.
+  - **Stubs start:** a stub of `rom_image.py` counts as valid, because the
+    first bring-up runs with stubs or with the bring-up ROM. The log names
+    each stub.
+  - **No proper answer** is code 41.
 - **Another controller:** a line in `ct_units` (`controllers.c`), its
   version in `c64versions.h`, and in `startup.h` its `RUN` line and codes.
 - **Not on the board yet, or without the link** (`LINK=0`, or a supervisor
@@ -329,7 +338,6 @@ Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
 | Hook | Issue | Until then |
 | ---- | ----- | ---------- |
 | `sv_hw_u301_load()` | #86 (loader library in progress) | U301 stays unconfigured, so the start-up ends in `held` with `~RESET` low |
-| `sv_hw_rom_check()` | #52 | |
 | `sv_hw_clear_ram()` | #229 | a cold reset is a soft reset (logged) |
 | PAL/NTSC setting | #96, #156 | PAL; `ntsc` over USB for the next `restart` |
 

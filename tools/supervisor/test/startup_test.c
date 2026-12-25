@@ -48,6 +48,7 @@ typedef struct {
     unsigned ready_which;
     uint32_t t_ready_first;  // first readiness poll
     sv_result_t rom_result, version_result;
+    unsigned rom_which;
     bool button;
     bool ext_reset;          // another device holds ~RESET low
     bool q1301_open;         // Q1301 does not pull ~RESET low
@@ -97,6 +98,7 @@ static void board_reset(void) {
     b.u301_result = SV_PASS;
     b.ready_result = SV_PASS;
     b.rom_result = b.version_result = SV_SKIP;
+    b.rom_which = 2;
     b.phi0_hz = 985249;
     b.t_u301 = NEVER;
     b.t_ready_first = NEVER;
@@ -252,7 +254,7 @@ sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
 
 sv_result_t sv_hw_rom_check(unsigned *which) {
     b.rom_calls++;
-    *which = 2;
+    *which = b.rom_which;
     return b.rom_result;
 }
 
@@ -888,9 +890,16 @@ static void test_controllers(void) {
     start();
     CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_ROM_KERNAL, "ROM: error %d", sv.error);
     board_reset();
+    b.rom_result = SV_FAIL;
+    b.rom_which = 0;
+    start();
+    CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_U1401_READY, "no answer to the ROM check: error %d", sv.error);
+    board_reset();
     b.version_result = SV_FAIL;
     start();
+    b.rom_result = SV_FAIL;
     CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_CIA2_VERSION, "version: error %d", sv.error);
+    CHECK(b.rom_calls == 0, "the ROM check came before the version check");
 }
 
 static void test_restart_from_fault(void) {

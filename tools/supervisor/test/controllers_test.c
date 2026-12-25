@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // Host tests of the supervisor's questions to the controllers (firmware/
-// supervisor/controllers.c, #53 and #229) against a model of the three
+// supervisor/controllers.c, #52, #53 and #229) against a model of the three
 // targets: the first registers of c64link.h, absent targets, lost transfers.
 
 #include <c64link.h>
@@ -30,6 +30,7 @@ static int failures, checks;
 static struct {
     bool present;
     uint8_t regs[8];
+    uint8_t roms[LINK_ROMS_LEN];
     unsigned lose;   // so many of the next transfers fail
     unsigned reads;  // transfers addressed to it
 } target[3];
@@ -50,6 +51,11 @@ static int read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
         target[i].lose--;
         return -1;
     }
+    if (reg == LINK_REG_ROMS) {
+        CHECK(i == 0 && len == LINK_ROMS_LEN, "ROMS read from %u, %u bytes", i, (unsigned)len);
+        memcpy(buf, target[i].roms, len);
+        return 0;
+    }
     CHECK(reg + len <= LINK_REG_ERROR, "reads up to register 0x%02x: ERROR is cleared by a read",
           (unsigned)(reg + len - 1));
     memcpy(buf, &target[i].regs[reg], len);
@@ -62,6 +68,11 @@ static void log_line(const char *line) {
 }
 
 static const ct_link_t link = {read_regs, log_line};
+
+static void set_roms(uint8_t flags) {
+    const uint8_t r[LINK_ROMS_LEN] = {flags, (uint8_t)~flags, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
+    memcpy(target[0].roms, r, sizeof(r));
+}
 
 static void all_good(void) {
     static const uint8_t versions[3][2] = {{U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
@@ -77,6 +88,7 @@ static void all_good(void) {
         target[i].regs[LINK_REG_PROTOCOL] = LINK_PROTOCOL;
         target[i].regs[LINK_REG_STATUS] = LINK_STATUS_READY;
     }
+    set_roms(LINK_ROMS_ALL);
     log_text[0] = '\0';
     now += 1000;
 }
@@ -226,12 +238,12 @@ static void test_versions(void) {
 
         // A lost transfer or two are tried again, a dead controller fails.
         all_good();
-        target[i].lose = CT_VERSION_TRIES - 1;
+        target[i].lose = CT_TRIES - 1;
         CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS, "%u: lost transfers: which=%u", i, which);
         all_good();
         target[i].present = false;
         CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%u: no answer: which=%u", i, which);
-        CHECK(target[i].reads == CT_VERSION_TRIES, "%u: %u tries", i, target[i].reads);
+        CHECK(target[i].reads == CT_TRIES, "%u: %u tries", i, target[i].reads);
     }
 
     // The first one is reported, and the others are still logged.
@@ -241,6 +253,39 @@ static void test_versions(void) {
     CHECK(strstr(log_text, "cia2 firmware="), "log: %s", log_text);
 }
 
+static void test_roms(void) {
+    unsigned which = 9;
+    all_good();
+    CHECK(ct_roms(&link, &which) == SV_PASS && which == 0, "all valid: which=%u", which);
+    CHECK(!strcmp(log_text, "roms: id=0123456789abcdef\n"), "log: %s", log_text);
+
+    for (unsigned i = 0; i < 3; i++) {
+        all_good();
+        set_roms((uint8_t)(LINK_ROMS_ALL & ~(1u << i)));
+        CHECK(ct_roms(&link, &which) == SV_FAIL && which == i + 1, "%u missing: which=%u", i, which);
+        CHECK(strstr(log_text, "missing or invalid"), "log: %s", log_text);
+        // A stub starts, and the log says so.
+        all_good();
+        set_roms((uint8_t)(LINK_ROMS_ALL | LINK_ROMS_STUB_BASIC << i));
+        CHECK(ct_roms(&link, &which) == SV_PASS && which == 0, "%u a stub: which=%u", i, which);
+        CHECK(strstr(log_text, "is a stub"), "log: %s", log_text);
+    }
+    all_good();
+    set_roms(0);  // the bench build
+    CHECK(ct_roms(&link, &which) == SV_FAIL && which == 1, "none: which=%u", which);
+
+    all_good();
+    target[0].lose = CT_TRIES - 1;
+    CHECK(ct_roms(&link, &which) == SV_PASS, "lost transfers");
+    all_good();
+    target[0].present = false;
+    CHECK(ct_roms(&link, &which) == SV_FAIL && which == 0, "no answer: which=%u", which);
+    CHECK(target[0].reads == CT_TRIES, "%u tries", target[0].reads);
+    all_good();
+    memset(target[0].roms, 0xFF, sizeof(target[0].roms));  // no such register
+    CHECK(ct_roms(&link, &which) == SV_FAIL && which == 0, "all 0xFF: which=%u", which);
+}
+
 int main(void) {
     test_absent_log();
     test_table();
@@ -248,6 +293,7 @@ int main(void) {
     test_poll_rate();
     test_ready_log();
     test_versions();
+    test_roms();
     printf("controllers_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

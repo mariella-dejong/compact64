@@ -3,13 +3,23 @@
 //
 // Firmware of the RAM and ROM controller (U1401, RP2354B, #11).
 //
-// This first version is the bench build for #159: it fills RAM, colour RAM
-// and the ROM image array from the test pattern shared with the exerciser and
-// reports over USB serial. On the board, U1401 has no USB; loading the ROM
-// images from the EEPROM (U1403) and the I2C link to the supervisor come
-// later.
+// Two builds of one sketch (firmware/build.sh):
 //
-// Core 0: setup, serial commands, heartbeat. Core 1: the bus loop (bus.c).
+// - u1401, the bench build for #159: it fills RAM, colour RAM and the ROM
+//   image array from the test pattern shared with the exerciser, and drives
+//   the bus from the start.
+// - u1401-board, the board build (#258, U1401_BOARD=1): the ROM images are
+//   embedded at build time (rom_image.py), RAM and colour RAM start at zero,
+//   D0 to D7 and COLORD0 to COLORD3 stay inputs until ~CAS shows that the
+//   rails are up (gate.h), and the drive strength can be changed over SWD
+//   (u1401_board below). Loading the ROM images from the EEPROM (U1403)
+//   comes later (#52).
+//
+// Both keep the USB serial commands: on the board U1401 has no USB, on the
+// bench they are the way in.
+//
+// Core 0: setup, serial commands, heartbeat, and in the board build the gate.
+// Core 1: the bus loop (bus.c).
 
 #include <Compact64Bus.h>
 
@@ -22,15 +32,134 @@
 #endif
 // The firmware version in the link's VERSION and MINOR registers.
 #include <c64versions.h>
-#include "hardware/structs/sio.h"
+#include "gate.h"
+#include "roms.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/pwm.h"
+#include "hardware/structs/sio.h"
 #include "hardware/vreg.h"
+#include "pico/time.h"
+
+#if U1401_BOARD
+#include "u1401_rom_image.h"
+#endif
 
 C64BUS_CORE_VOLTAGE()
 
-static volatile bool bus_ready = false;
+static volatile bool bus_ready = false;       // core 0 to core 1: memory filled
+static volatile bool bus_pins_ready = false;  // core 1 to core 0: pins set up
 static uint32_t pattern_seed = 1;
+
+// State of the board build, at a fixed symbol for a debug probe (#255):
+// `arm-none-eabi-nm u1401.ino.elf | grep u1401_board` gives its address, and
+// OpenOCD's `mdw` reads it while the firmware runs. To change the drive
+// strength over SWD, write drive_ma, drive_fast and drive_mask, then
+// increment drive_seq; the main loop applies it at once and copies
+// drive_seq to drive_applied. gate_mode: 0 automatic (the default), 1 always
+// open, 2 always closed. Fields are 32-bit words, in this order, so that the
+// offsets stay the same (version 1).
+typedef struct {
+    uint32_t magic;            // +0x00 U1401_BOARD_MAGIC
+    uint32_t version;          // +0x04 1
+    uint32_t drive_ma;         // +0x08 2, 4, 8 or 12
+    uint32_t drive_fast;       // +0x0C 1 fast slew, 0 slow
+    uint32_t drive_mask;       // +0x10 bits 0 to 7 D0 to D7, 8 to 11 COLORD0 to COLORD3
+    uint32_t drive_seq;        // +0x14 written by the probe
+    uint32_t drive_applied;    // +0x18 the last drive_seq applied
+    uint32_t gate_mode;        // +0x1C written by the probe or `gate`
+    uint32_t gate_open;        // +0x20 1 while D and COLORD are driven
+    uint32_t gate_opens;       // +0x24
+    uint32_t gate_closes;      // +0x28
+    uint32_t cas_per_ms;       // +0x2C falling ~CAS edges in the last window
+    uint32_t uptime_ms;        // +0x30
+    uint32_t rom_stub_mask;    // +0x34 U1401_ROM_STUB_MASK (bench build: 0)
+    uint32_t board_build;      // +0x38 U1401_BOARD
+} u1401_board_t;
+
+#define U1401_BOARD_MAGIC 0x31343155u  // "U141"
+
+volatile u1401_board_t u1401_board = {
+    U1401_BOARD_MAGIC, 1, U1401_DRIVE_MA, U1401_DRIVE_FAST, 0xFFFu, 0, 0,
+    U1401_BOARD ? 0u : 1u,  // the bench build drives from the start
+    0, 0, 0, 0, 0, 0, U1401_BOARD,
+};
+
+static u1401_gate_t gate;
+static u1401_gate_config_t gate_config;
+static uint cas_slice;
+static uint16_t cas_last;
+static uint32_t window_start_us;
+
+// ~CAS (GPIO47) clocks PWM slice 11, channel B, on its falling edges. The
+// output enable is forced off, so that the PWM never drives the pin; the
+// PIO and SIO inputs see the pin as before. The override comes after the
+// function select: gpio_set_function() writes the whole CTRL register and
+// would clear it. `gate` reads it back (cas_oe).
+static void cas_counter_init(void) {
+    cas_slice = pwm_gpio_to_slice_num(C64_GPIO_CAS);
+    pwm_config c = pwm_get_default_config();
+    pwm_config_set_clkdiv_mode(&c, PWM_DIV_B_FALLING);
+    pwm_config_set_clkdiv_int(&c, 1);
+    pwm_config_set_wrap(&c, 0xFFFF);
+    pwm_init(cas_slice, &c, true);
+    gpio_set_function(C64_GPIO_CAS, GPIO_FUNC_PWM);
+    gpio_set_oeover(C64_GPIO_CAS, GPIO_OVERRIDE_LOW);
+    cas_last = (uint16_t)pwm_get_counter(cas_slice);
+    window_start_us = time_us_32();
+}
+
+// True while GPIO47's output enable is forced off (OEOVER = LOW).
+static bool cas_oe_off(void) {
+    const uint32_t ctrl = io_bank0_hw->io[C64_GPIO_CAS].ctrl;
+    return ((ctrl & IO_BANK0_GPIO0_CTRL_OEOVER_BITS) >> IO_BANK0_GPIO0_CTRL_OEOVER_LSB) == GPIO_OVERRIDE_LOW;
+}
+
+static uint32_t cas_skipped;  // windows too long to count (u1401_gate_window)
+
+static void set_gate(bool open) {
+    bus_set_drivers(open);
+    u1401_board.gate_open = open;
+}
+
+// Applies a new drive strength; every 1 ms, counts ~CAS and steps the gate. In the
+// bench build the gate is open from the start (gate_mode 1), and `gate`
+// shows the ~CAS rate.
+static void board_poll(void) {
+    const uint32_t seq = u1401_board.drive_seq;
+    if (seq != u1401_board.drive_applied) {
+        bus_set_drive(u1401_board.drive_ma, u1401_board.drive_fast != 0, u1401_board.drive_mask);
+        u1401_board.drive_applied = seq;
+    }
+    const uint32_t now = time_us_32();
+    const uint32_t elapsed = now - window_start_us;
+    if (elapsed < 1000) {
+        return;
+    }
+    window_start_us = now;
+    const uint16_t cnt = (uint16_t)pwm_get_counter(cas_slice);
+    const uint32_t edges = (uint16_t)(cnt - cas_last);
+    cas_last = cnt;
+    // A late poll (USB on core 0) makes a longer window: scale to 1 ms; one
+    // so late that the counter may have wrapped is not counted at all.
+    uint32_t per_ms;
+    if (!u1401_gate_window(edges, elapsed, &per_ms)) {
+        cas_skipped++;
+        return;
+    }
+    u1401_board.cas_per_ms = per_ms;
+    u1401_board.uptime_ms = millis();
+    const bool changed = u1401_gate_step(&gate, &gate_config, per_ms);
+    const uint32_t mode = u1401_board.gate_mode;
+    const bool want = mode == 1 ? true : mode == 2 ? false : gate.open;
+    if (want != (bool)u1401_board.gate_open) {
+        set_gate(want);
+    }
+    if (changed) {
+        u1401_board.gate_opens = gate.opens;
+        u1401_board.gate_closes = gate.closes;
+    }
+}
 
 static void fill_memory(uint32_t seed) {
     c64bench_fill(seed, bus_ram, bus_color, bus_rom);
@@ -44,10 +173,69 @@ static void print_stats() {
                   (unsigned long)bus_stats.color_read, (unsigned long)bus_stats.color_write);
 }
 
+// The board build's ROM images (bench build: the test pattern of `fill`).
+static void load_images(void) {
+#if U1401_BOARD
+    memset(bus_ram, 0, C64_RAM_SIZE);
+    memset(bus_color, 0, C64_COLOR_SIZE);
+    memcpy(bus_rom, u1401_rom_image, C64_ROM_SIZE);
+    u1401_board.rom_stub_mask = U1401_ROM_STUB_MASK;
+    bus_rebuild_tables();
+#endif
+}
+
+#if U1401_LINK
+// What the supervisor reads from LINK_REG_ROMS (#52). The bench build has no
+// ROM images: all zeros, so the supervisor refuses to start with it.
+static u1401_roms_t roms;
+
+// The block registers (0x20 to 0x2F), from the link's interrupt on core 0.
+// U1401_LOAD comes with the direct RAM load (#97, #268), which has 0x20 to
+// 0x23.
+static uint8_t link_block_read(uint8_t reg, uint32_t index) {
+#if U1401_LOAD
+    if (reg < LINK_REG_ROMS) {
+        return load_read(reg, index);
+    }
+#endif
+    return reg == LINK_REG_ROMS ? u1401_roms_read(&roms, index) : 0xFF;
+}
+
+// A write to a register that takes none: the supervisor finds that in ERROR.
+static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8_t sum) {
+#if U1401_LOAD
+    if (reg < LINK_REG_ROMS) {
+        load_block(reg, data, len, sum);
+        return;
+    }
+#endif
+    (void)data;
+    (void)len;
+    (void)sum;
+    link_reject(u1401_block_error(reg));
+}
+#endif
+
 static void print_info() {
-    Serial.printf("info firmware=u1401-bench sys_hz=%lu vreg=%u seed=%lu aecsettle=%lu trace_pins=%d\n",
-                  (unsigned long)rp2040.f_cpu(), (unsigned)vreg_get_voltage(), (unsigned long)pattern_seed,
-                  (unsigned long)bus_aec_settle, BUS_TRACE_PINS);
+    Serial.printf("info firmware=%s sys_hz=%lu vreg=%u seed=%lu aecsettle=%lu trace_pins=%d\n",
+                  U1401_BOARD ? "u1401-board" : "u1401-bench", (unsigned long)rp2040.f_cpu(),
+                  (unsigned)vreg_get_voltage(), (unsigned long)pattern_seed, (unsigned long)bus_aec_settle,
+                  BUS_TRACE_PINS);
+#if U1401_BOARD
+    Serial.printf("info rom=%s stubs=%u %s\n", U1401_ROM_ID, (unsigned)U1401_ROM_STUB_MASK, U1401_ROM_ORIGIN);
+#endif
+}
+
+static void print_gate() {
+    static const char *const modes[] = {"auto", "open", "closed"};
+    const uint32_t m = u1401_board.gate_mode;
+    Serial.printf("gate mode=%s open=%lu opens=%lu closes=%lu cas_per_ms=%lu skipped=%lu cas_oe=%s drive=%lumA %s "
+                  "mask=0x%03lx\n",
+                  m < 3 ? modes[m] : "?", (unsigned long)u1401_board.gate_open,
+                  (unsigned long)u1401_board.gate_opens, (unsigned long)u1401_board.gate_closes,
+                  (unsigned long)u1401_board.cas_per_ms, (unsigned long)cas_skipped, cas_oe_off() ? "off" : "PWM",
+                  (unsigned long)u1401_board.drive_ma,
+                  u1401_board.drive_fast ? "fast" : "slow", (unsigned long)u1401_board.drive_mask);
 }
 
 static void handle_command(char *line) {
@@ -76,26 +264,29 @@ static void handle_command(char *line) {
         Serial.printf("peek addr=0x%04lx ram=0x%02x color=0x%x\n", (unsigned long)a, bus_ram[a],
                       bus_color[a & (C64_COLOR_SIZE - 1u)]);
     } else if (!strcmp(cmd, "drive") && arg) {
-        // Drive strength (mA) and slew of D0 to D7 and COLORD0 to COLORD3.
+        // Drive strength (mA) and slew of D0 to D7 and COLORD0 to COLORD3,
+        // through u1401_board as over SWD. Optional mask: bits 0 to 7 for D0
+        // to D7, 8 to 11 for COLORD0 to COLORD3; default all twelve.
         const char *slew = strtok(nullptr, " \t");
-        const unsigned ma = strtoul(arg, nullptr, 0);
-        const enum gpio_drive_strength s = ma >= 12 ? GPIO_DRIVE_STRENGTH_12MA
-                                         : ma >= 8 ? GPIO_DRIVE_STRENGTH_8MA
-                                         : ma >= 4 ? GPIO_DRIVE_STRENGTH_4MA
-                                                   : GPIO_DRIVE_STRENGTH_2MA;
-        const bool fast = !slew || strcmp(slew, "slow");
-        // Optional mask: bits 0 to 7 for D0 to D7, 8 to 11 for COLORD0 to
-        // COLORD3; default all twelve.
         const char *m = strtok(nullptr, " \t");
-        const uint32_t bits = m ? strtoul(m, nullptr, 0) & 0xFFFu : 0xFFFu;
-        const uint64_t mask = (bits & 0xFFull) | ((uint64_t)(bits >> 8) << C64_GPIO_COLORD0);
-        for (uint g = 0; g < 40; g++) {
-            if (mask & (1ull << g)) {
-                gpio_set_drive_strength(g, s);
-                gpio_set_slew_rate(g, fast ? GPIO_SLEW_RATE_FAST : GPIO_SLEW_RATE_SLOW);
+        u1401_board.drive_ma = strtoul(arg, nullptr, 0);
+        u1401_board.drive_fast = !slew || strcmp(slew, "slow");
+        u1401_board.drive_mask = m ? strtoul(m, nullptr, 0) & 0xFFFu : 0xFFFu;
+        u1401_board.drive_seq = u1401_board.drive_seq + 1;
+        Serial.println("ok");
+    } else if (!strcmp(cmd, "gate")) {
+        // gate [auto|open|closed]: the board build's driver gate; on the
+        // bench, `open` lets the exerciser's pauses between batches pass.
+        if (arg) {
+            if (!strcmp(arg, "auto")) {
+                u1401_board.gate_mode = 0;
+            } else if (!strcmp(arg, "open")) {
+                u1401_board.gate_mode = 1;
+            } else if (!strcmp(arg, "closed")) {
+                u1401_board.gate_mode = 2;
             }
         }
-        Serial.println("ok");
+        print_gate();
     } else if (!strcmp(cmd, "regs")) {
         for (uint sm = 0; sm < 3; sm++) {
             Serial.printf("regs pio0 sm%u exec=%08lx shift=%08lx pin=%08lx pc=%lu\n", sm,
@@ -119,7 +310,7 @@ static void handle_command(char *line) {
                       (unsigned long)ls.blocks);
 #endif
     } else {
-        Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] peek addr regs"
+        Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] gate [auto|open|closed] peek addr regs"
 #if U1401_LINK
                        " link [clear]"
 #endif
@@ -128,10 +319,20 @@ static void handle_command(char *line) {
 }
 
 void setup() {
-    fill_memory(1);
+    if (U1401_BOARD) {
+        load_images();
+    } else {
+        fill_memory(1);
+    }
+    gate_config = u1401_gate_default_config();
+    u1401_gate_init(&gate);
     bus_ready = true;
     Serial.begin(115200);
 #if U1401_LINK
+#if U1401_BOARD
+    static const uint32_t crc[3] = {U1401_ROM_CRC32};
+    u1401_roms_check(&roms, bus_rom, crc, U1401_ROM_STUB_MASK, U1401_ROM_ID);
+#endif
     // Core 0 has interrupts on: the target runs from I2C0's interrupt. Core
     // 1's bus loop does not see it (#229).
     link_config_t lc = {};
@@ -139,9 +340,10 @@ void setup() {
     lc.unit = LINK_UNIT_U1401;
     lc.version = U1401_VERSION_MAJOR;
     lc.minor = U1401_VERSION_MINOR;
+    lc.bulk = link_block_write;
+    lc.bulk_read = link_block_read;
     lc.irq = true;
-    link_start(&lc);
-    link_set_status(LINK_STATUS_READY, true);
+    link_start(&lc);  // ready once core 1 has its pins (loop())
 #endif
 }
 
@@ -162,6 +364,17 @@ void loop() {
             line[len++] = (char)c;
         }
     }
+    static bool counting = false;
+    if (bus_pins_ready) {
+        if (!counting) {
+            cas_counter_init();
+            counting = true;
+#if U1401_LINK
+            link_set_status(LINK_STATUS_READY, true);
+#endif
+        }
+        board_poll();
+    }
     if (!BUS_TRACE_PINS && millis() - last_beat >= 500) {
         last_beat = millis();
         sio_hw->gpio_hi_togl = C64_HI_HEARTBEAT;
@@ -180,6 +393,11 @@ void setup1() {
     }
     bus_init_pins();
     bus_set_sync_bypass(false);
+    if (!U1401_BOARD) {
+        bus_set_drivers(true);  // the bench build drives from the start
+        u1401_board.gate_open = 1;
+    }
+    bus_pins_ready = true;
 }
 
 void loop1() {

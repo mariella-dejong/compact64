@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Compact 64 contributors
+#
+# Host tests of U1401's board build (#258): the driver gate, the ROM image
+# script, and the check of the ROM images for the supervisor (#52). `make -C tools/u1401/test` builds and runs them.
+
+FW := ../../../firmware/u1401
+CC ?= cc
+CFLAGS ?= -O2 -g
+LIBS := ../../../firmware/libraries
+CFLAGS += -std=c11 -Wall -Wextra -Werror -I$(FW) -I$(LIBS)/Compact64Bus/src -I$(LIBS)/Compact64Link/src
+OUT := build
+
+.PHONY: test clean
+test: $(OUT)/test_gate $(OUT)/test_roms
+	$(OUT)/test_gate
+	$(OUT)/test_roms
+	python3 -I test_rom_image.py $(FW)/rom_image.py $(OUT)/rom
+
+$(OUT)/test_gate: test_gate.c $(FW)/gate.c $(FW)/gate.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ test_gate.c $(FW)/gate.c
+
+$(OUT)/test_roms: test_roms.c $(FW)/roms.c $(FW)/roms.h $(LIBS)/Compact64Link/src/c64link.h
+	@mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -o $@ test_roms.c $(FW)/roms.c
+
+clean:
+	rm -rf $(OUT)

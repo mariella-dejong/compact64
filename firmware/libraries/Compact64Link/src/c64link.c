@@ -253,6 +253,11 @@ void link_start(const link_config_t *c) {
     }
 }
 
+// From flash, unlike the rest: only a wrong write needs it.
+void link_reject(uint8_t err) {
+    reject(err);
+}
+
 void link_set_status(uint8_t bits, bool on) {
     const uint32_t irqs = save_and_disable_interrupts();
     if (on) {

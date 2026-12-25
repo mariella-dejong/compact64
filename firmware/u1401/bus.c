@@ -199,9 +199,6 @@ static void init_pio_dma(void) {
     sm_config_set_out_pins(&c, C64_GPIO_COLORD0, 4);
     sm_config_set_out_shift(&c, true, false, 32);
     init_sm(pio2, SM_COLORD, off, &c);
-    for (uint gpio = C64_GPIO_COLORD0; gpio < C64_GPIO_COLORD0 + 4; gpio++) {
-        pio_gpio_init(pio2, gpio);
-    }
     pio_sm_set_consecutive_pindirs(pio2, SM_COLORD, C64_GPIO_COLORD0, 4, true);
 
     // Lookups: pointers from PIO1 to the tables, entries to the drivers.
@@ -230,21 +227,9 @@ void bus_init_pins(void) {
         gpio_disable_pulls(gpio);  // RP2350 erratum E9
         gpio_set_input_enabled(gpio, true);
     }
-    // D and COLORD at 2 mA with slow edges, for the bench: faster ones
-    // glitched the address lines that the watchers sample (0.03 to 4 % wrong
-    // VIC-II bytes over the ribbon cable), and the light load there makes
-    // these cost no measurable time. On the board, D0 to D7 drive the C64
-    // data bus directly and COLORD0 to COLORD3 the VIC-II, a much larger
-    // load: set the strength from the prototype. `drive` changes it for tests.
-    for (uint gpio = C64_GPIO_D0; gpio < C64_GPIO_D0 + 8; gpio++) {
-        gpio_set_drive_strength(gpio, GPIO_DRIVE_STRENGTH_2MA);
-        gpio_set_slew_rate(gpio, GPIO_SLEW_RATE_SLOW);
-        pio_gpio_init(pio0, gpio);
-    }
-    for (uint gpio = C64_GPIO_COLORD0; gpio < C64_GPIO_COLORD0 + 4; gpio++) {
-        gpio_set_drive_strength(gpio, GPIO_DRIVE_STRENGTH_2MA);
-        gpio_set_slew_rate(gpio, GPIO_SLEW_RATE_SLOW);
-    }
+    // D0 to D7 and COLORD0 to COLORD3 stay plain inputs (SIO, output off)
+    // until bus_set_drivers(true) hands them to the PIO drivers.
+    bus_set_drive(U1401_DRIVE_MA, U1401_DRIVE_FAST, 0xFFFu);
     const uint inputs[] = {C64_GPIO_PHI2, C64_GPIO_CAS};
     for (uint i = 0; i < 2; i++) {
         gpio_init(inputs[i]);
@@ -261,6 +246,37 @@ void bus_init_pins(void) {
     // The DMA lookups get the bus fabric first, then the bus loop.
     busctrl_hw->priority = BUSCTRL_BUS_PRIORITY_DMA_R_BITS | BUSCTRL_BUS_PRIORITY_DMA_W_BITS |
                            BUSCTRL_BUS_PRIORITY_PROC1_BITS;
+}
+
+void bus_set_drivers(bool on) {
+    for (uint gpio = C64_GPIO_D0; gpio < C64_GPIO_D0 + 8; gpio++) {
+        if (on) {
+            pio_gpio_init(pio0, gpio);
+        } else {
+            gpio_set_function(gpio, GPIO_FUNC_SIO);  // SIO output enable stays off
+        }
+    }
+    for (uint gpio = C64_GPIO_COLORD0; gpio < C64_GPIO_COLORD0 + 4; gpio++) {
+        if (on) {
+            pio_gpio_init(pio2, gpio);
+        } else {
+            gpio_set_function(gpio, GPIO_FUNC_SIO);
+        }
+    }
+}
+
+void bus_set_drive(unsigned ma, bool fast, uint32_t mask) {
+    const enum gpio_drive_strength s = ma >= 12 ? GPIO_DRIVE_STRENGTH_12MA
+                                     : ma >= 8 ? GPIO_DRIVE_STRENGTH_8MA
+                                     : ma >= 4 ? GPIO_DRIVE_STRENGTH_4MA
+                                               : GPIO_DRIVE_STRENGTH_2MA;
+    for (uint bit = 0; bit < 12; bit++) {
+        if (mask & (1u << bit)) {
+            const uint gpio = bit < 8 ? C64_GPIO_D0 + bit : C64_GPIO_COLORD0 + (bit - 8);
+            gpio_set_drive_strength(gpio, s);
+            gpio_set_slew_rate(gpio, fast ? GPIO_SLEW_RATE_FAST : GPIO_SLEW_RATE_SLOW);
+        }
+    }
 }
 
 // Skips the two-flip-flop synchronizer on the bus inputs, for the CPU and
