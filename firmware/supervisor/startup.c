@@ -66,7 +66,7 @@ void sv_default_config(sv_config_t *cfg) {
         .soft_reset_ms = 500,
         .debounce_ms = 20,
         .clock_attempts = 2,
-        .cold_press_ms = 2000,
+        .cold_press_ms = 5000,
         .clear_ram_timeout_ms = 500,
         .dip_min_run_ms = 10000,
         .dip_restart_ms = 1000,

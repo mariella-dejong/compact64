@@ -1186,7 +1186,7 @@ GPIO1 ── R1315 4.7k ─── ~RESET                  (read back)
   that the line is low while held and high
   after the release. A soft reset holds `~RESET` low for 500 ms, or as long
   as the reset button is held; the reset button and a USB command trigger
-  it. Holding the button for 2 s makes it a cold reset, in which U1401
+  it. Holding the button for 5 s makes it a cold reset, in which U1401
   clears the RAM over the link (#229). Resets from other sources are only
   logged. See the
   [supervisor firmware](../../firmware/supervisor/README.md#reset-button-and-other-resets-88).

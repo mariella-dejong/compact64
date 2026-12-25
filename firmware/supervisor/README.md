@@ -92,7 +92,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Button debounce | 20 ms | the level must be stable this long |
 | Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
 | Watchdog | 500 ms | more than the longest step of the main loop, one attempt at programming the clock synthesizer (about 210 ms) |
-| Cold reset | button held 2 s | long enough not to happen by accident, short enough to wait for |
+| Cold reset | button held 5 s | long enough not to happen by accident; a release after 2 to 5 s is kept free for the launcher (#97) |
 | RAM clearing | at most 500 ms | U1401 clears 64 KB in well under a frame; after that the reset goes on as a soft reset |
 | Restart after a power dip | 1 s after the fault, only after 10 s of running, at most 3 times | see [Power loss](#power-loss-111) |
 | ACT after activity | 100 ms | a single byte stays visible |
@@ -104,7 +104,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Start-up checks running | blinks at 2 Hz | off | on while the clock synthesizer is programmed, U301 is loaded and the controllers are asked |
 | Running | on | off | activity |
 | Soft reset | on | off | activity |
-| Cold reset (button held 2 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
+| Cold reset (button held 5 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
 | Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | activity |
 | Start refused or switched off | off | error code | activity |
 | Firmware crashed (fault handler) | off | steady on | off |
@@ -172,7 +172,7 @@ loop runs from flash.
   - **While running:** a press that is stable for 20 ms starts a soft
     reset at once. `~RESET` stays low while the button is held, and at
     least 500 ms.
-  - **Held for 2 s:** the reset becomes a cold reset. RDY blinks fast to
+  - **Held for 5 s:** the reset becomes a cold reset. RDY blinks fast to
     show it, and U1401 clears the RAM while `~RESET` is still low.
   - **From a fault:** a press starts a new attempt.
   - **During the start-up and in `held`:** it does nothing.
