@@ -60,7 +60,6 @@ own operating point.
 | [Register address on VA0 to VA5 set-up to ~RAS (phase 2)](#vic-reg-addr) | 6.4 | -13.6 | **below 0** | - |
 | [VIC-II fetch: D held after PHI0 rises (character ROM, Tdh 40)](#vic-hold-char) | -4.2 | -4.2 | **below 0**, assumption | `u1401.release` |
 | [6510 RAM read: D held after PHI2 falls](#read-hold-ram) | -3.8 | -3.8 | **below 0**, assumption | `u1401.release` |
-| [CIA register read: D valid before PHI2 falls](#cia-read) | 57.7 | -2.3 | **below 0**, assumption | `board.bus` |
 | [6510 RAM write: data hold against U1401's last sample before PHI2 falls](#ram-write-hold) | 0.7 | 0.7 | **under 10 ns** | - |
 | [~VA14 at U301 before the delayed ~CAS of the next VIC-II fetch](#bank-u301) | 23.9 | 0.7 | **under 10 ns**, assumption | `cia.bank_rise` |
 | [VA4, VA5 column address: char ROM select settles before the delayed ~CAS (no ~CASRAM runt)](#col-glitch) | 2.6 | 2.6 | **under 10 ns**, assumption | `vic.col_after_cas` |
@@ -70,6 +69,7 @@ own operating point.
 | [VIC-II RAM fetch in phase 1 (g-, p- and s-access): D valid before PHI0 rises](#vic-ram) | 73.5 | 17.9 | assumption | `board.bus` |
 | [VA4, VA5 set-up at U1401 when ~CASRAM falls](#col-setup) | 21.2 | 21.2 | assumption | `vic.col_after_cas` |
 | [U508 off before the 6510 drives A0 to A7 (AEC rises)](#u508-off) | 23.2 | 23.2 | assumption | `cpu.taes_drive` |
+| [CIA register read: D valid before PHI2 falls](#cia-read) | 91.0 | 31.0 | assumption | `board.bus` |
 | [VIC-II RAM fetch in phase 2 (bad line c-access, sprite s-access): D valid before PHI0 falls](#vic-ram-phi2) | 63.1 | 31.5 | assumption | `board.bus` |
 | [6510 RAM read: D valid before PHI2 falls](#ram-read) | 67.1 | 35.5 | assumption | `board.bus`, `u1401.addr_to_d` |
 | [6510 BASIC or KERNAL read (core 1): D valid before PHI2 falls](#rom-read) | 105.4 | 45.4 | assumption | `board.bus` |
@@ -176,7 +176,7 @@ VIC-II latches D                                                  [==]  443.1 to
 | Path | PAL 100 % | PAL 110 % | NTSC 100 % | NTSC 110 % | Rests on | Flags |
 | ---- | ----: | ----: | ----: | ----: | -------- | ----- |
 | <a id="cia-cs"></a>~CIA1, ~CIA2 and A0 to A3 valid at the controller's sample | 19.3 | 19.3 | 19.3 | 19.3 | datasheet, model, firmware, literature | - |
-| <a id="cia-read"></a>CIA register read: D valid before PHI2 falls | 57.7 | 13.8 | 40.0 | -2.3 | datasheet, firmware, assumption | **below 0**, assumption |
+| <a id="cia-read"></a>CIA register read: D valid before PHI2 falls | 91.0 | 47.1 | 73.3 | 31.0 | datasheet, firmware, assumption | assumption |
 | <a id="cia-write-hold"></a>CIA register write: 6510 data hold against the controller's last sample (hold) | 6.6 | 6.6 | 6.6 | 6.6 | datasheet, firmware | **under 10 ns** |
 
 - **cia-cs:** `cpu.phi2_lag + cia.rise_sample - (cpu_addr + u304.tpd + u301.dec_cia)`. The controllers take one sample of A0 to A3, R/~W and ~CS, 40 clocks after PHI2 rises (cia_read, cia_cycle and cia_bank.pio, CIA_BUS_SAMPLE_CLOCKS, #247). On the board ~CIA1 and ~CIA2 can only fall after AEC rises and the 6510 has put its address on the bus, 60 to 75 ns after PHI2 rises on an original board (C64-Wiki). These delays are the chips' own, so the slack is the same at every speed. ~CS stays low until AEC falls, long after the sample. The bench drives ~CS 114 ns after the rise (cia_cs_at).
@@ -389,7 +389,7 @@ brackets link to the tables above.
 | `u1401.fall_sample_lag` | 0.0 | 3.4 |  | firmware | [u1401pio](#sources) | last sample of D before U1401 sees PHI2 low, after the fall at its pin (one PIO clock) |
 | `u1401.grw_sample_lag` | 0.0 | 20.0 |  | assumption | [u1401pio](#sources) | core 1 takes the colour nibble while GR/~W is low: last sample after GR/~W rises |
 | `cia.rise_sample` | 133.3 | 136.7 |  | firmware | [ciapio](#sources) | PHI2 rise to the one sample of A0 to A3, R/~W and ~CS: 40 to 41 PIO clocks at 300 MHz (CIA_BUS_SAMPLE_CLOCKS, plus up to one until the next clock; PHI2 and ~CS go through the same input synchroniser, which cancels) |
-| `cia.read_drive` | 267.0 | 300.0 |  | firmware | [ciapio](#sources) | PHI2 rise to D driven in a read, if the register image is ready: 80 to 90 PIO clocks at 300 MHz (2 to 3 in the synchroniser, mov pindirs 77 clocks after the wait sees PHI2 high plus 3 for each byte the shift loop skips, 0 to 3, and 1 until the pins change) |
+| `cia.read_drive` | 263.3 | 266.7 |  | firmware | [ciapio](#sources) | PHI2 rise to D driven in a read, if the register image is ready: 79 to 80 PIO clocks at 300 MHz (2 to 3 in the synchroniser, mov pindirs 76 clocks after the wait sees PHI2 high, the same for every register, and 1 until the pins change) |
 | `cia.fall_sample_lag` | 0.0 | 3.4 |  | firmware | [ciapio](#sources) | last sample of D after PHI2 falls at the controller (one PIO clock) |
 | `cia.bank_out` | 50.0 | 50.0 |  | bench | [handoff](#sources) | PHI2 falls to ~VA14, ~VA15 set by cia_bank.pio (falling edges) |
 | `cia.bank_rise` | 30.6 | 76.5 |  | assumption | [handoff](#sources) | released bank line to 2.0 V: 0.51 x 1.5k x 40 to 100 pF (capacitance estimated) |
