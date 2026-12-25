@@ -8,8 +8,8 @@
 // This first version is the bench build for #182: it starts at once and
 // reports over USB serial (or, built with CIA_USB_HOST for CIA 1, #228,
 // over a UART through the exerciser, as the USB port is a host). CIA 1 takes the keys of its matrix from there
-// too (`keys`), and RESTORE presses (`restore`), until the USB keyboard
-// (#12). On the board the controller has no USB serial
+// too (`keys`), until the USB keyboard has the matrix (#12), and RESTORE
+// presses (`restore`), which the USB keyboard also gives (#92). On the board the controller has no USB serial
 // (U1501's USB port is the keyboard host); the link to the supervisor (I2C)
 // and the rule that every pin stays released until the rails are up come
 // later (#48).
@@ -121,11 +121,7 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
 #endif
 
 #if CIA_USB_HOST
-// The watcher's hook, every cia_bus_hook_us (1 ms) in the high half of
-// PHI2: the USB host. In SCRATCH_Y, with the watcher.
-static void __attribute__((noinline, section(".scratch_y.watch_hook"))) watch_hook() {
-    usb_host_hook();
-}
+#include "watch_hook.h"  // here, so that its place in SCRATCH_Y stays
 #endif
 
 static void print_info() {
@@ -279,13 +275,19 @@ static void handle_command(char *line) {
             }
         }
         CONSOLE.printf("keys %016llx\n", (unsigned long long)board_keys());
+#if CIA_USB_HOST
+    } else if (!strcmp(cmd, "restore") && arg && !strcmp(arg, "key")) {
+        // As the key on the USB keyboard: the watcher's hook makes the pulse.
+        board_restore_press();
+        CONSOLE.println("ok");
+#endif
     } else if (!strcmp(cmd, "restore")) {
         CONSOLE.println(board_restore() ? "ok" : "error ~NMI low");
 #endif
     } else {
         CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] sync bypass|normal bootsel"
 #if CIA_USB_HOST
-                       " usb [on|poll US|load CLOCKS [EVERY]|clear]"
+                       " usb [on|poll US|load CLOCKS [EVERY]|clear] restore key"
 #endif
 #if CIA_LINK
                        " link [clear|off|on]"
@@ -341,7 +343,7 @@ void loop() {
         cia_bus_watch_ports(&board, 100000, watch_run_us);
     }
 #if CIA_USB_HOST
-    usb_host_task();
+    usb_host_task();  // first: it also ends a pulse of RESTORE that is still on
 #if BENCH
     // Without a word on the console in the first two minutes (the UART or
     // the exerciser's relay does not work), off to the USB bootloader, so

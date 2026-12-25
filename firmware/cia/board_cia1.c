@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // CIA 1 (U1501): control ports, paddle select, the keyboard matrix and
-// RESTORE (#183). Main board README, "CIA 1, keyboard and joysticks".
+// RESTORE (#183; its pulse is in board_restore.c). Main board README, "CIA 1,
+// keyboard and joysticks".
 //
 // The keyboard matrix exists only here (cia_matrix.h): PA0 to PA7 are its
 // columns and PB0 to PB7 its rows, and ten of those lines are also the
@@ -18,7 +19,7 @@
 // original board.
 //
 // The keys come from board_set_keys(): the bench's serial link for now, the
-// USB keyboard later (#12).
+// USB keyboard later (#12). Its RESTORE key works already (#92).
 
 #include "board.h"
 
@@ -179,23 +180,6 @@ bool board_set_keys(uint64_t keys) {
 }
 
 uint64_t board_keys(void) { return matrix[matrix_next].keys; }
-
-// RESTORE (#92): ~NMI low for 20 us, the length of the original one-shot's
-// pulse, once per press. Not if something else holds ~NMI low already: the
-// 6510 would see no falling edge, as on the original board (main board
-// README, "RESTORE").
-bool board_restore(void) {
-    const uint32_t pin = 1u << CIA1_GPIO_NMI;
-    const uint32_t irqs = save_and_disable_interrupts();
-    const bool free = (sio_hw->gpio_in & pin) != 0;
-    if (free) {
-        sio_hw->gpio_oe_set = pin;
-        busy_wait_us_32(20);
-        sio_hw->gpio_oe_clr = pin;
-    }
-    restore_interrupts(irqs);
-    return free;
-}
 
 #define IN_MASK (LINES << LINE0)
 #define IN_HI_MASK (LINES >> (32 - LINE0))  // GPIO32 to GPIO39
