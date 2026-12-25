@@ -572,11 +572,22 @@ static void test_soft_reset(void) {
     b.button = false;
     run(60);
     CHECK(!sv_button_held(&sv), "let go");
-    // Over USB.
+    // Over USB. PLAY of the virtual Datasette stays down all the way (#100).
+    CHECK(sv_c64_on(&sv), "on while running");
     sv_request_reset(&sv);
     run(1);
     CHECK(sv.state == SV_SOFT_RESET, "USB reset: %s", sv_state_name(sv.state));
-    CHECK(run_until(SV_RUNNING, 1000), "back to running: %s", sv_state_name(sv.state));
+    bool on = true, checked = false;
+    for (unsigned i = 0; i < 1000 && sv.state != SV_RUNNING; i++) {
+        on = on && sv_c64_on(&sv);
+        checked = checked || sv.state == SV_RELEASE_CHECK;
+        run(1);
+    }
+    CHECK(sv.state == SV_RUNNING, "back to running: %s", sv_state_name(sv.state));
+    CHECK(on && checked, "on through the release check: %d %d", on, checked);
+    sv_t off = sv;
+    off.state = SV_FAULT;
+    CHECK(!sv_c64_on(&off), "off in fault");
 }
 
 static void test_external_reset(void) {

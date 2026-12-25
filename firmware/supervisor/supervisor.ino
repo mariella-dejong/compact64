@@ -254,8 +254,7 @@ void loop() {
     // #100: the deck reads the card and fills its ring; PLAY comes up when
     // the C64 is switched off or faults (a soft reset keeps it down).
     tape_hw_poll();
-    if (tape_hw() && tape_hw()->cfg.deck->state == C64TAPE_PLAYING && sv.state != SV_RUNNING &&
-        sv.state != SV_SOFT_RESET) {
+    if (tape_hw() && tape_hw()->cfg.deck->state == C64TAPE_PLAYING && !sv_c64_on(&sv)) {
         sv_tape_stop(tape_hw());
     }
 
