@@ -22,24 +22,36 @@
 C64BUS_CORE_VOLTAGE()
 
 static volatile bool bus_ready = false;
+static volatile bool bus_pins_ready = false;  // core 1 has set up the pins and state machines
 static uint32_t pattern_seed = 1;
 
 static void fill_memory(uint32_t seed) {
     c64bench_fill(seed, bus_ram, bus_color, bus_rom);
     bus_rebuild_tables();
+    bus_bank_reset();
     pattern_seed = seed;
 }
 
 static void print_stats() {
+#if BUS_BANK_SOURCE
+    Serial.printf("stats ram_write=%lu rom_read=%lu color_read=%lu color_write=%lu bank_writes=%lu "
+                  "bank_mismatch=%lu bank_fixes=%lu bank_vectors=%lu\n",
+                  (unsigned long)bus_stats.ram_write, (unsigned long)bus_stats.rom_read,
+                  (unsigned long)bus_stats.color_read, (unsigned long)bus_stats.color_write,
+                  (unsigned long)bus_stats.bank_writes, (unsigned long)bus_stats.bank_mismatch,
+                  (unsigned long)bus_stats.bank_fixes, (unsigned long)bus_stats.bank_vectors);
+#else
     Serial.printf("stats ram_write=%lu rom_read=%lu color_read=%lu color_write=%lu\n",
                   (unsigned long)bus_stats.ram_write, (unsigned long)bus_stats.rom_read,
                   (unsigned long)bus_stats.color_read, (unsigned long)bus_stats.color_write);
+#endif
 }
 
 static void print_info() {
-    Serial.printf("info firmware=u1401-bench sys_hz=%lu vreg=%u seed=%lu aecsettle=%lu trace_pins=%d\n",
+    static const char *const bank_source[] = {"pins", "writes", "compare"};
+    Serial.printf("info firmware=u1401-bench sys_hz=%lu vreg=%u seed=%lu aecsettle=%lu trace_pins=%d bank=%s\n",
                   (unsigned long)rp2040.f_cpu(), (unsigned)vreg_get_voltage(), (unsigned long)pattern_seed,
-                  (unsigned long)bus_aec_settle, BUS_TRACE_PINS);
+                  (unsigned long)bus_aec_settle, BUS_TRACE_PINS, bank_source[BUS_BANK_SOURCE]);
 }
 
 static void handle_command(char *line) {
@@ -125,6 +137,11 @@ void loop() {
             line[len++] = (char)c;
         }
     }
+#if BUS_BANK_SOURCE
+    if (bus_pins_ready) {
+        bus_bank_poll();  // a reset of CIA 2
+    }
+#endif
     if (!BUS_TRACE_PINS && millis() - last_beat >= 500) {
         last_beat = millis();
         sio_hw->gpio_hi_togl = C64_HI_HEARTBEAT;
@@ -142,6 +159,7 @@ void setup1() {
     }
     bus_init_pins();
     bus_set_sync_bypass(false);
+    bus_pins_ready = true;
 }
 
 void loop1() {
