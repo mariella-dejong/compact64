@@ -101,6 +101,7 @@ typedef struct {
 void cia_core_init(cia_core_t *k, const cia_t *cia);  // after cia_reset()
 uint32_t cia_core_tod_write(cia_t *cia, unsigned reg, uint8_t value);
 uint32_t cia_core_tod_edge(cia_t *cia);
+void cia_core_tod_prepare(cia_t *cia);
 
 // An underflow of timer A while a byte is shifted out: CNT toggles, and when
 // it falls, SP takes the next bit. sr: cia_core_t.sr_out.
@@ -297,7 +298,21 @@ CIA_INLINE unsigned cia_core_tod(cia_core_t *k, cia_t *cia) {
         cia->tod_div++;
         return 0;
     }
-    k->ctrl |= CIA_CORE_ICR(cia_core_tod_edge(cia));
+    if (__builtin_expect(cia->tod_next_ok, 1)) {
+        // Worked out before (cia_core_tod_prepare()): with the carries this
+        // took too long for one cycle at 110 % PAL.
+        memcpy(cia->tod, &cia->tod_next, sizeof(cia->tod));
+        cia->tod_div = 0;
+        cia->tod_next_ok = false;
+        const bool match = cia->tod_next_match, before = cia->tod_match;
+        cia->tod_match = match;
+        if (!match || before) {
+            return CIA_CORE_TOD;
+        }
+        k->ctrl |= CIA_CORE_ICR(CIA_INT_ALARM);
+    } else {
+        k->ctrl |= CIA_CORE_ICR(cia_core_tod_edge(cia));
+    }
     cia_core_check(k);
     return CIA_CORE_TOD;
 }
