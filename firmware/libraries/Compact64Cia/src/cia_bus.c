@@ -680,12 +680,28 @@ CIA_INLINE uint32_t write_early(uint32_t s, uint32_t edges, unsigned reg) {
     uint32_t d = sio_hw->gpio_in;
     pio_hw_t *const pio = pio0;
     const uint32_t irq = L.k.ctrl & CIA_CORE_IRQ;
-    const bool early = L.before_pass == L.passes && (pio->fstat & EMPTY_CYCLE) && cia_core_can_redo(reg);
+    bool early = L.before_pass == L.passes && (pio->fstat & EMPTY_CYCLE) && cia_core_can_redo(reg);
     if (!early) {
         wait_fall(d);
     }
     d &= CIA_S_D;
     uint32_t chg = cia_core_write(&L.k, &L.cia_m, reg, d, s & CIA_S_CNT);
+    if (reg == CIA_CRA && __builtin_expect(chg & CIA_CORE_SERIAL_DIR, 0)) {
+        // CNT and SP change direction right after the fall, before the clock:
+        // with both timers at zero, this pass ends after the next sample. A
+        // CNT released from low would be seen high a cycle late there, and a
+        // timer that counts it would be late as well. The clock does not
+        // change them in this cycle: no byte is being shifted now.
+        if (early) {
+            uint32_t d_fall;
+            wait_fall(d_fall);
+            if (__builtin_expect((d_fall & CIA_S_D) != d, 0)) {
+                return write_again(s, edges, d_fall);
+            }
+            early = false;
+        }
+        show_serial(L.k.sr_out, cia_core_serial_drives(&L.k));
+    }
     chg |= clock_model(s, edges);
     // The port lines right after the fall: the caller is some 50 clocks
     // later, which can be too late for PB6 and PB7.
@@ -858,7 +874,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                                       : write_other(s, edges);
             if (chg & CIA_CORE_SERIAL) {
                 if (__builtin_expect(chg & CIA_CORE_SERIAL_DIR, 0)) {
-                    show_serial(k.sr_out, cia_core_serial_drives(&k));
+                    if (L.serial_drives != cia_core_serial_drives(&k)) {
+                        show_serial(k.sr_out, cia_core_serial_drives(&k));  // after write_again()
+                    }
                     prev |= cia_pass_own_cnt(&k);
                     chg &= ~(CIA_CORE_SERIAL | CIA_CORE_SERIAL_DIR);
                 } else {
