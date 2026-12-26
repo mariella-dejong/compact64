@@ -1,7 +1,10 @@
 # Compact 64 firmware: builds every sketch under firmware/ for both bench
 # boards and publishes the images as pipeline artifacts:
 #
-#   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
+#   u1401-firmware       U1401: the bench build at 150 and 300 MHz and the board
+#                        build (#258, with the stub ROM images) at 300 MHz,
+#                        RP2354B and WeAct; the build job also runs the board
+#                        build's host tests (tools/u1401/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
@@ -57,6 +60,8 @@ trigger:
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
+      # Host tests of U1401's board build.
+      - tools/u1401/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
       - tools/keys/**
 
@@ -76,6 +81,8 @@ pr:
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
+      # Host tests of U1401's board build.
+      - tools/u1401/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
       - tools/keys/**
 
@@ -175,6 +182,13 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # U1401's board build: the driver gate and the ROM image script.
+              make -C tools/u1401/test
+              make -C tools/u1401/test clean
+            displayName: Test U1401's board build on the host
+
+          - bash: |
+              set -euo pipefail
               if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
                 echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
                 exit 1
@@ -203,6 +217,7 @@ stages:
               # build.sh target:board:clock in MHz (empty: the sketch's own)[:DEFS,
               # comma separated: a tuning build, compiled only, into a -tune folder]
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
+                      u1401-board:rp2354b:300 u1401-board:weact:300
                       u1401:weact:300:BUS_BANK_SOURCE=1
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
                       exerciser:rp2354b: exerciser:weact:
@@ -230,6 +245,8 @@ stages:
                       rp2354b/u1401-300mhz:u1401:u1401-firmware:u1401-rp2354b-300mhz
                       weact/u1401:u1401:u1401-firmware:u1401-weact-150mhz
                       weact/u1401-300mhz:u1401:u1401-firmware:u1401-weact-300mhz
+                      rp2354b/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-rp2354b-300mhz
+                      weact/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-weact-300mhz
                       rp2354b/cia1-300mhz:cia:cia-firmware:cia1-rp2354b-300mhz
                       weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
