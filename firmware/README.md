@@ -13,6 +13,7 @@ contains the Pico SDK.
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
+| `bringup-rom/` | The bring-up ROM (#259), a diagnostic 6502 program of our own in place of the KERNAL for the first boards, see [bringup-rom/README.md](bringup-rom/README.md) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
@@ -306,7 +307,9 @@ A third job, `launcher`, builds the C64-side launcher (#97) with `ca65` and
 [launcher/README.md](launcher/README.md#building). cc65 has no Linux
 binaries, so the job builds the two tools from the release's source archive
 (checked against its SHA-256) once per agent and keeps them in the agent's
-tools directory; this needs a C compiler and `make` on the agent.
+tools directory; this needs a C compiler and `make` on the agent. The same
+job builds and tests the bring-up ROM (#259, `firmware/bringup-rom/test`) and
+publishes its two images as the artifact `bringup-rom`.
 
 ### Setting it up in Azure DevOps
 
