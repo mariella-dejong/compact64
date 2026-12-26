@@ -11,7 +11,7 @@ u301.bin is not in the repository (#93). This script takes it from:
      pipeline's u301-configuration artifact. A BUILD_INFO.txt next to it (as
      in the artifact) names the build.
   2. Otherwise it builds it with hardware/main-board/cpld/ice40/build.sh into
-     <output folder>/u301, with the OSS CAD Suite in OSS_CAD_SUITE or on the
+     <output folder>/ice40-build, with the OSS CAD Suite in OSS_CAD_SUITE or on the
      PATH, and says so if the timing report differs from the committed
      timing.txt (other tool versions; the pipeline's cpld job fails then).
 
