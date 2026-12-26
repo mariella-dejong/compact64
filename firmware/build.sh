@@ -10,7 +10,7 @@
 #                                       /dev/ttyACM0
 #
 # <sketch> is u1401, u1401-board, exerciser, cia1, cia2, clocksynth,
-# keymap, ice40-loader or supervisor.
+# keymap, ice40-loader, sdcard or supervisor.
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
 # U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
@@ -21,6 +21,8 @@
 # ice40-loader is the bench sketch that loads U301's configuration into an
 # iCE40 (#86); it embeds u301.bin, which u301_image.py takes from U301_BIN or
 # builds with the OSS CAD Suite (OSS_CAD_SUITE), see README.md.
+# sdcard builds the example of the Compact64Sd library, the supervisor's SD
+# card (#96).
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -106,13 +108,18 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         u301=1
         ;;
+    sdcard)
+        # Example of the SD card library (#96).
+        sketch=$here/libraries/Compact64Sd/examples/sdcard
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     keymap)
         # The example of Compact64Keys (#12): keyboard reports over serial.
         sketch=$here/libraries/Compact64Keys/examples/keymap
         fqbn=$board,freq=${FREQ:-150}
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|supervisor [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|supervisor [port]" >&2
         exit 2
         ;;
 esac
@@ -179,6 +186,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Ice40" \
+    --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64Keys" \
     --output-dir "$out" "$sketch"
 
