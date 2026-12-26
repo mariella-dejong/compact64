@@ -513,6 +513,13 @@ default time:
 - `sweep t_setup` (how long before the fall of `PHI2` the exerciser takes
   read data): no errors up to 150 ns at 110 % and 190 ns at 100 %.
 
+Measured again with the shorter passes of #303, at the same clock and voltage:
+
+- 100 % PAL: no errors in 7,000 programs per controller.
+- 110 % PAL: none in 21,000 programs on CIA 2; on CIA 1, one wrong read in
+  21,000 (program 200802, in every try). In it the serial port shifts out at
+  full speed while PB6 pulses, and the loop does not catch up.
+
 **Running:** give `bench.py` `--mode cia`:
 
 ```sh
