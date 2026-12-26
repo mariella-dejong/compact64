@@ -19,7 +19,9 @@
 //   ... POWER_ON, wait for CAN+5V ...
 //   c64clock_set_outputs(i2c0, true, &r);
 //
-// All calls block, with timeouts: none waits more than about 100 ms.
+// All calls block, with timeouts. c64clock_program() waits at most about
+// 200 ms (100 ms for the end of the power-up, 100 ms for the lock, plus the
+// transfers); the other calls at most a few transfer timeouts of 5 ms.
 
 #ifndef C64CLOCK_H
 #define C64CLOCK_H
@@ -65,7 +67,7 @@ typedef struct {
     uint8_t got;
     uint8_t status;
     uint8_t mismatches;  // registers that read back wrong
-    uint32_t lock_us;    // from the PLL reset to LOL_A clear
+    uint32_t lock_us;    // from LOL_A seen set after the PLL reset to LOL_A clear
 } c64clock_report_t;
 
 // A frequency in Hz: exactly num / den, and rounded.
@@ -85,13 +87,21 @@ typedef struct {
 // Sets GPIO40 and GPIO41 to I2C and starts `i2c` (i2c0 on the supervisor)
 // at `baud`; the synthesizer takes up to 400 kHz. The board has 4.7k
 // pull-ups; the pads' pull-ups are switched on as well, for a bench board
-// without them. The controllers share this bus.
+// without them. The controllers share this bus. Clears the bus first (nine
+// clocks on SCL and a stop), in case a slave was reset in mid-transfer.
 void c64clock_bus_init(i2c_inst_t *i2c, uint32_t baud);
 
+// Clears the bus and starts `i2c` again at the rate given to
+// c64clock_bus_init(). The calls below do this themselves after a
+// C64CLOCK_BUS_TIMEOUT, so that a retry starts on a free bus.
+void c64clock_bus_recover(i2c_inst_t *i2c);
+
 // Programs the synthesizer for `standard` with its outputs disabled (low):
-// waits for the end of its power-up, writes the register sequence, waits for
-// PLLA to lock and reads every configuration register back. The outputs stay
-// disabled; c64clock_set_outputs() enables them. `report` may be NULL.
+// waits for the end of its power-up (a part that does not acknowledge yet
+// counts as still powering up), writes the register sequence, waits for
+// PLLA to lock and reads every configuration register back, except the
+// bits that the 10-pin part does not have and reserved bits (the masks are in
+// c64clock_regs.h). The outputs stay disabled; c64clock_set_outputs() enables them. `report` may be NULL.
 c64clock_error_t c64clock_program(i2c_inst_t *i2c, c64clock_standard_t standard, c64clock_report_t *report);
 
 // Reads the configuration registers back and compares them with `standard`,
