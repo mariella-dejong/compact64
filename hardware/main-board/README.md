@@ -1676,6 +1676,12 @@ programs, disk images (`.d64`) and tape images (`.t64`, `.tap`) for the C64
   `+3V3` supply, card detect and CMD.
 - **Back-feeding:** the card and all its lines are on `+3V3`, like the
   supervisor itself, so they cannot feed the rails that are off.
+- **Firmware (#96):** the `Compact64Sd` library (`firmware/README.md`, SD
+  card) drives the card in SPI mode, at 400 kHz until it is ready and then
+  at 25 MHz, the default-speed limit of SPI mode. It takes `SD_DET` low as
+  "card in" and debounces it for 50 ms; check the polarity on the
+  prototype, it is one setting (`C64SD_DET_CARD_LEVEL`). Also check the
+  `CLK` edges through R1316 at 25 MHz.
 
 | Pin | Name | Net | U1301 |
 | --- | ---- | --- | ----- |

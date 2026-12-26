@@ -14,6 +14,7 @@ contains the Pico SDK.
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
+| `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
@@ -60,8 +61,9 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia`, `libraries/Compact64Clock` and
-`libraries/Compact64Keys` into the `libraries` folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock`,
+`libraries/Compact64Keys` and `libraries/Compact64Sd` into the
+`libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch.
 
@@ -259,6 +261,49 @@ power-up, no lock, the lock time when reprogramming, and a slave that holds
 SDA low. The pipeline runs them too; an agent without `make` or `cc` fails
 the build.
 
+## SD card
+
+`libraries/Compact64Sd` is the supervisor's SD card (#96). The supervisor
+firmware (#48) calls it; its example `examples/sdcard` (`build.sh sdcard`)
+mounts a card and lists it over USB serial. None of it has run on hardware
+yet.
+
+- **Card:** SPI mode on SPI0 (GPIO34 to GPIO36, chip select GPIO39), 400 kHz
+  until the card is ready, then 25 MHz; SDSC, SDHC and SDXC cards, with CRC
+  checks on commands and data, a block with a bad CRC read again once
+  (`c64sd_card.h`). The driver talks through a small bus interface, so the
+  host tests run it against a card model.
+- **Card detect:** GPIO33, debounced for 50 ms (`c64sd_detect.h`). The
+  socket's drawing does not say whether the switch closes or opens with a
+  card in; the library assumes low means a card (`C64SD_DET_CARD_LEVEL`),
+  to be checked on the prototype.
+- **File system:** [FatFs](libraries/Compact64Sd/src/fatfs/README.md) R0.16
+  by ChaN, built in: FAT12, FAT16, FAT32 and exFAT, long file names in
+  UTF-8, read and write. FatFs is plain C, so the host tests run the same
+  code on RAM disks; it has a permissive BSD-style licence, and is the
+  usual choice on small systems. The Arduino-Pico core's own SdFat (MIT,
+  C++, tied to the Arduino SPI and file classes) and its FatFS library (set
+  up for the flash) are not used.
+- **Images:** `.prg`, `.d64` (35, 40 and 42 tracks, error tables), `.t64`
+  and `.tap` (header and pulse stream) in `c64img.h`, listing and reading
+  only, every offset and chain checked. `c64media.h` shows the card as
+  folders and images, and an image as files with name, type, size and load
+  address, for #97 and #99.
+- **Settings:** `/compact64.ini`, `key = value` lines; `video = PAL` or
+  `video = NTSC` (#156). No card, no file, no line or a wrong value give
+  PAL (`c64set.h`). `c64set_video_t` has the values of the clock library's
+  `c64clock_standard_t` (PAL 0, NTSC 1).
+- **Both cores:** one lock guards the card, SPI0 and FatFs
+  (`c64sd_lock.h`). Every FatFs call takes it by itself and gives up with
+  `FR_TIMEOUT` after 1 s; card start-up, `f_mount` and `f_unmount` need it
+  held. It is recursive per core and never for interrupt handlers. A
+  time-critical loop, such as the virtual drive's bus loop on core 1 (#99),
+  uses `c64sd_lock_try()` and comes back later, or leaves the card work
+  (mounting an image) to core 0. With long file names FatFs needs about
+  1.1 KB of stack per call.
+- **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
+  and `.g64`, and the status indicator (#55).
+
 ## Continuous integration
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
@@ -279,10 +324,11 @@ fails instead. It:
 - runs the host tests of the USB keyboard mapping (`make -C tools/keys/test`);
   an agent without `make` or `cc` fails the build;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz, the exerciser at 250 MHz, the clock synthesizer example
-  (`clocksynth`, not published) at 150 MHz and the example of `Compact64Keys`
-  (`keymap`, not published), each for the RP2354B board and the WeAct board,
-  with `CLEAN=1 build.sh`, and fails on any compiler warning;
+  300 MHz, the exerciser at 250 MHz, and at 150 MHz the
+  examples of the clock synthesizer (`clocksynth`), `Compact64Keys` (`keymap`)
+  and the SD card (`sdcard`), which are not published, each for the RP2354B
+  board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler
+  warning;
 - publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
   `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
   the clock and the build number (for example
