@@ -359,11 +359,13 @@ _Static_assert(CIA_CORE_CRA(0x04) >> 13 == CIA_P_RELOAD && CIA_CORE_CRB(0x04) >>
 
 CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
     const uint32_t p = k->pipes;
+    uint32_t ctrl = k->ctrl;  // stored once, at the end
     uint32_t n = k->feed | ((p & CIA_CORE_BOTH(CIA_P_COUNT2 | CIA_P_FLOAD)) << 1) | step;
     uint32_t c = cia_core_count(k->counters, (p >> 1) & CIA_CORE_BOTH(1u));
     unsigned chg = 0;
-    bool check = false;
-    if (p & (CIA_CORE_BOTH(CIA_P_RELOAD) | CIA_CORE_P_SERIAL | CIA_CORE_P_IRQ | CIA_CORE_P_CHECK)) {
+    // Not in the branch below, which a write that only sets this would take.
+    uint32_t check = p & CIA_CORE_P_CHECK;
+    if (p & (CIA_CORE_BOTH(CIA_P_RELOAD) | CIA_CORE_P_SERIAL | CIA_CORE_P_IRQ)) {
         // The reload lasts into the cycle after the underflow. Timer B may
         // count timer A's: RELOAD to COUNT3.
         if (p & CIA_P_RELOAD) {
@@ -378,46 +380,45 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
             k->sr_out = (k->sr_out & (CIA_CORE_CNT | CIA_CORE_SP)) | (16u * CIA_CORE_SR_ONE) | ((uint32_t)cia->sdr << 24);
         }
         if (p & CIA_CORE_P_IRQ) {
-            k->ctrl |= CIA_CORE_IRQ;
+            ctrl |= CIA_CORE_IRQ;
         }
-        check = p & CIA_CORE_P_CHECK;
     }
     if ((n & CIA_P_COUNT3) && !(c & 0xFFFFu)) {
         // Timer A underflows.
         c = cia_core_load_a(c, k->latches);
         n = (n & ~(uint32_t)CIA_P_COUNT3) | CIA_P_RELOAD;
         k->toggles ^= CIA_P_RELOAD;
-        k->ctrl |= CIA_CORE_ICR(CIA_INT_TA);
+        ctrl |= CIA_CORE_ICR(CIA_INT_TA);
         if ((k->feed | p) & CIA_P_ONESHOT0) {
-            k->ctrl &= ~CIA_CORE_CRA(0x01);
+            ctrl &= ~CIA_CORE_CRA(0x01);
             k->feed &= ~(uint32_t)CIA_P_COUNT2;
             n &= ~(uint32_t)CIA_P_COUNT2;
         }
         // The serial port, in output mode, shifts.
-        if (__builtin_expect((k->ctrl & CIA_CORE_CRA(0x40)) && (k->sr_out & CIA_CORE_SR_LEFT), 0)) {
+        if (__builtin_expect((ctrl & CIA_CORE_CRA(0x40)) && (k->sr_out & CIA_CORE_SR_LEFT), 0)) {
             k->sr_out = cia_core_shift_out(k->sr_out);
             chg = CIA_CORE_SERIAL;
             if (!(k->sr_out & CIA_CORE_SR_LEFT)) {
-                k->ctrl |= CIA_CORE_ICR(CIA_INT_SP);
+                ctrl |= CIA_CORE_ICR(CIA_INT_SP);
                 if (cia->sdr_full) {
                     n |= CIA_CORE_P_SERIAL;
                 }
             }
         }
-        check = true;
+        check = 1u;
     }
     if ((n & CIA_CORE_B(CIA_P_COUNT3)) && !(c >> 16)) {
         c = cia_core_load_b(c, k->latches);
         n = (n & ~CIA_CORE_B(CIA_P_COUNT3)) | CIA_CORE_B(CIA_P_RELOAD);
         k->toggles ^= CIA_CORE_B(CIA_P_RELOAD);
-        k->ctrl |= CIA_CORE_ICR(CIA_INT_TB);
+        ctrl |= CIA_CORE_ICR(CIA_INT_TB);
         if ((k->feed | p) & CIA_CORE_B(CIA_P_ONESHOT0)) {
-            k->ctrl &= ~CIA_CORE_CRB(0x01);
+            ctrl &= ~CIA_CORE_CRB(0x01);
             k->feed &= ~CIA_CORE_B(CIA_P_COUNT2);
             n &= ~CIA_CORE_B(CIA_P_COUNT2);
             k->b_counts = 0;
         }
-        check = true;
+        check = 1u;
     }
     if (p & CIA_CORE_BOTH(CIA_P_LOAD1)) {
         if (p & CIA_P_LOAD1) {
@@ -430,17 +431,17 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
         }
     }
     // ICR bit 7: one cycle after the source (6526), or with it (8521).
-    if (check && (k->ctrl & k->mask) && !(k->ctrl & CIA_CORE_IRQ)) {
+    if (check && (ctrl & k->mask) && !(ctrl & CIA_CORE_IRQ)) {
         if (k->irq_now) {
-            k->ctrl |= CIA_CORE_IRQ;
+            ctrl |= CIA_CORE_IRQ;
         } else {
             n |= CIA_CORE_P_IRQ;
         }
     }
     k->counters = c;
     k->pipes = n;
+    k->ctrl = ctrl;
     // PB6, PB7: a pulse while RELOAD is set, or a toggle at each underflow.
-    const uint32_t ctrl = k->ctrl;
     const uint32_t toggling = ((ctrl >> 13) & CIA_P_RELOAD) | ((ctrl >> 5) & CIA_CORE_B(CIA_P_RELOAD));
     if (((n ^ p) | (n & toggling)) & k->on_pb) {
         chg |= CIA_CORE_LEVELS;

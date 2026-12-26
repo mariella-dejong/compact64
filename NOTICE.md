@@ -133,6 +133,24 @@ traffic against a CIA controller under test.
   CIA programs, their sources and their descriptions are included,
   unmodified.
 
+## FatFs (SD card file system)
+
+The supervisor's SD card library
+([`firmware/libraries/Compact64Sd`](firmware/libraries/Compact64Sd)) builds
+in FatFs, the generic FAT and exFAT file system module by ChaN:
+
+- Source: <http://elm-chan.org/fsw/ff/>
+- Imported version: R0.16, archive `ff16.zip`, in
+  [`firmware/libraries/Compact64Sd/src/fatfs`](firmware/libraries/Compact64Sd/src/fatfs);
+  with the two official patches for R0.16 in `ff.c` and changes in the
+  configuration file `ffconf.h` (listed in the folder's README)
+- Copyright (C) 2025, ChaN, all right reserved
+- Licence: the FatFs licence, a BSD-style licence with one condition
+  ([`LICENSES/LicenseRef-FatFs.txt`](LICENSES/LicenseRef-FatFs.txt)); the
+  author's description of it is in
+  [`LICENSE.txt`](firmware/libraries/Compact64Sd/src/fatfs/LICENSE.txt), and
+  the notice is in the header of the source files
+
 ## Original Commodore design
 
 The C64 motherboard (assembly 250407, PCB KU-14194HB) was originally designed
