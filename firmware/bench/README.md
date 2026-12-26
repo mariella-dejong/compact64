@@ -860,6 +860,80 @@ In U1401 mode:
   here say how much of it the firmware can absorb.
 - The EEPROM and the I2C link to the supervisor.
 
+## iCE40 loader
+
+[`ice40-loader/`](ice40-loader) loads U301's configuration (`u301.bin`) into
+an iCE40HX1K over slave SPI from a WeAct RP2350B board, with the
+`Compact64Ice40` library that the supervisor will use (#86), and reports
+`CDONE` and the timing. It is for the iCE40 test board (#271, next section),
+which has U301's chip and the same configuration pins. Not tried on hardware
+yet: the test board has not been made.
+
+The sketch uses the supervisor's GPIOs, so the library runs with the same
+pins and the same SPI block (SPI1) as on the main board:
+
+| WeAct GPIO | Signal | iCE40 pin (VQ100) | Direction | Notes |
+| ---------- | ------ | ----------------- | --------- | ----- |
+| 20 | `PLA_RESET` | 44 (`CRESET_B`) | to the iCE40 | The test board has a 4.7k pull-down (R5, as R307) |
+| 31 | `PLA_CDONE` | 43 (`CDONE`) | from the iCE40 | The test board has a 10k pull-up to 3.3 V (R6, as R306); the WeAct pin has no pull |
+| 45 | `PLA_SS` | 49 (`SPI_SS`) | to the iCE40 | Driven as a GPIO |
+| 46 | `PLA_SCK` | 48 (`SPI_SCK`) | to the iCE40 | SPI1 SCK, 18.75 MHz by default |
+| 47 | `PLA_SDI` | 46 (`SPI_SI`) | to the iCE40 | SPI1 TX |
+| 44 | `PLA_SDO` | 45 (`SPI_SO`) | from the iCE40 | Only read as a diagnostic, with the pin's pull-down |
+| 14 | `PLA_ENABLE` | 90 (`GBIN0`) | to the iCE40 | Low until `enable 1` |
+
+Connect the WeAct board to the test board's configuration headers J5 to J8
+with the bench ribbon cables, GPIOn to GPIOn, and keep the cables short. JP1
+on the test board chooses its 3.3 V: its own USB-C supply or the WeAct
+board's 3V3 pin. The iCE40 is not 5 V tolerant. The board's README has the
+pinout and the order in which to power the boards.
+
+Build and upload; `build.sh` embeds `u301.bin`, from `U301_BIN` or built
+with the OSS CAD Suite (`../README.md`):
+
+```sh
+OSS_CAD_SUITE=/path/to/oss-cad-suite BOARD=weact firmware/build.sh ice40-loader <port>
+```
+
+At start-up the sketch loads the image once, with up to three attempts, as
+the supervisor will. Commands over USB serial (115200 baud, one per line):
+
+| Command | Does |
+| ------- | ---- |
+| `info` | Image size, SHA-256, build ID and origin, the pins, the SPI clock, `PLA_ENABLE`, and the result of the start-up load |
+| `load [n]` | Loads the image n times (default 1), one line per load, then a summary |
+| `bad` | Loads a copy with one bit flipped in the middle: the iCE40's CRC check must reject it, so the line must say `bad expected no-cdone` |
+| `spi <hz>` | SPI clock to ask for, 1000000 to 25000000; the RP2350 rounds it down to its peripheral clock divided by an even number |
+| `reset` | `PLA_ENABLE` low and `CRESET_B` low: the iCE40 drops its configuration |
+| `enable 0\|1` | `PLA_ENABLE`; refused while `CDONE` is low |
+| `cdone` | `CDONE` and `SPI_SO` now |
+
+A load line looks like this:
+
+```text
+load ok spi_hz=18750000 dma=1 clear_us=1201 image_us=13760 cdone_clocks=104 total_us=15100 sdo_reset=0 sdo_clear=1 cdone=1
+```
+
+(the numbers are what the timing should give, not a measurement). `clear_us`
+is the wait after `CRESET_B` rises (at least 1200 us), `image_us` the
+image, `cdone_clocks` the clocks after the image until `CDONE` read high (104
+when it is high at the first look), `sdo_reset` and `sdo_clear` the level of
+`SPI_SO` during the reset and after the wait (the iCE40 drives it high once it
+has cleared its memory). The statuses are `ok`, `no-cdone` (the iCE40
+rejected the image or a wire is bad), `cdone-high` (`CDONE` was high while
+the iCE40 was clearing its memory: no pull-down from the chip, check the
+wiring and the supply), `timeout` and `image`.
+
+What to check on the test board:
+
+- `load 100` at the default clock and with `spi 25000000`: every load `ok`.
+- `bad`: `no-cdone`, and a `load` after it `ok` again.
+- The heartbeat output (pin 100) toggles with `~CAS`, and with
+  `PLA_ENABLE` low every output is high; then the logic tests of #225.
+- On a scope: `CRESET_B`, `SPI_SS`, `SPI_SCK` and `CDONE` follow the
+  sequence in `libraries/Compact64Ice40/src/ice40_load.h`, and `SPI_SCK`
+  does not pause during the image.
+
 ## iCE40 test board
 
 U301, the iCE40HX1K that replaces the PLA, is tested on its own small board:
