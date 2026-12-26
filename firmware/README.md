@@ -9,6 +9,7 @@ contains the Pico SDK.
 | ---- | -------- |
 | `u1401/` | RAM and ROM controller (U1401, #11): the bench build of #159 and the board build of #258, see [U1401 board build](#u1401-board-build) |
 | `cia/` | CIA controllers U1501 (CIA 1, #25) and U1601 (CIA 2, #68), one sketch for both. For now the bench build of #182 |
+| `bench/instrument/` | Bench instrument for the bring-up (#254): frequency counter, logic sampler and ADC recorder on a WeAct RP2350B, see [bench/instrument/README.md](bench/instrument/README.md); host side in [`tools/instrument`](../tools/instrument) |
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
@@ -41,6 +42,7 @@ BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 firmware/build.sh clocksynth                # the clock synthesizer example
 FREQ=300 firmware/build.sh u1401-board     # U1401's board build, stub ROM images
+BOARD=weact firmware/build.sh instrument   # the bench instrument, 300 MHz
 ```
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
