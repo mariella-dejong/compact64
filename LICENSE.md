@@ -101,3 +101,12 @@ respective licences.
 Some material in this repository comes from third parties and remains under
 its own licence. Commodore 64 related trademarks and copyrights belong to
 their respective owners. See [NOTICE.md](NOTICE.md) for details.
+
+Third-party code in the firmware, not covered by Apache-2.0:
+
+- **FatFs** by ChaN, in
+  [`firmware/libraries/Compact64Sd/src/fatfs`](firmware/libraries/Compact64Sd/src/fatfs):
+  the FatFs licence, a BSD-style licence
+  ([`LICENSES/LicenseRef-FatFs.txt`](LICENSES/LicenseRef-FatFs.txt)). Keep
+  its copyright notice, condition and disclaimer when you redistribute the
+  source.
