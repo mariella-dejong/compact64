@@ -560,11 +560,17 @@ presses, then holds `~NMI` low and checks that the controller does nothing.
 
 Measured at 300 MHz and 1.20 V, 100 key sets of 20 batches each: no errors at
 100 % PAL, and every read of PRA and PRB right at 110 % too (18,818 reads).
-At 110 %, 38 of the 43 sets with keys in rows 6 or 7 have errors in other
-registers or late pins, in the few programs that make PB6 or PB7 a timer
-output that toggles every few cycles: every toggle then changes the lines of
-the matrix, which the loop has to work out again. With the firmware of #247
-it is all 43, again none at 100 % and every read of PRA and PRB right.
+Since #291, no key set has errors at 110 % either; before, 38 to 43 of the 43
+sets with keys in rows 6 or 7 did, in the few programs that make PB6 or PB7 a
+timer output that toggles every few cycles.
+
+Each key set of `bench.py keys` runs the same 20 programs, which are not the
+hardest. 1,500 other programs (from seed 8200000) with each of the key sets
+`c0c0c0c0c0c0c0c0`, `8000000000008000`, `4000000080000000` and
+`4800a3104429080d` have no errors at 100 %, but 5, 3, 6 and 5 programs with
+errors at 110 %: with keys on PB6 or PB7 the loop has more to set at each
+timer pulse, and the busiest programs then run late.
+
 Without keys, both
 controllers stayed without errors at 100 % and 110 % (1,000 programs each, on
 two seed ranges; for the firmware since #184, see below). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
