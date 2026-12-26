@@ -23,8 +23,10 @@ the chip-specific parts are in `ice40/`.
 | `test/run.sh` | Runs all tests, the Yosys check and the iCE40 build |
 | `ice40/u301.pcf` | Pin constraints |
 | `ice40/casram_delay_ice40.v` | The `~CASRAM` delay element for the iCE40 |
-| `ice40/build.sh` | Builds `u301.bin` and `timing.txt` |
+| `ice40/build.sh` | Builds `u301.bin`, `timing.txt` and `glitches.txt` |
 | `ice40/timing.py` | Pin-to-pin timing of the routed design |
+| `ice40/glitches.py` | Finds the glitches that the routed design can make (see [Glitches](#glitches)) |
+| `ice40/glitches.txt` | Its result, for the bench test of the chip (#225) |
 | `ice40/timing.txt` | Timing of `u301.bin`, the configuration file that the supervisor loads (#86); `u301.bin` itself is built, not committed |
 
 ## Logic
@@ -146,7 +148,8 @@ two minutes and stops with an error at the first failure.
 - **Yosys:** synthesises the design to generic gates (`synth`, `check
   -assert`) as a syntax and sanity check.
 - **iCE40 build:** runs `ice40/build.sh` and checks that its timing report
-  matches the committed `ice40/timing.txt`. With other tool versions it may
+  matches the committed `ice40/timing.txt`, and its glitches
+  `ice40/glitches.txt`. With other tool versions they may
   differ; the script then warns (with `STRICT_BUILD=1`, it fails).
 - **The configuration file:** reads the `u301.bin` of that build back into
   Verilog (`iceunpack`, `icebox_vlog`) and runs the same 2^21 sweep and the
@@ -246,6 +249,28 @@ but it is not filtered.
 The HDL does not filter glitches: a filter would need a clock or a delay,
 and `PHI2` is not an input of U301.
 
+**When only one input changes**, most outputs cannot glitch at all.
+`ice40/glitches.py` works this out for the routed design, for every input
+and all 2^21 vectors, whatever the path delays are, and `ice40/glitches.txt`
+is its list. Apart from `~CASRAM`, only four outputs can leave their level
+and come back, and all of them only upwards, so a chip is deselected for a
+moment and none is selected by mistake:
+
+| Input | Output | Longest pulse (`span`) | Over by (`last`) |
+| ----- | ------ | ---------------------- | ---------------- |
+| `AEC` | `~COLORAM` | 5.6 ns | 12.9 ns |
+| `AEC` | `~CHAROM` | 3.4 ns | 13.1 ns |
+| `AEC` | `~ROMH` | 3.0 ns | 11.7 ns |
+| `~EXROM` | `~ROML` | 2.6 ns | 11.4 ns |
+
+`~COLORAM` is the likely one: it is `~COLOR AND AEC`, and `AEC` is there
+before `~COLOR` has fallen. These pulses end before the output's longest
+delay from that input. Until then the output may still be at its old level
+after a normal change too, so nothing on the board may use it yet. For
+`~CASRAM` the list also has low pulses. They would need a path around the
+delay chain that is slower than the chain, so the bench test counts any
+glitch there as a fault.
+
 ## Timing
 
 From `ice40/timing.txt`, pin to pin of U301, IceStorm model, I/O buffers of
@@ -287,8 +312,8 @@ pipeline pins the release, `2026-12-21`, with its SHA-256.
   [`firmware/azure-pipelines.yml`](../../../firmware/azure-pipelines.yml)
   runs on every pull request that changes `cpld/` or `firmware/`. It runs
   `test/run.sh` with `STRICT_BUILD=1`, which builds `u301.bin`, checks it
-  exhaustively, and fails if the timing report differs from the committed
-  `ice40/timing.txt`. It publishes the tested file as the artifact
+  exhaustively, and fails if the timing report or the glitches differ from
+  the committed `ice40/timing.txt` and `ice40/glitches.txt`. It publishes the tested file as the artifact
   `u301-configuration` (`u301-<build>.bin`, with `timing.txt`,
   `BUILD_INFO.txt` and `SHA256SUMS`). The supervisor firmware (#86) will
   take `u301.bin` from that job and embed it, for example as a C array.
@@ -297,7 +322,7 @@ pipeline pins the release, `2026-12-21`, with its SHA-256.
   change to the sources or the tools without a new `timing.txt` fails.
 - **After a change** to `u301.v`, `ice40/casram_delay_ice40.v` or
   `ice40/u301.pcf`, build with the pinned release, check the delays and
-  commit `ice40/timing.txt`:
+  commit `ice40/timing.txt` and `ice40/glitches.txt`:
 
   ```sh
   OSS_CAD_SUITE=/path/to/oss-cad-suite-2026-12-21 hardware/main-board/cpld/ice40/build.sh
@@ -305,7 +330,8 @@ pipeline pins the release, `2026-12-21`, with its SHA-256.
 
   `build.sh` writes `u301.bin` next to `timing.txt`; git ignores it.
 - **Newer tools:** change the release and its checksum in the pipeline and
-  commit the `timing.txt` of that release in the same pull request.
+  commit the `timing.txt` and `glitches.txt` of that release in the same
+  pull request.
 - **The prototype** is measured with a specific build (#158): note the
   build number of the `u301-configuration` artifact it was loaded with.
 

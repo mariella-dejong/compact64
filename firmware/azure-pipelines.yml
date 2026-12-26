@@ -7,7 +7,8 @@
 #                        build's host tests (tools/u1401/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
-#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
+#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz, and at
+#                        300 MHz for the U301 mode's timing in 3.3 ns steps
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -163,6 +164,7 @@ stages:
               test -x "${PIOASM}"
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
+                         firmware/bench/exerciser/u301.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
@@ -220,7 +222,7 @@ stages:
                       u1401-board:rp2354b:300 u1401-board:weact:300
                       u1401:weact:300:BUS_BANK_SOURCE=1
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
-                      exerciser:rp2354b: exerciser:weact:
+                      exerciser:rp2354b: exerciser:weact: exerciser:rp2354b:300 exerciser:weact:300
                       clocksynth:rp2354b: clocksynth:weact:
                       keymap:rp2354b: keymap:weact:)
               for b in "${BUILDS[@]}"; do
@@ -252,7 +254,9 @@ stages:
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
                       weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
-                      weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz)
+                      weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
+                      rp2354b/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-rp2354b-300mhz
+                      weact/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-weact-300mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
