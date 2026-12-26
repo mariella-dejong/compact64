@@ -7,9 +7,10 @@
 # OSS_CAD_SUITE to its directory if the tools are not on the PATH.
 #
 # Writes u301.bin (the file the supervisor loads over SPI, #86) and
-# timing.txt (the pin-to-pin timing, see timing.py) to OUT, by default next
+# timing.txt (the pin-to-pin timing, see timing.py) and glitches.txt (the
+# glitches this routing can make, see glitches.py) to OUT, by default next
 # to this script. STAGES sets the length of the ~CASRAM delay chain, SEED
-# the nextpnr seed, WORK keeps the intermediate files. Takes a few seconds.
+# the nextpnr seed, WORK keeps the intermediate files. Takes about ten seconds.
 
 set -euo pipefail
 
@@ -52,3 +53,5 @@ icepack "$work/u301.asc" "$out/u301.bin"
     echo "Built with: $(yosys -V | cut -d' ' -f1-2), $(nextpnr-ice40 --version 2>&1 | head -1 | sed 's/.*(Version \(.*\))/\1/')"
 } > "$out/timing.txt"
 cat "$out/timing.txt"
+
+PYTHONDONTWRITEBYTECODE=1 python3 "$here/glitches.py" "$work/u301.asc" "$here/u301.pcf" > "$out/glitches.txt"
