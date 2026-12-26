@@ -80,7 +80,10 @@ typedef struct {
     // drives it. in, in_hi: GPIO0 to GPIO31 and GPIO32 to GPIO47, masked with
     // in_mask and in_mask_hi. levels: as for outputs(). Called when in or
     // in_hi change, after refresh(), and when one of the levels that
-    // refresh() named changes: the result must depend on nothing else.
+    // refresh() named changes: the result must depend on nothing else. PB6 and
+    // PB7 are always given as high: the loop takes away itself what they pull
+    // low (#291). For that it also calls pins() with all pins high and either
+    // or both of them low, so levels may only add lows, each on its own.
     uint32_t (*pins)(uint32_t in, uint32_t in_hi, uint32_t levels);
     // Or 0: what the loop calls instead of pins() while refresh() names
     // levels, so that pins() itself can leave them out.
