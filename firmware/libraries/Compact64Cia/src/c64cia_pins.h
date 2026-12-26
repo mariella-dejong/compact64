@@ -32,7 +32,7 @@
 #define CIA1_GPIO_LP 38       // ~LP: PB4, control port 1 fire and light pen
 #define CIA1_GPIO_USB_EN 46   // keyboard port power, high = on
 #define CIA1_GPIO_USB_FLT 47  // keyboard port overcurrent, low = fault
-static const unsigned char cia1_pa_gpio[5] = {34, 31, 32, 30, 33};  // PA0..PA4
+static const unsigned char cia1_pa_gpio[5] = {34, 32, 31, 30, 33};  // PA0..PA4
 static const unsigned char cia1_pb_gpio[5] = {39, 37, 36, 35, 38};  // PB0..PB4
 
 // CIA 2 (U1601).
