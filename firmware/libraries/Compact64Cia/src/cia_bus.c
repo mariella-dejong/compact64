@@ -30,7 +30,9 @@
 // Both words of another cycle are in the cycle sampler's FIFO (it holds two
 // or more), after a pass has taken its own: that cycle is over, too.
 _Static_assert(SM_CYCLE == 1u, "the FIFO level's bits");
-#define NEXT_OVER(pio) ((pio)->flevel & (0xEu << PIO_FLEVEL_RX1_LSB))
+#define LEVEL_CYCLE (0xFu << PIO_FLEVEL_RX1_LSB)
+#define LEVEL_OVER (0xEu << PIO_FLEVEL_RX1_LSB)
+#define NEXT_OVER(pio) ((pio)->flevel & LEVEL_OVER)
 
 // Cortex-M33 cycle counter (DWT), per core.
 #define DEMCR (*(volatile uint32_t *)0xE000EDFCu)
@@ -680,12 +682,39 @@ CIA_INLINE uint32_t write_early(uint32_t s, uint32_t edges, unsigned reg) {
     uint32_t d = sio_hw->gpio_in;
     pio_hw_t *const pio = pio0;
     const uint32_t irq = L.k.ctrl & CIA_CORE_IRQ;
-    const bool early = L.before_pass == L.passes && (pio->fstat & EMPTY_CYCLE) && cia_core_can_redo(reg);
+    bool release = false;
+    bool early = L.before_pass == L.passes && (pio->fstat & EMPTY_CYCLE) && cia_core_can_redo(reg);
     if (!early) {
         wait_fall(d);
     }
     d &= CIA_S_D;
     uint32_t chg = cia_core_write(&L.k, &L.cia_m, reg, d, s & CIA_S_CNT);
+    if (reg == CIA_CRA && __builtin_expect(chg & CIA_CORE_SERIAL_DIR, 0)) {
+        // CNT and SP change direction right after the fall, before the clock:
+        // with both timers at zero, this pass ends after the next sample. A
+        // CNT released from low would be seen high a cycle late there, and a
+        // timer that counts it would be late as well. The clock does not
+        // change them in this cycle: no byte is being shifted now.
+        if (early) {
+            uint32_t d_fall;
+            wait_fall(d_fall);
+            if (__builtin_expect((d_fall & CIA_S_D) != d, 0)) {
+                return write_again(s, edges, d_fall);
+            }
+            early = false;
+        }
+        release = L.serial_pp && !cia_core_serial_drives(&L.k);
+        if (release) {
+            // As show_serial(), but the time for which push-pull drives them
+            // high is that of the clock: PB6 and PB7 cannot wait for it.
+            sio_hw->gpio_set = SERIAL_PINS;
+            L.cnt_sp = L.k.sr_out;
+            L.serial_drives = false;
+            L.cnt_sp_togl = &sio_hw->gpio_togl;
+        } else {
+            show_serial(L.k.sr_out, cia_core_serial_drives(&L.k));
+        }
+    }
     chg |= clock_model(s, edges);
     // The port lines right after the fall: the caller is some 50 clocks
     // later, which can be too late for PB6 and PB7.
@@ -700,6 +729,11 @@ CIA_INLINE uint32_t write_early(uint32_t s, uint32_t edges, unsigned reg) {
             return write_again(s, edges, d_fall);
         }
     }
+    if (__builtin_expect(chg & CIA_CORE_SERIAL, 0)) {
+        // CNT and SP first, for the same reason; the caller finds them set.
+        *L.cnt_sp_togl = (L.k.sr_out ^ L.cnt_sp) & SERIAL_PINS;
+        L.cnt_sp = L.k.sr_out;
+    }
     const uint32_t changed = levels ^ L.levels;
     if (changed) {
         L.levels = levels;
@@ -709,6 +743,10 @@ CIA_INLINE uint32_t write_early(uint32_t s, uint32_t edges, unsigned reg) {
             L.outputs(levels, changed);
         }
         chg |= CIA_CORE_PORTS;
+    }
+    if (__builtin_expect(release, 0)) {
+        sio_hw->gpio_oe_clr = SERIAL_PINS;
+        sio_hw->gpio_clr = SERIAL_PINS;
     }
     chg &= ~CIA_CORE_LEVELS;
     return chg;
@@ -779,11 +817,14 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
     pio->fdebug = STALL_CYCLE;
 
     uint32_t chg = CIA_CORE_PORT_A;  // what is still to be shown or set
+    uint32_t level = 0;              // not 0: the next cycle's first word is there
     for (;;) {
 #if CIA_BUS_TRACE
-        const bool waited = pio->fstat & EMPTY_CYCLE;
+        const bool waited = !level && (pio->fstat & EMPTY_CYCLE);
 #endif
-        while (pio->fstat & EMPTY_CYCLE) {
+        if (!level) {
+            while (pio->fstat & EMPTY_CYCLE) {
+            }
         }
         uint32_t s = pio->rxf[SM_CYCLE];
 #if CIA_BUS_TRACE
@@ -858,7 +899,9 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                                       : write_other(s, edges);
             if (chg & CIA_CORE_SERIAL) {
                 if (__builtin_expect(chg & CIA_CORE_SERIAL_DIR, 0)) {
-                    show_serial(k.sr_out, cia_core_serial_drives(&k));
+                    if (L.serial_drives != cia_core_serial_drives(&k)) {
+                        show_serial(k.sr_out, cia_core_serial_drives(&k));  // after write_again()
+                    }
                     prev |= cia_pass_own_cnt(&k);
                     chg &= ~(CIA_CORE_SERIAL | CIA_CORE_SERIAL_DIR);
                 } else {
@@ -895,12 +938,11 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             if (chg & CIA_CORE_SERIAL) {
                 show_serial_now();
             }
-        }
-        // The port lines before the image: a pass in time has clocks to
-        // spare for both, and a late one mostly follows a write, after which
-        // no read comes for three cycles.
-        if (levels_chg) {
-            set_outputs();
+            // PB6 and PB7, before the image: they can be high for one cycle
+            // only, and after a write to CRA or CRB this pass starts late.
+            if (levels_chg) {
+                set_outputs();
+            }
         }
         // No image after a write, for the same reason: the next pass has it.
         if (!write && !NEXT_OVER(pio)) {
@@ -976,8 +1018,10 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
         count_pass(t_start, t_ready, waited);
 #endif
         L.passes++;
-        const bool ahead = pio->fstat & EMPTY_CYCLE;
-        if (!ahead && NEXT_OVER(pio)) {
+        // One look at the FIFO for all that follows, and for the start of the
+        // next pass: a late one has no time for more.
+        level = pio->flevel & LEVEL_CYCLE;
+        if (level & LEVEL_OVER) {
             L.lagging++;
             // Samples lost? Then a cycle's first word may have been taken for
             // its second one, and that would go on for all cycles after it.
@@ -994,13 +1038,18 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
                 pio->fdebug = STALL_CYCLE;
                 cia_bus_stats.overruns++;
                 resync();
+                level = 0;
             }
         }
         // While PHI2 is low the next pass is at least 40 clocks away: time
         // for the copy that write_early() may need.
-        if (ahead && !(sio_hw->gpio_in & (1u << CIA_GPIO_PHI2))) {
-            cia_core_save(&L.before, &k, cia);
-            L.before_pass = L.passes;
+        if (!level && !(sio_hw->gpio_in & (1u << CIA_GPIO_PHI2))) {
+            if (__builtin_expect(!cia->tod_next_ok, 0)) {
+                cia_core_tod_prepare(cia);  // the copy again after the next pass
+            } else {
+                cia_core_save(&L.before, &k, cia);
+                L.before_pass = L.passes;
+            }
         }
     }
 }
