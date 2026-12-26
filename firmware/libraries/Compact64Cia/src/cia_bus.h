@@ -80,7 +80,10 @@ typedef struct {
     // drives it. in, in_hi: GPIO0 to GPIO31 and GPIO32 to GPIO47, masked with
     // in_mask and in_mask_hi. levels: as for outputs(). Called when in or
     // in_hi change, after refresh(), and when one of the levels that
-    // refresh() named changes: the result must depend on nothing else.
+    // refresh() named changes: the result must depend on nothing else. PB6 and
+    // PB7 are always given as high: the loop takes away itself what they pull
+    // low (#291). For that it also calls pins() with all pins high and either
+    // or both of them low, so levels may only add lows, each on its own.
     uint32_t (*pins)(uint32_t in, uint32_t in_hi, uint32_t levels);
     // Or 0: what the loop calls instead of pins() while refresh() names
     // levels, so that pins() itself can leave them out.
@@ -91,6 +94,12 @@ typedef struct {
     // that changed (after a reset or refresh(), all). Called only when they
     // did, before the ready flag.
     void (*outputs)(uint32_t levels, uint32_t changed);
+    // Or 0. What outputs() writes for these levels, to gpio_oe_clr,
+    // gpio_oe_set, gpio_hi_oe_clr and gpio_hi_oe_set. While refresh() names
+    // PB6 or PB7, the loop asks for their four levels in passes with time to
+    // spare, and then writes them itself when only the timers change them:
+    // outputs() takes too long for that (#291). About 80 clocks at most.
+    void (*lines)(uint32_t levels, uint32_t oe[4]);
     // Or 0. Core 1, between passes: takes up what core 0 changed for pins()
     // and outputs() (cia_bus_board_changed()), and returns the port output
     // levels (bits as for pins()) that pins_levels() depends on from now on,
