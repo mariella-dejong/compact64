@@ -208,19 +208,9 @@ void ex_engine_set_cia(bool on) {
     cia_mode = on;
 }
 
-void ex_engine_init(void) {
-    pio_set_gpio_base(P1, 16);
-
-    off_w24 = pio_add_program(P0, &wave24_program);
-    off_d8 = pio_add_program(P0, &data8_program);
-    off_s0 = pio_add_program(P0, &sample16_program);
-    off_w16 = pio_add_program(P1, &wave16_program);
-    off_w16od = pio_add_program(P1, &wave16od_program);
-    off_s1 = pio_add_program(P1, &sample16_program);
-    off_s1_cia = pio_add_program(P1, &sample32_program);
-    pio_claim_sm_mask(P0, MASK_P0);
-    pio_claim_sm_mask(P1, MASK_P1);
-
+// The bus pins to the engine's state machines, as ex_engine_init() set
+// them up (every other pin an input).
+static void attach_pins(void) {
     for (uint g = 0; g < 48; g++) {
         const uint64_t bit = 1ull << g;
         if ((W0_PINS | D_PINS) & bit) {
@@ -235,6 +225,40 @@ void ex_engine_init(void) {
         gpio_set_slew_rate(g, GPIO_SLEW_RATE_FAST);
         gpio_set_drive_strength(g, GPIO_DRIVE_STRENGTH_8MA);
     }
+}
+
+void ex_engine_release(void) {
+    stop_all();
+    ex_set_dyn(0, 0, 0);
+    cia_mode = false;  // and with it all commands of CIA mode only
+    if (mark_on) {
+        ex_set_mark(false);
+    }
+    for (uint g = 0; g < 48; g++) {
+        gpio_init(g);
+        gpio_disable_pulls(g);
+    }
+}
+
+void ex_engine_attach(bool cia) {
+    attach_pins();
+    ex_engine_set_cia(cia);
+}
+
+void ex_engine_init(void) {
+    pio_set_gpio_base(P1, 16);
+
+    off_w24 = pio_add_program(P0, &wave24_program);
+    off_d8 = pio_add_program(P0, &data8_program);
+    off_s0 = pio_add_program(P0, &sample16_program);
+    off_w16 = pio_add_program(P1, &wave16_program);
+    off_w16od = pio_add_program(P1, &wave16od_program);
+    off_s1 = pio_add_program(P1, &sample16_program);
+    off_s1_cia = pio_add_program(P1, &sample32_program);
+    pio_claim_sm_mask(P0, MASK_P0);
+    pio_claim_sm_mask(P1, MASK_P1);
+
+    attach_pins();
 
     pio_sm_config c;
     c = wave24_program_get_default_config(off_w24);
