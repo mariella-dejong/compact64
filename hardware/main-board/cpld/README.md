@@ -315,8 +315,16 @@ pipeline pins the release, `2026-12-21`, with its SHA-256.
   exhaustively, and fails if the timing report or the glitches differ from
   the committed `ice40/timing.txt` and `ice40/glitches.txt`. It publishes the tested file as the artifact
   `u301-configuration` (`u301-<build>.bin`, with `timing.txt`,
-  `BUILD_INFO.txt` and `SHA256SUMS`). The supervisor firmware (#86) will
-  take `u301.bin` from that job and embed it, for example as a C array.
+  `BUILD_INFO.txt` and `SHA256SUMS`).
+- **Firmware:** the firmware job of the same pipeline waits for the `cpld`
+  job, downloads `u301-configuration` and embeds its `u301.bin` as a C array
+  (`firmware/u301_image.py`, which writes `u301_image.h` into the build
+  folder, never into the repository). A local firmware build takes the file
+  from `U301_BIN` or runs `ice40/build.sh` itself when the OSS CAD Suite is
+  there. The loader is the `Compact64Ice40` library in
+  `firmware/libraries/`, see
+  [Loading U301](../../../firmware/README.md#loading-u301); the bench
+  sketch `firmware/bench/ice40-loader` tries it on the test board (#225).
 - **`timing.txt` stays in the repository:** it is text, so a pull request
   shows how a change moves the delays, and as the pipeline compares it, a
   change to the sources or the tools without a new `timing.txt` fails.
@@ -339,8 +347,15 @@ pipeline pins the release, `2026-12-21`, with its SHA-256.
 
 The iCE40 has no USERCODE. Because it loses its configuration at every
 power-down, the supervisor always loads the `u301.bin` it carries, so it
-does not need to compare versions before it programs. To know that the
-load worked:
+does not need to compare versions before it programs.
+
+- **Build ID:** the firmware build embeds the SHA-256 of `u301.bin` with
+  it; its first 16 hex digits are the build ID that the firmware reports
+  (`U301_BUILD_ID` in the generated `u301_image.h`), with the file's origin
+  (pipeline build number, or local build and commit). As the build is
+  reproducible, the ID names the design and the tools.
+
+To know that the load worked:
 
 - **`CDONE`:** goes high only after a complete configuration; the iCE40
   checks the file's CRC while it loads. The supervisor reads it on `PLA_CDONE`.

@@ -14,8 +14,11 @@ contains the Pico SDK.
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
+| `libraries/Compact64Ice40/` | Loads an iCE40's configuration over slave SPI: the supervisor's loader for U301 (#86), see [Loading U301](#loading-u301) |
+| `bench/ice40-loader/` | Bench sketch that loads `u301.bin` into the iCE40 test board (#225) with that library, see [bench/README.md](bench/README.md#ice40-loader) |
 | `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
+| `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
 The host side of the bench test is in [`tools/bench`](../tools/bench).
@@ -41,6 +44,7 @@ BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 firmware/build.sh clocksynth                # the clock synthesizer example
 FREQ=300 firmware/build.sh u1401-board     # U1401's board build, stub ROM images
+BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
 ```
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
@@ -60,10 +64,52 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia`, `libraries/Compact64Clock` and
-`libraries/Compact64Keys` into the `libraries` folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock`,
+`libraries/Compact64Keys` and `libraries/Compact64Ice40` into the
+`libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
-flash; then the CPU speed above, and open the sketch.
+flash; then the CPU speed above, and open the sketch. `ice40-loader` needs
+the generated `u301_image.h`, so build it with `build.sh`.
+
+## Loading U301
+
+U301, the iCE40HX1K that replaces the PLA, keeps its configuration in SRAM,
+so the supervisor loads it at every power-up (#86), before it lets the other
+controllers run. The loader is the `Compact64Ice40` library
+(`libraries/Compact64Ice40/src/ice40_load.h`): Lattice's slave SPI sequence
+(FPGA-TN-02001, FPGA-DS-02029) on SPI1 with DMA, 18.75 MHz by default, about
+15 ms for the 32,220 bytes, with a status, timing and retries. The header
+describes the sequence and where each wait comes from, and
+[`tools/ice40`](../tools/ice40/README.md) tests it on the host against a
+model of the iCE40's configuration port. The supervisor firmware itself does
+not exist yet; until then the bench sketch `bench/ice40-loader` uses the
+library.
+
+**Where `u301.bin` comes from.** It is not in the repository
+([Configuration file](../hardware/main-board/cpld/README.md#configuration-file)).
+`build.sh` runs `u301_image.py` for the sketches that need it, which writes
+`u301_image.h` into the build's output folder (for example
+`build/weact/ice40-loader/u301/`), from:
+
+1. `U301_BIN`, the path of a `u301.bin`, for example the `u301-<build>.bin`
+   of the pipeline's `u301-configuration` artifact. The pipeline does this.
+2. Otherwise a build with `hardware/main-board/cpld/ice40/build.sh`, with
+   the OSS CAD Suite in `OSS_CAD_SUITE` or on the `PATH`. A different
+   release than the pipeline's may give a different file; the script then
+   says that the timing report differs from the committed `timing.txt`.
+
+```sh
+OSS_CAD_SUITE=/path/to/oss-cad-suite BOARD=weact firmware/build.sh ice40-loader
+U301_BIN=~/Downloads/u301-configuration/u301-20261223.1.bin BOARD=weact firmware/build.sh ice40-loader
+```
+
+**Build ID.** The iCE40 has no USERCODE, and the supervisor does not ask U301
+what it runs: it always loads what it carries. The header gives the
+firmware `U301_IMAGE_SIZE`, `U301_IMAGE_SHA256`, `U301_BUILD_ID` (the
+first 16 hex digits of the SHA-256) and `U301_IMAGE_ORIGIN` (the pipeline
+build, or a local build with the tool versions and the commit of
+`hardware/main-board/cpld`). The build is reproducible, so the same sources
+and tools give the same ID.
 
 The PIO programs are in `u1401/bus.pio`, `bench/exerciser/exerciser.pio`,
 `libraries/Compact64Cia/src/cia_bus.pio` and `cia/cia_bank.pio`; the Arduino
@@ -280,14 +326,16 @@ fails instead. It:
   an agent without `make` or `cc` fails the build;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
   300 MHz, the exerciser at 250 MHz, the clock synthesizer example
-  (`clocksynth`, not published) at 150 MHz and the example of `Compact64Keys`
-  (`keymap`, not published), each for the RP2354B board and the WeAct board,
-  with `CLEAN=1 build.sh`, and fails on any compiler warning;
-- publishes three pipeline artifacts, `u1401-firmware`, `cia-firmware` and
-  `exerciser-firmware`: the `.uf2` and `.elf` files named after the board,
-  the clock and the build number (for example
-  `u1401-weact-300mhz-20261125.1.uf2`), a `BUILD_INFO.txt` with the commit,
-  and `SHA256SUMS`.
+  (`clocksynth`, not published), the example of `Compact64Keys`
+  (`keymap`, not published) and the iCE40 loader at 150 MHz, each for the
+  RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
+  compiler warning;
+- publishes four pipeline artifacts, `u1401-firmware`, `cia-firmware`,
+  `exerciser-firmware` and `ice40-loader-firmware`: the `.uf2` and `.elf`
+  files named after the board, the clock and the build number (for example
+  `u1401-weact-300mhz-20261125.1.uf2`), a `BUILD_INFO.txt` with the commit
+  (and, for the loader, the build ID of the embedded `u301.bin`), and
+  `SHA256SUMS`.
 
 A second job, `cpld`, which also runs on changes to
 `hardware/main-board/cpld/`, builds U301's configuration file `u301.bin`
@@ -296,6 +344,9 @@ A second job, `cpld`, which also runs on changes to
 differs from the committed `timing.txt`, and publishes the tested file as
 the artifact `u301-configuration`, see
 [Configuration file](../hardware/main-board/cpld/README.md#configuration-file).
+The firmware job waits for it, downloads that artifact, checks it against
+its `SHA256SUMS` and embeds it (`U301_BIN`), so the firmware only carries a
+tested `u301.bin`, and fails when the `cpld` job fails.
 It downloads the release once per agent (about 690 MB, checked against its
 SHA-256) and keeps it in the agent's tools directory.
 
