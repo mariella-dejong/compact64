@@ -10,7 +10,7 @@
 #                                       /dev/ttyACM0
 #
 # <sketch> is u1401, u1401-board, exerciser, cia1, cia2, clocksynth,
-# keymap, ice40-loader, sdcard or instrument.
+# keymap, ice40-loader, sdcard, supervisor or instrument.
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
 # U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
@@ -94,6 +94,11 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         unit=${1#cia}
         ;;
+    supervisor)
+        # The supervisor U1301 (#46, #48).
+        sketch=$here/supervisor
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     instrument)
         # Bench instrument (#254): 300 MHz for the sampler's 300 MS/s.
         sketch=$here/bench/instrument
@@ -121,7 +126,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|instrument [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|supervisor|instrument [port]" >&2
         exit 2
         ;;
 esac
