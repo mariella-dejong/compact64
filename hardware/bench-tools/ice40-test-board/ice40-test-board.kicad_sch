@@ -7780,6 +7780,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "4.7uF 16V X5R"
+			(at 295.91 77.47 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "024fad14-fa7b-5aab-a6b7-f2f2295aed2e")
 		)
@@ -7860,6 +7871,17 @@
 			)
 		)
 		(property "LCSC Part #" "C2894897"
+			(at 255.27 85.09 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "HC-TYPE-C-16P-01A"
 			(at 255.27 85.09 0)
 			(hide yes)
 			(show_name no)
@@ -7955,7 +7977,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned"
 			(at 172.72 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -7988,7 +8010,18 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C53207342"
+		(property "LCSC Part #" "C492427"
+			(at 172.72 55.88 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ254V-12-20P"
 			(at 172.72 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -8299,6 +8332,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "1k"
+			(at 389.89 106.68 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "11d54a8f-46ee-5b5a-ad3c-55bbbec8663b")
 		)
@@ -8390,6 +8434,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "TLV75512PDRVR"
+			(at 328.93 114.3 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "83c79208-dc6a-5c45-afae-abee88b516a1")
 		)
@@ -8451,7 +8506,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned"
 			(at 68.58 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -8484,7 +8539,18 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C53207342"
+		(property "LCSC Part #" "C492427"
+			(at 68.58 93.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ254V-12-20P"
 			(at 68.58 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -8714,6 +8780,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "1uF 25V X5R"
+			(at 344.17 119.38 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "bd0b3333-92c5-5b5a-b8ca-21ac3e0899fc")
 		)
@@ -8796,6 +8873,17 @@
 			)
 		)
 		(property "LCSC Part #" "C52923"
+			(at 306.07 106.68 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "1uF 25V X5R"
 			(at 306.07 106.68 0)
 			(hide yes)
 			(show_name no)
@@ -8929,7 +9017,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned"
 			(at 68.58 149.86 0)
 			(hide yes)
 			(show_name no)
@@ -8963,6 +9051,17 @@
 			)
 		)
 		(property "LCSC Part #" "C53207328"
+			(at 68.58 149.86 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*04-8.5-ZZ"
 			(at 68.58 149.86 0)
 			(hide yes)
 			(show_name no)
@@ -9037,7 +9136,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned"
 			(at 172.72 127 0)
 			(hide yes)
 			(show_name no)
@@ -9071,6 +9170,17 @@
 			)
 		)
 		(property "LCSC Part #" "C53207328"
+			(at 172.72 127 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*04-8.5-ZZ"
 			(at 172.72 127 0)
 			(hide yes)
 			(show_name no)
@@ -9530,7 +9640,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned"
 			(at 172.72 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -9563,7 +9673,18 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C53207342"
+		(property "LCSC Part #" "C492427"
+			(at 172.72 93.98 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ254V-12-20P"
 			(at 172.72 93.98 0)
 			(hide yes)
 			(show_name no)
@@ -9674,7 +9795,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned"
 			(at 172.72 149.86 0)
 			(hide yes)
 			(show_name no)
@@ -9708,6 +9829,17 @@
 			)
 		)
 		(property "LCSC Part #" "C53207328"
+			(at 172.72 149.86 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*04-8.5-ZZ"
 			(at 172.72 149.86 0)
 			(hide yes)
 			(show_name no)
@@ -10059,6 +10191,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "KT-0603R"
+			(at 389.89 114.3 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "cd01122a-ced8-531b-9628-f393044063c6")
 		)
@@ -10251,7 +10394,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned"
 			(at 68.58 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -10284,7 +10427,18 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C53207342"
+		(property "LCSC Part #" "C492427"
+			(at 68.58 55.88 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ254V-12-20P"
 			(at 68.58 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -10431,6 +10585,17 @@
 			)
 		)
 		(property "LCSC Part #" "C25905"
+			(at 290.83 88.9 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "5.1k"
 			(at 290.83 88.9 0)
 			(hide yes)
 			(show_name no)
@@ -10764,6 +10929,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "TAJB107K006RNJ"
+			(at 334.01 77.47 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "1af35087-91f9-52cd-8e09-bba4c1f3c3ff")
 		)
@@ -10887,7 +11063,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_1x03_P2.54mm_Vertical_Aligned"
 			(at 356.87 69.85 0)
 			(hide yes)
 			(show_name no)
@@ -10921,6 +11097,17 @@
 			)
 		)
 		(property "LCSC Part #" "C32713269"
+			(at 356.87 69.85 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "HX PZ2.54-1x3P ZZ"
 			(at 356.87 69.85 0)
 			(hide yes)
 			(show_name no)
@@ -10981,7 +11168,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-223-3_TabPin2"
+		(property "Footprint" "compact64:SOT-223-3_TabPin2_Aligned"
 			(at 308.61 69.85 0)
 			(hide yes)
 			(show_name no)
@@ -11015,6 +11202,17 @@
 			)
 		)
 		(property "LCSC Part #" "C6186"
+			(at 308.61 69.85 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "AMS1117-3.3"
 			(at 308.61 69.85 0)
 			(hide yes)
 			(show_name no)
@@ -11197,6 +11395,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "4.7uF 16V X5R"
+			(at 323.85 77.47 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "3a897ddf-f4cf-54f3-9660-f900099d8d62")
 		)
@@ -11316,7 +11525,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical"
+		(property "Footprint" "compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned"
 			(at 68.58 127 0)
 			(hide yes)
 			(show_name no)
@@ -11350,6 +11559,17 @@
 			)
 		)
 		(property "LCSC Part #" "C53207328"
+			(at 68.58 127 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "PZ-2.54-2*04-8.5-ZZ"
 			(at 68.58 127 0)
 			(hide yes)
 			(show_name no)
@@ -11547,6 +11767,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "5.1k"
+			(at 280.67 88.9 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "c1bac40f-2589-5157-9ccc-49c075d65226")
 		)
@@ -11639,6 +11870,17 @@
 				)
 			)
 		)
+		(property "BOM Comment" "4.7uF 16V X5R"
+			(at 377.19 106.68 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
 		(pin "1"
 			(uuid "32e7da73-c8bc-584b-a056-4ba5eccc7bdb")
 		)
@@ -11721,6 +11963,17 @@
 			)
 		)
 		(property "LCSC Part #" "C25900"
+			(at 195.58 63.5 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "BOM Comment" "4.7k"
 			(at 195.58 63.5 0)
 			(hide yes)
 			(show_name no)

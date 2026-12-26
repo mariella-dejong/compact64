@@ -59,6 +59,10 @@ typedef struct {
 } ex_run_result_t;
 
 void ex_engine_init(void);
+// U301 mode (u301.h): stops the state machines and makes every pin an
+// input; ex_engine_attach() gives the pins back for U1401 or CIA mode.
+void ex_engine_release(void);
+void ex_engine_attach(bool cia);
 // CIA mode (#182): only A0 to A3, the bench TOD pin (GPIO18), ~RESET,
 // ~FLAG, PHI2, R/~W and ~CS are outputs (plus D0 to D7 as the lists say, and
 // CNT and SP after ex_set_serial()); every other pin is an input with its pull-up, as the CIA

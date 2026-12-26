@@ -7,13 +7,14 @@ contains the Pico SDK.
 
 | Path | Contents |
 | ---- | -------- |
-| `u1401/` | RAM and ROM controller (U1401, #11). For now the bench build of #159 |
+| `u1401/` | RAM and ROM controller (U1401, #11): the bench build of #159 and the board build of #258, see [U1401 board build](#u1401-board-build) |
 | `cia/` | CIA controllers U1501 (CIA 1, #25) and U1601 (CIA 2, #68), one sketch for both. For now the bench build of #182 |
 | `bench/instrument/` | Bench instrument for the bring-up (#254): frequency counter, logic sampler and ADC recorder on a WeAct RP2350B, see [bench/instrument/README.md](bench/instrument/README.md); host side in [`tools/instrument`](../tools/instrument) |
 | `bench/exerciser/` | Bus exerciser for the bench tests of U1401 (#159) and the CIA controllers (#182), see [bench/README.md](bench/README.md) |
 | `libraries/Compact64Bus/` | Header-only library shared by the sketches: U1401's pin map and the test patterns |
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
+| `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
@@ -40,6 +41,7 @@ firmware/build.sh exerciser /dev/ttyACM0   # compile and upload
 BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 firmware/build.sh clocksynth                # the clock synthesizer example
+FREQ=300 firmware/build.sh u1401-board     # U1401's board build, stub ROM images
 BOARD=weact firmware/build.sh instrument   # the bench instrument, 300 MHz
 ```
 
@@ -79,6 +81,140 @@ $pioasm -v 1 -o c-sdk firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/l
 $pioasm -v 1 -o c-sdk firmware/cia/cia_bank.pio firmware/cia/cia_bank.pio.h
 ```
 
+## U1401 board build
+
+`firmware/build.sh u1401-board` builds U1401's firmware for the main board
+(#258), from the same sketch as the bench build (`U1401_BOARD=1`). It differs
+from the bench build in three ways.
+
+**Pins until the rails are up.** U1401 runs from `+3V3`, which is always on,
+and the supervisor lets it run while the other rails are still off (main
+board README, RAM and ROM replacement, Power and back-feeding). So D0 to D7
+and `COLORD0` to `COLORD3` stay inputs until the rails are up, and become
+inputs again when they go down. The firmware cannot see the rails, but it
+sees `~CAS` (GPIO47): the VIC-II makes it in every half cycle once it has
+`CAN+5V` and its clocks, also before a 6510 is fitted. A PWM slice counts its
+falling edges, and core 0 checks the count every millisecond
+(`u1401/gate.c`):
+
+- The drivers go on after 50 ms in a row with 800 to 2600 edges per ms. The
+  board makes about 1970 at PAL and 2045 at NTSC.
+- They go off after 2 ms in a row outside that range, for example when
+  `~CAS` stops.
+
+The supervisor (#235) holds `~RESET` for at least 100 ms after it found the
+clocks good, so the pins are driven before the 6510 starts.
+
+The serial command `gate [auto|open|closed]` shows the gate and can force it,
+for the bench. The gate does not open by itself during the exerciser's runs:
+a batch gives about 985 edges per ms, but lasts only about 0.5 ms, and
+`~CAS` stops between batches. So use `gate open` there for ordinary runs. To
+see the gate open and close by itself, it needs a continuous `~CAS`, which no
+exerciser command gives: load a small sketch on the exerciser's board that
+makes a square wave of about 985 kHz on GPIO47 with a PWM slice and leaves
+all other pins as inputs. Host tests of the gate are in
+[`tools/u1401/test`](../tools/u1401/test) (`make -C tools/u1401/test`).
+
+**ROM images.** The BASIC, KERNAL and character ROM images are embedded at
+build time from files named by `U1401_BASIC` (8 KB), `U1401_KERNAL` (8 KB) and
+`U1401_CHAR` (4 KB). `u1401/rom_image.py` checks their sizes and writes
+them as a header into the build folder, never into the repository: the
+Commodore images are not part of this project (NOTICE.md). Each one that is
+not set is replaced by a stub. The stub KERNAL changes the border colour in a
+loop (`INC $D020`) and the stub character ROM draws a box for every
+character, so that a first board shows signs of life without any ROM image.
+RAM and colour RAM start at zero. `info` reports the ROM ID (the first 16
+hex digits of the SHA-256) and which parts are stubs. Loading the images
+from the EEPROM U1403 comes later (#52, #229).
+
+```sh
+U1401_KERNAL=~/roms/bringup.bin FREQ=300 firmware/build.sh u1401-board
+```
+
+**Drive strength without USB.** The board build starts D0 to D7 and
+`COLORD0` to `COLORD3` at 12 mA with fast edges (`U1401_DRIVE_MA`,
+`U1401_DRIVE_FAST`; the bench build keeps 2 mA and slow edges). On the board
+there is no USB, so the strength can be changed over SWD in `u1401_board`, a
+structure at a fixed symbol (see the next section):
+
+| Offset | Field | |
+| ------ | ----- | - |
+| `0x00` | `magic` | `0x31343155` ("U141") |
+| `0x04` | `version` | 1 |
+| `0x08` | `drive_ma` | 2, 4, 8 or 12 |
+| `0x0C` | `drive_fast` | 1 fast edges, 0 slow |
+| `0x10` | `drive_mask` | bits 0 to 7 D0 to D7, bits 8 to 11 `COLORD0` to `COLORD3` |
+| `0x14` | `drive_seq` | increment it after writing the three fields above |
+| `0x18` | `drive_applied` | the last `drive_seq` applied (at once) |
+| `0x1C` | `gate_mode` | 0 automatic, 1 always open, 2 always closed |
+| `0x20` | `gate_open` | 1 while D and `COLORD` are driven |
+| `0x24`, `0x28` | `gate_opens`, `gate_closes` | since start |
+| `0x2C` | `cas_per_ms` | falling `~CAS` edges in the last millisecond |
+| `0x30` | `uptime_ms` | |
+| `0x34` | `rom_stub_mask` | bit 0 BASIC, 1 KERNAL, 2 character ROM: stubs |
+| `0x38` | `board_build` | 1 in the board build |
+
+The access counters are in `bus_stats` (`u1401/bus.h`). The serial commands
+of the bench build stay in the board build: on the board they are unused,
+on the bench they are the way in. `drive` goes through `u1401_board` as well.
+
+## Debug probe and OpenOCD
+
+On the main board, U1401, U1501 and U1601 have no USB. Their SWD headers
+J1401, J1504 and J1603 (#169), and the supervisor's J1305, are the way to
+load firmware and to read memory while it runs (#255).
+
+**Probe.** A Raspberry Pi Pico or Pico 2 with Raspberry Pi's `debugprobe`
+firmware (`debugprobe_on_pico.uf2` or `debugprobe_on_pico2.uf2` from its
+releases) is a CMSIS-DAP probe: GPIO2 is SWCLK and GPIO3 is SWDIO. The Pico 2
+build should also run on a spare WeAct RP2350B board, which has the same
+GPIO2 and GPIO3; this is untested. Wire it to the 1x3 header:
+
+| Header pin | Signal | Probe |
+| ---------- | ------ | ----- |
+| 1 | SWCLK | GPIO2 |
+| 2 | GND | GND |
+| 3 | SWDIO | GPIO3 |
+
+Connect GND first. The probe runs from its own USB; do not connect its
+3.3 V.
+
+**OpenOCD.** It needs RP2350 support (`target/rp2350.cfg`): Raspberry Pi's
+build of OpenOCD, for example the one the Pico SDK's tools install, or a
+newer upstream one. To flash a build and start it:
+
+```sh
+openocd -f interface/cmsis-dap.cfg -f target/rp2350.cfg -c "adapter speed 5000" \
+    -c "program firmware/build/rp2354b/u1401-board-300mhz/u1401.ino.elf verify reset exit"
+```
+
+To read a variable of the running firmware, find its address in the `.elf`
+and read it without stopping the cores (OpenOCD reads over the AHB access
+port while the cores run):
+
+```sh
+arm-none-eabi-nm firmware/build/rp2354b/u1401-board-300mhz/u1401.ino.elf | grep -E ' (u1401_board|bus_stats)$'
+openocd -f interface/cmsis-dap.cfg -f target/rp2350.cfg -c "adapter speed 5000" \
+    -c init -c "mdw 0x2000135c 15" -c exit
+```
+
+`mww` writes a word the same way, for example `drive_ma` and then
+`drive_seq` of `u1401_board`. `arm-none-eabi-nm` is in the arduino-pico
+core's `pqt-gcc` tools. The address in the example is only an example: it
+changes with every build.
+
+**Rules on the board:**
+
+- A controller only runs while its `RUN` is high, from the supervisor or from
+  its override header J1402, J1505 or J1604 (#172). With `RUN` low the probe
+  cannot reach it.
+- The supervisor's GPIOs drive the same SWD lines through R1405 and R1406
+  (and their counterparts for U1501 and U1601), for #53. While a probe is
+  connected, the supervisor must leave them as inputs. The start-up firmware
+  of #48 (PR #235) leaves them in their reset state, as inputs.
+- Program the supervisor itself through J1305 the same way, with the
+  controllers' `RUN` low or their bus pins as inputs (the start-up order).
+
 ## Clock synthesizer
 
 `libraries/Compact64Clock` is the supervisor's (U1301) driver for the clock
@@ -87,10 +223,21 @@ synthesizer Y1202 (MS5351M) at 0x60 on I2C0, GPIO40 and GPIO41 (#76, #156):
 - `c64clock_program()` writes the register set of a standard with the
   outputs disabled, in AN619's order (outputs off and powered down, PLL,
   multisynths, outputs powered up, PLL reset 0xAC), waits for the PLL to lock
-  and reads every configuration register back. `c64clock_set_outputs()`
-  enables the outputs later, once `CAN+5V` is up (#48). Errors (no answer,
-  bus held low, no lock, a register that reads back wrong) come back as a
-  code and a report with the register concerned.
+  and reads every configuration register back. Only the bits that do
+  something on the 10-pin part are compared: not the bits of CLK3 to CLK7
+  (bit 7 of 22 and 23, bits 7:6 of 24), not reserved bits (15, 28, 44, 52,
+  60, 165 to 167, 183), which the MS5351M may not keep; the masks are in
+  `tools/clock/si5351_check.py` and still need a register dump of the real
+  part (#158). `c64clock_set_outputs()` enables the outputs later, once
+  `CAN+5V` is up (#48), and reads back only the enables of CLK0 to CLK2
+  (bits 2:0 of register 3). Errors (no answer, bus held low,
+  no lock, a register that reads back wrong) come back as a code and a
+  report with the register concerned.
+- `c64clock_bus_init()` clears the bus first (nine clocks on SCL and a
+  stop), and every call does the same after a bus timeout, so that a retry
+  starts on a free bus. The bus is shared with U1401 and the CIA
+  controllers, which the supervisor resets through `RUN`, possibly in the
+  middle of a transfer.
 - PAL is the default (`C64CLOCK_STANDARD_DEFAULT`). `c64clock_parse_standard()`
   reads "PAL" or "NTSC", for a setting on the SD card.
 - `c64clock_frequencies()` gives the exact clocks of a standard, including
@@ -107,6 +254,13 @@ programs the synthesizer and takes the commands `pal`, `ntsc`, `verify`,
 `on`, `off` and `status` over USB serial. The pipeline builds it so that the
 library compiles; it has not run on hardware yet.
 
+`make -C tools/clock/test` runs host tests of the library against a model of
+the synthesizer on I2C0: both register sequences, the read-back with the bits
+a 10-pin part does not keep, a part that does not answer during its
+power-up, no lock, the lock time when reprogramming, and a slave that holds
+SDA low. The pipeline runs them too; an agent without `make` or `cc` fails
+the build.
+
 ## Continuous integration
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
@@ -122,6 +276,8 @@ fails instead. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
+- runs the host tests of the clock synthesizer library
+  (`make -C tools/clock/test`);
 - runs the host tests of the USB keyboard mapping (`make -C tools/keys/test`);
   an agent without `make` or `cc` fails the build;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
@@ -144,6 +300,15 @@ the artifact `u301-configuration`, see
 [Configuration file](../hardware/main-board/cpld/README.md#configuration-file).
 It downloads the release once per agent (about 690 MB, checked against its
 SHA-256) and keeps it in the agent's tools directory.
+
+A third job, `launcher`, builds the C64-side launcher (#97) with `ca65` and
+`ld65` from a pinned cc65 release, runs its host test
+(`firmware/launcher/test`) and publishes `launcher.prg` and the C header
+`launcher.h` for the supervisor as the artifact `launcher`, see
+[launcher/README.md](launcher/README.md#building). cc65 has no Linux
+binaries, so the job builds the two tools from the release's source archive
+(checked against its SHA-256) once per agent and keeps them in the agent's
+tools directory; this needs a C compiler and `make` on the agent.
 
 ### Setting it up in Azure DevOps
 
