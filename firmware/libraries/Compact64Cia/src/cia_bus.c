@@ -999,8 +999,12 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
         // While PHI2 is low the next pass is at least 40 clocks away: time
         // for the copy that write_early() may need.
         if (ahead && !(sio_hw->gpio_in & (1u << CIA_GPIO_PHI2))) {
-            cia_core_save(&L.before, &k, cia);
-            L.before_pass = L.passes;
+            if (__builtin_expect(!cia->tod_next_ok, 0)) {
+                cia_core_tod_prepare(cia);  // the copy again after the next pass
+            } else {
+                cia_core_save(&L.before, &k, cia);
+                L.before_pass = L.passes;
+            }
         }
     }
 }
