@@ -1,10 +1,14 @@
 # Compact 64 firmware: builds every sketch under firmware/ for both bench
 # boards and publishes the images as pipeline artifacts:
 #
-#   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
+#   u1401-firmware       U1401: the bench build at 150 and 300 MHz and the board
+#                        build (#258, with the stub ROM images) at 300 MHz,
+#                        RP2354B and WeAct; the build job also runs the board
+#                        build's host tests (tools/u1401/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
-#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
+#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz, and at
+#                        300 MHz for the U301 mode's timing in 3.3 ns steps
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -19,6 +23,10 @@
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
 #                        firmware (#86) will embed it
+#   launcher             the C64-side launcher (#97): launcher.prg and the
+#                        launcher.h that the supervisor firmware will embed,
+#                        built with a pinned cc65 and tested on the host by
+#                        the launcher job
 #
 # The timing job also checks that hardware/main-board/bus-timing.md is the
 # report of tools/timing/budget.toml (#241).
@@ -35,7 +43,7 @@
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`
 # (3.11 or later, for the timing job), `make` and a C compiler (`cc`) on
-# PATH; the host tests fail without them.
+# PATH; the host tests fail without them, and cc65 is built with them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -55,6 +63,8 @@ trigger:
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
+      # Host tests of U1401's board build.
+      - tools/u1401/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
@@ -76,6 +86,8 @@ pr:
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
+      # Host tests of U1401's board build.
+      - tools/u1401/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
@@ -102,6 +114,15 @@ variables:
     value: '2026-12-21'
   - name: OSS_CAD_SUITE_SHA256
     value: '1b4061d7cb9ee4ead1d36df36a153a7f4dbbd34a7ae9bc460a7009bb51c0bdb2'
+
+  # The cc65 release whose ca65 and ld65 build the launcher (#97). cc65
+  # publishes no Linux binaries, so the launcher job builds the two tools
+  # from this release's source archive once per agent. (The 2.19 sources
+  # still call themselves 2.18 in `ca65 --version`.)
+  - name: CC65_VERSION
+    value: '2.19'
+  - name: CC65_SHA256
+    value: '157b8051aed7f534e5093471e734e7a95e509c577324099c3c81324ed9d0de77'
 
 stages:
   - stage: Firmware
@@ -154,6 +175,7 @@ stages:
               test -x "${PIOASM}"
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
+                         firmware/bench/exerciser/u301.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
@@ -170,6 +192,24 @@ stages:
               # Frequencies table of the main board README (#156, #227).
               python3 tools/clock/si5351_check.py --quiet --check
             displayName: Check the generated clock synthesizer header
+
+          - bash: |
+              set -euo pipefail
+              # U1401's board build: the driver gate and the ROM image script.
+              make -C tools/u1401/test
+              make -C tools/u1401/test clean
+            displayName: Test U1401's board build on the host
+
+          - bash: |
+              set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
+              fi
+              # The clock synthesizer library against a model of the
+              # synthesizer (#156); a second.
+              make -C tools/clock/test
+            displayName: Test the clock synthesizer library on the host
 
           - bash: |
               set -euo pipefail
@@ -190,9 +230,10 @@ stages:
               # build.sh target:board:clock in MHz (empty: the sketch's own)[:DEFS,
               # comma separated: a tuning build, compiled only, into a -tune folder]
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
+                      u1401-board:rp2354b:300 u1401-board:weact:300
                       u1401:weact:300:BUS_BANK_SOURCE=1
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
-                      exerciser:rp2354b: exerciser:weact:
+                      exerciser:rp2354b: exerciser:weact: exerciser:rp2354b:300 exerciser:weact:300
                       clocksynth:rp2354b: clocksynth:weact:
                       sdcard:rp2354b: sdcard:weact:
                       keymap:rp2354b: keymap:weact:)
@@ -218,12 +259,16 @@ stages:
                       rp2354b/u1401-300mhz:u1401:u1401-firmware:u1401-rp2354b-300mhz
                       weact/u1401:u1401:u1401-firmware:u1401-weact-150mhz
                       weact/u1401-300mhz:u1401:u1401-firmware:u1401-weact-300mhz
+                      rp2354b/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-rp2354b-300mhz
+                      weact/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-weact-300mhz
                       rp2354b/cia1-300mhz:cia:cia-firmware:cia1-rp2354b-300mhz
                       weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
                       weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
-                      weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz)
+                      weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
+                      rp2354b/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-rp2354b-300mhz
+                      weact/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-weact-300mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
@@ -369,5 +414,85 @@ stages:
 
           - bash: |
               rm -rf "$(Build.ArtifactStagingDirectory)/u301-configuration" "$(Agent.TempDirectory)/u301"
+            displayName: Clean up build folders
+            condition: always()
+
+      - job: launcher
+        displayName: Build and test the launcher
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+              DEST="$(Agent.ToolsDirectory)/cc65/${CC65_VERSION}"
+              if [ -x "${DEST}/bin/ca65" ] && [ -x "${DEST}/bin/ld65" ]; then
+                echo "cc65 ${CC65_VERSION} already installed in ${DEST}"
+              else
+                TMP="$(Agent.TempDirectory)/cc65-${CC65_VERSION}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}/x"
+                TGZ="${TMP}/cc65-${CC65_VERSION}.tar.gz"
+                echo "Downloading cc65 ${CC65_VERSION}"
+                curl -fsSL --retry 3 -o "${TGZ}" \
+                  "https://github.com/cc65/cc65/archive/refs/tags/V${CC65_VERSION}.tar.gz"
+                echo "${CC65_SHA256}  ${TGZ}" | sha256sum -c -
+                tar -xzf "${TGZ}" -C "${TMP}/x"
+                SRC="${TMP}/x/cc65-${CC65_VERSION}"
+                make -C "${SRC}/src" -j"$(nproc)" ca65 ld65
+                mkdir -p "${TMP}/install/bin"
+                cp "${SRC}/bin/ca65" "${SRC}/bin/ld65" "${TMP}/install/bin/"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/install" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              "${DEST}/bin/ca65" --version
+              echo "##vso[task.setvariable variable=CC65]${DEST}"
+            displayName: Install cc65 $(CC65_VERSION)
+
+          - bash: |
+              set -euo pipefail
+              make -C firmware/launcher/test
+            displayName: Build the launcher and test it
+            env:
+              CC65: $(CC65)
+
+          - bash: |
+              set -euo pipefail
+              V="$(Build.BuildNumber)"
+              B=firmware/launcher/test/build
+              D="$(Build.ArtifactStagingDirectory)/launcher"
+              rm -rf "${D}"
+              mkdir -p "${D}"
+              for f in launcher.prg launcher.bin launcher.h launcher.map; do
+                cp "${B}/${f}" "${D}/${f%.*}-${V}.${f##*.}"
+              done
+              cd "${D}"
+              {
+                echo "Compact 64 launcher ${V}"
+                echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
+                echo "cc65 ${CC65_VERSION}"
+                echo
+                echo "The C64-side launcher (#97): launcher.prg loads and starts at \$C000"
+                echo "(SYS 49152); launcher.h has the same program for the supervisor"
+                echo "firmware, and the mailbox layout. See firmware/launcher/README.md."
+              } > BUILD_INFO.txt
+              sha256sum ./* > SHA256SUMS
+              ls -la
+            displayName: Collect the launcher
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish launcher
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/launcher'
+              artifact: launcher
+              publishLocation: pipeline
+
+          - bash: |
+              rm -rf "$(Build.ArtifactStagingDirectory)/launcher" firmware/launcher/test/build
             displayName: Clean up build folders
             condition: always()
