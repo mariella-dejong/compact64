@@ -11,7 +11,10 @@
 //   - a slow firmware fails, and the sample point sweep finds its latency;
 //   - the release check sees a firmware that lets go of D0 to D7 too late;
 //   - with a firmware that never drives D, every read sees the precharge;
-//   - the trace adds samples without moving the checked ones.
+//   - the trace adds samples without moving the checked ones;
+//   - with bank_writes, a firmware that takes the bank from the pins and one
+//     that takes it from the writes to CIA 2 both pass, and agree; with the
+//     pins held low (bank_writes 2) only the second one passes.
 //
 // Build and run: make -C tools/bench/sim
 
@@ -38,6 +41,7 @@ uint32_t ex_rx1[EX_S_WORDS];
 static const uint32_t sys_hz = 250000000u;
 static uint32_t latency = 2;  // DUT latency in exerciser clocks
 static bool dut_silent;       // the DUT never drives D0 to D7
+static bool dut_bank_writes;  // the DUT takes the VIC-II bank from the writes to CIA 2, not the pins
 
 uint32_t ex_sys_hz(void) {
     return sys_hz;
@@ -68,9 +72,11 @@ static uint8_t dut_ram[C64_RAM_SIZE], dut_color[C64_COLOR_SIZE], dut_rom[C64_ROM
 #define BIT(v, g) (((v) >> (g)) & 1u)
 
 typedef struct {
-    bool wpend, cpend;
-    uint16_t waddr, caddr;
-    uint8_t wdata, cdata;
+    bool wpend, cpend, iopend;
+    uint16_t waddr, caddr, ioaddr;
+    uint8_t wdata, cdata, iodata;
+    uint8_t pra, ddra;         // CIA 2 port A, from the writes
+    uint32_t io_writes, mismatch;  // writes to it; pins that did not show the bank before one
 } dut_state_t;
 
 // One clock of the U1401 model: inputs as seen `latency` clocks ago.
@@ -90,12 +96,36 @@ static void dut_step(uint64_t in, uint8_t dbus, dut_state_t *s, uint8_t *oe, uin
         dut_color[s->caddr] = s->cdata & 0x0Fu;
         s->cpend = false;
     }
+    // A write without a select until PHI2 falls goes to I/O; at $DDx0 and
+    // $DDx2 to CIA 2's PRA and DDRA (as U1401's io_write()).
+    const bool none = !casram && !coloram && !basic && !kernal && !charom;
+    const uint32_t pa = (s->pra | ~s->ddra) & 3u;  // PA0, PA1: an input reads high
+    if (s->iopend && !phi2) {
+        if ((s->ioaddr & 0xFF0Du) == 0xDD00u) {
+            s->mismatch += (BIT(in, C64_GPIO_VA14N) | (BIT(in, C64_GPIO_VA15N) << 1)) != pa;
+            s->io_writes++;
+            if (s->ioaddr & 2u) {
+                s->ddra = s->iodata;
+            } else {
+                s->pra = s->iodata;
+            }
+        }
+        s->iopend = false;
+    } else if (s->iopend && !(aec && !rw && none)) {
+        s->iopend = false;  // a select: RAM or colour RAM
+    }
+    if (aec && phi2 && !rw && none) {
+        s->iopend = true;
+        s->ioaddr = (uint16_t)a;
+        s->iodata = dbus;
+    }
 
     if (!aec) {
         *colord = dut_color[a & 0x3FFu];
         if (casram) {
+            const uint32_t pins = dut_bank_writes ? pa : BIT(in, C64_GPIO_VA14N) | (BIT(in, C64_GPIO_VA15N) << 1);
             const uint32_t va = (a & 0x0FFFu) | (BIT(in, C64_GPIO_VA4) << 12) | (BIT(in, C64_GPIO_VA5) << 13) |
-                                ((BIT(in, C64_GPIO_VA14N) ^ 1u) << 14) | ((BIT(in, C64_GPIO_VA15N) ^ 1u) << 15);
+                                ((3u - pins) << 14);
             *val = dut_ram[va];
             *oe = 0xFF;
         } else if (charom) {
@@ -380,6 +410,37 @@ int main(void) {
                "checks as without the trace");
         expect(ex_trace_n > 250 && ordered && checked, "entries in time order, with the checked samples");
     }
+
+    // 8. Bank switches as writes to CIA 2 (bank_writes, #241): the DUT that
+    // takes the bank from the pins and the one that takes it from the
+    // writes both pass while the pins follow (1), and the writes agree with
+    // the pins; with the pins held low (2) only the second one passes.
+    ex_params.bank_switch = 20;
+    for (int mode = 1; mode <= 2; mode++) {
+        ex_params.bank_writes = mode;
+        for (int from_writes = 0; from_writes <= 1; from_writes++) {
+            reset_all();
+            latency = 2;
+            dut_bank_writes = from_writes;
+            const ex_stats_t st = run(8, 8);
+            char title[96];
+            snprintf(title, sizeof(title), "bank_writes %d, DUT bank from the %s", mode, from_writes ? "writes" : "pins");
+            print_stats(title, &st);
+            printf("    port A writes %u, mismatches with the pins %u\n", dut.io_writes, dut.mismatch);
+            const bool vic_ok = st.err[CK_VIC_RAM] == 0 && st.n[CK_VIC_RAM] > 1000;
+            if (mode == 1) {
+                expect(st.errors == 0 && vic_ok && dut.io_writes > 300 && dut.mismatch == 0,
+                       "passes, and the writes agree with the pins");
+            } else if (from_writes) {
+                expect(st.errors == 0 && vic_ok, "passes with the pins held low");
+            } else {
+                expect(st.err[CK_VIC_RAM] > 0, "VIC-II reads fail with the pins held low");
+            }
+        }
+    }
+    ex_params.bank_switch = 0;
+    ex_params.bank_writes = 0;
+    dut_bank_writes = false;
 
     printf("%s (%d failed)\n", failures ? "FAILED" : "all passed", failures);
     return failures ? 1 : 0;

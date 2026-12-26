@@ -127,11 +127,22 @@ The answer takes 688 bytes, `$CC00` to `$CEAF`.
   `RSP_TEXT`; the launcher keeps its page and shows the text on the status
   line. Examples: no card, the card is with a PC (#96), a read error, a
   file that cannot be loaded.
-- **Stale answers:** at start the launcher takes its first sequence number
-  from `RSP_SEQ`, so an answer left in RAM from an earlier run never
-  matches its first request.
+- **Stale answers:** the first sequence number of a run differs from both
+  `RSP_SEQ` and `REQ_SEQ`. So an answer left in RAM from an earlier run
+  never matches the first request, and the supervisor sees the request as a
+  change, also when the user starts the launcher again with `SYS 49152`.
 - **Timeout:** if no answer comes within 5 s, the launcher shows
-  `NO ANSWER - F1 TRIES AGAIN` and takes keys again.
+  `NO ANSWER - F1 TRIES AGAIN`. Until the answer comes it takes only F1 and
+  RUN/STOP, because the page in the mailbox may change at any time. A late
+  answer is shown when it comes.
+- **The end:** the launcher clears `REQ_MAGIC` a few dozen cycles after it
+  writes `QUIT`, so a supervisor that polls will usually miss `QUIT`. The
+  missing magic is the signal that the launcher has ended. `QUIT` is only a
+  hint.
+- **After `RUN` and `LOAD`:** the magic and the last request stay in RAM,
+  also through a reset of the C64. The supervisor has to stop serving the
+  mailbox once it accepts one of them, and has to clear old contents before
+  it starts the launcher.
 - **Paging:** the launcher asks for `RSP_FIRST + RSP_COUNT` for the next
   page and `RSP_FIRST - 20` (at least 0) for the previous one, and stops at
   `RSP_TOTAL`. A `LIST` past the end may be answered with the last page.
@@ -182,6 +193,9 @@ It checks:
   timeout at PAL and NTSC clock rates, F1;
 - that a page whose sequence number has not arrived is not shown, and that
   a stale answer from an earlier run is ignored;
+- an answer that comes after the timeout: no key uses the page before it,
+  and it is then shown as a whole;
+- a second start with `SYS 49152` after RUN/STOP;
 - RUN/STOP from the key loop and while waiting: the `QUIT` request, the
   magic cleared, the return to the caller with the stack as it was;
 - a screen moved to `$0800`, and that the program writes nowhere except the

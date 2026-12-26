@@ -1,14 +1,22 @@
 # Compact 64 firmware: builds every sketch under firmware/ for both bench
 # boards and publishes the images as pipeline artifacts:
 #
-#   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
+#   u1401-firmware       U1401: the bench build at 150 and 300 MHz and the board
+#                        build (#258, with the stub ROM images) at 300 MHz,
+#                        RP2354B and WeAct; the build job also runs the board
+#                        build's host tests (tools/u1401/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
-#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
+#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz, and at
+#                        300 MHz for the U301 mode's timing in 3.3 ns steps
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
 #                        generated register header matches the README
+#   (not published)      the example of the USB keyboard mapping library
+#                        Compact64Keys (#12), built so that the library
+#                        compiles; the mapping has host tests
+#                        (tools/keys/test)
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job; the supervisor
@@ -22,6 +30,9 @@
 #                        build; built and tested by the launcher job with the
 #                        same cc65
 #
+# The timing job also checks that hardware/main-board/bus-timing.md is the
+# report of tools/timing/budget.toml (#241).
+#
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
 #
@@ -32,9 +43,9 @@
 # enforce that. The condition on the stage below only catches a setting that
 # was turned on by mistake.
 #
-# Requires agents on pool `linux-x64` with `arduino-cli`, `curl` and
-# `python3` on PATH, and a C compiler (`cc`) and `make` for the host tests
-# and for building cc65.
+# Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`
+# (3.11 or later, for the timing job), `make` and a C compiler (`cc`) on
+# PATH; the host tests fail without them, and cc65 is built with them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -51,6 +62,13 @@ trigger:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # The bus timing budget and its report (the timing job).
+      - tools/timing/**
+      - hardware/main-board/bus-timing.md
+      # Host tests of U1401's board build.
+      - tools/u1401/**
+      # Host tests of the USB keyboard mapping (Compact64Keys).
+      - tools/keys/**
 
 pr:
   branches:
@@ -65,6 +83,13 @@ pr:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # The bus timing budget and its report (the timing job).
+      - tools/timing/**
+      - hardware/main-board/bus-timing.md
+      # Host tests of U1401's board build.
+      - tools/u1401/**
+      # Host tests of the USB keyboard mapping (Compact64Keys).
+      - tools/keys/**
 
 pool:
   name: linux-x64
@@ -143,6 +168,7 @@ stages:
               test -x "${PIOASM}"
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
+                         firmware/bench/exerciser/u301.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
@@ -162,17 +188,51 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # U1401's board build: the driver gate and the ROM image script.
+              make -C tools/u1401/test
+              make -C tools/u1401/test clean
+            displayName: Test U1401's board build on the host
+
+          - bash: |
+              set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
+              fi
+              # The clock synthesizer library against a model of the
+              # synthesizer (#156); a second.
+              make -C tools/clock/test
+            displayName: Test the clock synthesizer library on the host
+
+          - bash: |
+              set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
+              fi
+              # The USB keyboard mapping (#12): every entry of both mappings,
+              # Shift handling, staging, rollover and error reports; well
+              # under a second.
+              make -C tools/keys/test
+            displayName: Test the USB keyboard mapping on the host
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
-              # build.sh target:board:clock in MHz (empty: the sketch's own)
+              # build.sh target:board:clock in MHz (empty: the sketch's own)[:DEFS,
+              # comma separated: a tuning build, compiled only, into a -tune folder]
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
+                      u1401-board:rp2354b:300 u1401-board:weact:300
+                      u1401:weact:300:BUS_BANK_SOURCE=1
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
-                      exerciser:rp2354b: exerciser:weact:
-                      clocksynth:rp2354b: clocksynth:weact:)
+                      exerciser:rp2354b: exerciser:weact: exerciser:rp2354b:300 exerciser:weact:300
+                      clocksynth:rp2354b: clocksynth:weact:
+                      keymap:rp2354b: keymap:weact:)
               for b in "${BUILDS[@]}"; do
-                IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
-                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
-                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
+                IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
+                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
+                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" DEFS="${DEFS//,/ }" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
                 echo "##[endgroup]"
               done
               # arduino-cli doesn't fail on warnings; we do.
@@ -191,12 +251,16 @@ stages:
                       rp2354b/u1401-300mhz:u1401:u1401-firmware:u1401-rp2354b-300mhz
                       weact/u1401:u1401:u1401-firmware:u1401-weact-150mhz
                       weact/u1401-300mhz:u1401:u1401-firmware:u1401-weact-300mhz
+                      rp2354b/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-rp2354b-300mhz
+                      weact/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-weact-300mhz
                       rp2354b/cia1-300mhz:cia:cia-firmware:cia1-rp2354b-300mhz
                       weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
                       weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
-                      weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz)
+                      weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
+                      rp2354b/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-rp2354b-300mhz
+                      weact/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-weact-300mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
@@ -256,6 +320,18 @@ stages:
               echo "Removed $(OUT_DIR) and firmware/build"
             displayName: Clean up build folders
             condition: always()
+
+      - job: timing
+        displayName: Check the bus timing report
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+              python3 -B tools/timing/budget.py --check
+            displayName: Check bus-timing.md against budget.toml
 
       - job: cpld
         displayName: Check U301's design and configuration file
