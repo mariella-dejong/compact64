@@ -1,0 +1,59 @@
+; SPDX-License-Identifier: Apache-2.0
+; SPDX-FileCopyrightText: 2026 Compact 64 contributors
+;
+; U301 mode of the exerciser (u301_hw.c): one edge on one input of U301,
+; and samples of all 48 GPIOs, one per clock, after it.
+;
+; Generated header: pioasm -v 1 -o c-sdk u301.pio u301.pio.h (the Arduino
+; tools do not run pioasm; see firmware/README.md).
+;
+; A PIO block sees 32 GPIOs, so the edge and the samples take three:
+; u301_edge on PIO2 (GPIO base 0 or 16, whichever has the input) makes the
+; edge, and a u301_sample on each of its neighbours samples (PIO0 with
+; base 0: GPIO0 to GPIO31; PIO1 with base 16, for GPIO32 to GPIO47). The edge
+; program starts both with its interrupt flag 3 a few clocks before the
+; edge (`irq prev` is PIO1, `irq next` is PIO0). How many clocks the
+; samplers then are from the edge, u301_hw_sync() measures on a GPIO that
+; all three see.
+
+.pio_version 1
+
+; OUT pins: the input under test (one pin). IN base: the GPIO base, autopush
+; at 32 bits, no input synchroniser. Per trial the CPU pushes two words: the
+; level after the edge (bit 0) and the clocks to hold the level before it.
+; The edge is at clock 0; its own four samples, at clocks 1 to 4, are for
+; u301_hw_sync().
+.program u301_edge
+.wrap_target
+    pull block
+    mov y, osr              ; the level after the edge
+    mov pins, ~y            ; the level before it
+    pull block
+    mov x, osr
+settle:
+    jmp x-- settle
+    irq prev set 3          ; clock -6: PIO1's sampler
+    irq next set 3          ; clock -5: PIO0's sampler
+    nop [3]                 ; clocks -4 to -1: both run before the edge
+    mov pins, y             ; the edge: clock 0
+    in pins, 32             ; clock 1
+    in pins, 32
+    in pins, 32
+    in pins, 32             ; clock 4
+.wrap
+
+; IN base: the GPIO base, autopush at 32 bits, no input synchroniser. The
+; CPU pushes k' before the edge program's words; the four samples come k'
+; clocks later than for k' = 0.
+.program u301_sample
+.wrap_target
+    pull block
+    mov x, osr              ; k'
+    wait 1 irq 3            ; from PIO2 (and clears it)
+delay:
+    jmp x-- delay
+    in pins, 32
+    in pins, 32
+    in pins, 32
+    in pins, 32
+.wrap

@@ -1,0 +1,29 @@
+# U301: glitches that the routed design can make, by input that changes (#225).
+# Made by ice40/build.sh with glitches.py, which explains the columns. PLA_ENABLE high.
+# Delays in ns from pin to pin of U301; low and high in vectors of 2^21.
+input output low high steps first last span
+n_loram n_casram 0 0 1 9.17 29.90 20.74
+n_hiram n_casram 0 0 1 9.22 30.04 20.82
+n_charen n_casram 4096 0 1 9.17 29.07 19.89
+n_va14 n_casram 0 0 1 9.15 28.58 19.43
+a15 n_casram 61440 0 1 9.61 30.36 20.75
+a15 n_romh 0 0 1 8.58 11.37 2.80
+a14 n_casram 80896 0 1 9.66 30.36 20.69
+a14 n_romh 0 0 1 8.63 11.53 2.90
+a13 n_casram 78848 0 1 9.48 30.25 20.78
+a13 n_romh 0 0 1 8.44 11.31 2.87
+a12 n_casram 12288 0 1 10.26 30.42 20.16
+ba n_casram 0 0 1 9.20 28.63 19.43
+aec n_casram 28352 0 1 9.68 30.50 20.82
+aec n_charom 0 2048 1 9.73 13.08 3.35
+aec n_romh 0 16384 1 8.64 11.67 3.02
+aec n_coloram 0 13056 1 7.29 12.90 5.60
+r_w n_casram 0 0 1 9.12 29.59 20.47
+n_exrom n_casram 41984 0 1 9.19 29.65 20.46
+n_exrom n_roml 0 8192 1 8.75 11.35 2.60
+n_exrom n_romh 0 0 1 8.40 11.25 2.85
+n_game n_casram 38400 0 1 9.12 29.96 20.84
+n_game n_charom 0 0 1 9.20 13.06 3.86
+n_game n_romh 0 0 1 7.93 10.75 2.82
+va5 n_casram 0 0 1 9.18 29.40 20.23
+va4 n_casram 0 0 1 9.10 29.43 20.33

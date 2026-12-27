@@ -9,14 +9,24 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, exerciser, cia1, cia2, cia1-usbhost, clocksynth or keymap.
+# <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost,
+# clocksynth, keymap, ice40-loader, sdcard, supervisor or supervisor-drive
+# (the supervisor with the virtual drive, #99).
+# u1401 is U1401's bench build (#159), u1401-board its board build (#258),
+# which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
+# U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). cia1-usbhost builds CIA 1 with the USB host for the
 # keyboard (#228); it has no USB serial, so its upload needs the board in
-# its bootloader (the `bootsel` command, bench/README.md). clocksynth builds
-# the example of the Compact64Clock library, which programs the clock
+# its bootloader (the `bootsel` command, bench/README.md). clocksynth
+# builds the example of the Compact64Clock library, which programs the clock
 # synthesizer (#156). keymap builds the example of the USB keyboard mapping
 # library Compact64Keys (#12).
+# ice40-loader is the bench sketch that loads U301's configuration into an
+# iCE40 (#86); it embeds u301.bin, which u301_image.py takes from U301_BIN or
+# builds with the OSS CAD Suite (OSS_CAD_SUITE), see README.md.
+# sdcard builds the example of the Compact64Sd library, the supervisor's SD
+# card (#96).
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -24,7 +34,8 @@
 #   weact    the WeAct Studio RP2350B core board
 #
 # FREQ sets the clock of U1401 and the CIA controllers in MHz (default 150,
-# the RP2350's rating; the Arduino core offers overclocks up to 300).
+# the RP2350's rating; the Arduino core offers overclocks up to 300), and of
+# the exerciser (default 250; 300 for the U301 mode's timing).
 #
 # LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
 # (#229), for comparisons.
@@ -67,10 +78,20 @@ case ${1:-} in
             flags="-DU1401_LINK=0"
         fi
         ;;
+    u1401-board)
+        # The board build (#258): ROM images from U1401_BASIC, U1401_KERNAL
+        # and U1401_CHAR (u1401/rom_image.py; stubs for those not set), and
+        # D0 to D7 and COLORD0 to COLORD3 inputs until the rails are up.
+        sketch=$here/u1401
+        fqbn=$board,freq=${FREQ:-150}
+        flags="-DU1401_BOARD=1"
+        rom=1
+        ;;
     exerciser)
-        # 250 MHz gives the exerciser 4 ns steps.
+        # 250 MHz gives the exerciser 4 ns steps. FREQ=300 gives 3.3 ns, for
+        # the U301 mode's timing (bench/README.md).
         sketch=$here/bench/exerciser
-        fqbn=$board,freq=250
+        fqbn=$board,freq=${FREQ:-250}
         # The CIA mode's cia_cpu.c runs m6502.h, which the host tests in
         # tools/cia also use.
         flags="-I$here/../tools/cia/third_party/chips"
@@ -80,6 +101,17 @@ case ${1:-} in
         sketch=$here/cia
         fqbn=$board,freq=${FREQ:-150}
         unit=${1#cia}
+        ;;
+    supervisor)
+        # The supervisor U1301 (#46, #48).
+        sketch=$here/supervisor
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
+    supervisor-drive)
+        # The supervisor with the virtual drive on the serial bus (#99).
+        sketch=$here/supervisor
+        fqbn=$board,freq=${FREQ:-150}
+        flags="-DSV_DRIVE=1"
         ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.
@@ -96,13 +128,24 @@ case ${1:-} in
         # TinyUSB's panics must not stop the controller (cia/usb_host.cpp).
         ldflags="-Wl,--wrap=panic -Wl,--wrap=__assert_func"
         ;;
+    ice40-loader)
+        # Bench loader for U301's iCE40 (#86), with u301.bin embedded.
+        sketch=$here/bench/ice40-loader
+        fqbn=$board,freq=${FREQ:-150}
+        u301=1
+        ;;
+    sdcard)
+        # Example of the SD card library (#96).
+        sketch=$here/libraries/Compact64Sd/examples/sdcard
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     keymap)
         # The example of Compact64Keys (#12): keyboard reports over serial.
         sketch=$here/libraries/Compact64Keys/examples/keymap
         fqbn=$board,freq=${FREQ:-150}
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|supervisor|supervisor-drive [port]" >&2
         exit 2
         ;;
 esac
@@ -112,6 +155,9 @@ if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
     out=$out-nolink
 fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
+    out=$out-${FREQ}mhz
+fi
+if [ "$1" = exerciser ] && [ "${FREQ:-250}" != 250 ]; then
     out=$out-${FREQ}mhz
 fi
 extra=()
@@ -127,6 +173,18 @@ if [ -n "${unit:-}" ]; then
             flags="$flags -DCIA_WATCH_HOOK=1"
         fi
     fi
+fi
+# u1401_rom_image.h (the board build's ROM images as a C array) goes into
+# the output folder, not into the repository.
+if [ -n "${rom:-}" ]; then
+    python3 "$here/u1401/rom_image.py" "$out/rom"
+    flags="$flags -I$out/rom"
+fi
+# u301_image.h (u301.bin as a C array) goes into the output folder, not into
+# the repository.
+if [ -n "${u301:-}" ]; then
+    python3 "$here/u301_image.py" "$out/u301"
+    flags="$flags -I$out/u301"
 fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.
@@ -170,6 +228,8 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Link" \
+    --library "$here/libraries/Compact64Ice40" \
+    --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64Keys" \
     --output-dir "$out" "$sketch"
 
