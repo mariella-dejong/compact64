@@ -19,8 +19,8 @@
 // loop stops for HW_WATCHDOG_MS. USB serial output never blocks for long
 // (hw_printf).
 //
-// The launcher service of #97 (launch.c): the reset button held for 2 s,
-// Alt + F12 on the USB keyboard (U1501's EVENTS on the link, #12), or
+// The launcher service of #97 (launch.c): the reset button released
+// after 2 to 5 s, Alt + F12 on the USB keyboard (U1501's EVENTS on the link, #12), or
 // `launch`, loads the 6502 launcher straight into the C64's RAM through
 // U1401 and serves its mailbox from the SD card.
 //
@@ -479,10 +479,11 @@ void setup() {
 void loop() {
     hw_watchdog_feed();
     sv_step(&sv);
-    // #97: the reset button held for 2 s starts the launcher; the press
-    // itself is the soft reset of #88.
+    // #97: a press of the reset button of 2 s or more starts the launcher
+    // when it is released; the press itself is the soft reset of #88. Held
+    // for 5 s it becomes a cold reset instead.
     const uint32_t now = millis();
-    launch_button(&lnch, sv_button_held(&sv), now);
+    launch_button(&lnch, sv_button_held(&sv), sv.cold || !sv_c64_on(&sv), now);
     launch_step(&lnch, now);
     launch_hw_poll(now);
     // #100: the deck reads the card and fills its ring; PLAY comes up when

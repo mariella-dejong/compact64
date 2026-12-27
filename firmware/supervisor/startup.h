@@ -238,7 +238,8 @@ void sv_step(sv_t *sv);
 void sv_watch_tick(sv_t *sv);
 
 // True while the reset button is held in `running` or during the soft reset
-// that its press gave, up to `running` again: for the 2 s hotkey (#97).
+// that its press gave, up to `running` again: for the launcher's hotkey,
+// a press of 2 to 5 s (#97).
 bool sv_button_held(const sv_t *sv);
 // True while the C64 runs or is in a soft reset, from the press to the
 // release check: PLAY of the virtual Datasette stays down (#100).

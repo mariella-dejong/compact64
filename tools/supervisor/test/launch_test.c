@@ -1099,23 +1099,54 @@ static void test_launcher(void) {
     CHECK(run_until_state(LAUNCH_IDLE, 10000), "done");
 }
 
+// Holds the button for ms, with `cancel` (a cold reset) from cancel_ms on.
+static void press(unsigned ms, unsigned cancel_ms) {
+    for (unsigned i = 0; i <= ms; i++) {
+        launch_button(&l, true, i >= cancel_ms, now);
+        if (i < ms) {
+            run_ms(1);
+        }
+    }
+}
+
 static void test_hotkey(void) {
     model_reset();
     service_reset();
-    for (unsigned i = 0; i < LAUNCH_HOTKEY_MS; i++) {
-        launch_button(&l, true, now);
-        run_ms(1);
-    }
-    CHECK(l.state == LAUNCH_IDLE && m.resets == 0, "held 1999 ms: nothing");
-    launch_button(&l, true, now);
-    CHECK(l.state == LAUNCH_RESET && m.resets == 1, "2 s: the launcher starts");
-    for (unsigned i = 0; i < 3000; i++) {
-        launch_button(&l, true, now);
+    press(LAUNCH_HOTKEY_MS - 1, 0xFFFFFFFFu);
+    launch_button(&l, false, false, now);
+    CHECK(l.state == LAUNCH_IDLE && m.resets == 0, "released after 1999 ms: nothing");
+    // Held on: nothing until the release, and then once the C64 runs again.
+    press(4999, 0xFFFFFFFFu);
+    CHECK(l.state == LAUNCH_IDLE && m.resets == 0, "held for 4999 ms: nothing yet");
+    m.running = false;  // the release check
+    launch_button(&l, false, false, now);
+    CHECK(l.state == LAUNCH_IDLE && m.resets == 0, "released: waits for `running`");
+    m.running = true;
+    launch_button(&l, false, false, now);
+    CHECK(l.state == LAUNCH_RESET && m.resets == 1, "the launcher starts");
+    for (unsigned i = 0; i < 100; i++) {
+        launch_button(&l, false, false, now);
         run_ms(1);
     }
     CHECK(m.resets == 1, "once per press");
-    launch_button(&l, false, now);
     CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+    // 2 s are enough.
+    press(LAUNCH_HOTKEY_MS, 0xFFFFFFFFu);
+    launch_button(&l, false, false, now);
+    CHECK(l.state == LAUNCH_RESET && m.resets == 2, "released after 2000 ms: the launcher starts again");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+    // Held for 5 s: a cold reset, not the launcher.
+    press(5500, 5000);
+    launch_button(&l, false, false, now);
+    CHECK(m.resets == 2, "5 s: no launcher");
+    // The C64 goes off between the release and `running`.
+    press(3000, 0xFFFFFFFFu);
+    m.running = false;
+    launch_button(&l, false, false, now);
+    launch_button(&l, false, true, now);
+    m.running = true;
+    launch_button(&l, false, false, now);
+    CHECK(m.resets == 2, "switched off: no launcher");
 }
 
 // The service with the Datasette's hooks, a tape deck and the editor model.

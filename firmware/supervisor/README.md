@@ -109,7 +109,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Button debounce | 20 ms | the level must be stable this long |
 | Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
 | Watchdog | 500 ms | more than the longest step of the main loop, one attempt at programming the clock synthesizer (about 210 ms) |
-| Cold reset | button held 5 s | long enough not to happen by accident; a release after 2 to 5 s is kept free for the launcher (#97) |
+| Cold reset | button held 5 s | long enough not to happen by accident; a release after 2 to 5 s starts the launcher (#97) |
 | RAM clearing | at most 500 ms | U1401 clears 64 KB in well under a frame; after that the reset goes on as a soft reset |
 | Restart after a power dip | 1 s after the fault, only after 10 s of running, at most 3 times | see [Power loss](#power-loss-111) |
 | ACT after activity | 100 ms | a single byte stays visible |
@@ -379,9 +379,10 @@ READY, and is logged and kept as the last error (`status`). The launcher
 is started with the program padded with zeros up to `$CF0F`, which clears
 an old answer and an old `LNCH` that an earlier run left in RAM.
 
-**Hotkey.** The reset button held for 2 s starts the launcher. The press
-itself already gave the soft reset of #88; the launcher's own reset
-follows it, 2 s after the press. On the USB keyboard (#12) the hotkey is **Alt + F12** (either
+**Hotkey.** The reset button released after 2 to 5 s starts the launcher.
+The press itself already gave the soft reset of #88; the launcher's own
+reset follows once the C64 is back in `running`. Held for 5 s, the press is
+a cold reset instead and the launcher does not start. On the USB keyboard (#12) the hotkey is **Alt + F12** (either
 Alt key). Neither key gives a C64 key in #12's key mapping, so no C64
 program can see it. U1501 finds the hotkey in the keyboard's reports and
 sets bit 0 of its link register `EVENTS` (0x09 at address 0x41, #229).
@@ -536,7 +537,7 @@ answers `ok not-saved=...`).
 | `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 | `bringup ...` | the bring-up options, see Bring-up options |
-| `launch` | start the launcher (as the reset button held for 2 s) |
+| `launch` | start the launcher (as the reset button released after 2 to 5 s) |
 | `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error; a `.tap` goes to the Datasette, with `LOAD` (and `RUN`) typed |
 | `tape <path>` | put the `.tap` into the Datasette and press PLAY (the C64 must be running) |
 | `tape play`, `tape stop`, `tape eject` | press PLAY, press STOP, take the tape out |

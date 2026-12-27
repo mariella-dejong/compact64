@@ -647,8 +647,9 @@ static void test_soft_reset(void) {
     CHECK(b.now - held_from >= 440 && b.now - held_from <= 500, "pulse about 500 ms: %lu ms after the check",
           (unsigned long)(b.now - held_from));
     CHECK(sv.soft_resets == 1 && b.out[SV_OUT_POWER_ON], "one soft reset, rails stay on");
-    // A press that is held on (#97's hotkey) reads as held from the soft
-    // reset to `running` again, with no gap in between.
+    // A press that is held on (#97's hotkey) reads as held all the way;
+    // ~RESET stays low until it is let go, and before 5 s it stays a soft
+    // reset.
     CHECK(!sv_button_held(&sv), "not held");
     b.button = true;
     run(60);
@@ -658,10 +659,11 @@ static void test_soft_reset(void) {
         released = released || sv.state == SV_RELEASE_CHECK;
         run(1);
     }
-    CHECK(held && released && sv.state == SV_RUNNING && sv.soft_resets == 2, "held for 2 s: %d", held);
+    CHECK(held && !released && sv.state == SV_SOFT_RESET && sv.soft_resets == 2, "held for 2 s: %d", held);
     b.button = false;
     run(60);
-    CHECK(!sv_button_held(&sv), "let go");
+    CHECK(!sv_button_held(&sv) && !sv.cold && b.clear_starts == 0, "let go");
+    CHECK(run_until(SV_RUNNING, 100) && sv.soft_resets == 2, "running again: %s", sv_state_name(sv.state));
     // Over USB. PLAY of the virtual Datasette stays down all the way (#100).
     CHECK(sv_c64_on(&sv), "on while running");
     sv_request_reset(&sv);

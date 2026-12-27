@@ -61,7 +61,7 @@ extern "C" {
 #endif
 #define LAUNCH_NAME_MAX 96u      // bytes of a file name that is kept (UTF-8); longer ones are left out
 #define LAUNCH_PATH_MAX 256u
-#define LAUNCH_HOTKEY_MS 2000u   // reset button held this long starts the launcher
+#define LAUNCH_HOTKEY_MS 2000u   // a press of the reset button at least this long starts the launcher
 
 // The hotkey on the USB keyboard (#12): Alt + F12, which U1501 finds in the
 // keyboard's reports (firmware/cia/launch_hotkey.h) and keeps in bit 0 of
@@ -178,7 +178,7 @@ typedef struct {
     char error_text[LAUNCH_TEXT_LEN + 1];  // ASCII, the last error, "" if none
     uint32_t runs, failures, requests;
     // The hotkey
-    bool held, fired;
+    bool held, cancelled, pending;
     uint32_t t_held;
     // The USB keyboard's hotkey (U1501's EVENTS)
     uint32_t t_keys;         // last poll
@@ -204,10 +204,13 @@ bool launch_run_tape(launch_t *l, const char *path, bool load_only, uint32_t now
 // Runs a program from memory (load address first), as the launcher does.
 bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_only, uint32_t now_ms);
 
-// The reset button's debounced state, from the main loop: held for
-// LAUNCH_HOTKEY_MS starts the launcher (#97). The press itself already
-// gave a soft reset (#88), which the launcher's own reset follows.
-void launch_button(launch_t *l, bool held, uint32_t now_ms);
+// The reset button's debounced state, from the main loop: a press of at
+// least LAUNCH_HOTKEY_MS starts the launcher when it is released (#97).
+// `cancel` is true once the press means something else: it became a cold
+// reset (held for 5 s, #88), or the C64 went off. The press itself already
+// gave a soft reset; the launcher's own reset follows once the C64 is back
+// in `running`.
+void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms);
 // The USB keyboard's hotkey is polled by launch_step(): every keys_poll_ms
 // while the start-up is in `running`, EVENTS of U1501 is read; a set
 // hotkey bit starts the launcher (as the button does) and is cleared. A
