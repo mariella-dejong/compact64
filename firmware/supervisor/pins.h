@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// Pins of the supervisor U1301 (RP2354B) used by this firmware, from the pin
+// table in hardware/main-board/README.md (Supervisor microcontroller, Pins).
+// The SD card (GPIO33 to GPIO39), the serial bus (GPIO8 to GPIO10), the
+// cassette lines (GPIO24 to GPIO27), VBUS_DET (GPIO13), the SWD lines and
+// U301's SPI lines (GPIO44 to GPIO47, #86) are left in their reset state.
+
+#ifndef SV_PINS_H
+#define SV_PINS_H
+
+#define SV_PIN_RESET_HOLD 0u   // gate of Q1301: high pulls ~RESET low
+#define SV_PIN_RESET_LINE 1u   // ~RESET through R1315; no pulls (erratum E9)
+#define SV_PIN_POWER_ON 2u     // high turns on every rail except +3V3
+#define SV_PIN_PGOOD 3u        // PGOOD_PROBE; never driven
+#define SV_PIN_CAN5V 4u        // CAN5V_PROBE; never driven
+#define SV_PIN_9V 5u           // 9V_PROBE; never driven
+#define SV_PIN_PHI0 6u         // PHI0_PROBE; never driven
+#define SV_PIN_PHI2 7u         // PHI2_PROBE; never driven
+#define SV_PIN_SER_CLK_IN 11u  // U1602 gate E: high pulls the serial bus CLK low
+#define SV_PIN_SER_DATA_IN 12u // U1602 gate F: high pulls the serial bus DATA low
+#define SV_PIN_PLA_ENABLE 14u  // high enables U301's outputs
+#define SV_PIN_RESET_REQ 15u   // case reset button, high while pressed; no pulls
+#define SV_PIN_RUN_CIA1 16u    // RUN of U1501
+#define SV_PIN_RUN_U1401 17u   // RUN of U1401
+#define SV_PIN_PLA_RESET 20u   // CRESET_B of U301: low holds it in reset
+#define SV_PIN_LED_RDY 21u     // white
+#define SV_PIN_LED_ERR 22u     // amber
+#define SV_PIN_LED_ACT 23u     // green
+#define SV_PIN_RUN_CIA2 30u    // RUN of U1601
+#define SV_PIN_PLA_CDONE 31u   // CDONE of U301, R306 pull-up
+#define SV_PIN_HEARTBEAT 32u   // D1301, bring-up boards only
+
+#endif

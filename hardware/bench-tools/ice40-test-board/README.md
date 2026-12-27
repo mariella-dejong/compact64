@@ -7,8 +7,7 @@ With it, U301's configuration, logic and timing can be checked on real
 silicon before the first main boards are made. Open
 `ice40-test-board.kicad_pro` in KiCad 10.
 
-The PCB layout is not done yet. The layout notes are on page 2 of the
-schematic.
+The board is 62 x 63 mm with four copper layers; see "PCB" below.
 
 We looked for a development board with this exact chip and package, and
 found none that is affordable. Most iCE40 boards use other members of the
@@ -119,6 +118,31 @@ iCE40's outputs stay off while the loader does not drive GPIO14.
 have 5.1k pull-downs (R1, R2), so any USB-C supply gives 5 V. The data pins
 are not connected.
 
+## PCB
+
+- **Size and layers:** 62 x 63 mm, 1.6 mm, four layers: signals and ground
+  on the top, a solid ground plane, a 3.3 V plane, and signals and ground on
+  the bottom. All parts are on the top side.
+- **Cables:** the exerciser's headers are on the left and the configuration
+  board's on the right, so the ribbon cables of the two boards can leave to
+  opposite sides. The spacing is for 2.54 mm IDC sockets without a shroud on
+  the board, from the drawing of the Wuerth WR-BHD series (61202023021 and
+  61200823021: 30.1 mm and 14.8 mm long, 6 mm wide plus a 1 mm key). The
+  outlines of the sockets are on the `User.Drawings` layer. Neighbouring
+  sockets are 0.8 mm (end to end) and 2.5 mm (side by side) apart. Boxed headers do
+  not fit in place of the pin headers.
+- **Header orientation:** on both sides, the odd pins face the board's edge.
+  Pin 1 is at the top of each header on the left, and at the bottom of each
+  header on the right, because that side is turned by 180 degrees. Every
+  header pin of a signal has its GPIO number on the silkscreen; `G` is
+  ground.
+- **Design rules:** 0.15 mm tracks and clearance, 0.3 mm holes and 0.5 mm
+  vias at the least. `ice40-test-board.kicad_dru` allows 0.18 mm between the
+  USB-C connector's outer ground pads and its peg holes.
+- **Silkscreen:** the name, the version and the date (year/month) are on both
+  sides. The version comes from the revision in the board's title block; the
+  date is part of the text, so change both for a new version.
+
 ## Jumper
 
 JP1 chooses where the 3.3 V comes from. Only one source can feed the board.
@@ -198,19 +222,30 @@ to the loader or unplug the configuration board, and start again at step 4.
 All parts except the mounting holes have an LCSC part number in the
 `LCSC Part #` field.
 
+`BOM Comment` holds the part's name or value for the BOM, as the schematic's
+values, such as "Probe", do not always name a part. KiCad's BOM export
+(Tools > Generate Bill of Materials) is set up for JLCPCB: it has the columns
+`Designator`, `Comment`, `Footprint` and `JLCPCB Part#`, and leaves out the
+mounting holes.
+
+JLCPCB has its own origin and zero rotation for some packages. The footprints
+whose names end in `_Aligned` follow them, so the position file fits without
+corrections. When you replace a part, compare its footprint with the drawing
+of the new part number at LCSC, and check JLCPCB's preview before ordering.
+
 | Ref | Part | Footprint | LCSC |
 | --- | ---- | --------- | ---- |
-| U1 | ICE40HX1K-VQ100 | `Package_QFP:TQFP-100_14x14mm_P0.5mm` | C1519043 |
+| U1 | ICE40HX1K-VQ100 | `compact64:TQFP-100_14x14mm_P0.5mm_Aligned` | C1519043 |
 | U2 | TLV75512PDRV | `Package_SON:WSON-6-1EP_2x2mm_P0.65mm_EP1x1.6mm` | C2866903 |
-| U3 | AMS1117-3.3 | `Package_TO_SOT_SMD:SOT-223-3_TabPin2` | C6186 |
-| U4 | 74LVC244APW | `Package_SO:TSSOP-20_4.4x6.5mm_P0.65mm` | C6079 |
-| Q1 | 2N7002 | `Package_TO_SOT_SMD:SOT-23` | C8545 |
+| U3 | AMS1117-3.3 | `compact64:SOT-223-3_TabPin2_Aligned` | C6186 |
+| U4 | 74LVC244APW | `compact64:TSSOP-20_4.4x6.5mm_P0.65mm_Aligned` | C6079 |
+| Q1 | 2N7002 | `compact64:SOT-23_Aligned` | C8545 |
 | D1 to D3 | Red LED, 0603 | `LED_SMD:LED_0603_1608Metric` | C2286 |
-| J1, J2, J5, J6 | 2x10 pin header, 2.54 mm | `Connector_PinHeader_2.54mm:PinHeader_2x10_P2.54mm_Vertical` | C53207342 |
-| J3, J4, J7, J8 | 2x4 pin header, 2.54 mm | `Connector_PinHeader_2.54mm:PinHeader_2x04_P2.54mm_Vertical` | C53207328 |
+| J1, J2, J5, J6 | 2x10 pin header, 2.54 mm | `compact64:PinHeader_2x10_P2.54mm_Vertical_Aligned` | C492427 |
+| J3, J4, J7, J8 | 2x4 pin header, 2.54 mm | `compact64:PinHeader_2x04_P2.54mm_Vertical_Aligned` | C53207328 |
 | J9 | USB-C receptacle, HCTL HC-TYPE-C-16P-01A | `compact64:USB_C_Receptacle_HCTL_HC-TYPE-C-16P-01A_Aligned` | C2894897 |
-| JP1 | 1x3 pin header and a jumper | `Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical` | C32713269 |
-| TP1 to TP6 | 1x2 pin header | `Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical` | C32713268 |
+| JP1 | 1x3 pin header and a jumper | `compact64:PinHeader_1x03_P2.54mm_Vertical_Aligned` | C32713269 |
+| TP1 to TP6 | 1x2 pin header | `compact64:PinHeader_1x02_P2.54mm_Vertical_Aligned` | C32713268 |
 | R1, R2 | 5.1k, 0402 | `Resistor_SMD:R_0402_1005Metric` | C25905 |
 | R3, R7 | 1k, 0402 | `Resistor_SMD:R_0402_1005Metric` | C11702 |
 | R4, R5 | 4.7k, 0402 | `Resistor_SMD:R_0402_1005Metric` | C25900 |
@@ -221,6 +256,18 @@ All parts except the mounting holes have an LCSC part number in the
 | C5, C6 | 1 uF, 0402 | `Capacitor_SMD:C_0402_1005Metric` | C52923 |
 | C7 to C17 | 100 nF, 0402 | `Capacitor_SMD:C_0402_1005Metric` | C1525 |
 | H1 to H4 | M2.5 mounting hole | `MountingHole:MountingHole_2.7mm_M2.5_ISO7380` | |
+
+## Manufacturing files
+
+`dfm/<version>/` holds the files exported for JLCPCB for each version of the
+board:
+
+- `gerbers/`: Gerber layers, PTH and NPTH drill files and the Gerber job file
+- `bom.csv`: bill of materials
+- `ice40-test-board-all-pos.csv`: component placement (CPL) file, with
+  JLCPCB's column headers
+
+`*.csv` is git-ignored, so add the BOM and CPL files with `git add -f`.
 
 ## Licence
 

@@ -13,8 +13,9 @@ register (#113).
   tests and sweeps over USB serial.
 
 The same exerciser also tests the CIA controllers (U1501, U1601, #182) in
-its CIA mode: see [CIA mode](#cia-mode) below. The rest of this page, up to
-that section, is about U1401.
+its CIA mode, and the iCE40 that replaces the PLA (U301) on its test board in
+its U301 mode: see [CIA mode](#cia-mode) and [U301 mode](#u301-mode) below.
+The rest of this page, up to those sections, is about U1401.
 
 ## Boards
 
@@ -198,7 +199,7 @@ synchronizer.
 | `cal <out> <in> <from> <to> [reps]` | Calibration, DUT disconnected |
 | `trace [cycles] [step] [phase] [seed]` | One batch with extra samples every `step` clocks (default 6; less stalls the DMA) from `phase` on, during its first `cycles` cycles; prints the run report and a `trace` line per sample |
 | `mark on\|off` | GPIO45 high during each batch, for a logic analyser; off by default |
-| `mode u1401\|cia` | Bus and checks for U1401 (the default) or a CIA controller, see [CIA mode](#cia-mode); `trace` and `cal` work in U1401 mode only |
+| `mode u1401\|cia\|u301` | Bus and checks for U1401 (the default), a CIA controller (see [CIA mode](#cia-mode)) or U301 (see [U301 mode](#u301-mode)); `trace` and `cal` work in U1401 mode only |
 | `pulse <gpio> [ms]` | CIA mode: prints `armed`, waits up to `ms` (default 1000) for a low pulse on the pin, and prints its length (`pulse low_ns=`) |
 | `pull <hex>` | CIA mode: holds the port lines in the mask (bit n for GPIOn) low, `pull 0` lets go |
 
@@ -538,6 +539,13 @@ default time:
 - `sweep t_setup` (how long before the fall of `PHI2` the exerciser takes
   read data): no errors up to 150 ns at 110 % and 190 ns at 100 %.
 
+Measured again with the shorter passes of #303, at the same clock and voltage:
+
+- 100 % PAL: no errors in 7,000 programs per controller.
+- 110 % PAL: none in 21,000 programs on CIA 2; on CIA 1, one wrong read in
+  21,000 (program 200802, in every try). In it the serial port shifts out at
+  full speed while PB6 pulses, and the loop does not catch up.
+
 **Running:** give `bench.py` `--mode cia`:
 
 ```sh
@@ -578,11 +586,17 @@ presses, then holds `~NMI` low and checks that the controller does nothing.
 
 Measured at 300 MHz and 1.20 V, 100 key sets of 20 batches each: no errors at
 100 % PAL, and every read of PRA and PRB right at 110 % too (18,818 reads).
-At 110 %, 38 of the 43 sets with keys in rows 6 or 7 have errors in other
-registers or late pins, in the few programs that make PB6 or PB7 a timer
-output that toggles every few cycles: every toggle then changes the lines of
-the matrix, which the loop has to work out again. With the firmware of #247
-it is all 43, again none at 100 % and every read of PRA and PRB right.
+Since #291, no key set has errors at 110 % either; before, 38 to 43 of the 43
+sets with keys in rows 6 or 7 did, in the few programs that make PB6 or PB7 a
+timer output that toggles every few cycles.
+
+Each key set of `bench.py keys` runs the same 20 programs, which are not the
+hardest. 1,500 other programs (from seed 8200000) with each of the key sets
+`c0c0c0c0c0c0c0c0`, `8000000000008000`, `4000000080000000` and
+`4800a3104429080d` have no errors at 100 %, but 5, 3, 6 and 5 programs with
+errors at 110 %: with keys on PB6 or PB7 the loop has more to set at each
+timer pulse, and the busiest programs then run late.
+
 Without keys, both
 controllers stayed without errors at 100 % and 110 % (1,000 programs each, on
 two seed ranges; for the firmware since #184, see below). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
@@ -734,12 +748,142 @@ switched it off); CLK and DATA rising slower than the bus's pull-ups
 allow; CIA 2 and U1401 together: the bank lines are timed on each of them
 alone, the rising edges of `~VA14` and `~VA15` not at all.
 
+## U301 mode
+
+`mode u301` tests the iCE40HX1K that replaces the PLA, U15, U27 and U8B as
+U301 (#219, HDL in `hardware/main-board/cpld`, #220), on its test board
+(#271, `hardware/bench-tools/ice40-test-board/`).
+The exerciser drives U301's 21 inputs and `~CAS`, reads its 19 outputs, the
+heartbeat and `PLA_ENABLE`, and compares the outputs with the reference model
+of `hardware/main-board/cpld/test/ref_u301.py`, ported to C
+(`exerciser/u301_ref.c`; `make -C tools/bench/sim u301-ref` checks the port
+against the Python model for all 2^21 vectors). There is no DUT port: the
+iCE40 has no USB. Part of #225.
+
+### Wiring and power-up
+
+The test board's exerciser header (J1 to J4) is the bench cable set, GPIOn
+to GPIOn, as for the other DUTs, with the four grounds of J4. Do not connect
+`3V3` or `VBUS`. The configuration board (`ice40-loader`, on J5 to J8) loads
+the iCE40 and drives `PLA_ENABLE`. The map is the "Exerciser header" of
+#271; `exerciser/u301.c` has it, and it must match the board's schematic
+and the board as built:
+
+| GPIO | Signal | Direction | GPIO | Signal | Direction |
+| ---- | ------ | --------- | ---- | ------ | --------- |
+| 0 | `~EXROM` | to the iCE40 | 24 | `~CASRAM` | from the iCE40 |
+| 1 | `~GAME` | to the iCE40 | 25 to 27 | `~BASIC`, `~KERNAL`, `~CHAROM` | from the iCE40 |
+| 2 | `~HIRAM` | to the iCE40 | 28 | `~COLORAM` | from the iCE40 |
+| 3 | `~LORAM` | to the iCE40 | 29 | `R/~W` | to the iCE40 |
+| 4 | `~CHAREN` | to the iCE40 | 30, 31 | `VA4`, `VA5` | to the iCE40 |
+| 5 | `BA` | to the iCE40 | 32 | `GR/~W` | from the iCE40 |
+| 6 | `~DMA` | to the iCE40 | 33 | `~VA14` | to the iCE40 |
+| 8, 9 | `~CIA1`, `~CIA2` | from the iCE40 | 35 | `AEC` | to the iCE40 |
+| 10 | `~VIC` | from the iCE40 | 36, 37 | `CAEC`, `RDY` | from the iCE40 |
+| 11, 12 | `~ROML`, `~ROMH` | from the iCE40 | 38, 39 | `~AEC`, `AEC_~OE` | from the iCE40 |
+| 13, 14 | `~I/O1`, `~I/O2` | from the iCE40 | 40 | `U305_~OE` | from the iCE40 |
+| 15 | `~SID` | from the iCE40 | 41 | `PLA_ENABLE` | read only |
+| 16 to 23 | `A8` to `A15` | to the iCE40 | 45 | heartbeat | from the iCE40 |
+| | | | 47 | `~CAS` | to the iCE40 |
+
+GPIO7, 34, 42, 43, 44 and 46 are open on the board. If the board puts a
+buffer in the path of `~CAS` or `~CASRAM`, the delays below include it.
+
+The exerciser starts in U1401 mode and then drives GPIO8 to GPIO35, 46 and 47,
+where the iCE40 drives GPIO8 to GPIO15, GPIO24 to GPIO28 and GPIO32. So that
+the two never drive the same line:
+
+1. Leave the iCE40 unconfigured (`CRESET_B` low, or no load yet) while the
+   exerciser starts: its I/Os are then inputs.
+2. Send `mode u301` (`bench.py u301` does it first). Every pin the iCE40
+   drives is then an input on the exerciser, and the 21 inputs are outputs.
+3. Load the iCE40 and set `PLA_ENABLE` high on the configuration board.
+
+`mode u301` needs PIO2 and GPIO40 to GPIO43 for itself. It answers with an
+error, and changes no pin, if another part of the exerciser has them (a
+console to the DUT or I2C traffic), and those commands are refused in U301
+mode.
+
+Do the same after an exerciser reset. `mode u1401` or `mode cia` give the
+pins back to the bus engine: unload or hold the iCE40 in reset first.
+
+### Commands
+
+| Command | Does |
+| ------- | ---- |
+| `u301 state` | `PLA_ENABLE`, the heartbeat and the outputs as they are |
+| `u301 logic [first] [count] [settle_ns]` | Every vector from `first` (default all 2^21), each held `settle_ns` (default 100) before the outputs are read and compared; prints `u301 logic` with the error count, a `u301 out` line per output with errors, up to eight `u301 fail` lines (vector, outputs read, expected, difference; bit n is output n of `OUTPUT_ORDER` in `ref_u301.py`) and `end`. With `PLA_ENABLE` low every output is expected high; `enable_changed` counts vectors where it differed from the start |
+| `u301 heartbeat [edges] [settle_ns]` | `edges` rising edges of `~CAS` (default 4 x 2^20), the other inputs at 0; the heartbeat must change every 2^20 rising edges (`good`), and never at another interval (`bad`) |
+| `u301 timing <input> [count] [seed] [window] [settle_ns]` | The delays from the edges of one input (a name from `ref_u301.VECTOR_BITS`, e.g. `n_cas`, `a12`) to every output: `count` settings of the other 20 inputs (default 4096 at random from `seed`; 0: all 2^20 in order), both edges each, every output sampled every clock for `window` clocks (default 48, at most 64) after the edge. Prints `u301 timing` and a `u301 tout` line per output that changed or failed: per edge (`fall_` and `rise_` are the output's edge) the count `n` and the `min` and `max` delay in clocks and ns, `early` (already changed in the first sample, 2 clocks after the edge: at most that), `late` (not changed within the window, or did not come back), and `glitch`, the edges with a glitch: `low` and `high` for an output that should not change and left its level that way for a moment, `steps` for one that went back once more on its way to the new level; `glitch_len` is the longest, from its first to its last change, and `glitch_end` the latest end. `casram_low` counts low pulses on `~CASRAM` where it should stay high. `count 0` should take under a minute per input at 300 MHz (an estimate) |
+| `u301 cal [reps]` | The exerciser's own delay from an edge to a sample, through a wire from GPIO42 to GPIO43 (both open on the test board); `u301 timing` subtracts it. It samples from 2 clocks before the edge if the samplers start early enough. If they cannot, and the edge is in the first sample (clock 2) already, it says `at_most=1`: the offset may be shorter, and the delays then come out too short by as much. `u301 cal set <clocks>` sets it without the wire |
+
+How the timing works: a PIO block sees only 32 GPIOs, so three take part.
+PIO2 makes the edge on the input (GPIO base 0 or 16, whichever holds it), and
+PIO0 (GPIO0 to GPIO31) and PIO1 (GPIO32 to GPIO47) each sample every clock
+after it, four samples per trial, started by PIO2's interrupt flag before
+the edge. Before each run, `u301_hw_sync()` measures where the samplers are
+against the edge on edges of A12 (GPIO20), which all three see (an error if
+they do not see it in step; the pin is an input of the iCE40). The inputs
+are sampled without the synchroniser, so the resolution is one clock: build
+the exerciser with `FREQ=300 firmware/build.sh exerciser` for 3.3 ns steps
+(the pipeline publishes it as `exerciser-*-300mhz`); the 250 MHz build gives
+4 ns. The delays include the exerciser's output and input pads and the
+cables: `u301 cal` measures the pads.
+
+The iCE40's timing report (`hardware/main-board/cpld/ice40/timing.txt`)
+gives `~CAS` to `~CASRAM` through the delay chain 19.7 to 26.3 ns, and the
+other paths up to about 14 ns. On the test board both signals pass through
+the buffer U4 (74LVC244A), so the measured delay from `~CAS` to `~CASRAM` is
+longer by two passes of U4, and any other delay from `~CAS` or to `~CASRAM` by
+one. The board's README says how to measure U4 alone. With the default window of 48 clocks (160 ns
+at 300 MHz) all of them fit.
+
+`tools/bench/bench.py u301 --ex <port>` runs it all: `logic`, `heartbeat` and
+`timing` for every input (`--only`, `--inputs`, `--count 0` for all
+settings, `--cal` with the wire, `--csv` for the delays per input and
+output). It prints a table of the delays per input and output and `u301:
+pass` or `FAIL`. A pass needs:
+
+- `PLA_ENABLE` high. Low, every output is high and nothing switches, so the
+  run would test nothing: it stops at once and fails. `--expect-disabled`
+  tests that state on purpose, and fails if `PLA_ENABLE` is high.
+- No logic error, and a heartbeat change every 2^20 edges.
+- No late output.
+- No glitch on `~CASRAM`. U1401 times its accesses with the edges of
+  `~CASRAM`, so no pulse there is harmless.
+- No other glitch that the design cannot explain. U301's logic makes a few
+  short pulses itself, for example a high one on `~COLORAM` when `AEC` rises
+  with a colour RAM address (`hardware/main-board/cpld/README.md`,
+  Glitches). Such a pulse is not a fault of the chip. The run prints it and
+  goes on if the pair of input and output is in
+  `hardware/main-board/cpld/ice40/glitches.txt` for that direction, if it
+  is no longer than the design's paths differ (`span`, plus one sample),
+  and if it is over by the longest of them (`last`, plus 10 ns for the
+  exerciser's pads, the cables and one sample). Nothing on the board may
+  use the output before that time, as a normal change can take as long.
+
 ## Simulation
 
 `make -C tools/bench/sim` runs the exerciser's generator and checker against
 a model of the PIO lists and of the U1401 firmware, without hardware. It
 checks that an ideal firmware passes, that a slow one fails, that the sweep
 finds its latency, and that the release check works.
+
+It also runs `u301sim`: the U301 mode's tests (`exerciser/u301.c`) against a
+software U301, the reference model with a delay per output, in place of
+`u301_hw.c`. It checks that a good U301 passes the logic test for all 2^21
+vectors, the heartbeat and the timing test, which finds the model's delays
+(also for an input and an output in different PIO windows); that the logic
+test finds a wrong equation and a single wrong vector; that `PLA_ENABLE` low
+passes with all outputs high; that the timing test sees a low pulse on
+`~CASRAM`, an output later than the window and one that does not come back,
+and gives the direction, length and end of a glitch; that the heartbeat test sees
+a counter of the wrong length; and the calibration with and without the
+wire. `u301_judge_test.py` checks the verdict of `bench.py u301` with a
+stand-in for the exerciser: what passes, and what fails for which reason.
+The PIO programs themselves (`u301.pio`) are not simulated.
+`make -C tools/bench/sim u301-ref` compares the C reference model with
+`ref_u301.py` for all 2^21 vectors (about a minute).
 
 ## Not covered
 
@@ -754,6 +898,80 @@ In U1401 mode:
 - The real timing of the 6510, the VIC-II and the CPLD; the margins measured
   here say how much of it the firmware can absorb.
 - The EEPROM and the I2C link to the supervisor.
+
+## iCE40 loader
+
+[`ice40-loader/`](ice40-loader) loads U301's configuration (`u301.bin`) into
+an iCE40HX1K over slave SPI from a WeAct RP2350B board, with the
+`Compact64Ice40` library that the supervisor will use (#86), and reports
+`CDONE` and the timing. It is for the iCE40 test board (#271, next section),
+which has U301's chip and the same configuration pins. Not tried on hardware
+yet: the test board has not been made.
+
+The sketch uses the supervisor's GPIOs, so the library runs with the same
+pins and the same SPI block (SPI1) as on the main board:
+
+| WeAct GPIO | Signal | iCE40 pin (VQ100) | Direction | Notes |
+| ---------- | ------ | ----------------- | --------- | ----- |
+| 20 | `PLA_RESET` | 44 (`CRESET_B`) | to the iCE40 | The test board has a 4.7k pull-down (R5, as R307) |
+| 31 | `PLA_CDONE` | 43 (`CDONE`) | from the iCE40 | The test board has a 10k pull-up to 3.3 V (R6, as R306); the WeAct pin has no pull |
+| 45 | `PLA_SS` | 49 (`SPI_SS`) | to the iCE40 | Driven as a GPIO |
+| 46 | `PLA_SCK` | 48 (`SPI_SCK`) | to the iCE40 | SPI1 SCK, 18.75 MHz by default |
+| 47 | `PLA_SDI` | 46 (`SPI_SI`) | to the iCE40 | SPI1 TX |
+| 44 | `PLA_SDO` | 45 (`SPI_SO`) | from the iCE40 | Only read as a diagnostic, with the pin's pull-down |
+| 14 | `PLA_ENABLE` | 90 (`GBIN0`) | to the iCE40 | Low until `enable 1` |
+
+Connect the WeAct board to the test board's configuration headers J5 to J8
+with the bench ribbon cables, GPIOn to GPIOn, and keep the cables short. JP1
+on the test board chooses its 3.3 V: its own USB-C supply or the WeAct
+board's 3V3 pin. The iCE40 is not 5 V tolerant. The board's README has the
+pinout and the order in which to power the boards.
+
+Build and upload; `build.sh` embeds `u301.bin`, from `U301_BIN` or built
+with the OSS CAD Suite (`../README.md`):
+
+```sh
+OSS_CAD_SUITE=/path/to/oss-cad-suite BOARD=weact firmware/build.sh ice40-loader <port>
+```
+
+At start-up the sketch loads the image once, with up to three attempts, as
+the supervisor will. Commands over USB serial (115200 baud, one per line):
+
+| Command | Does |
+| ------- | ---- |
+| `info` | Image size, SHA-256, build ID and origin, the pins, the SPI clock, `PLA_ENABLE`, and the result of the start-up load |
+| `load [n]` | Loads the image n times (default 1), one line per load, then a summary |
+| `bad` | Loads a copy with one bit flipped in the middle: the iCE40's CRC check must reject it, so the line must say `bad expected no-cdone` |
+| `spi <hz>` | SPI clock to ask for, 1000000 to 25000000; the RP2350 rounds it down to its peripheral clock divided by an even number |
+| `reset` | `PLA_ENABLE` low and `CRESET_B` low: the iCE40 drops its configuration |
+| `enable 0\|1` | `PLA_ENABLE`; refused while `CDONE` is low |
+| `cdone` | `CDONE` and `SPI_SO` now |
+
+A load line looks like this:
+
+```text
+load ok spi_hz=18750000 dma=1 clear_us=1201 image_us=13760 cdone_clocks=104 total_us=15100 sdo_reset=0 sdo_clear=1 cdone=1
+```
+
+(the numbers are what the timing should give, not a measurement). `clear_us`
+is the wait after `CRESET_B` rises (at least 1200 us), `image_us` the
+image, `cdone_clocks` the clocks after the image until `CDONE` read high (104
+when it is high at the first look), `sdo_reset` and `sdo_clear` the level of
+`SPI_SO` during the reset and after the wait (the iCE40 drives it high once it
+has cleared its memory). The statuses are `ok`, `no-cdone` (the iCE40
+rejected the image or a wire is bad), `cdone-high` (`CDONE` was high while
+the iCE40 was clearing its memory: no pull-down from the chip, check the
+wiring and the supply), `timeout` and `image`.
+
+What to check on the test board:
+
+- `load 100` at the default clock and with `spi 25000000`: every load `ok`.
+- `bad`: `no-cdone`, and a `load` after it `ok` again.
+- The heartbeat output (pin 100) toggles with `~CAS`, and with
+  `PLA_ENABLE` low every output is high; then the logic tests of #225.
+- On a scope: `CRESET_B`, `SPI_SS`, `SPI_SCK` and `CDONE` follow the
+  sequence in `libraries/Compact64Ice40/src/ice40_load.h`, and `SPI_SCK`
+  does not pause during the image.
 
 ## iCE40 test board
 
