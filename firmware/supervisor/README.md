@@ -1,0 +1,361 @@
+# Supervisor firmware
+
+Firmware of the supervisor U1301 (RP2354B, #46). It keeps every rail
+except `+3V3` off until the start-up checks have passed, switches the
+system on in a fixed order, and releases `~RESET` last (#48). It makes the
+power-on reset and the soft reset (#88), shows the state on the LED module
+(#55) and blinks the heartbeat LED (#132). If a rail fails, it switches
+everything off (#111). Built with `SV_DRIVE=1`, it is also a disk drive on
+the serial bus (#99, [Virtual drive](#virtual-drive)).
+
+| File | Contents |
+| ---- | -------- |
+| `supervisor.ino` | Set-up, main loop, USB serial commands |
+| `startup.c`, `startup.h` | The start-up state machine, in plain C |
+| `sv_hw.h` | The hardware interface of the state machine |
+| `hw.cpp`, `hw.h` | That interface on the board, and the hooks for the pieces that come later |
+| `pins.h` | The pins used, from the pin table in the main board README |
+| `edge_count.pio` | PIO edge counter for `PHI0` and `PHI2` (#50) |
+| `iec.c`, `iec.h` | Virtual drive: the device side of the serial bus, in plain C |
+| `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
+| `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
+| `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
+
+Build it with `firmware/build.sh supervisor` (150 MHz; see
+[../README.md](../README.md)). The state machine has no Pico SDK calls, so
+it also runs on the host against a model of the board:
+`make -C tools/supervisor/test` (`V=1` prints the event log). The pipeline
+runs those tests before it builds the firmware.
+
+Nothing of this has run on a board yet.
+
+## Start-up sequence
+
+| State | What happens | Leaves when | Fault |
+| ----- | ------------ | ----------- | ----- |
+| `boot` | Safe state: GPIO0 high (Q1301 holds `~RESET` low), `POWER_ON`, `PLA_ENABLE`, `PLA_RESET` and the three `RUN` lines low, LEDs off. The clock synthesizer's outputs are disabled, in case the supervisor was reset while they ran. GPIO11 and GPIO12 go low first of all (erratum E9) | at once | |
+| `rails-down` | Waits until `PGOOD`, `CAN5V_PROBE` and `9V_PROBE` all read low, and then 100 ms more. After a reset of the supervisor or a short dip, the rails may still be up (#111) | rails off for 100 ms | 11 if they are not off after 1 s |
+| `clock` | Programs the clock synthesizer for the standard (PAL by default) with its outputs disabled, waits for the PLL to lock and reads the registers back (Compact64Clock, #156). Two attempts | programmed | 21 |
+| `u301` | Loads U301's configuration (#86) and checks `CDONE`. This comes before the controllers run, so that they never see U301's unconfigured outputs | loaded, or no loader yet | 31 |
+| `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
+| `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the ROM image check (#52) and the version check (#53) | all passed | 41 to 43 after 2 s; 51 to 53; 44 to 46 |
+| `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
+| `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON`, and at least 100 ms after `PHI0` and `PHI2` were found good | both | |
+| `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
+| `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is only logged | | rails: 12, 13, 14 |
+| `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61, 62 |
+| `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 could not be loaded because the loader of #86 is not there yet. A bring-up state | `restart` | rails |
+| `fault` | Everything off, the error code on the ERR LED | reset button or `restart`: back to `boot` | |
+
+The rails are watched from `power-up` on, in every state, from a timer
+interrupt every 0.5 ms (`sv_watch_tick()`), so that nothing in the main loop
+can delay it. If `PGOOD`, `CAN5V_PROBE` or `9V_PROBE` reads low three times
+in a row, the interrupt itself sets `~RESET` low, `PLA_ENABLE` low, the
+three `RUN` lines low and `POWER_ON` low, 1 to 1.5 ms after the rail
+dropped. The next pass of the main loop disables the clock outputs, logs it
+and shows code 12, 13 or 14. One or two low samples are taken as a glitch:
+`PGOOD` reaches GPIO3 as a 5 V signal through 1k.
+
+When the firmware switches off, it goes in this order (#48, #86): `~RESET`
+low, `PLA_ENABLE` low, the three `RUN` lines low, `POWER_ON` low, then the
+clock outputs disabled over I2C. The controllers go into reset before their
+rails fall, so that their pins are inputs by then and feed nothing into the
+chips that lose their supply; for the same reason they are released only
+once the rails are up (`power-up` above). The clock outputs come after
+`POWER_ON`, so that a device that holds the I2C bus cannot delay the rails;
+the inputs of U1201 to U1203 tolerate 3.3 V while `CAN+5V` is off.
+
+The hardware watchdog runs with a period of 500 ms and is fed once per pass
+of the main loop and before each attempt to program the clock synthesizer
+(up to about 210 ms each). If the main loop stops, the watchdog resets the
+supervisor, which returns GPIO2 to its reset state and so switches the
+rails off (main board README, Input switch); the start-up then begins
+again from `boot`.
+
+### Timings
+
+They are in `sv_default_config()` in `startup.c`.
+
+| Setting | Value | Why |
+| ------- | ----- | --- |
+| Rails off at boot | within 1 s, then 100 ms more | the input switch turns off with a 4.8 ms time constant, and the rails' output capacitors then discharge into their loads |
+| Controllers ready | 2 s | generous, until #229 gives a figure; U1401 loads 20 KB of ROM images from its EEPROM |
+| Rails up | within 100 ms, then 10 ms stable | the input switch turns on with a 2.4 ms time constant, and the LM61440s soft-start in a few ms |
+| Clocks to counting | 10 ms | the VIC-II's first cycles |
+| Count window | 10 ms per clock | about 9850 edges at PAL, enough for 0.5 % |
+| Frequency tolerance | 0.5 % | PAL and NTSC are 3.8 % apart; the crystals are within 0.01 % |
+| `~RESET` after `POWER_ON` | at least 500 ms | the old power-on pulse of U20B (#88), for disk drives and cartridges |
+| `~RESET` after the clocks | at least 100 ms | the controllers drive the bus only after 50 ms of `~CAS` or `PHI2` (#262, #276), and the 6510 needs them from its first cycle. It counts when the controllers take more than about 400 ms to become ready |
+| `~RESET` release check | 10 ms | R201 (1k) pulls the line up in microseconds |
+| Soft reset pulse | 500 ms | the same as the power-on reset, so that every device on the line sees a full reset |
+| Button debounce | 20 ms | the level must be stable this long |
+| Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
+| Watchdog | 500 ms | more than the longest step of the main loop, one attempt at programming the clock synthesizer (about 210 ms) |
+
+## Status LEDs (#55)
+
+| State | RDY (white) | ERR (amber) | ACT (green) |
+| ----- | ----------- | ----------- | ----------- |
+| Start-up checks running | blinks at 2 Hz | off | on while the clock synthesizer is programmed, U301 is loaded and the controllers are asked |
+| Running | on | off | off (later: supervisor activity) |
+| Soft reset | on | off | off |
+| Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | off |
+| Start refused or switched off | off | error code | off |
+
+**Error code:** ERR flashes the first digit, pauses 1 s, flashes the second
+digit, then pauses 2 s, and repeats. A flash is 0.25 s on and 0.25 s off.
+Code 21 is two flashes, a pause, one flash.
+
+| Code | Meaning | Look at |
+| ---- | ------- | ------- |
+| 11 | A rail is on while `POWER_ON` is low | J1307 (rails on) fitted? The input switch Q604/Q605 |
+| 12 | `PGOOD`: `+5V` or `+3V3` not in regulation, did not come up or dropped | U701, U1001, a chip that shorts `+5V` |
+| 13 | `CAN+5V` (VIC-II) did not come up or dropped | the VIC-II socket U504 |
+| 14 | `+9V` (SID) did not come up or dropped | the SID socket U1701, U902 |
+| 21 | Clock synthesizer: no answer at 0x60, no lock, or wrong register values | Y1202, Y1201, the I2C bus |
+| 22 | No `PHI0`: the VIC-II is missing or not working | U504 |
+| 23 | No `PHI2`, or not at the `PHI0` frequency: the 6510 is missing or not working | U201 |
+| 24 | `PHI0` at the wrong frequency | the dot clock, the PAL/NTSC setting |
+| 31 | U301 not configured (`CDONE` low after loading) | U301, its SPI lines |
+| 41, 42, 43 | U1401, U1501 or U1601 did not report ready | that controller's firmware |
+| 44, 45, 46 | U1401, U1501 or U1601 runs outdated firmware (#53) | |
+| 51, 52, 53 | BASIC, KERNAL or character ROM image missing or invalid (#52) | the images in U1403 |
+| 61 | `~RESET` reads high while Q1301 should hold it low | Q1301, R1313, R1315 |
+| 62 | `~RESET` stays low after the release | J1309 (hold C64 reset) fitted? A device on the user port, serial bus or expansion port |
+
+The reset button (or `restart`) starts a new attempt from a fault. A chip
+that shorts its rail is then switched on again, which is why only the user
+can do this.
+
+## Heartbeat (#132)
+
+D1301 on GPIO32 (bring-up boards only) toggles from the main loop: about
+5 Hz while the start-up waits (and in `held` and `soft-reset`), about 1 Hz
+while running or showing a fault. A loop that hangs stops it.
+
+## Reset button and other resets (#88)
+
+- **Button (GPIO15):** an input without pulls (erratum E9). A press that
+  is stable for 20 ms gives one soft reset while running, and a new
+  start-up from a fault. During the start-up and in `held` it does nothing.
+- **USB:** `reset` gives the same soft reset.
+- **Other sources:** a low `~RESET` while the supervisor does not hold it
+  is logged (`ext_resets` in `status`), and nothing else happens.
+- **RAM:** U1401 does not see `~RESET`, so a soft reset keeps the RAM.
+
+## Not done yet
+
+Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
+(#48: the checks that are available):
+
+| Hook | Issue | Until then |
+| ---- | ----- | ---------- |
+| `sv_hw_u301_load()` | #86 (loader library in progress) | U301 stays unconfigured, so the start-up ends in `held` with `~RESET` low |
+| `sv_hw_controllers_ready()` | #229 | the controllers are not asked |
+| `sv_hw_rom_check()` | #52 | |
+| `sv_hw_version_check()` | #53 | |
+| PAL/NTSC setting | #96, #156 | PAL; `ntsc` over USB for the next `restart` |
+
+## USB serial commands
+
+| Command | Answer |
+| ------- | ------ |
+| `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft and external resets, USB lines dropped |
+| `log` | the last 32 event lines (the start-up runs before a terminal is open), then `end` |
+| `reset` | soft reset while running |
+| `restart` | everything off, then a new start-up |
+| `pal`, `ntsc` | the standard for the next start-up |
+| `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |
+| `drive <4-30>`, `drive off` | device number, or the drive switched off |
+| `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
+
+The firmware also prints each event as an `event ...` line while a terminal
+is connected.
+
+USB serial output never blocks the firmware for long. A terminal that has
+the port open but does not read (a paused terminal, a script that stopped
+reading) would otherwise stop arduino-pico's `Serial.write` for up to a
+second. An event line goes out only if it fits into the transmit buffer at
+once; a reply to a command waits at most 50 ms for room. A line that does
+not fit is dropped whole, and the next ones are dropped at once until the
+host reads again. `status` shows the number of dropped lines
+(`usb_dropped`); the event lines stay in the ring buffer that `log` prints.
+
+## Virtual drive
+
+Issue #99, level 1: the supervisor acts as a disk drive on the serial bus
+with the plain KERNAL protocol, as SD2IEC does. No fast loaders yet. It is
+built only with `SV_DRIVE=1`: `firmware/build.sh supervisor-drive`. The
+default build, `supervisor`, leaves it out until it has run with a real C64
+or on the Compact 64 board. It has run on a WeAct board on the bench, with a
+second board playing the C64 (results in #239); the host test runs it
+against a model of the C64.
+
+### What it does
+
+- **Bus (`iec.c`):** answers ATN within 1 ms, takes LISTEN, TALK,
+  UNLISTEN, UNTALK and the secondary addresses ($60 data, $E0 CLOSE, $F0
+  OPEN), receives and sends bytes with the handshake and EOI, and takes the
+  CLK line over from the C64 when it becomes the talker (turnaround). ATN
+  stops whatever it is doing, also in the middle of a byte; a byte cut off
+  that way is sent again. Under a LISTEN or TALK for another device it
+  acknowledges that byte and then lets go of the bus until ATN ends, as the
+  1541 does, so a LOAD from a device number that nobody has gives `DEVICE
+  NOT PRESENT`.
+- **DOS (`dos.c`):** channels 0 to 15. LOAD"$" (also "$0", "$:pattern")
+  makes the directory listing as a BASIC program, as a 1541 does. LOAD of a
+  file by name with the 1541's patterns (`*` for the rest of the name, `?`
+  for one character, an optional `0:` and `,P`, `,S`, `,U` for the type);
+  LOAD"*" loads the file loaded last, or the first PRG file; LOAD":*" and
+  LOAD"0:*" always load the first PRG file. Files opened on
+  channels 2 to 14 can be read with GET# and INPUT#.
+- **Command channel 15:** the status message, read once, then
+  `00, OK,00,00`. At power-on and after a reset of the drive:
+  `73,COMPACT 64 DOS V0.1,00,00`. `62,FILE NOT FOUND,00,00`,
+  `31,SYNTAX ERROR,00,00`, `74,DRIVE NOT READY,00,00` (no image) and
+  `26,WRITE PROTECT ON,00,00`. Commands: `I`, `UI` or `UJ` (reset),
+  `U0>` + `CHR$(n)` (device number 4 to 30), `CD:name` (another image,
+  when the image source offers it, #96; see Image source).
+- **Read-only for now:** SAVE and writing to a file give `26,WRITE
+  PROTECT ON`; the data is taken and dropped, so the C64 does not hang.
+  Writing is a later step.
+- **Device number:** 8, or `SV_DRIVE_DEVICE` at build time. `U0>` or the
+  USB command `drive <n>` changes it, `drive off` switches the drive off: it
+  then does not answer at all, as a drive that is switched off.
+- **Reset:** a low `~RESET` (GPIO1) resets the drive, as on a 1541: the
+  channels close and the status is `73` again. The image stays, and so does
+  a device number set with `U0>` or `drive <n>`. That is a choice: a 1541
+  goes back to its jumpered number at reset, but here the number has no
+  jumper, and a reset of the C64 should not move the drive away from the
+  number the user gave it.
+
+### Timing
+
+From the timing chart of the Commodore 64 Programmer's Reference Guide
+(chapter 6, serial bus), with the KERNAL's own timeouts (the routines from
+$ED09 to $EE13) and Jim Butterfield's description in Compute! 38 (July
+1983). The values are in `iec_timing_default` in `iec.c`:
+
+| Time | Chart | Here | Note |
+| ---- | ----- | ---- | ---- |
+| ATN response Tat | 1000 us max | the next loop pass | a few us |
+| Bit setup Ts (talker) | 20 us min, 70 typ | 70 us | |
+| Bit valid Tv (talker) | 20 us min; 60 us for a device as talker | 70 us | the C64 can be 40 us late through a bad line |
+| Between bytes Tbb | 100 us min | 100 us | |
+| Non-EOI response Tne | 40 us typ, 200 max | 40 us | |
+| Turnaround Ttk, Tda | 20 to 100 us; 80 us min | 30 us, 100 us | |
+| EOI timeout Tye (listener) | 200 us min, 250 typ | 250 us | the KERNAL waits 256 cycles |
+| EOI acknowledge Tei | 60 us min | 80 us | |
+| Frame handshake Tf | 1000 us max | at once | the DOS gets the byte one loop pass later, after the handshake is out |
+
+With these, a file loads at about 760 bytes per second in the host test
+(LOAD"GAME", 5000 bytes in 6.6 s); a real 1541 manages about 400.
+
+### Core 1, not PIO
+
+The bus runs in a polled loop of its own on core 1 (`loop1()` in
+`drive.cpp`), without interrupts. Core 0 keeps the start-up and watch loop
+and USB serial, and gets the SD card later (#96), which can block for
+milliseconds: too slow for an ATN answer within 1 ms or a C64 bit that is
+valid for only 20 us. PIO is not needed for this protocol: the host test
+shows the device still works when it looks at the bus only every 20 us,
+through the C64's bad lines and with the C64's shortest bits, and a pass of
+the loop is a few dozen instructions when no byte is complete (`drive
+bench` measures it on the board). PIO would only help with the
+sub-microsecond timing of fast loaders, a later level of #99, and the
+protocol's timeouts and turnaround would then be split between PIO programs
+and the CPU. GPIO8 to GPIO12 are in one PIO window for that later step.
+
+The budget therefore is: no single call of `iec_step()` may take more than
+about 20 us, longer than that only where the bus waits for the device. The
+DOS's work happens in those calls: the OPEN of a file (a directory search)
+and the directory listing (up to 19 sectors) when the C64 sends UNLISTEN,
+and a sector at the end of each 254 bytes of a file. That holds if the
+image's `read_sector` returns within about 100 us, which an image in RAM
+does: a `.d64` is 171 KB, and the RP2354B has 520 KB. So the SD card code
+(#96) copies the image into RAM when it mounts it, and writes it back
+later, once there is writing.
+
+The bus loop (`loop1()` and the bus layer in `iec.c`) runs from RAM, not
+from flash: core 0's code and data share the XIP cache, and a miss costs
+about 0.3 to 0.5 us, which a loop with a 20 us budget should not depend
+on. The DOS stays in flash, as it runs only at byte boundaries while the
+device holds CLK or DATA.
+
+At the end of each byte the device releases DATA, and only a low DATA from
+3 us after that release counts as the listener's acknowledge: the line
+rises through the 1k pull-ups into the cable, so a read straight after the
+release can still see the device's own pull.
+
+On the board, `drive` shows `gap_max_us`, the longest time between two
+calls on core 1, and `drive bench` times a call and the two DOS calls on
+core 0, for the bench. `gap_max_us` should be read with USB traffic
+running as well.
+
+### Image source
+
+`d64.h` defines the image as a `vd_image_t` with a `read_sector` function
+(and, for later, `write_sector`). Until the drive mounts images from the SD
+card (with `libraries/Compact64Sd`, #96, which it does not use yet), the
+drive starts with a demo disk made on the fly: `COMPACT 64 DEMO` with one
+program, `HELLO` (`10 PRINT"HELLO FROM COMPACT 64"`).
+
+The rules between the cores are in `drive.h`:
+
+- **Core 1 never touches the SD card.** Everything that needs the card
+  runs on core 0, under the SD card lock of Compact64Sd (`c64sd_lock()`,
+  #96), which the USB mass storage and the Datasette share.
+- **Handing over an image:** `drive_set_image(img, timeout_ms)` on core 0
+  waits until core 1 has switched to the new image between two bus steps.
+  Only when it returns true may core 0 free or overwrite the old one.
+- **`CD:name`:** the DOS lets go of the image at once, so that nothing on
+  core 1 reads it any more, and asks core 0 with a sequence number.
+  `drive_poll()` in core 0's main loop calls the mounter that the SD card
+  code registers with `drive_set_mounter()`, again and again while it
+  returns "busy", so that a copy of 171 KB from the card can be split into
+  steps of a few milliseconds (the watchdog, the rail watch and USB need
+  the loop). The mounter answers with the image to go on with: the new one,
+  or after a failure the old one if it is still intact. Meanwhile the bus
+  goes on (ATN is answered), and the command channel and any file opened
+  in the meantime, such as LOAD"*" straight after `CD:`, hold CLK until the
+  answer is there; the C64 waits for that without a timeout. The status is
+  then `00, OK` or `62,FILE NOT FOUND`. A second `CD:` while one is pending
+  is ignored. Without a mounter, `CD:` is a syntax error.
+
+### Host test
+
+`make -C tools/supervisor/test` also runs `drive_test.c`: a model of the
+C64's KERNAL serial routines (LISTN, TALK, SECND, TKSA, CIOUT, ACPTR,
+UNTLK, UNLSN, and LOAD, SAVE, OPEN, CLOSE on top), with their timeouts, the
+C64's CPU stopped for 40 us of every 504 us by the bad lines, and the
+device called every 1 us (or more, see below), against a `.d64` image in
+memory. It checks:
+
+- the power-on status, LOAD"$" line by line, also with a pattern;
+- LOAD"name",8 and LOAD"name",8,1, files of one and two full sectors;
+- the patterns, LOAD"*", the type suffixes, a scratched file;
+- FILE NOT FOUND and its status, and MISSING FILE NAME;
+- ATN in the middle of a byte while the device talks (the byte comes
+  again) and while it listens;
+- EOI on a 1-byte file, reading past its end;
+- a device number nobody has (DEVICE NOT PRESENT), changing it with
+  `U0>`, a drive switched off;
+- the command channel and SAVE on the read-only image;
+- `CD:` with a mounter that answers 50 ms later: the status and LOAD"*"
+  wait for it, a failed `CD:` gives `62`, the bus answers other devices
+  meanwhile, and no sector of the old image is read while it is pending;
+- a DATA line that rises 2 us late after the device releases it, and a
+  byte that the C64 does not acknowledge (a frame error);
+- the timing on the bus (Tv, Ts, Tbb, the ATN answer) against the chart;
+- every phase of the bad lines with the C64's shortest bits;
+- that the model catches a talker with bits that are too short;
+- how far apart the calls of `iec_step()` can be (20 us).
+
+Fast loaders, writing, a real image changer for `CD:` (#96) and the ACT
+LED for drive activity are not there yet.
+
+## WeAct board
+
+`BOARD=weact` builds the same firmware with the same pins for a WeAct
+RP2350B board on the bench. On that board GPIO23 (ACT here) is the user
+button: do not press it, because the firmware drives the pin.

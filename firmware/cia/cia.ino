@@ -218,12 +218,12 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
 #include "board_watch.h"
 
 static void print_info() {
-    CONSOLE.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s usb=%s\n", board_name,
+    CONSOLE.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s sample=%u usb=%s\n", board_name,
                   BENCH ? "bench" : "board",
                   (unsigned long)rp2040.f_cpu(), (unsigned)vreg_get_voltage(), (unsigned long)qmi_hw->m[0].timing,
                   model == CIA_MODEL_6526 ? "6526" : "8521", tod_hz ? (tod_hz == 50 ? "50" : "60") : "pin",
                   tod_hz ? "hz" : "", cia_bus_irq_push_pull ? "pp" : "od",
-                  cia_bus_serial_push_pull ? "pp" : "od", usb_mode());
+                  cia_bus_serial_push_pull ? "pp" : "od", (unsigned)CIA_BUS_SAMPLE_CLOCKS, usb_mode());
 }
 
 static void print_stats() {
@@ -252,15 +252,24 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "clear")) {
         cia_bus_clear_stats();
         CONSOLE.println("ok");
-#if CIA_BUS_TRACE
+#if CIA_BUS_TRACE == 1
     } else if (!strcmp(cmd, "trace")) {
-        for (unsigned i = 0; i < CIA_BUS_TRACE_N; i++) {
-            const uint32_t *const q = cia_bus_trace[i];
-            CONSOLE.printf("tr %lu %lu %08lx %lu %lu %lu %lu\n", (unsigned long)q[0], (unsigned long)q[1],
-                          (unsigned long)q[2], (unsigned long)q[3], (unsigned long)q[4], (unsigned long)q[5],
-                          (unsigned long)q[6]);
+        for (unsigned n = 0; n < CIA_BUS_TRACE_N; n++) {
+            const uint32_t *const q = cia_bus_trace[n];
+            CONSOLE.printf("tr %lu %lu %lu %08lx\n", (unsigned long)q[0], (unsigned long)q[1], (unsigned long)q[2],
+                          (unsigned long)q[3]);
         }
         CONSOLE.println("end");
+#elif CIA_BUS_TRACE == 2
+    } else if (!strcmp(cmd, "trace")) {
+        volatile cia_bus_count_t *const n = &cia_bus_count;
+        CONSOLE.printf("count passes=%lu waited=%lu ready_max=%lu ready", (unsigned long)n->passes,
+                      (unsigned long)n->waited, (unsigned long)n->ready_max);
+        for (unsigned b = 0; b < CIA_BUS_COUNT_BINS; b++) {
+            CONSOLE.printf(" %lu", (unsigned long)n->ready[b]);
+        }
+        CONSOLE.println("\nend");
+        memset((void *)n, 0, sizeof(*n));  // between batches
 #endif
     } else if (!strcmp(cmd, "regs")) {
         uint32_t image[4];
