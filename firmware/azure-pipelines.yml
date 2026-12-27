@@ -83,8 +83,6 @@ trigger:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
-      # The host test of the supervisor's link (Compact64Link).
-      - tools/link/**
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
@@ -96,6 +94,10 @@ trigger:
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # Host tests of U1401's side of the direct RAM load (Compact64Load).
+      - tools/load/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
       # Host side and host tests of the bench instrument.
@@ -116,8 +118,6 @@ pr:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
-      # The host test of the supervisor's link (Compact64Link).
-      - tools/link/**
       # The bus timing budget and its report (the timing job).
       - tools/timing/**
       - hardware/main-board/bus-timing.md
@@ -129,6 +129,10 @@ pr:
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # Host tests of U1401's side of the direct RAM load (Compact64Load).
+      - tools/load/**
+      # The host test of the supervisor's link (Compact64Link).
+      - tools/link/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
       # Host side and host tests of the bench instrument.
@@ -290,11 +294,6 @@ stages:
 
           - bash: |
               set -euo pipefail
-              make -C tools/link/test
-            displayName: Test the supervisor's link on the host
-
-          - bash: |
-              set -euo pipefail
               # The bench instrument's arithmetic and its host script.
               make -C tools/instrument/test
               make -C tools/instrument/test clean
@@ -329,6 +328,11 @@ stages:
               # the firmware embeds (#257), and the virtual drive against a
               # model of the C64 (#99); some seconds.
               make -C tools/supervisor/test U301_BIN="${U301_BIN}"
+              # U1401's side of the direct RAM load (#97) against the
+              # supervisor's client over a fake link.
+              make -C tools/load/test
+              # The controllers' side of the supervisor's link (#229).
+              make -C tools/link/test
             displayName: Run the host tests
 
           - bash: |

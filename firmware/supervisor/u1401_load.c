@@ -27,7 +27,8 @@ const char *ul_result_name(ul_result_t r) {
 
 const char *ul_error_name(unsigned e) {
     static const char *const names[] = {"none",    "chunk-crc", "sequence", "range",   "file-crc",
-                                        "no-ready", "pointers", "timeout",  "command", "verify"};
+                                        "no-ready", "pointers", "timeout",  "command", "verify",
+                                        "ram-cleared"};
     return e < sizeof(names) / sizeof(names[0]) ? names[e] : "unknown";
 }
 

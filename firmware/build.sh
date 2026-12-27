@@ -46,6 +46,8 @@
 #
 # LINK=0 builds u1401, u1401-board, cia1 or cia2 without the supervisor's
 # I2C link (#229), for comparisons.
+# LOAD=0 builds u1401 with the link but without the direct RAM load
+# (Compact64Load, #97).
 #
 # TRACE_PINS=1 builds U1401 with the trace pins (BUS_TRACE_PINS in
 # u1401/bus.h): GPIO44 and GPIO45 show where the bus loop is.
@@ -82,7 +84,9 @@ case ${1:-} in
         sketch=$here/u1401
         fqbn=$board,freq=${FREQ:-150}
         if [ "${LINK:-1}" != 1 ]; then
-            flags="-DU1401_LINK=0"
+            flags="-DU1401_LINK=0 -DU1401_LOAD=0"
+        elif [ "${LOAD:-1}" != 1 ]; then
+            flags="-DU1401_LOAD=0"  # the link without the direct RAM load (#97)
         fi
         ;;
     u1401-board)
@@ -112,6 +116,14 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         unit=${1#cia}
         ;;
+    cia1-usbhost)
+        # CIA 1 with TinyUSB's host stack on its USB port, for the keyboard
+        # (#228); its console is a UART (cia/usb_host.h).
+        sketch=$here/cia
+        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
+        unit=1
+        flags="-DCIA_USB_HOST=1"
+        ;;
     supervisor)
         # The supervisor U1301 (#46, #48), with u301.bin (#86) and the
         # launcher (#97) embedded.
@@ -137,14 +149,6 @@ case ${1:-} in
         # Example of the clock synthesizer library (#156), for the supervisor.
         sketch=$here/libraries/Compact64Clock/examples/clocksynth
         fqbn=$board,freq=${FREQ:-150}
-        ;;
-    cia1-usbhost)
-        # CIA 1 with TinyUSB's host stack on its USB port, for the keyboard
-        # (#228); its console is a UART (cia/usb_host.h).
-        sketch=$here/cia
-        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
-        unit=1
-        flags="-DCIA_USB_HOST=1"
         ;;
     ice40-loader)
         # Bench loader for U301's iCE40 (#86), with u301.bin embedded.
@@ -185,6 +189,8 @@ esac
 out=$here/build/${BOARD:-rp2354b}/$1
 if [[ "$1" = u1401* ]] && [ "${LINK:-1}" != 1 ]; then
     out=$out-nolink
+elif [ "$1" = u1401 ] && [ "${LOAD:-1}" != 1 ]; then
+    out=$out-noload
 fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
     out=$out-${FREQ}mhz
@@ -271,6 +277,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Link" \
     --library "$here/libraries/Compact64Ice40" \
     --library "$here/libraries/Compact64Sd" \
+    --library "$here/libraries/Compact64Load" \
     --library "$here/libraries/Compact64Keys" \
     --library "$here/libraries/Compact64SdUsb" \
     --library "$here/libraries/Compact64Tape" \
