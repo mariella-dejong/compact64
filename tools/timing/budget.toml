@@ -537,11 +537,11 @@ desc = "core 1 takes the colour nibble while GR/~W is low: last sample after GR/
 
 # CIA controllers (U1501, U1601)
 [param."cia.rise_sample"]
-min = 6.7
-max = 10.1
+min = 133.3
+max = 136.7
 kind = "firmware"
 source = "ciapio"
-desc = "PHI2 rise to the one sample of A0 to A3, R/~W and ~CS (2-clock input synchroniser plus up to one clock, 300 MHz)"
+desc = "PHI2 rise to the one sample of A0 to A3, R/~W and ~CS: 40 to 41 PIO clocks at 300 MHz (CIA_BUS_SAMPLE_CLOCKS, plus up to one until the next clock; PHI2 and ~CS go through the same input synchroniser, which cancels)"
 
 [param."cia.read_drive"]
 min = 267
@@ -606,10 +606,10 @@ vic_addr = "max(vic.trhl - vic.tasrout + u508.tpd, vic.taec + u306.tpd + u301.ae
 [[path]]
 id = "cia-cs"
 group = "CIA controllers"
-name = "~CIA1, ~CIA2 and A0 to A3 valid at the controller's PHI2 rise sample"
+name = "~CIA1, ~CIA2 and A0 to A3 valid at the controller's sample"
 slack = "cpu.phi2_lag + cia.rise_sample - (cpu_addr + u304.tpd + u301.dec_cia)"
-note = "The controllers take one sample of A0 to A3, R/~W and ~CS when PHI2 rises (cia_read, cia_rise and cia_bank.pio). On the board ~CIA1 and ~CIA2 can only fall after AEC rises and the 6510 has put its address on the bus, 60 to 75 ns after PHI2 rises on an original board (C64-Wiki), so this sample always sees ~CS high. Even in the best corner the sample comes 15 ns before ~CS can fall. The bench drives ~CS 115 ns into phase 1, so it never saw this. The 6526 itself times reads from the later of PHI2 high and ~CS low (TCO) and needs ~CS low for 280 ns while PHI2 is high (TWCS). Firmware fix: wait for ~CS low while PHI2 is high, or sample about 150 ns after the rise."
-measure = "#159: bench with ~CS and A0 to A3 changing 60 to 150 ns after PHI2 rises (t_addr relative to the rise); #158: ~CIA1 against PHI2."
+note = "The controllers take one sample of A0 to A3, R/~W and ~CS, 40 clocks after PHI2 rises (cia_read, cia_cycle and cia_bank.pio, CIA_BUS_SAMPLE_CLOCKS, #247). On the board ~CIA1 and ~CIA2 can only fall after AEC rises and the 6510 has put its address on the bus, 60 to 75 ns after PHI2 rises on an original board (C64-Wiki). These delays are the chips' own, so the slack is the same at every speed. ~CS stays low until AEC falls, long after the sample. The bench drives ~CS 114 ns after the rise (cia_cs_at)."
+measure = "#158: ~CIA1 against PHI2."
 
 [[path]]
 id = "cia-read"
