@@ -12,10 +12,12 @@
 # <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost,
 # clocksynth, keymap, ice40-loader, sdcard, romstore, supervisor,
 # supervisor-drive (the supervisor with the virtual drive, #99), datasette,
-# usbdisk or usbdisk-adafruit.
+# usbdisk, usbdisk-adafruit or instrument.
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
 # U1401_CHAR (u1401/rom_image.py; a stub or our own character set for those not set).
+# instrument is the bench instrument of #254 (frequency counter, logic sampler,
+# ADC recorder), for a WeAct board (BOARD=weact), at 300 MHz by default.
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). cia1-usbhost builds CIA 1 with the USB host for the
 # keyboard (#228); it has no USB serial, so its upload needs the board in
@@ -126,6 +128,11 @@ case ${1:-} in
         flags="-DSV_DRIVE=1"
         u301=1
         ;;
+    instrument)
+        # Bench instrument (#254): 300 MHz for the sampler's 300 MS/s.
+        sketch=$here/bench/instrument
+        fqbn=$board,freq=${FREQ:-300}
+        ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.
         sketch=$here/libraries/Compact64Clock/examples/clocksynth
@@ -177,7 +184,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|romstore|supervisor|supervisor-drive|datasette|usbdisk|usbdisk-adafruit [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|romstore|supervisor|supervisor-drive|datasette|usbdisk|usbdisk-adafruit|instrument [port]" >&2
         exit 2
         ;;
 esac
