@@ -19,39 +19,43 @@
 // -------- //
 
 #define cia_bank_wrap_target 0
-#define cia_bank_wrap 18
+#define cia_bank_wrap 19
 #define cia_bank_pio_version 1
+
+#define cia_bank_offset_pre 0u
+#define cia_bank_offset_pre2 1u
 
 static __pio_const uint16_t cia_bank_program_instructions[] = {
             //     .wrap_target
-    0x2098, //  0: wait   1 gpio, 24
-    0xa0e0, //  1: mov    osr, pins
-    0x6068, //  2: out    null, 8
-    0x6021, //  3: out    x, 1
-    0x0053, //  4: jmp    x--, 19
-    0x6041, //  5: out    y, 1
-    0x6022, //  6: out    x, 2
-    0x0053, //  7: jmp    x--, 19
-    0x606d, //  8: out    null, 13
-    0x6022, //  9: out    x, 2
-    0x0053, // 10: jmp    x--, 19
-    0xa022, // 11: mov    x, y
-    0xa0e0, // 12: mov    osr, pins
-    0x00cc, // 13: jmp    pin, 12
-    0x6042, // 14: out    y, 2
-    0x8090, // 15: mov    osr, rxfifo[y]
-    0x0032, // 16: jmp    !x, 18
-    0x6062, // 17: out    null, 2
-    0x6082, // 18: out    pindirs, 2
+    0x3f98, //  0: wait   1 gpio, 24             [31]
+    0xa742, //  1: nop                           [7]
+    0xa0e0, //  2: mov    osr, pins
+    0x6068, //  3: out    null, 8
+    0x6021, //  4: out    x, 1
+    0x0054, //  5: jmp    x--, 20
+    0x6041, //  6: out    y, 1
+    0x6022, //  7: out    x, 2
+    0x0054, //  8: jmp    x--, 20
+    0x606d, //  9: out    null, 13
+    0x6022, // 10: out    x, 2
+    0x0054, // 11: jmp    x--, 20
+    0xa022, // 12: mov    x, y
+    0xa0e0, // 13: mov    osr, pins
+    0x00cd, // 14: jmp    pin, 13
+    0x6042, // 15: out    y, 2
+    0x8090, // 16: mov    osr, rxfifo[y]
+    0x0033, // 17: jmp    !x, 19
+    0x6062, // 18: out    null, 2
+    0x6082, // 19: out    pindirs, 2
             //     .wrap
-    0x2018, // 19: wait   0 gpio, 24
-    0x0000, // 20: jmp    0
+    0x2018, // 20: wait   0 gpio, 24
+    0x0000, // 21: jmp    0
 };
 
 #if !PICO_NO_HARDWARE
 static __pio_const struct pio_program cia_bank_program = {
     .instructions = cia_bank_program_instructions,
-    .length = 21,
+    .length = 22,
     .origin = -1,
     .pio_version = cia_bank_pio_version,
 #if PICO_PIO_VERSION > 0

@@ -1,0 +1,15 @@
+; SPDX-License-Identifier: Apache-2.0
+; SPDX-FileCopyrightText: 2026 Compact 64 contributors
+;
+; Counts rising edges on the IN pin (in_base) for the clock check of #50:
+; X starts at 0 and goes down by one per edge, so the count is -X. Each edge
+; takes three instructions, so the input may run up to a sixth of the system
+; clock; PHI0 and PHI2 run at about 1 MHz.
+
+.program edge_count
+.wrap_target
+count:
+    wait 0 pin 0
+    wait 1 pin 0
+    jmp x-- count       ; at X = 0 it falls through to the wrap, which also goes to count
+.wrap
