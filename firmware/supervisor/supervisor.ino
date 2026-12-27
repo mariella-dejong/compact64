@@ -21,13 +21,25 @@
 // USB serial commands: `status`, `log`, `reset` (soft reset), `restart`
 // (everything off and start again; also leaves a fault), `pal`, `ntsc`
 // (standard for the next start-up).
+//
+// With SV_DRIVE=1 (`build.sh supervisor-drive`) the supervisor is also a
+// disk drive on the serial bus (#99, drive.cpp, on core 1), with the
+// commands `drive` (its counters), `drive <4-30>` (device number),
+// `drive off` and `drive bench` (timing of its code).
 
 #include <Compact64Clock.h>
 
+#include "drive.h"
 #include "hw.h"
 #include "startup.h"
 
 static sv_t sv;
+
+#if SV_DRIVE
+#define SV_DRIVE_HELP " drive"
+#else
+#define SV_DRIVE_HELP ""
+#endif
 
 static void configure(int standard) {
     sv_config_t cfg;
@@ -66,13 +78,33 @@ static void handle_command(const char *line) {
         sv.cfg.phi0_hz = hw_phi0_hz(s);
         hw_set_standard(s);
         hw_printf("ok\n");
+#if SV_DRIVE
+    } else if (!strcmp(line, "drive")) {
+        drive_print_status();
+    } else if (!strcmp(line, "drive bench")) {
+        drive_bench();
+    } else if (!strcmp(line, "drive off")) {
+        drive_set_device(0);
+        hw_printf("ok\n");
+    } else if (!strncmp(line, "drive ", 6)) {
+        const int n = atoi(line + 6);
+        if (n >= 4 && n <= 30) {
+            drive_set_device((uint8_t)n);
+            hw_printf("ok\n");
+        } else {
+            hw_printf("error drive: device 4 to 30, or off\n");
+        }
+#endif
     } else {
-        hw_printf("error commands: status log reset restart pal ntsc\n");
+        hw_printf("error commands: status log reset restart pal ntsc" SV_DRIVE_HELP "\n");
     }
 }
 
 void setup() {
     hw_init();  // first: the safe state
+#if SV_DRIVE
+    drive_init();  // starts core 1
+#endif
     Serial.begin(115200);
     // TODO(#96, #156): the standard from the setting on the SD card.
     configure(C64CLOCK_STANDARD_DEFAULT);
@@ -83,6 +115,9 @@ void setup() {
 void loop() {
     hw_watchdog_feed();
     sv_step(&sv);
+#if SV_DRIVE
+    drive_poll();  // CD: from the C64, on this core (no mounter yet: #96)
+#endif
 
     static char line[32];
     static size_t len = 0;
