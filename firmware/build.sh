@@ -22,11 +22,12 @@
 # builds the example of the Compact64Clock library, which programs the clock
 # synthesizer (#156). keymap builds the example of the USB keyboard mapping
 # library Compact64Keys (#12).
-# ice40-loader is the bench sketch that loads U301's configuration into an
-# iCE40 (#86); it embeds u301.bin, which u301_image.py takes from U301_BIN or
-# builds with the OSS CAD Suite (OSS_CAD_SUITE), see README.md.
 # sdcard builds the example of the Compact64Sd library, the supervisor's SD
 # card (#96).
+# supervisor and ice40-loader (the bench sketch that loads U301's
+# configuration into an iCE40, #86) embed u301.bin, which u301_image.py
+# takes from U301_BIN or builds with the OSS CAD Suite (OSS_CAD_SUITE), see
+# README.md.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -103,15 +104,17 @@ case ${1:-} in
         unit=${1#cia}
         ;;
     supervisor)
-        # The supervisor U1301 (#46, #48).
+        # The supervisor U1301 (#46, #48), with u301.bin embedded (#86).
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
+        u301=1
         ;;
     supervisor-drive)
         # The supervisor with the virtual drive on the serial bus (#99).
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
         flags="-DSV_DRIVE=1"
+        u301=1
         ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.

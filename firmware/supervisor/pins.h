@@ -4,8 +4,9 @@
 // Pins of the supervisor U1301 (RP2354B) used by this firmware, from the pin
 // table in hardware/main-board/README.md (Supervisor microcontroller, Pins).
 // The SD card (GPIO33 to GPIO39), the cassette lines (GPIO24 to GPIO27),
-// VBUS_DET (GPIO13), the SWD lines and U301's SPI lines (GPIO44 to GPIO47,
-// #86) are left in their reset state. The serial bus inputs (GPIO8 to
+// VBUS_DET (GPIO13) and the SWD lines are left in their reset state. U301's
+// SPI lines (GPIO44 to GPIO47, #86) belong to Compact64Ice40
+// (ICE40_CONFIG_U301). The serial bus inputs (GPIO8 to
 // GPIO10) are only set up by the virtual drive (drive.cpp, #99).
 
 #ifndef SV_PINS_H
