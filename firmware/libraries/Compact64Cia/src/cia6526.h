@@ -124,6 +124,11 @@ typedef struct {
     // ~PC is low for the cycle after a port B access.
     bool pc;
     bool pc_next;
+
+    // Only for the bus loop's model (cia_core.h): TOD after the next tick,
+    // and whether it is the alarm time then, if tod_next_ok.
+    uint32_t tod_next;
+    bool tod_next_match, tod_next_ok;
 } cia_t;
 
 void cia_init(cia_t *cia, cia_model_t model);
