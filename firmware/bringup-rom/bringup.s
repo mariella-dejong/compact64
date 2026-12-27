@@ -1110,7 +1110,9 @@ nmi_test:
 ; Each bank b gets a screen at +$0800 with one solid character, in row 0
 ; and column 10 b, a solid sprite 0 (pointer 13, data at +$0340), and for
 ; banks 1 and 3, which have no character ROM, a character set at +$1000
-; in RAM. For every bank, sprite 0 is put over each of the four columns;
+; in RAM. Their character is solid in that set and blank in the character
+; ROM, so that a character ROM that answers there is noticed (#317). For
+; every bank, sprite 0 is put over each of the four columns;
 ; the sprite-to-background collision register tells where the VIC-II saw
 ; the character. RB_BANKS+b gets bit p for column 10 p: 1, 2, 4, 8 when
 ; the bank lines are right.
@@ -1145,7 +1147,7 @@ bank_test:
         sta PTR+1
         ldx BNK
         ldy times10,x
-        lda #$A0
+        lda bank_char,x
         sta (PTR),y
         lda T2
         ora #$0B
@@ -1178,8 +1180,10 @@ bank_test:
         ldx #$08
         jsr fill_pages
         lda T2
-        ora #$15
+        ora #$10                ; character 1
         sta PTR+1
+        lda #$08
+        sta PTR
         ldy #$07
         lda #$FF
 @glyph: sta (PTR),y
@@ -1190,8 +1194,10 @@ bank_test:
 @next:  ldx BNK
         inx
         cpx #$04
-        bne @prep
+        beq @sprite
+        jmp @prep
 
+@sprite:
         lda #50
         sta VIC+$01
         lda #$01
@@ -1267,6 +1273,7 @@ fill_pages:
         rts
 
 times10: .byte 0, 10, 20, 30
+bank_char: .byte $A0, $01, $A0, $01
 spr_xlo: .byte 16, 96, 176, 0
 spr_xhi: .byte 0, 0, 0, 1
 bits:    .byte $01, $02, $04, $08
