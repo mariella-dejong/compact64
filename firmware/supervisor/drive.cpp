@@ -32,6 +32,13 @@
 #include "pins.h"
 #include "sv_hw.h"
 
+// Core 1 gets a stack of its own from the heap (8 KB), so that core 0 has
+// both scratch banks (8 KB) for its own, as without the drive. In 4 KB each,
+// opening a file on the SD card for the launcher (about 2.9 KB, most of it
+// FatFs's buffers for long names) with the interrupts of USB and the rail
+// watch on top of it reaches core 1's stack.
+bool core1_separate_stack = true;
+
 static dos_t dos;
 static iec_t iec;
 
