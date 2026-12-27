@@ -374,7 +374,7 @@ the header stale, the next firmware build fails instead. It:
   main board README (`tools/clock/si5351_check.py --check`);
 - runs the host tests of the clock synthesizer library
   (`make -C tools/clock/test`);
-- runs the host tests of the supervisor's start-up
+- runs the host tests of the supervisor's start-up and virtual drive
   (`make -C tools/supervisor/test`); an agent without `make` or `cc` fails
   the build;
 - runs the host tests of the USB keyboard mapping (`make -C tools/keys/test`);

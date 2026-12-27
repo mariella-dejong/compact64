@@ -186,9 +186,10 @@ host reads again. `status` shows the number of dropped lines
 Issue #99, level 1: the supervisor acts as a disk drive on the serial bus
 with the plain KERNAL protocol, as SD2IEC does. No fast loaders yet. It is
 built only with `SV_DRIVE=1`: `firmware/build.sh supervisor-drive`. The
-default build, `supervisor`, leaves it out until it has run on the bench.
-Nothing of it has run on a board yet; the host test runs it against a
-model of the C64.
+default build, `supervisor`, leaves it out until it has run with a real C64
+or on the Compact 64 board. It has run on a WeAct board on the bench, with a
+second board playing the C64 (results in #239); the host test runs it
+against a model of the C64.
 
 ### What it does
 
@@ -205,7 +206,8 @@ model of the C64.
   makes the directory listing as a BASIC program, as a 1541 does. LOAD of a
   file by name with the 1541's patterns (`*` for the rest of the name, `?`
   for one character, an optional `0:` and `,P`, `,S`, `,U` for the type);
-  LOAD"*" loads the file loaded last, or the first file. Files opened on
+  LOAD"*" loads the file loaded last, or the first PRG file; LOAD":*" and
+  LOAD"0:*" always load the first PRG file. Files opened on
   channels 2 to 14 can be read with GET# and INPUT#.
 - **Command channel 15:** the status message, read once, then
   `00, OK,00,00`. At power-on and after a reset of the drive:
@@ -293,7 +295,8 @@ running as well.
 ### Image source
 
 `d64.h` defines the image as a `vd_image_t` with a `read_sector` function
-(and, for later, `write_sector`). Until the SD card code is there, the
+(and, for later, `write_sector`). Until the drive mounts images from the SD
+card (with `libraries/Compact64Sd`, #96, which it does not use yet), the
 drive starts with a demo disk made on the fly: `COMPACT 64 DEMO` with one
 program, `HELLO` (`10 PRINT"HELLO FROM COMPACT 64"`).
 
