@@ -10,6 +10,7 @@
 #   make matrix   only CIA 1's keyboard matrix (matrix.c)
 #   make drive    only the bench's fast loader (drive.c)
 #   make usbhost  only the hook of CIA 1's USB host (usbhost.cpp)
+#   make gate     only the board builds' driver gate (gate.c, #276)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
@@ -24,7 +25,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive usbhost
+all: unit lorenz core busrules matrix drive usbhost gate
 
 unit: build/unit
 	./build/unit
@@ -68,10 +69,16 @@ usbhost: build/usbhost
 build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h | build
 	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp
 
+gate: build/gate
+	./build/gate
+
+build/gate: gate.c $(CIA)/cia_gate.c $(CIA)/cia_gate.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ gate.c $(CIA)/cia_gate.c
+
 build:
 	mkdir -p build
 
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive usbhost clean
+.PHONY: all unit lorenz core busrules matrix drive usbhost gate clean
