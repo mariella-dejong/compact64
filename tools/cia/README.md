@@ -40,6 +40,30 @@ So every cycle costs about the same, whatever the timers do. `test/core.c`
 checks that both models do the same; change `cia6526.c` first, then
 `cia_core.h`.
 
+### Pass traces
+
+A pass of the controllers' bus loop starts when the access has been sampled,
+40 clocks after `PHI2` rises, and has to set the ready flag before the read
+driver takes the image, 71 clocks after the next rise: 348 clocks after its
+own rise at 110 % PAL and 300 MHz, 375 at 100 %. Two tuning builds
+(`firmware/build.sh`) show how close it gets; each adds 10 to 20 clocks to a
+pass:
+
+- `DEFS=CIA_BUS_TRACE=1` records the cycle counts of every pass of the last
+  batch, and the DUT's `trace` command prints them as `tr` lines
+  (`cia_bus.h`). `passes.py` reads one or more such dumps and shows, in
+  clocks from the rise, when the passes start, set the ready flag and end,
+  per kind of access, and the latest ones:
+
+  ```sh
+  python3 tools/cia/passes.py dut-trace.txt
+  ```
+
+- `DEFS=CIA_BUS_TRACE=2` counts all passes: `trace` prints how many there
+  were since the last `trace`, how many waited for their first word, and a
+  histogram of the ready flag's time after the sample in bins of 16 clocks,
+  also for the passes that began late.
+
 ## Status
 
 - **6526 (default):** all 18 Lorenz programs pass.

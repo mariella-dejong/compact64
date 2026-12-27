@@ -4,13 +4,16 @@
 // Bus exerciser for the bench tests: U1401 (#159), where it plays the 6510,
 // the VIC-II and the CPLD towards the RAM and ROM controller, and the CIA
 // controllers (#182, `mode cia`), where it plays the 6510 towards a CIA and
-// checks it against its own 6526 model. Every jumper runs from GPIOn to
-// GPIOn. Line commands over USB serial; tools/bench/bench.py drives them.
+// checks it against its own 6526 model, and the iCE40 that replaces the PLA
+// (U301, #225, `mode u301`) on its test board (u301.h). Every jumper runs
+// from GPIOn to GPIOn. Line commands over USB serial; tools/bench/bench.py
+// drives them.
 
 #include <Compact64Bus.h>
 
 #include "engine.h"
 #include "gen.h"
+#include "u301.h"
 #include "hardware/sync.h"
 #include "hardware/vreg.h"
 
@@ -18,6 +21,132 @@ C64BUS_CORE_VOLTAGE()
 
 static uint32_t next_seed = 1;
 static uint32_t pattern_seed = 1;
+static bool u301_on;  // mode u301: the bus engine has let go of the pins
+
+static const char *mode_name() {
+    return u301_on ? "u301" : ex_engine_cia() ? "cia" : "u1401";
+}
+
+// Tenths of ns as text, e.g. "19.9".
+static const char *ns_text(char *buf, int32_t tenths) {
+    const bool neg = tenths < 0;
+    const uint32_t t = (uint32_t)(neg ? -tenths : tenths);
+    snprintf(buf, 16, "%s%lu.%lu", neg ? "-" : "", (unsigned long)(t / 10u), (unsigned long)(t % 10u));
+    return buf;
+}
+
+static void u301_print_logic(const u301_logic_t &r, uint32_t settle_ns) {
+    Serial.printf("u301 logic first=%lu count=%lu vectors=%lu errors=%lu enable=%u enable_changed=%lu settle_ns=%lu\n",
+                  (unsigned long)r.first, (unsigned long)r.count, (unsigned long)r.vectors, (unsigned long)r.errors,
+                  (unsigned)r.enable, (unsigned long)r.enable_changed, (unsigned long)settle_ns);
+    for (unsigned k = 0; k < U301_N_OUTPUTS; k++) {
+        if (r.err[k]) {
+            Serial.printf("u301 out name=%s err=%lu\n", u301_output_names[k], (unsigned long)r.err[k]);
+        }
+    }
+    for (unsigned i = 0; i < r.n_fail; i++) {
+        Serial.printf("u301 fail v=0x%06lx got=0x%05lx exp=0x%05lx diff=0x%05lx\n", (unsigned long)r.fail[i].v,
+                      (unsigned long)r.fail[i].got, (unsigned long)r.fail[i].exp,
+                      (unsigned long)(r.fail[i].got ^ r.fail[i].exp));
+    }
+    Serial.println("end");
+}
+
+static void u301_print_timing(const u301_timing_t &r, uint32_t settle_ns) {
+    Serial.printf("u301 timing input=%s bases=%lu edges=%lu trials=%lu window=%lu cal=%ld sys_hz=%lu enable=%u "
+                  "enable_changed=%lu casram_low=%lu settle_ns=%lu\n",
+                  u301_input_names[r.input], (unsigned long)r.bases, (unsigned long)r.edges,
+                  (unsigned long)r.trials, (unsigned long)r.window, (long)r.cal, (unsigned long)u301_hw_sys_hz(),
+                  (unsigned)r.enable, (unsigned long)r.enable_changed, (unsigned long)r.casram_low,
+                  (unsigned long)settle_ns);
+    for (unsigned k = 0; k < U301_N_OUTPUTS; k++) {
+        const u301_tout_t &t = r.o[k];
+        const uint32_t glitches = t.glitch_low + t.glitch_high + t.glitch_steps;
+        if (!t.n[0] && !t.n[1] && !t.late && !glitches) {
+            continue;
+        }
+        char b[6][16];
+        Serial.printf("u301 tout name=%s fall_n=%lu fall_min=%ld fall_max=%ld fall_min_ns=%s fall_max_ns=%s "
+                      "rise_n=%lu rise_min=%ld rise_max=%ld rise_min_ns=%s rise_max_ns=%s early=%lu late=%lu "
+                      "glitch=%lu low=%lu high=%lu steps=%lu glitch_len=%lu glitch_len_ns=%s glitch_end=%ld "
+                      "glitch_end_ns=%s\n",
+                      u301_output_names[k], (unsigned long)t.n[0], (long)t.min[0], (long)t.max[0],
+                      ns_text(b[0], u301_tenths_ns(t.min[0])), ns_text(b[1], u301_tenths_ns(t.max[0])),
+                      (unsigned long)t.n[1], (long)t.min[1], (long)t.max[1],
+                      ns_text(b[2], u301_tenths_ns(t.min[1])), ns_text(b[3], u301_tenths_ns(t.max[1])),
+                      (unsigned long)t.early, (unsigned long)t.late, (unsigned long)glitches,
+                      (unsigned long)t.glitch_low, (unsigned long)t.glitch_high, (unsigned long)t.glitch_steps,
+                      (unsigned long)t.glitch_len, ns_text(b[4], u301_tenths_ns((int32_t)t.glitch_len)),
+                      (long)t.glitch_end, ns_text(b[5], u301_tenths_ns(t.glitch_end)));
+    }
+    Serial.println("end");
+}
+
+// u301 state | logic | heartbeat | timing | cal
+static void u301_command(int argc, char **argv) {
+    const char *sub = argc > 1 ? argv[1] : "";
+    if (!strcmp(sub, "state")) {
+        const uint64_t g = u301_hw_get();
+        Serial.printf("u301 state enable=%u heartbeat=%u outputs=0x%05lx gpio=0x%04lx%08lx\n",
+                      (unsigned)((g >> U301_GPIO_ENABLE) & 1u), (unsigned)((g >> U301_GPIO_HEARTBEAT) & 1u),
+                      (unsigned long)u301_outputs_of(g), (unsigned long)(g >> 32), (unsigned long)(uint32_t)g);
+    } else if (!strcmp(sub, "logic")) {
+        const uint32_t first = argc > 2 ? strtoul(argv[2], nullptr, 0) : 0;
+        const uint32_t count = argc > 3 ? strtoul(argv[3], nullptr, 0) : 0;
+        const uint32_t settle = argc > 4 ? strtoul(argv[4], nullptr, 0) : 100;
+        static u301_logic_t r;
+        u301_logic(first, count, settle, &r);
+        u301_print_logic(r, settle);
+    } else if (!strcmp(sub, "heartbeat")) {
+        const uint32_t edges = argc > 2 ? strtoul(argv[2], nullptr, 0) : 4u * U301_HB_EDGES;
+        const uint32_t settle = argc > 3 ? strtoul(argv[3], nullptr, 0) : 100;
+        u301_heartbeat_t r;
+        u301_heartbeat(edges, settle, &r);
+        Serial.printf("u301 heartbeat edges=%lu changes=%lu good=%lu bad=%lu min=%lu max=%lu expect=%lu\n",
+                      (unsigned long)r.edges, (unsigned long)r.changes, (unsigned long)r.good,
+                      (unsigned long)r.bad, (unsigned long)r.min, (unsigned long)r.max,
+                      (unsigned long)U301_HB_EDGES);
+        Serial.println("end");
+    } else if (!strcmp(sub, "timing") && argc > 2) {
+        unsigned input = U301_N_INPUTS;
+        for (unsigned i = 0; i < U301_N_INPUTS; i++) {
+            if (!strcmp(argv[2], u301_input_names[i])) {
+                input = i;
+            }
+        }
+        if (input == U301_N_INPUTS) {
+            Serial.println("error unknown input");
+            return;
+        }
+        const uint32_t count = argc > 3 ? strtoul(argv[3], nullptr, 0) : 4096;
+        const uint32_t seed = argc > 4 ? strtoul(argv[4], nullptr, 0) : 1;
+        const uint32_t window = argc > 5 ? strtoul(argv[5], nullptr, 0) : 48;
+        const uint32_t settle = argc > 6 ? strtoul(argv[6], nullptr, 0) : 100;
+        static u301_timing_t r;
+        u301_timing(input, count, seed, window, settle, &r);
+        if (!r.synced) {
+            Serial.println("error the samplers do not see A12 (GPIO20) change in step");
+            return;
+        }
+        u301_print_timing(r, settle);
+    } else if (!strcmp(sub, "cal") && argc > 3 && !strcmp(argv[2], "set")) {
+        u301_cal_clocks = (int32_t)strtol(argv[3], nullptr, 0);
+        Serial.println("ok");
+    } else if (!strcmp(sub, "cal")) {
+        const uint32_t reps = argc > 2 ? strtoul(argv[2], nullptr, 0) : 64;
+        uint32_t lo, hi;
+        bool at_most;
+        if (u301_cal(reps, &lo, &hi, &at_most)) {
+            Serial.printf("u301 cal min=%lu max=%lu cal=%ld at_most=%u\n", (unsigned long)lo, (unsigned long)hi,
+                          (long)u301_cal_clocks, (unsigned)at_most);
+        } else {
+            Serial.println("error no wire from GPIO42 to GPIO43, or the samplers do not see A12 change in step");
+        }
+    } else {
+        Serial.println("error u301 state | logic [first] [count] [settle_ns] | heartbeat [edges] [settle_ns] | "
+                       "timing <input> [count] [seed] [window] [settle_ns] | cal [reps] | cal set <clocks>");
+    }
+}
 
 static void print_params() {
     for (unsigned i = 0; i < ex_param_count; i++) {
@@ -156,9 +285,9 @@ static void pulse(uint32_t gpio, uint32_t timeout_ms) {
 }
 
 static void handle_command(char *line) {
-    char *argv[6] = {};
+    char *argv[8] = {};
     int argc = 0;
-    for (char *t = strtok(line, " \t"); t && argc < 6; t = strtok(nullptr, " \t")) {
+    for (char *t = strtok(line, " \t"); t && argc < 8; t = strtok(nullptr, " \t")) {
         argv[argc++] = t;
     }
     if (!argc) {
@@ -168,9 +297,32 @@ static void handle_command(char *line) {
     if (!strcmp(cmd, "info")) {
         Serial.printf("info firmware=exerciser sys_hz=%lu vreg=%u pattern_seed=%lu next_seed=%lu mark=%s mode=%s\n",
                       (unsigned long)ex_sys_hz(), (unsigned)vreg_get_voltage(), (unsigned long)pattern_seed,
-                      (unsigned long)next_seed, ex_mark_enabled() ? "on" : "off",
-                      ex_engine_cia() ? "cia" : "u1401");
+                      (unsigned long)next_seed, ex_mark_enabled() ? "on" : "off", mode_name());
+    } else if (!strcmp(cmd, "mode") && argc == 2 && !strcmp(argv[1], "u301")) {
+        if (!u301_on) {
+            const char *why = u301_hw_claim();
+            if (why) {
+                Serial.printf("error %s\n", why);
+                return;
+            }
+            ex_engine_release();
+            u301_hw_enter();
+            u301_on = true;
+        }
+        Serial.println("ok");
+    } else if (!strcmp(cmd, "u301") && u301_on) {
+        u301_command(argc, argv);
+    } else if (u301_on && (!strcmp(cmd, "run") || !strcmp(cmd, "trace") || !strcmp(cmd, "cal") ||
+                           !strcmp(cmd, "pulse") || !strcmp(cmd, "pull") || !strcmp(cmd, "mark") ||
+                           // PIO2 and GPIO40 to GPIO43, which U301 mode has:
+                           !strcmp(cmd, "dut") || !strcmp(cmd, "i2c"))) {
+        Serial.println("error not in mode u301");
     } else if (!strcmp(cmd, "mode") && argc == 2 && (!strcmp(argv[1], "cia") || !strcmp(argv[1], "u1401"))) {
+        if (u301_on) {
+            u301_hw_leave();
+            ex_engine_attach(!strcmp(argv[1], "cia"));
+            u301_on = false;
+        }
         ex_engine_set_cia(!strcmp(argv[1], "cia"));
         if (ex_engine_cia()) {
             ex_cia_go_idle();
@@ -218,8 +370,8 @@ static void handle_command(char *line) {
     } else {
         Serial.println("error commands: info get set <name> <value> pal ntsc fill [seed] "
                        "run [batches] [seed] trace [cycles] [step] [phase] [seed] cal <out> <in> <from> <to> [reps] "
-                       "mark on|off mode u1401|cia pulse <gpio> [ms] pull <hex> "
-                       "(trace and cal: u1401 only; pulse and pull: cia only)");
+                       "mark on|off mode u1401|cia|u301 pulse <gpio> [ms] pull <hex> u301 ... "
+                       "(trace and cal: u1401 only; pulse and pull: cia only; u301: u301 only)");
     }
 }
 

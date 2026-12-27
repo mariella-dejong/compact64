@@ -1,0 +1,137 @@
+# Manufacturer pinouts, by LCSC number, for check N of audit.py: the symbol's
+# pin function (or pin type, written "type:<KiCad pin type>") must match the
+# datasheet for every pin listed. Pin numbers are the footprint's pad
+# numbers. A list gives names that are all acceptable. Each entry names the
+# datasheet it was checked against.
+
+# --- transistors ---------------------------------------------------------
+
+[pinout.C15127]   # AO3401A, AOS datasheet rev 3.1, SOT-23 top view
+pins = { 1 = "G", 2 = "S", 3 = "D" }
+
+[pinout.C20917]   # AO3400A, AOS datasheet rev 3, SOT-23 top view
+pins = { 1 = "G", 2 = "S", 3 = "D" }
+
+[pinout.C2926209] # BC847B, FOSAN datasheet, SOT-23 drawing (B 1, E 2, C 3)
+pins = { 1 = "B", 2 = "E", 3 = "C" }
+
+[pinout.C20526]   # MMBT3904, CJ datasheet: 1 base, 2 emitter, 3 collector
+pins = { 1 = "B", 2 = "E", 3 = "C" }
+
+# --- diodes (pad 1 is the cathode in KiCad's two-pin diode footprints) ----
+
+[pinout.C95872]   # M7, MDD; band = cathode
+pins = { 1 = "K", 2 = "A" }
+
+[pinout.C8678]    # SS34; band = cathode
+pins = { 1 = "K", 2 = "A" }
+
+[pinout.C81598]   # 1N4148W, SOD-123; band = cathode
+pins = { 1 = "K", 2 = "A" }
+
+[pinout.C19077470] # BZX84C10, Hongjiacheng rev 2.1: 1 anode, 2 n.c., 3 cathode
+pins = { 1 = "A", 2 = "NC", 3 = "K" }
+
+[pinout.C19077533] # SMAJ13A, Hongjiacheng rev 2.2, unidirectional. KiCad's
+# TVS symbols call the pins A1 and A2; pin 1 (pad 1) is the band, the
+# cathode, which must be on the positive side.
+pins = { 1 = "A1", 2 = "A2" }
+
+[pinout.C42413893] # H5VL10BH, bidirectional ESD diode: no polarity
+pins = { 1 = ["A1", "A2"], 2 = ["A1", "A2"] }
+
+# --- regulators and power ---------------------------------------------------
+
+[pinout.C58069]   # L78M05ABDT-TR, ST L78M: DPAK 1 input, 2 GND (tab), 3 output
+pins = { 1 = "VI", 2 = "GND", 3 = "VO" }
+
+[pinout.C9071]    # CJ78M09, CJ rev 2.3: 1 IN, 2 GND, 3 OUT
+pins = { 1 = "VI", 2 = "GND", 3 = "VO" }
+
+[pinout.C71136]   # 78L05G-AB3-R, UTC QW-R101-001: SOT-89 AB3 = O G I
+pins = { 1 = "OUT", 2 = "GND", 3 = "IN" }
+
+[pinout.C82942]   # ME6211C33M5G-N, Microne V14: SOT-23-5 VIN VSS CE NC VOUT
+pins = { 1 = "V_{IN}", 2 = "V_{SS}", 3 = "CE", 4 = "NC", 5 = "V_{OUT}" }
+
+[pinout.C2866903] # TLV75512PDRV, TI SBVS320D table 4-1, DRV (WSON-6)
+pins = { 1 = "OUT", 2 = "NC", 3 = "GND", 4 = "EN", 5 = "NC", 6 = "IN", 7 = "GND" }
+
+[pinout.C129581]  # TPS2051CDBV, TI table 5-2 (5 pins)
+pins = { 1 = "OUT", 2 = "GND", 3 = "~{FLT}", 4 = "EN", 5 = "IN" }
+
+[pinout.C91301]   # TPS562208DDCR, TI pin functions
+pins = { 1 = "GND", 2 = "SW", 3 = "VIN", 4 = "VFB", 5 = "EN", 6 = "VBST" }
+
+# --- logic and interface ------------------------------------------------
+
+[pinout.C113521]  # SN74AHCT1G08DBV, TI: 1 A, 2 B, 3 GND, 4 Y, 5 VCC
+pins = { 1 = "type:input", 2 = "type:input", 3 = "GND", 4 = "type:output", 5 = "VCC" }
+
+[pinout.C7484]    # SN74AHCT1G125DBV, TI table 4-1: 1 OE, 2 A, 3 GND, 4 Y, 5 VCC
+pins = { 1 = "type:input", 2 = "type:input", 3 = "GND", 4 = "type:tri_state", 5 = "VCC" }
+
+[pinout.C10429]   # SN74LVC2G17DBV, TI table 4-1: 1 1A, 2 GND, 3 2A, 4 2Y, 5 VCC, 6 1Y
+pins = { 1 = "type:input", 2 = "GND", 3 = "type:input", 4 = "type:output", 5 = "VCC", 6 = "type:output" }
+
+[pinout.C7658]    # SN74LVC06A, TI SCAS596: 1A 1Y 2A 2Y 3A 3Y GND 4Y 4A 5Y 5A 6Y 6A VCC
+pins = { 1 = "type:input", 2 = "type:open_collector", 3 = "type:input", 4 = "type:open_collector", 5 = "type:input", 6 = "type:open_collector", 7 = "GND", 9 = "type:input", 10 = "type:open_collector", 11 = "type:input", 12 = "type:open_collector", 13 = "type:input", 14 = "VCC" }
+
+[pinout.C54755]   # CD4066B, TI SCHS051: controls on 13 (A), 5 (B), 6 (C), 12 (D)
+pins = { 5 = "type:input", 6 = "type:input", 7 = "VSS", 12 = "type:input", 13 = "type:input", 14 = "VDD" }
+
+[pinout.C6079]    # 74LVC244A, Nexperia: 1 1OE, 2 1A0, 18 1Y0, 9 2Y0, 11 2A0, 19 2OE
+pins = { 1 = "OEa", 2 = "I0a", 3 = "O3b", 4 = "I1a", 5 = "O2b", 6 = "I2a", 7 = "O1b", 8 = "I3a", 9 = "O0b", 10 = "GND", 11 = "I0b", 12 = "O3a", 13 = "I1b", 14 = "O2a", 15 = "I2b", 16 = "O1a", 17 = "I3b", 18 = "O0a", 19 = "OEb", 20 = "VCC" }
+
+[pinout.C548514]  # 74LVC257ABQ, Nexperia: same numbering as SO16 (1 S, 15 OE)
+pins = { 1 = "S", 2 = "I0a", 3 = "I1a", 4 = "Za", 5 = "I0b", 6 = "I1b", 7 = "Zb", 8 = "GND", 9 = "Zd", 10 = "I1d", 11 = "I0d", 12 = "Zc", 13 = "I1c", 14 = "I0c", 15 = "OE", 16 = "VCC" }
+
+[pinout.C5916208] # 74LVC373A, Nexperia: 1 OE, 11 LE, D and Q as the 74x373
+pins = { 1 = "OE", 2 = "O0", 3 = "D0", 4 = "D1", 5 = "O1", 6 = "O2", 7 = "D2", 8 = "D3", 9 = "O3", 10 = "GND", 11 = "LE", 12 = "O4", 13 = "D4", 14 = "D5", 15 = "O5", 16 = "O6", 17 = "D6", 18 = "D7", 19 = "O7", 20 = "VCC" }
+
+[pinout.C6482]    # AT24C256C SOIC-8, Microchip
+pins = { 1 = "A0", 2 = "A1", 3 = "A2", 4 = "GND", 5 = "SDA", 6 = "SCL", 7 = "WP", 8 = "VCC" }
+
+[pinout.C138714]  # TPD4E05U06DQA, TI SLVSBO7L: 1 D1+, 2 D1-, 3 GND, 4 D2+, 5 D2-, 8 GND, 6 7 9 10 n.c.
+pins = { 1 = "D1+", 2 = "D1-", 3 = "GND", 4 = "D2+", 5 = "D2-", 6 = "NC", 7 = "NC", 8 = "GND", 9 = "NC", 10 = "NC" }
+
+[pinout.C1509083] # MS5351M (MSOP-10), Ruimeng V1.4: same pinout as the Si5351A-B-GT
+pins = { 1 = "VDD", 2 = "XA", 3 = "XB", 4 = "SCL", 5 = "SDA", 6 = "CLK2", 7 = "VDDO", 8 = "GND", 9 = "CLK1", 10 = "CLK0" }
+
+# --- crystals and switches ---------------------------------------------------
+
+[pinout.C70582]   # 25 MHz 3225 crystal, YXC: 1 and 3 crystal, 2 and 4 case/GND
+pins = { 1 = "1", 2 = "G", 3 = "3", 4 = "G" }
+
+[pinout.C20625731] # ABM8-272-T3, Abracon: 1 and 3 crystal, 2 and 4 GND
+pins = { 1 = "1", 2 = "G", 3 = "3", 4 = "G" }
+
+[pinout.C318884]  # TS-1187A, XKB drawing: A-B (top pads) and C-D (bottom) are joined
+pins = { 1 = "1", 2 = "2" }
+
+# Pads that need no symbol pin.
+[extra_pads]
+"DHVQFN-16-1EP_2.5x3.5mm_P0.5mm_EP1x2mm" = ["17"]   # centre pad, see the report
+"USB_C_Receptacle_HCTL_HC-TYPE-C-16P-01A_Aligned" = ["A8", "B8"]  # SBU, unused in USB 2.0
+
+# Basic or fee-free replacements for extended parts, reviewed by hand; the
+# audit prints them in check E.
+[dropin]
+
+# Footprints compared by hand with the manufacturer's drawing (check P
+# prints the note instead of asking for a comparison).
+[footprint_review]
+"microSD_Hroparts_TF-01A" = "matches the TF-01A drawing: 9 pads 0.7 x 1.3 mm at 1.1 mm, holes 1.0 mm 8.0 mm apart, shell pads"
+"Mini-DIN-4_CUI_MD-40SM_Horizontal" = "matches the layout for date codes after 03/03/2022 (6.8 mm, slotted shield pegs); older stock has round 2.5 mm pegs and does not fit"
+"EdgeSlot_WingTAT_ER44BGFBK_2x22_P2.54mm_Horizontal" = "matches the ER44 drawing: 2.54 mm pitch, rows 5.08 mm apart, holes 1.0 mm"
+"SW_Push_1P1T_XKB_TS-1187A" = "matches the TS-1187A drawing: pads 6.0 x 3.75 mm apart, A-B and C-D joined"
+"L_Axial_L6.6mm_D2.7mm_P10.16mm_Horizontal_Vishay_IM-2" = "the 78F100J body is 7.1 mm long, so the fab outline is 0.5 mm short; the 10.16 mm hole spacing fits"
+"PinHeader_1x02_P2.54mm_Vertical" = "standard 2.54 mm header"
+"PinHeader_2x03_P2.54mm_Vertical" = "standard 2.54 mm header"
+"Potentiometer_Bourns_3296W_Vertical" = "KiCad footprint for the Bourns 3296W, the part ordered"
+"DSUB-9_Pins_Horizontal_P2.77x2.84mm_EdgePinOffset7.70mm_Housed_MountingHolesOffset9.12mm" = "not compared: KiCad footprint for a generic housed DE-9; compare with the DS1037-09MNAKT74 drawing"
+"USB_A_Connfly_DS1095" = "KiCad footprint named for the DS1095, the part ordered"
+"BarrelJack_CUI_PJ-102AH_Horizontal" = "KiCad footprint named for the PJ-102AH, the part ordered"
+"USB_C_Receptacle_HCTL_HC-TYPE-C-16P-01A_Aligned" = "same pads as KiCad's footprint for this part; not compared with the drawing again"
+"DIN-6_Minlenda_MLD-DS-6-03-08_Horizontal" = "not compared: JLCPCB has no datasheet for this part"
+"Jack_RCA_x3_CAX_AV-314-RWY_Horizontal" = "not compared: JLCPCB has no datasheet for this part"

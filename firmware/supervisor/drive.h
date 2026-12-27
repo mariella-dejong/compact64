@@ -4,7 +4,7 @@
 // The virtual drive (#99) in the supervisor: the serial bus device (iec.c)
 // and its DOS (dos.c, d64.c) on core 1, in a loop of its own. Built only
 // with SV_DRIVE=1 (`firmware/build.sh supervisor-drive`); off by default
-// until the drive has been on the bench.
+// until the drive has run with a real C64 or on the Compact 64 board.
 
 #ifndef SV_DRIVE_H
 #define SV_DRIVE_H
@@ -62,7 +62,7 @@ void drive_set_mounter(drive_mounter_t fn);
 // core 1 asked for, and hands the result back to it.
 void drive_poll(void);
 // The built-in demo disk: one BASIC program, "HELLO". The image at start
-// until the SD card code is there.
+// until the drive mounts images from the SD card (#96).
 const vd_image_t *drive_demo_image(void);
 
 // Device number 4 to 30, or 0 to switch the drive off (no answer on the bus).

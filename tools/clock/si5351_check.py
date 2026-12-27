@@ -274,9 +274,34 @@ def check_text(text):
 # Registers left out of the read-back check: the output enables (written first
 # and last) and the PLL reset, which clears itself; and the control and
 # disable state of CLK3 to CLK7 (19 to 21, 25), which the 10-pin part does not
-# bond out, so that a clone may not keep them. Registers 22 and 23 stay in:
-# they also hold FBA_INT and FBB_INT.
+# bond out, so that a clone may not keep them. The others are compared only in
+# the bits that do something on the 3-output part (AN619), since a mismatch
+# stops the board and nobody has dumped the MS5351M's registers yet (#158):
+# 15 PLLA_SRC and PLLB_SRC (bits 3:2; CLKIN_DIV is the Si5351C's, the rest is
+# reserved); 22 and 23 FBA_INT and FBB_INT (bit 6; bit 7 is the power-down of
+# CLK6 and CLK7); 24 the disable state of CLK0 to CLK2 (bits 5:0); 28 MSNA
+# P1[17:16] (bits 1:0, the rest reserved); 44, 52 and 60 without the reserved
+# bit 7; the phase offsets 165 to 167 without the reserved bit 7; 183 XTAL_CL
+# (bits 7:6; AN619 says to write 010010b to bits 5:0, not that they read back
+# so).
 NOT_VERIFIED = (3, 19, 20, 21, 25, 177)
+VERIFY_MASK = {
+    15: 0x0C,
+    22: 0x40,
+    23: 0x40,
+    24: 0x3F,
+    28: 0x03,
+    44: 0x7F,
+    52: 0x7F,
+    60: 0x7F,
+    165: 0x7F,
+    166: 0x7F,
+    167: 0x7F,
+    183: 0xC0,
+}
+# Register 3: only the enables of CLK0 to CLK2 (bits 2:0); bits 7:3 are CLK3
+# to CLK7, which the 10-pin part does not have.
+OUTPUT_ENABLE_MASK = 0x07
 
 
 def c_fraction(x):
@@ -306,6 +331,9 @@ def render_header(results):
         "//   final value, for the read-back check: not the output enables (3), the",
         "//   PLL reset (177), or the controls of CLK3 to CLK5 and the disable state",
         "//   of CLK4 to CLK7 (19 to 21, 25), which the 10-pin part does not have.",
+        "//   Only the bits in `mask` are compared: those that do something on the",
+        "//   3-output part, without reserved bits and the bits of CLK3 to CLK7",
+        "//   (tools/clock/si5351_check.py, VERIFY_MASK).",
         "// - The exact frequencies in Hz as numerator / denominator, and rounded.",
         "// Include it in one C file only: the tables are static.",
         "",
@@ -322,11 +350,18 @@ def render_header(results):
         "#define C64CLOCK_REG_OUTPUT_ENABLE 3u",
         "#define C64CLOCK_OUTPUT_DISABLE 0xFFu",
         "#define C64CLOCK_OUTPUT_ENABLE 0xF8u  // CLK0, CLK1, CLK2 on",
+        f"#define C64CLOCK_OUTPUT_ENABLE_MASK 0x{OUTPUT_ENABLE_MASK:02X}u  // read back: CLK0 to CLK2 only",
         "",
         "typedef struct {",
         "    uint8_t reg;",
         "    uint8_t value;",
         "} c64clock_write_t;",
+        "",
+        "typedef struct {",
+        "    uint8_t reg;",
+        "    uint8_t value;",
+        "    uint8_t mask;  // the bits that are compared",
+        "} c64clock_expect_t;",
     ]
     for std in ("PAL", "NTSC"):
         s, f, regs = results[std]
@@ -344,10 +379,11 @@ def render_header(results):
         ]
         for reg, value, note in program:
             out.append(f"    {{{reg}, 0x{value:02X}}},  // {note}")
-        out += ["};", "", f"static const c64clock_write_t C64CLOCK_{std}_EXPECT[] = {{"]
+        out += ["};", "", f"static const c64clock_expect_t C64CLOCK_{std}_EXPECT[] = {{"]
         line = "   "
         for reg in sorted(expect):
-            item = f" {{{reg}, 0x{expect[reg]:02X}}},"
+            mask = VERIFY_MASK.get(reg, 0xFF)
+            item = f" {{{reg}, 0x{expect[reg] & mask:02X}, 0x{mask:02X}}},"
             if len(line) + len(item) > 79:
                 out.append(line)
                 line = "   "
