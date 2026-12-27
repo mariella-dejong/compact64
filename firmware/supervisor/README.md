@@ -582,10 +582,9 @@ worst case (`SV_TAPE_ERASE_US`, 400 ms, or `SV_TAPE_PROGRAM_US`, 3 ms,
 plus 5 ms), feeding the watchdog, and gives up after 1.2 s. A KERNAL tape
 gives such a window right after each handover of the ring; a turbo tape
 never does for an erase, so a settings save then waits until the tape is
-stopped. #243's settings code is not on this branch: once both are in,
-its `flash_begin()` calls `tape_hw_flash_wait()` with the operation's
-worst case and refuses the write when it returns false (the save then
-answers `ok not-saved=...`).
+stopped. The settings' `flash_begin()` (`hw.cpp`) calls it with the
+operation's worst case and refuses the write when it returns false (the
+save then answers `ok not-saved=...`).
 
 ## USB serial commands
 
