@@ -55,19 +55,21 @@ bool drive_set_image(const vd_image_t *img, uint32_t timeout_ms);
 // returns DRIVE_MOUNT_BUSY, so that a long copy from the SD card can be
 // split into steps of a few milliseconds (the watchdog, the rail watch and
 // USB need the loop to go on). `first` is true on the first call for a
-// name. It returns, in *img, the image to go on with: the new one with
-// DRIVE_MOUNT_OK; with DRIVE_MOUNT_FAILED the previous one if it is still
-// intact, or NULL. Without a mounter, CD: is a syntax error.
-typedef enum { DRIVE_MOUNT_BUSY, DRIVE_MOUNT_OK, DRIVE_MOUNT_FAILED } drive_mount_t;
-typedef drive_mount_t (*drive_mounter_t)(const char *name, bool first, const vd_image_t **img);
+// name. Otherwise it returns the DOS status for the command channel (dos.h:
+// DOS_OK, or why it failed) and, in *img, the image to go on with: the new
+// one, or after a failure the previous one if it is still intact, or NULL.
+// Without a mounter, CD: is a syntax error. drive_card.h is the mounter for
+// the SD card.
+#define DRIVE_MOUNT_BUSY (-1)
+typedef int (*drive_mounter_t)(const char *name, bool first, const vd_image_t **img);
 // Core 0, before drive_init().
 void drive_set_mounter(drive_mounter_t fn);
 
 // Core 0, once per pass of the main loop: runs the mounter for a CD: that
 // core 1 asked for, and hands the result back to it.
 void drive_poll(void);
-// The built-in demo disk: one BASIC program, "HELLO". The image at start
-// until the drive mounts images from the SD card (#96).
+// The built-in demo disk: one BASIC program, "HELLO". The disk in the drive
+// until the first CD:.
 const vd_image_t *drive_demo_image(void);
 
 // Device number 4 to 30, or 0 to switch the drive off (no answer on the bus).
