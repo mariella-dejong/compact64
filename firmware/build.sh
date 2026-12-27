@@ -10,7 +10,8 @@
 #                                       /dev/ttyACM0
 #
 # <sketch> is u1401, u1401-board, exerciser, cia1, cia2, clocksynth,
-# keymap, ice40-loader, sdcard or supervisor.
+# keymap, ice40-loader, sdcard, supervisor or supervisor-drive (the supervisor
+# with the virtual drive, #99).
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
 # U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
@@ -99,6 +100,13 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         u301=1
         ;;
+    supervisor-drive)
+        # The supervisor with the virtual drive on the serial bus (#99).
+        sketch=$here/supervisor
+        fqbn=$board,freq=${FREQ:-150}
+        flags="-DSV_DRIVE=1"
+        u301=1
+        ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.
         sketch=$here/libraries/Compact64Clock/examples/clocksynth
@@ -121,7 +129,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|supervisor [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|supervisor|supervisor-drive [port]" >&2
         exit 2
         ;;
 esac
