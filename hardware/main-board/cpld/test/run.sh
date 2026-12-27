@@ -14,9 +14,9 @@
 # the PATH. Takes about two minutes. Runs from any directory.
 #
 # With STRICT_BUILD=1 (as in the pipeline, firmware/azure-pipelines.yml) a
-# build whose timing report differs from the committed ice40/timing.txt is
-# an error; otherwise it is a warning, because other tool versions may
-# place the design differently. With BUILD_OUT set, the tested u301.bin and
+# build whose timing report differs from the committed ice40/timing.txt, or
+# its glitches from ice40/glitches.txt, is an error; otherwise it is a
+# warning, because other tool versions may place the design differently. With BUILD_OUT set, the tested u301.bin and
 # its timing.txt are copied to that directory.
 
 set -euo pipefail
@@ -83,6 +83,18 @@ else
     echo "WARNING: ice40/timing.txt does not match the sources"
 fi
 grep 'At the board' "$work/build/timing.txt"
+if cmp -s "$work/build/glitches.txt" "$src/ice40/glitches.txt"; then
+    echo "the build reproduces ice40/glitches.txt"
+else
+    echo "the glitches this build can make differ from ice40/glitches.txt:"
+    diff -u "$src/ice40/glitches.txt" "$work/build/glitches.txt" || true
+    if [[ ${STRICT_BUILD:-0} == 1 ]]; then
+        echo "ERROR: rebuild with ice40/build.sh, check glitches.txt and" \
+             "commit it" >&2
+        exit 1
+    fi
+    echo "WARNING: ice40/glitches.txt does not match the sources"
+fi
 
 echo "== u301.bin of this build read back (iceunpack, icebox_vlog), all 2^21 input combinations"
 iceunpack "$work/build/u301.bin" "$work/u301.asc"
