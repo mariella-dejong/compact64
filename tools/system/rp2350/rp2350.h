@@ -206,6 +206,10 @@ struct Chip {
     void set_pins(uint64_t levels);
     void wake_cores();
     void settle();
+    // Only so many PIO clocks, and nothing else of the chip.
+    void clocks(unsigned n);
+    // Core 1 alone, until it only looks at the same pins again.
+    void settle_core1();
     // What it drives: levels and enables per pin.
     uint64_t out_enable() const;
     uint64_t out_level() const;
@@ -228,7 +232,7 @@ struct Chip {
     bool exec(Pio &p, Sm &s, uint16_t ins, bool direct);
     void step_sm(Pio &p, Sm &s);
     bool step_dma();
-    void run_pio();
+    void run_pio(unsigned clocks = ~0u);
     void run_core(int n);
     uint32_t in_pins(const Pio &p, const Sm &s) const;
     uint32_t dma_load(uint32_t a, unsigned size);

@@ -748,11 +748,37 @@ void Machine::phase2() {
         settle(cfg.ends == Config::CAS_FIRST || cfg.f.cas_early);
         aec = false;
         settle(cfg.f.aec_early);
+        if (cfg.write_end_clocks >= 0 && cpu_running && cpu_write && !cpu_port) {
+            write_end((unsigned)cfg.write_end_clocks);
+        }
         phi2 = false;
         settle();
     }
     cpu_d_out = false;
     cia_clock_all();
+}
+
+// The end of a write, with so many PIO clocks of U1401 between the moment its
+// state machines see the selects of the VIC-II's address and the last sample of
+// D by the CIA controllers and by U1401's core 1 (#314). settle(false) has just
+// set the nets.
+void Machine::write_end(unsigned clocks) {
+    rp::Chip *const m = cfg.u1401->chip;
+    m->set_pins(u1401_pins());
+    m->clocks(clocks);
+    drive_d();
+    if (d != cpu_d) {
+        write_end_wrong++;
+    }
+    m->set_pins(u1401_pins());
+    m->settle_core1();
+    for (int n = 0; n < 2; n++) {
+        if (cfg.cias == CiaKind::FIRMWARE && cia_chip(n)) {
+            rp::Chip *const c = n ? fw_cia2.chip : fw_cia1.chip;
+            c->set_pins(cia_pins(n));
+            c->settle();
+        }
+    }
 }
 
 void Machine::cpu_tick() {

@@ -540,8 +540,8 @@ bool Chip::step_dma() {
     return did;
 }
 
-void Chip::run_pio() {
-    for (unsigned clk = 0; awake || dma_work; clk++) {
+void Chip::run_pio(unsigned clocks) {
+    for (unsigned clk = 0; (awake || dma_work) && clk < clocks; clk++) {
         if (clk > 100000) {
             die("the state machines do not settle");
         }
@@ -851,6 +851,22 @@ void Chip::settle() {
             }
         }
         take_plain_writes();
+    }
+    cur = before;
+}
+
+void Chip::clocks(unsigned n) {
+    Chip *const before = cur;
+    cur = this;
+    run_pio(n);
+    cur = before;
+}
+
+void Chip::settle_core1() {
+    Chip *const before = cur;
+    cur = this;
+    while (on && core[1].fn && !core[1].quiet) {
+        run_core(1);
     }
     cur = before;
 }

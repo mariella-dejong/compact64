@@ -160,7 +160,8 @@ $(B)/libu301.a: $(B)/u301/Vu301.mk
 	ar rcs $@ $(B)/u301/*.o
 
 # ---- The rest -----------------------------------------------------------------------------
-INC := -I. -I$(B) -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src $(if $(MEDIA),-DHAVE_MEDIA=1)
+INC := -I. -I$(B) -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src $(if $(MEDIA),-DHAVE_MEDIA=1) \
+       $(if $(shell grep -l CHAR_DELAY $(FW)/u1401/bus.pio),-DHAVE_CHAR_DELAY=1)
 HEADERS := machine.h vic.h u301.h rp2350/rp2350.h rp2350/firmware.h rp2350/drive_board.h $(wildcard $(FW)/supervisor/*.h) $(CIA)/cia6526.h
 $(B)/main.o: $(B)/bringup.h $(B)/images.h
 $(B)/%.o: %.cpp $(HEADERS)
