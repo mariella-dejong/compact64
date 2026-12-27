@@ -8,7 +8,7 @@
 #include <string.h>
 
 unsigned d64_sectors(unsigned track) {
-    if (track < 1 || track > D64_TRACKS) {
+    if (track < 1 || track > D64_MAX_TRACKS) {
         return 0;
     }
     return track <= 17 ? 21 : track <= 24 ? 19 : track <= 30 ? 18 : 17;
@@ -84,7 +84,7 @@ int d64_dir_next(d64_dir_t *dir, d64_entry_t *e) {
             if (t == 0) {
                 return 0;
             }
-            if (++dir->sectors > D64_SECTORS || read_sec(dir->img, t, s, dir->buf) < 0) {
+            if (++dir->sectors > D64_MAX_SECTORS || read_sec(dir->img, t, s, dir->buf) < 0) {
                 return -1;
             }
             dir->track = t;
@@ -160,7 +160,7 @@ static int ensure(d64_file_t *f) {
         if (f->buf[0] == 0) {
             return 0;
         }
-        if (++f->sectors > D64_SECTORS || read_sec(f->img, f->buf[0], f->buf[1], f->buf) < 0) {
+        if (++f->sectors > D64_MAX_SECTORS || read_sec(f->img, f->buf[0], f->buf[1], f->buf) < 0) {
             f->open = false;
             return -1;
         }

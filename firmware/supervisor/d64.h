@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // Disk images for the virtual drive (#99): the image interface that the SD
-// card code (#96) provides, and the .d64 format on top of it (35 tracks,
-// 683 sectors of 256 bytes). Plain C, also built by the host tests.
+// card code (drive_card.h) provides, and the .d64 format on top of it: 35
+// tracks with 683 sectors of 256 bytes, or 40 or 42 tracks (768 or 802). Plain C, also built by the host tests.
 //
 // Format: the BAM in track 18 sector 0 (disk name at 0x90, ID and DOS type
 // at 0xA2, free sectors per track at 4 + 4 * (track - 1)), the directory
@@ -21,13 +21,15 @@
 extern "C" {
 #endif
 
-#define D64_TRACKS 35u
+#define D64_TRACKS 35u  // of a 1541 disk; the BAM covers these
 #define D64_SECTORS 683u
+#define D64_MAX_TRACKS 42u  // of the longer images
+#define D64_MAX_SECTORS 802u
 #define D64_SIZE (D64_SECTORS * 256u)
 #define D64_DIR_TRACK 18u
 
 // The image behind the drive. read_sector returns 0, or a negative number
-// for an error. The caller keeps the struct alive while it is mounted.
+// for an error, also for a sector that this image does not have. The caller keeps the struct alive while it is mounted.
 // Changing the image ("CD:name") is not the image's business: the DOS asks
 // for it (dos_t.mount_pending) and core 0 does it (drive.h).
 typedef struct vd_image {
