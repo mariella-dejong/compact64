@@ -49,7 +49,6 @@ firmware/build.sh u1401                    # compile
 firmware/build.sh exerciser /dev/ttyACM0   # compile and upload
 BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
-FREQ=300 BOARD=weact firmware/build.sh cia1-usbhost  # CIA 1 with the USB keyboard host (#228)
 firmware/build.sh clocksynth                # the clock synthesizer example
 FREQ=300 firmware/build.sh u1401-board     # U1401's board build, stub ROM images
 BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below

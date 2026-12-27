@@ -8,6 +8,8 @@
 #   the C64's KERNAL on the serial bus;
 # - settings_test: the settings in flash (settings.c), with the power cut
 #   at every point of a write;
+# - controllers_test: the readiness and version checks of the controllers
+#   over the I2C link (controllers.c), against a model of the three targets;
 # - u301_test: loading U301 in the start-up (u301.c with Compact64Ice40)
 #   against a model of the iCE40;
 # - launch_test: the launcher's supervisor side (launch.c, launch_card.c,
@@ -22,6 +24,7 @@ SV := ../../../firmware/supervisor
 ICE40 := ../../../firmware/libraries/Compact64Ice40/src
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11
 CPPFLAGS += -I$(SV)
+LINK := ../../../firmware/libraries/Compact64Link/src
 
 DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c
 SD := ../../../firmware/libraries/Compact64Sd/src
@@ -30,11 +33,12 @@ SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $
          $(SD)/c64sd_detect.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
-all: build/startup_test build/drive_test build/settings_test build/u301_test build/launch_test build/tape_test
+all: build/startup_test build/drive_test build/settings_test build/controllers_test build/u301_test build/launch_test build/tape_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
 	./build/settings_test
+	./build/controllers_test
 	./build/launch_test $(if $(V),-v)
 	./build/tape_test $(if $(V),-v)
 
@@ -49,6 +53,9 @@ build/u301_test: u301_test.c ice40_sim.c ice40_sim.h $(SV)/u301.c $(SV)/u301.h $
 
 build/settings_test: settings_test.c $(SV)/settings.c $(SV)/settings.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ settings_test.c $(SV)/settings.c
+
+build/controllers_test: controllers_test.c $(SV)/controllers.c $(SV)/controllers.h $(wildcard $(LINK)/*.h) | build
+	$(CC) $(CPPFLAGS) -I$(LINK) $(CFLAGS) -o $@ controllers_test.c $(SV)/controllers.c
 
 build/drive_test: drive_test.c $(DRIVE) $(DRIVE:.c=.h) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)
