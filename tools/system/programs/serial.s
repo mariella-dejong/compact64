@@ -1,0 +1,313 @@
+; SPDX-License-Identifier: Apache-2.0
+; SPDX-FileCopyrightText: 2026 Compact 64 contributors
+;
+; Loads a program from device 8 on the serial bus and starts it, for the
+; system simulation (#306). It takes the place of the KERNAL.
+;
+; Our own code, written from the timing chart of the serial bus in the
+; Commodore 64 Programmer's Reference Guide (1982), chapter 6, and Jim
+; Butterfield's description in Compute! 38 (July 1983). It contains nothing
+; of Commodore's KERNAL.
+;
+;   OPEN with the name, TALK, bytes to the load address in the first two,
+;   CLOSE, then the drive's status message into MESSAGE. The end address goes
+;   to ENDING, the outcome to RESULT ($A5 good, else the step that failed),
+;   and the program starts with JMP to its load address.
+
+.setcpu "6502"
+
+PRA     = $DD00                 ; CIA 2: 3 ATN, 4 CLK, 5 DATA out (1 pulls the
+DDRA    = $DD02                 ; line low); 6 CLK, 7 DATA in (1 high)
+ATN     = $08
+CLK     = $10
+DATA    = $20
+
+PTR     = $02
+BYTE    = $04
+EOI     = $05                   ; to send: bit 7; received: bit 7
+COUNT   = $06
+START   = $08
+RESULT  = $0340
+ENDING  = $0342
+MESSAGE = $0350
+
+.segment "CODE"
+
+reset:  sei
+        cld
+        ldx #$FF
+        txs
+        lda #$37
+        sta $01
+        lda #$2F
+        sta $00
+        lda #$7F
+        sta $DC0D
+        sta $DD0D
+        lda #$07                ; bank 0, the bus released
+        sta PRA
+        lda #$3F
+        sta DDRA
+
+        ; Spaces on the screen, and the picture on: bad lines take their
+        ; cycles from the routines below.
+        ldx #$00
+        lda #$20
+@clear: sta $0400,x
+        sta $0500,x
+        sta $0600,x
+        sta $0700,x
+        inx
+        bne @clear
+        lda #$01
+@col:   sta $D800,x
+        sta $D900,x
+        sta $DA00,x
+        sta $DB00,x
+        inx
+        bne @col
+        stx RESULT
+        lda #$1B
+        sta $D011
+        lda #$08
+        sta $D016
+        lda #$14
+        sta $D018
+        ldx #$00                ; the drive has seen the reset
+@wait:  jsr ms
+        inx
+        cpx #20
+        bne @wait
+
+        ; OPEN 1,8,0,"TEST"
+        lda #$28                ; LISTEN 8
+        jsr command
+        lda #$F0                ; OPEN channel 0
+        jsr second
+        ldy #$00
+@name:  lda name,y
+        cpy #name_end - name - 1
+        ror EOI                 ; carry: the last one, with EOI
+        jsr send
+        iny
+        cpy #name_end - name
+        bne @name
+        jsr unlisten
+
+        ; The file
+        lda #$48                ; TALK 8
+        jsr command
+        lda #$60                ; channel 0
+        jsr talk_second
+        jsr receive
+        sta PTR
+        sta START
+        jsr receive
+        sta PTR+1
+        sta START+1
+        lda EOI
+        bmi nofile
+@load:  jsr receive
+        ldy #$00
+        sta (PTR),y
+        inc PTR
+        bne @same
+        inc PTR+1
+@same:  bit EOI
+        bpl @load
+        jsr untalk
+        lda PTR
+        sta ENDING
+        lda PTR+1
+        sta ENDING+1
+        lda #$28
+        jsr command
+        lda #$E0                ; CLOSE channel 0
+        jsr second
+        jsr unlisten
+
+        jsr status
+        lda #$A5
+        sta RESULT
+        jmp (START)
+
+nofile: jsr untalk
+        jsr status
+        lda #$F1
+        jmp fail
+
+; The status message of channel 15
+status: lda #$48
+        jsr command
+        lda #$6F
+        jsr talk_second
+        ldx #$00
+@byte:  stx COUNT
+        jsr receive
+        ldx COUNT
+        sta MESSAGE,x
+        inx
+        bit EOI
+        bpl @byte
+        lda #$00
+        sta MESSAGE,x
+        jmp untalk
+
+; ---- The bus ----
+
+on:     ora PRA                 ; pulls the lines in A low
+        sta PRA
+        rts
+off:    eor #$FF                ; releases them
+        and PRA
+        sta PRA
+        rts
+
+; 1 ms: 985 cycles. Keeps X and Y.
+ms:     txa
+        pha
+        ldx #196
+@loop:  dex                     ; 5 cycles
+        bne @loop
+        pla
+        tax
+        rts
+
+; A byte under ATN: ATN and CLK low, 1 ms for the devices to answer.
+command:
+        pha
+        lda #DATA
+        jsr off
+        lda #ATN | CLK
+        jsr on
+        jsr ms
+        lsr EOI                 ; no EOI under ATN
+        pla
+        jmp send
+
+second: jsr send
+        lda #ATN
+        jmp off
+
+unlisten:
+        lda #$3F
+        .byte $2C               ; skips the next instruction
+untalk: lda #$5F
+        jsr command
+        lda #ATN | CLK | DATA
+        jsr off
+        jmp ms
+
+; The secondary address of a talker, then the turnaround: we take DATA, the
+; device takes CLK.
+talk_second:
+        jsr send
+        lda #DATA
+        jsr on
+        lda #ATN | CLK
+        jsr off
+@clk:   bit PRA                 ; until the device holds CLK low
+        bvs @clk
+        rts
+
+; Sends A. The listener holds DATA low until it is ready.
+send:   sta BYTE
+        lda #DATA
+        jsr off
+        bit PRA
+        bmi absent              ; nobody holds DATA
+        lda #CLK
+        jsr off                 ; ready to send
+@ready: bit PRA
+        bpl @ready              ; ready for data
+        bit EOI
+        bpl @bits
+@ack:   bit PRA                 ; no CLK for 200 us: the listener answers
+        bmi @ack
+@done:  bit PRA
+        bpl @done
+        lsr EOI
+@bits:  lda #CLK
+        jsr on
+        ldx #$08
+@bit:   lsr BYTE
+        lda #DATA
+        bcs @one
+        jsr on
+        jmp @out
+@one:   jsr off
+@out:   jsr short
+        lda #CLK
+        jsr off                 ; the bit is valid
+        jsr short
+        lda #CLK
+        jsr on
+        lda #DATA
+        jsr off
+        dex
+        bne @bit
+        ldx #$FF                ; the listener takes DATA within 1 ms
+@frame: bit PRA
+        bpl @taken
+        dex
+        bne @frame
+        lda #$F2
+        jmp fail
+@taken: jsr short
+        jmp short
+
+absent: lda #$F0
+fail:   sta RESULT
+@stop:  jmp @stop
+
+short:  nop                     ; with JSR and RTS 20 cycles
+        nop
+        nop
+        nop
+        rts
+
+; Receives a byte into A; EOI bit 7 set if it is the last one.
+receive:
+        lsr EOI
+@talk:  bit PRA                 ; ready to send
+        bvc @talk
+        lda #DATA
+        jsr off                 ; ready for data
+        ldx #30                 ; 30 * 10 cycles
+@wait:  bit PRA
+        bvc @go
+        dex
+        bne @wait
+        sec                     ; EOI: acknowledge it with DATA low
+        ror EOI
+        lda #DATA
+        jsr on
+        jsr short
+        jsr short
+        jsr short
+        lda #DATA
+        jsr off
+@first: bit PRA
+        bvs @first
+@go:    ldx #$08
+@high:  bit PRA
+        bvc @high
+        lda PRA
+        asl                     ; DATA into the carry
+        ror BYTE
+@low:   bit PRA
+        bvs @low
+        dex
+        bne @high
+        lda #DATA
+        jsr on                  ; taken
+        lda BYTE
+        rts
+
+name:   .byte "TEST"
+name_end:
+
+rti_:   rti
+
+.segment "VECTORS"
+        .word rti_, reset, rti_

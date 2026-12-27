@@ -1,0 +1,166 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Compact 64 contributors
+#
+# Simulation of the whole computer with the project's real sources (#306),
+# see README.md.
+#   make                    build it and run all scenarios
+#   make RUN='map_* -v'     only some of them (system [-v] [-j n] [-p folder] [name...])
+#   make build/system       only build it
+#
+# Needs a C++20 compiler, GNU binutils, Python 3, ca65 and ld65 from cc65 (in
+# CC65/bin, or on the PATH) and Verilator (in OSS_CAD_SUITE/bin, or on the
+# PATH). x86-64 Linux.
+
+FW := ../../firmware
+LIB := $(FW)/libraries
+CIA := $(LIB)/Compact64Cia/src
+BUS := $(LIB)/Compact64Bus/src
+CHIPS := ../cia/third_party/chips
+CPLD := ../../hardware/main-board/cpld
+B := build
+JOBS ?= 2
+RUN ?=
+
+ifneq ($(OSS_CAD_SUITE),)
+VERILATOR := $(OSS_CAD_SUITE)/bin/verilator
+else
+VERILATOR := verilator
+endif
+CA65 := $(if $(CC65),$(CC65)/bin/)ca65
+LD65 := $(if $(CC65),$(CC65)/bin/)ld65
+
+# -no-pie: the firmware keeps pointers in 32-bit words, so its data has to be
+# in the lower 4 GB. _FORTIFY_SOURCE does not allow longjmp() between stacks.
+OPT ?= -O3 -g
+COMMON := $(OPT) -fno-pie -fno-strict-aliasing -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0
+CFLAGS := $(COMMON) -std=gnu11 -Wall -Wextra
+CXXFLAGS := $(COMMON) -std=gnu++20 -D_Alignas=alignas -Wall -Wextra
+# The firmware is C and Arduino C++, compiled here as one C++ file each:
+# -fpermissive for pointers in 32-bit words and jumps over initialisations.
+FWFLAGS := $(COMMON) -std=gnu++20 -fpermissive -w
+
+all: $(B)/system
+	./$(B)/system -j $(JOBS) $(RUN)
+
+# ---- The headers of the SDK, one line each ------------------------------------
+SDK := Arduino.h pico.h pico/platform.h pico/time.h hardware/dma.h hardware/gpio.h hardware/pio.h \
+       hardware/pwm.h hardware/sync.h hardware/timer.h hardware/vreg.h hardware/structs/busctrl.h \
+       hardware/address_mapped.h hardware/i2c.h hardware/irq.h hardware/structs/i2c.h hardware/structs/io_bank0.h \
+       hardware/structs/pads_bank0.h hardware/structs/resets.h pico/bootrom.h \
+       hardware/structs/nvic.h hardware/structs/qmi.h hardware/structs/sio.h hardware/structs/syscfg.h
+STUBS := $(addprefix $(B)/sdk/,$(SDK))
+$(STUBS):
+	@mkdir -p $(@D)
+	echo '#include "sdk.h"' > $@
+
+# ---- ROM images ----------------------------------------------------------------
+$(B)/bringup.h: $(wildcard $(FW)/bringup-rom/*.s $(FW)/bringup-rom/*.inc $(FW)/bringup-rom/*.cfg $(FW)/bringup-rom/*.py)
+	python3 -I $(FW)/bringup-rom/build.py $(B)
+$(B)/basic.bin: programs/patterns.py
+	@mkdir -p $(B)
+	python3 -I $< $(B)
+$(B)/map-kernal.bin $(B)/map-ultimax.bin: programs/memmap.s programs/kernal.cfg
+	@mkdir -p $(B)
+	$(CA65) -o $(@:.bin=.o) $(if $(findstring ultimax,$@),-D ULTIMAX) $<
+	$(LD65) -C programs/kernal.cfg -o $@ $(@:.bin=.o)
+$(B)/serial-kernal.bin: programs/serial.s programs/kernal.cfg
+	@mkdir -p $(B)
+	$(CA65) -o $(@:.bin=.o) $<
+	$(LD65) -C programs/kernal.cfg -o $@ $(@:.bin=.o)
+$(B)/loaded.prg: programs/loaded.s programs/loaded.cfg
+	@mkdir -p $(B)
+	$(CA65) -o $(B)/loaded.o $<
+	$(LD65) -C programs/loaded.cfg -o $@ $(B)/loaded.o
+$(B)/test.d64: programs/make_d64.py $(B)/loaded.prg
+	python3 -I $< $(B)/loaded.prg $@
+$(B)/images.h: $(B)/basic.bin $(B)/map-ultimax.bin $(B)/loaded.prg $(B)/test.d64 programs/c_arrays.py
+	python3 -I programs/c_arrays.py $@ image_roml=$(B)/roml.bin image_romh=$(B)/romh.bin image_ultimax=$(B)/map-ultimax.bin \
+	    image_loaded=$(B)/loaded.prg image_d64=$(B)/test.d64
+# As firmware/build.sh does for the board build.
+$(B)/rom/u1401_rom_image.h: $(B)/bringup.h $(B)/basic.bin $(FW)/u1401/rom_image.py
+	U1401_BASIC=$(B)/basic.bin U1401_KERNAL=$(B)/bringup-kernal.bin U1401_CHAR=$(B)/bringup-char.bin \
+	    python3 -I $(FW)/u1401/rom_image.py $(@D)
+$(B)/rom-%/u1401_rom_image.h: $(B)/%-kernal.bin $(B)/bringup.h $(B)/basic.bin $(FW)/u1401/rom_image.py
+	U1401_BASIC=$(B)/basic.bin U1401_KERNAL=$< U1401_CHAR=$(B)/bringup-char.bin \
+	    python3 -I $(FW)/u1401/rom_image.py $(@D)
+
+# ---- The controllers' firmware, one object each ------------------------------------
+# Only its Firmware struct stays visible, as two of them have the same names.
+FWDEPS := Makefile rp2350/rp2350.h rp2350/sdk.h rp2350/firmware.h $(STUBS)
+FWINC := -Irp2350 -I$(B)/sdk -I$(BUS) -I$(LIB)/Compact64Link/src
+define seal
+	ld -r --force-group-allocation -o $@.all.o $@.tmp.o
+	objcopy --keep-global-symbol=$(1) $@.all.o $@
+	rm $@.tmp.o $@.all.o
+endef
+U1401 := $(wildcard $(FW)/u1401/*.c $(FW)/u1401/*.h $(FW)/u1401/*.ino $(BUS)/*.h)
+$(B)/fw_u1401.o: ROM := rom
+$(B)/fw_u1401_writes.o: ROM := rom
+$(B)/fw_u1401_writes.o: DEFS := -DBUS_BANK_SOURCE=1
+$(B)/fw_u1401_map.o: ROM := rom-map
+$(B)/fw_u1401_serial.o: ROM := rom-serial
+$(B)/fw_u1401.o $(B)/fw_u1401_writes.o: $(B)/rom/u1401_rom_image.h
+$(B)/fw_u1401_map.o: $(B)/rom-map/u1401_rom_image.h
+$(B)/fw_u1401_serial.o: $(B)/rom-serial/u1401_rom_image.h
+$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o: rp2350/fw_u1401.cpp $(U1401) $(FWDEPS)
+	$(CXX) $(FWFLAGS) $(FWINC) -I$(FW)/u1401 -I$(B)/$(ROM) -DU1401_BOARD=1 $(DEFS) -DFW_NAME=$(basename $(@F)) \
+	    -c -o $@.tmp.o $<
+	$(call seal,$(basename $(@F)))
+CIASRC := $(wildcard $(FW)/cia/* $(CIA)/*.c $(CIA)/*.h)
+$(B)/fw_cia1.o $(B)/fw_cia2.o: $(B)/fw_cia%.o: rp2350/fw_cia.cpp $(CIASRC) $(FWDEPS)
+	$(CXX) $(FWFLAGS) $(FWINC) -I$(CIA) -I$(FW)/cia -DCIA_LINK=1 -DCIA_WATCH_HOOK=1 \
+	    -DCIA_UNIT=$* -DFW_NAME=fw_cia$* -c -o $@.tmp.o $<
+	$(call seal,fw_cia$*)
+SVSRC := $(wildcard $(FW)/supervisor/*)
+$(B)/fw_drive.o: rp2350/fw_drive.cpp rp2350/drive_board.h $(SVSRC) $(FWDEPS)
+	$(CXX) $(FWFLAGS) $(FWINC) -I$(FW)/supervisor -c -o $@.tmp.o $<
+	$(call seal,fw_drive)
+
+# ---- U301 ------------------------------------------------------------------------------
+$(B)/u301/Vu301.mk: $(CPLD)/u301.v $(CPLD)/casram_delay.v
+	@mkdir -p $(B)/u301
+	$(VERILATOR) --cc --Mdir $(B)/u301 --top-module u301 -Wno-fatal $^
+	$(VERILATOR) --getenv VERILATOR_ROOT > $(B)/u301/root
+$(B)/u301.o: u301.cpp u301.h $(B)/u301/Vu301.mk
+	V=$$(cat $(B)/u301/root); $(CXX) $(COMMON) -std=gnu++20 -I$(B)/u301 -I$$V/include -I$$V/include/vltstd -c -o $@ u301.cpp
+$(B)/libu301.a: $(B)/u301/Vu301.mk
+	V=$$(cat $(B)/u301/root); cd $(B)/u301 && rm -f *.o && \
+	    $(CXX) $(COMMON) -std=gnu++20 -w -I. -I$$V/include -I$$V/include/vltstd -c \
+	    Vu301*.cpp $$V/include/verilated.cpp $$(ls $$V/include/verilated_threads.cpp)
+	rm -f $@
+	ar rcs $@ $(B)/u301/*.o
+
+# ---- The rest -----------------------------------------------------------------------------
+INC := -I. -I$(B) -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src
+HEADERS := machine.h vic.h u301.h rp2350/rp2350.h rp2350/firmware.h rp2350/drive_board.h $(wildcard $(FW)/supervisor/*.h) $(CIA)/cia6526.h
+$(B)/main.o: $(B)/bringup.h $(B)/images.h
+$(B)/%.o: %.cpp $(HEADERS)
+	@mkdir -p $(B)
+	$(CXX) $(CXXFLAGS) $(INC) -c -o $@ $<
+$(B)/rp2350.o: rp2350/rp2350.cpp rp2350/rp2350.h
+	@mkdir -p $(B)
+	$(CXX) $(CXXFLAGS) -c -o $@ $<
+$(B)/cpu.o: cpu.c $(CHIPS)/m6502.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(B)/startup.o: $(FW)/supervisor/startup.c $(HEADERS)
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+# The supervisor's side of the link, once it is there.
+$(B)/controllers.o: $(FW)/supervisor/controllers.c $(HEADERS)
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+$(B)/cia6526.o: $(CIA)/cia6526.c $(CIA)/cia6526.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(INC) -c -o $@ $<
+
+OBJS := $(addprefix $(B)/,main.o machine.o vic.o u301.o rp2350.o cpu.o startup.o cia6526.o \
+        fw_u1401.o fw_u1401_writes.o fw_u1401_map.o fw_u1401_serial.o fw_cia1.o \
+        fw_cia2.o fw_drive.o $(if $(wildcard $(FW)/supervisor/controllers.c),controllers.o))
+$(B)/system: $(OBJS) $(B)/libu301.a
+	$(CXX) $(COMMON) -no-pie -o $@ $(OBJS) $(B)/libu301.a -pthread
+
+clean:
+	rm -rf $(B)
+
+.PHONY: all clean
