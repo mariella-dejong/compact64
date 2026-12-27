@@ -11,6 +11,7 @@
 #   make drive    only the bench's fast loader (drive.c)
 #   make gate     only the board builds' driver gate (gate.c, #276)
 #   make usbhost  only the hook of CIA 1's USB host (usbhost.cpp)
+#   make handover only how core 1 takes up CIA 1's keys (handover.c, #290)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
@@ -25,7 +26,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive gate usbhost
+all: unit lorenz core busrules matrix drive gate usbhost handover
 
 unit: build/unit
 	./build/unit
@@ -75,10 +76,21 @@ usbhost: build/usbhost
 build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h | build
 	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp
 
+handover: build/handover
+	./build/handover
+
+# handover.c includes cia_bus.c, for its static functions; board_cia1.c gets
+# the port levels from the test.
+HO_FLAGS = $(CPPFLAGS) -Ibus_stubs -I$(FW) -I$(EX) -DPICO_RP2350=1 -DCIA_UNIT=1 $(CFLAGS) -std=gnu11 -pthread \
+           -Wno-unused-parameter -Wno-unused-but-set-variable
+build/handover: handover.c $(wildcard $(CIA)/*.c $(CIA)/*.h bus_stubs/*.h bus_stubs/*/*.h bus_stubs/*/*/*.h) $(FW)/board_cia1.c $(FW)/board.h $(EX)/matrix_ref.h | build
+	$(CC) -c $(HO_FLAGS) -Dcia_bus_levels=test_levels -o build/ho_board_cia1.o $(FW)/board_cia1.c
+	$(CC) $(HO_FLAGS) -o $@ handover.c build/ho_board_cia1.o $(CIA)/cia_core.c $(CIA)/cia6526.c $(CIA)/cia_matrix.c
+
 build:
 	mkdir -p build
 
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive gate usbhost clean
+.PHONY: all unit lorenz core busrules matrix drive gate usbhost handover clean

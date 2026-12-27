@@ -601,6 +601,29 @@ hardest. 1,500 other programs (from seed 8200000) with each of the key sets
 errors at 110 %: with keys on PB6 or PB7 the loop has more to set at each
 timer pulse, and the busiest programs then run late.
 
+**Keys that change (#290):** `rekey <us>` makes the controller set up its
+matrix again every so many microseconds while `PHI2` runs, and hand it from
+core 0 to core 1 as for a key pressed or released (`rekey 0` stops it, `rekey`
+prints how often it did). The keys stay the same, so the exerciser's model
+holds, and any batch can run with it. The take-up on core 1 must fit between
+two passes of the bus loop. With `rekey 5000`, about one change per program,
+and 9,000 programs (from seed 8200000) at 100 % and at 110 % each:
+
+| Extra clocks in the take-up (a test build) | Errors before #290, 100 % / 110 % | Since #290 |
+| ---: | ---: | ---: |
+| 0 | 0 / 1 | 0 / 0 |
+| 100 | 2 / 5 | 0 / 1 |
+| 200 | 6 / 11 | 3 / 6 |
+
+So the bench hardly shows the fault itself, but since #290 the take-up has
+about 100 clocks more to spare. While core 0 works out a new matrix (up to
+about 35,000 clocks, 115 us, in one go), it does not look at the port pins,
+and a read of PRA or PRB in that time gets the levels from before. `pins` with
+`rekey 5000` shows this as late reads, about as many before as since #290:
+under 0.1 % on `cia1`, where most changes fall between the batches, and 15 %
+on `cia1-usbhost`, where they fall into them. With the handover alone, without
+working out the matrix, there are none.
+
 Without keys, both
 controllers stayed without errors at 100 % and 110 % (1,000 programs each, on
 two seed ranges; for the firmware since #184, see below). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
