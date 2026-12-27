@@ -71,6 +71,7 @@ The work is tracked in the issue tracker. In broad strokes:
 | `hardware/main-board` | KiCad project of the main board (starts as the 250407 replica)  |
 | `hardware/components` | KiCad symbols and footprints that KiCad's own libraries lack    |
 | `hardware/led-module` | KiCad project of the status LED module, cabled to the main board |
+| `hardware/bench-tools` | KiCad projects of bench tools, such as the iCE40 test board for U301 |
 | `firmware/`           | Firmware for the microcontrollers, and the U1401 bench test (#159) |
 | `tools/`              | Host tools, such as the bench test driver and its simulation    |
 | `LICENSES/`           | Full texts of all licences used in this repository              |

@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Compact 64 contributors
+"""Test of firmware/u1401/rom_image.py (#258).
+
+    test_rom_image.py <rom_image.py> <scratch folder>
+"""
+
+import hashlib
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+checks = 0
+failures = 0
+
+
+def check(cond, what):
+    global checks, failures
+    checks += 1
+    if not cond:
+        failures += 1
+        print(f"FAIL {what}")
+
+
+def run(script, out, env):
+    e = {k: v for k, v in os.environ.items() if not k.startswith("U1401_")}
+    e.update(env)
+    return subprocess.run([sys.executable, "-I", str(script), str(out)], env=e,
+                          capture_output=True, text=True)
+
+
+def image_of(header):
+    text = header.read_text()
+    body = text[text.index("{") + 1:text.rindex("}")]
+    return bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", body)), text
+
+
+def main():
+    script = pathlib.Path(sys.argv[1]).resolve()
+    scratch = pathlib.Path(sys.argv[2])
+    shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir(parents=True)
+
+    # Stubs only.
+    r = run(script, scratch / "stub", {})
+    check(r.returncode == 0, f"stubs: exit 0 ({r.stderr.strip()})")
+    image, text = image_of(scratch / "stub" / "u1401_rom_image.h")
+    check(len(image) == 0x5000, "stubs: 20 KB")
+    check(image[:0x2000] == bytes(0x2000), "stub BASIC: zeros")
+    kernal = image[0x2000:0x4000]
+    check(kernal[0x1FFC:0x1FFE] == bytes([0x00, 0xE0]), "stub KERNAL: reset at $E000")
+    check(kernal[0x1FFA:0x1FFC] == bytes([0x0B, 0xE0]) and kernal[0x1FFE:] == bytes([0x0B, 0xE0]),
+          "stub KERNAL: NMI and IRQ at $E00B")
+    check(kernal[0x0B] == 0x40, "stub KERNAL: RTI at $E00B")
+    check(kernal[:11] == bytes([0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xEE, 0x20, 0xD0, 0x4C, 0x05, 0xE0]),
+          "stub KERNAL: code")
+    char = image[0x4000:]
+    check(char[:8] == bytes([0xFF, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0xFF]) and char == char[:8] * 512,
+          "stub character ROM: boxes")
+    digest = hashlib.sha256(image).hexdigest()
+    check(f'U1401_ROM_SHA256 "{digest}"' in text, "SHA-256 of the array")
+    check(f'U1401_ROM_ID "{digest[:16]}"' in text, "ID")
+    check("U1401_ROM_STUB_MASK 7u" in text, "stub mask 7")
+
+    # Files, made up here (no ROM content).
+    basic = bytes((i * 7) & 0xFF for i in range(0x2000))
+    kern = bytearray((i * 13) & 0xFF for i in range(0x2000))
+    kern[0x1FFC:0x1FFE] = bytes([0x00, 0xE0])
+    chars = bytes((i * 3) & 0xFF for i in range(0x1000))
+    files = {"U1401_BASIC": ("basic test.bin", basic), "U1401_KERNAL": ("kernal\"x.bin", bytes(kern)),
+             "U1401_CHAR": ("char.bin", chars)}
+    env = {}
+    for var, (name, data) in files.items():
+        (scratch / name).write_bytes(data)
+        env[var] = str(scratch / name)
+    r = run(script, scratch / "files", env)
+    check(r.returncode == 0 and "warning" not in r.stderr, f"files: exit 0 ({r.stderr.strip()})")
+    image, text = image_of(scratch / "files" / "u1401_rom_image.h")
+    check(image == basic + bytes(kern) + chars, "files: layout BASIC, KERNAL, character ROM")
+    check("U1401_ROM_STUB_MASK 0u" in text, "files: stub mask 0")
+    check('kernal=kernal_x.bin' in text and 'basic=basic_test.bin' in text, "file names made plain")
+
+    # KERNAL only, as with the bring-up ROM.
+    r = run(script, scratch / "kernal", {"U1401_KERNAL": env["U1401_KERNAL"]})
+    image, text = image_of(scratch / "kernal" / "u1401_rom_image.h")
+    check(r.returncode == 0 and image[0x2000:0x4000] == bytes(kern), "KERNAL only")
+    check("U1401_ROM_STUB_MASK 5u" in text, "KERNAL only: stub mask 5")
+
+    # Wrong sizes and missing files fail.
+    (scratch / "short.bin").write_bytes(bytes(100))
+    for var in files:
+        r = run(script, scratch / "bad", {var: str(scratch / "short.bin")})
+        check(r.returncode != 0 and "100 bytes" in r.stderr, f"{var}: wrong size fails")
+    r = run(script, scratch / "bad", {"U1401_CHAR": str(scratch / "missing.bin")})
+    check(r.returncode != 0 and "cannot read" in r.stderr, "missing file fails")
+    check(not (scratch / "bad").exists(), "no header after a failure")
+
+    # A KERNAL whose reset vector points into RAM gets a warning.
+    kern[0x1FFC:0x1FFE] = bytes([0x00, 0x08])
+    (scratch / "ram.bin").write_bytes(bytes(kern))
+    r = run(script, scratch / "warn", {"U1401_KERNAL": str(scratch / "ram.bin")})
+    check(r.returncode == 0 and "reset vector at $0800" in r.stderr, "reset vector warning")
+
+    # Unchanged output is not rewritten (arduino-cli's cache).
+    h = scratch / "stub" / "u1401_rom_image.h"
+    before = h.stat().st_mtime_ns
+    os.utime(h, ns=(before - 10**9, before - 10**9))
+    before = h.stat().st_mtime_ns
+    run(script, scratch / "stub", {})
+    check(h.stat().st_mtime_ns == before, "unchanged header kept")
+
+    print(f"rom_image: {checks} checks, {failures} failures")
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

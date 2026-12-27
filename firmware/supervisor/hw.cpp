@@ -121,6 +121,17 @@ void hw_watchdog_feed(void) {
 static bool usb_stalled;
 static uint32_t usb_dropped;
 
+// The length of a line that snprintf() made in buf, from its return value. A
+// line that was cut still ends with a newline, or the next would follow it on
+// the same line.
+static size_t line_length(char *buf, size_t size, int n) {
+    if ((size_t)n < size) {
+        return (size_t)n;
+    }
+    buf[size - 2] = '\n';
+    return size - 1;
+}
+
 // Writes a whole line, or nothing.
 static void usb_line(const char *text, size_t n, uint32_t wait_ms) {
     if (!Serial) {
@@ -156,7 +167,7 @@ void hw_printf(const char *fmt, ...) {
     const int n = vsnprintf(line, sizeof(line), fmt, ap);
     va_end(ap);
     if (n > 0) {
-        usb_line(line, (size_t)n < sizeof(line) ? (size_t)n : sizeof(line) - 1, HW_REPLY_WAIT_MS);
+        usb_line(line, line_length(line, sizeof(line), n), HW_REPLY_WAIT_MS);
     }
 }
 
@@ -167,6 +178,7 @@ uint32_t hw_usb_dropped(void) {
 void hw_print_log(void) {
     const unsigned n = log_count < LOG_LINES ? log_count : LOG_LINES;
     for (unsigned i = 0; i < n; i++) {
+        hw_watchdog_feed();  // a host that reads slowly may take 50 ms per line
         hw_printf("log %s\n", log_ring[(log_next + LOG_LINES - n + i) % LOG_LINES]);
     }
 }
@@ -255,7 +267,7 @@ void sv_hw_log(const char *line) {
     char out[128];
     const int n = snprintf(out, sizeof(out), "event %s\n", line);
     if (n > 0) {
-        usb_line(out, (size_t)n < sizeof(out) ? (size_t)n : sizeof(out) - 1, 0);
+        usb_line(out, line_length(out, sizeof(out), n), 0);
     }
 }
 
