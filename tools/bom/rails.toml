@@ -1,0 +1,62 @@
+# Highest steady voltage of each supply net, for the capacitor rating check
+# (audit.py, check U). Net names without the sheet path. The 12 V nets use
+# the top of a 12 V +/-5 % adapter; D602 clamps transients at 21.5 V.
+
+[rails]
+"+1V1" = 1.1
+"+1.2V" = 1.2
+"+3V3" = 3.36
+VREG_AVDD = 3.36
+XIN = 3.36
+"+5V" = 5.1
+"CAN+5V" = 5.2
+"+5V_HF_M_REPL" = 5.25
+CASS_5V = 5.1
+VBUS = 5.25
+CASS_POWER = 6.24
+"+9V" = 9.45
+"12V_PROT" = 12.6
+"12V_MAIN" = 12.6
+"12V_IN_SW" = 12.6
+"9V_IN" = 12.6
+SW = 12.6
+CASS_SW = 12.6
+XOUT = 3.36
+"Net-(C1302-Pad1)" = 3.36   # crystal output side of U1301 to U1601, behind
+"Net-(C1402-Pad1)" = 3.36   # the series resistor on XOUT
+"Net-(C1502-Pad1)" = 3.36
+"Net-(C1602-Pad1)" = 3.36
+"Net-(U701-VCC)" = 5.5      # LM61440 internal VCC regulator
+"Net-(U1001-VCC)" = 5.5
+DOT_CLOCK_IN = 5.2          # 5 V clock buffer U1203
+"Net-(U1701-POTX)" = 5.1    # SID pot inputs, on +5V
+"Net-(U1701-POTY)" = 5.1
+
+# Voltage across capacitors that sit between two non-ground nets, where the
+# upper bound of the nets would overstate it.
+[across]
+C706 = 5.5     # bootstrap, CBOOT to SW (LM61440)
+C1007 = 5.5    # bootstrap, CBOOT to SW (LM61440)
+C1103 = 5.5    # bootstrap, VBST to SW (TPS562208)
+C603 = 6.3     # gate to source of Q604/Q605, divider R604/R605
+C604 = 6.3     # gate to source of Q606/Q607, divider R606/R607
+C1005 = 5.2    # sync clock coupling, 5 V logic to EN/SYNC
+C710 = 5.2     # sync clock coupling, 5 V logic to EN/SYNC
+C707 = 5.1     # feedforward, +5V to FB
+C1008 = 3.4    # feedforward, +3V3 to FB
+C1704 = 9.45   # SID filter capacitors, within VDD
+C1705 = 9.45
+C1713 = 9.45   # audio coupling, within +9V
+C1714 = 9.45
+C505 = 5.25    # video circuit, within +5V_HF_M_REPL
+C506 = 5.25
+
+# Highest transient voltage: the input TVS D602 (SMAJ13A) clamps at 21.5 V,
+# so everything on the 12 V side may see that briefly.
+[transient]
+"12V_PROT" = 21.5
+"12V_MAIN" = 21.5
+"12V_IN_SW" = 21.5
+"9V_IN" = 21.5
+SW = 21.5
+CASS_SW = 21.5

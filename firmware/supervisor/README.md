@@ -93,7 +93,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Button debounce | 20 ms | the level must be stable this long |
 | Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
 | Watchdog | 500 ms | more than the longest step of the main loop, one attempt at programming the clock synthesizer (about 210 ms) |
-| Cold reset | button held 2 s | long enough not to happen by accident, short enough to wait for |
+| Cold reset | button held 5 s | long enough not to happen by accident; a release after 2 to 5 s is kept free for the launcher (#97) |
 | RAM clearing | at most 500 ms | U1401 clears 64 KB in well under a frame; after that the reset goes on as a soft reset |
 | Restart after a power dip | 1 s after the fault, only after 10 s of running, at most 3 times | see [Power loss](#power-loss-111) |
 | ACT after activity | 100 ms | a single byte stays visible |
@@ -105,7 +105,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Start-up checks running | blinks at 2 Hz | off | on while the clock synthesizer is programmed, U301 is loaded and the controllers are asked |
 | Running | on | off | activity |
 | Soft reset | on | off | activity |
-| Cold reset (button held 2 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
+| Cold reset (button held 5 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
 | Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | activity |
 | Start refused or switched off | off | error code | activity |
 | Firmware crashed (fault handler) | off | steady on | off |
@@ -175,7 +175,7 @@ loop runs from flash.
   - **While running:** a press that is stable for 20 ms starts a soft
     reset at once. `~RESET` stays low while the button is held, and at
     least 500 ms.
-  - **Held for 2 s:** the reset becomes a cold reset. RDY blinks fast to
+  - **Held for 5 s:** the reset becomes a cold reset. RDY blinks fast to
     show it, and U1401 clears the RAM while `~RESET` is still low.
   - **From a fault:** a press starts a new attempt.
   - **During the start-up and in `held`:** it does nothing.
@@ -365,9 +365,10 @@ host reads again. `status` shows the number of dropped lines
 Issue #99, level 1: the supervisor acts as a disk drive on the serial bus
 with the plain KERNAL protocol, as SD2IEC does. No fast loaders yet. It is
 built only with `SV_DRIVE=1`: `firmware/build.sh supervisor-drive`. The
-default build, `supervisor`, leaves it out until it has run on the bench.
-Nothing of it has run on a board yet; the host test runs it against a
-model of the C64.
+default build, `supervisor`, leaves it out until it has run with a real C64
+or on the Compact 64 board. It has run on a WeAct board on the bench, with a
+second board playing the C64 (results in #239); the host test runs it
+against a model of the C64.
 
 ### What it does
 
@@ -384,7 +385,8 @@ model of the C64.
   makes the directory listing as a BASIC program, as a 1541 does. LOAD of a
   file by name with the 1541's patterns (`*` for the rest of the name, `?`
   for one character, an optional `0:` and `,P`, `,S`, `,U` for the type);
-  LOAD"*" loads the file loaded last, or the first file. Files opened on
+  LOAD"*" loads the file loaded last, or the first PRG file; LOAD":*" and
+  LOAD"0:*" always load the first PRG file. Files opened on
   channels 2 to 14 can be read with GET# and INPUT#.
 - **Command channel 15:** the status message, read once, then
   `00, OK,00,00`. At power-on and after a reset of the drive:
@@ -473,7 +475,8 @@ running as well.
 ### Image source
 
 `d64.h` defines the image as a `vd_image_t` with a `read_sector` function
-(and, for later, `write_sector`). Until the SD card code is there, the
+(and, for later, `write_sector`). Until the drive mounts images from the SD
+card (with `libraries/Compact64Sd`, #96, which it does not use yet), the
 drive starts with a demo disk made on the fly: `COMPACT 64 DEMO` with one
 program, `HELLO` (`10 PRINT"HELLO FROM COMPACT 64"`).
 

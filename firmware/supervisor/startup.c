@@ -67,7 +67,7 @@ void sv_default_config(sv_config_t *cfg) {
         .soft_reset_ms = 500,
         .debounce_ms = 20,
         .clock_attempts = 2,
-        .cold_press_ms = 2000,
+        .cold_press_ms = 5000,
         .clear_ram_timeout_ms = 500,
         .dip_min_run_ms = 10000,
         .dip_restart_ms = 1000,
@@ -623,6 +623,8 @@ static void step_state(sv_t *sv, uint32_t now) {
             enter(sv, SV_HELD, now);
             break;
         }
+        // A `reset` during the start-up does nothing, as the button.
+        sv->reset_request = false;
         set(sv, SV_OUT_RESET_HOLD, false);
         enter(sv, SV_RELEASE_CHECK, now);
         break;

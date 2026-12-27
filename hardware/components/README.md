@@ -41,7 +41,9 @@ Footprints for parts that use a standard KiCad symbol:
 
 Two of these footprints are modified copies of footprints from the KiCad
 library (`QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm_ThermalVias` and
-`USB_C_Receptacle_HCTL_HC-TYPE-C-16P-01A`), which are licensed under
+`USB_C_Receptacle_HCTL_HC-TYPE-C-16P-01A`), and so are the
+[aligned footprints](#aligned-standard-footprints) below. The KiCad library
+is licensed under
 [CC-BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) with the
 KiCad library exception for designs that use them. The modified files keep
 that licence; their descriptions name the original footprint.
@@ -194,6 +196,25 @@ C2894897) uses, so the component position file needs no correction. The 3D
 model reference has a matching offset of -1.15 mm.
 
 ![Aligned USB-C footprint](images/USB_C_HCTL_Aligned_footprint.png)
+
+### Aligned standard footprints
+
+These footprints have the same pads as the KiCad footprints they are named
+after. Only the origin and the zero rotation differ: they match the assembly
+data of the part, so the position file needs no correction. The part numbers
+are the ones that the footprints were compared with. Another part in the same
+package can have other assembly data.
+
+| Footprint | Change from the KiCad footprint | LCSC Part # |
+| --------- | ------------------------------- | ----------- |
+| `PinHeader_1x02_P2.54mm_Vertical_Aligned` | turned by 90°, origin at the centre | C32713268 |
+| `PinHeader_1x03_P2.54mm_Vertical_Aligned` | turned by 90°, origin at the centre | C32713269 |
+| `PinHeader_2x04_P2.54mm_Vertical_Aligned` | turned by 90°, origin at the centre | C53207328 |
+| `PinHeader_2x10_P2.54mm_Vertical_Aligned` | turned by 90°, origin at the centre | C492427 |
+| `SOT-23_Aligned` | turned by 180° | C8545 |
+| `SOT-223-3_TabPin2_Aligned` | turned by 180° | C6186 |
+| `TQFP-100_14x14mm_P0.5mm_Aligned` | turned by 90° | C1519043 |
+| `TSSOP-20_4.4x6.5mm_P0.65mm_Aligned` | turned by 90° | C6079 |
 
 ### MD-40SM mini-DIN socket
 

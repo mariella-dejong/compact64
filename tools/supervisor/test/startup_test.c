@@ -619,6 +619,14 @@ static void test_ntsc(void) {
 }
 
 static void test_soft_reset(void) {
+    // A `reset` during the start-up is dropped, not kept for later.
+    board_reset();
+    start();
+    CHECK(run_until(SV_RESET_WAIT, 3000), "state %s", sv_state_name(sv.state));
+    sv_request_reset(&sv);
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    run(50);
+    CHECK(sv.state == SV_RUNNING && sv.soft_resets == 0, "no late reset: %s", sv_state_name(sv.state));
     board_reset();
     start();
     CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
@@ -988,9 +996,9 @@ static void test_reset_button_held(void) {
     board_reset();
     start();
     CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
-    // Held 1.5 s: ~RESET low as long, and not a cold reset.
+    // Held 4.9 s: ~RESET low as long, and not a cold reset.
     b.button = true;
-    run(1500);
+    run(4900);
     CHECK(sv.state == SV_SOFT_RESET && !sv_hw_get(SV_IN_RESET_LINE), "held: %s", sv_state_name(sv.state));
     b.button = false;
     CHECK(run_until(SV_RUNNING, 1000), "released: %s", sv_state_name(sv.state));
@@ -1004,8 +1012,8 @@ static void test_cold_reset_button(void) {
     CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
     const unsigned toggles = b.toggles[SV_OUT_LED_RDY];
     b.button = true;
-    run(2500);
-    CHECK(sv.cold && b.clear_starts == 1, "cold after 2 s: %d %u", sv.cold, b.clear_starts);
+    run(5500);
+    CHECK(sv.cold && b.clear_starts == 1, "cold after 5 s: %d %u", sv.cold, b.clear_starts);
     CHECK(b.toggles[SV_OUT_LED_RDY] - toggles >= 4, "RDY blinks at 5 Hz once armed: %u toggles",
           b.toggles[SV_OUT_LED_RDY] - toggles);
     CHECK(!sv_hw_get(SV_IN_RESET_LINE), "~RESET still low while held");

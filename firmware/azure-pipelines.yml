@@ -1,10 +1,16 @@
 # Compact 64 firmware: builds every sketch under firmware/ for both bench
 # boards and publishes the images as pipeline artifacts:
 #
-#   u1401-firmware       U1401 (bench build) at 150 and 300 MHz, RP2354B and WeAct
+#   u1401-firmware       U1401: the bench build at 150 and 300 MHz and the board
+#                        build (#258, with the stub ROM images) at 300 MHz,
+#                        RP2354B and WeAct; the build job also runs the board
+#                        build's host tests (tools/u1401/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
 #                        RP2354B and WeAct
-#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz
+#   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz, and at
+#                        300 MHz for the U301 mode's timing in 3.3 ns steps
+#   ice40-loader-firmware  the bench loader for U301's iCE40 (#86), with
+#                        u301.bin embedded, RP2354B and WeAct
 #   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct,
 #                        without and with the virtual drive (#99,
 #                        supervisor-drive); its start-up and the drive are
@@ -13,10 +19,30 @@
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
 #                        generated register header matches the README
+#   (not published)      the example of the SD card library Compact64Sd
+#                        (#96), built so that the library compiles
+#   (not published)      the example of the USB keyboard mapping library
+#                        Compact64Keys (#12), built so that the library
+#                        compiles; the mapping has host tests
+#                        (tools/keys/test)
 #   u301-configuration   U301's iCE40 configuration file u301.bin (#93),
 #                        built, tested and checked against the committed
-#                        timing report by the cpld job; the supervisor
-#                        firmware (#86) will embed it
+#                        timing report by the cpld job
+#   launcher             the C64-side launcher (#97): launcher.prg and the
+#                        launcher.h that the supervisor firmware will embed,
+#                        built with a pinned cc65 and tested on the host by
+#                        the launcher job
+#   bringup-rom          the bring-up ROM (#259): the 8 KB image for the KERNAL
+#                        area and its 4 KB character set, for U1401's board
+#                        build; built and tested by the launcher job with the
+#                        same cc65
+#
+# The build job waits for the cpld job and embeds the u301.bin of its
+# artifact in the sketches that load U301 (u301_image.py), so firmware is
+# only built with a tested configuration file.
+#
+# The timing job also checks that hardware/main-board/bus-timing.md is the
+# report of tools/timing/budget.toml (#241).
 #
 # In Azure DevOps: New pipeline → GitHub → mariella-dejong/compact64 →
 # Existing Azure Pipelines YAML file → path: firmware/azure-pipelines.yml
@@ -28,8 +54,9 @@
 # enforce that. The condition on the stage below only catches a setting that
 # was turned on by mistake.
 #
-# Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`,
-# `make` and a C compiler (`cc`) on PATH; the host tests fail without them.
+# Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`
+# (3.11 or later, for the timing job), `make` and a C compiler (`cc`) on
+# PATH; the host tests fail without them, and cc65 is built with them.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -46,8 +73,19 @@ trigger:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # The bus timing budget and its report (the timing job).
+      - tools/timing/**
+      - hardware/main-board/bus-timing.md
+      # Host tests of U1401's board build.
+      - tools/u1401/**
+      # Host test of the iCE40 loader (Compact64Ice40).
+      - tools/ice40/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host tests of the USB keyboard mapping (Compact64Keys).
+      - tools/keys/**
 
 pr:
   branches:
@@ -62,8 +100,19 @@ pr:
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
       - tools/clock/**
+      # The bus timing budget and its report (the timing job).
+      - tools/timing/**
+      - hardware/main-board/bus-timing.md
+      # Host tests of U1401's board build.
+      - tools/u1401/**
+      # Host test of the iCE40 loader (Compact64Ice40).
+      - tools/ice40/**
+      # Host tests of the SD card library (Compact64Sd).
+      - tools/sd/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # Host tests of the USB keyboard mapping (Compact64Keys).
+      - tools/keys/**
 
 pool:
   name: linux-x64
@@ -87,6 +136,15 @@ variables:
   - name: OSS_CAD_SUITE_SHA256
     value: '1b4061d7cb9ee4ead1d36df36a153a7f4dbbd34a7ae9bc460a7009bb51c0bdb2'
 
+  # The cc65 release whose ca65 and ld65 build the launcher (#97). cc65
+  # publishes no Linux binaries, so the launcher job builds the two tools
+  # from this release's source archive once per agent. (The 2.19 sources
+  # still call themselves 2.18 in `ca65 --version`.)
+  - name: CC65_VERSION
+    value: '2.19'
+  - name: CC65_SHA256
+    value: '157b8051aed7f534e5093471e734e7a95e509c577324099c3c81324ed9d0de77'
+
 stages:
   - stage: Firmware
     displayName: Build firmware
@@ -95,6 +153,8 @@ stages:
     jobs:
       - job: build
         displayName: Compile and publish firmware images
+        # Embeds the u301.bin that the cpld job built and tested.
+        dependsOn: cpld
         steps:
           - checkout: self
             displayName: Checkout repository
@@ -124,6 +184,36 @@ stages:
               fi
             displayName: Install Arduino-Pico $(CORE_VERSION)
 
+          - task: DownloadPipelineArtifact@2
+            displayName: Download u301-configuration
+            inputs:
+              buildType: current
+              artifactName: u301-configuration
+              targetPath: '$(Agent.TempDirectory)/u301-configuration'
+
+          - bash: |
+              set -euo pipefail
+              cd "$(Agent.TempDirectory)/u301-configuration"
+              sha256sum -c SHA256SUMS
+              BIN=$(ls "$(pwd)"/u301-*.bin)
+              test "$(echo "${BIN}" | wc -l)" = 1
+              echo "u301.bin for the firmware: ${BIN}"
+              echo "##vso[task.setvariable variable=U301_BIN]${BIN}"
+            displayName: Check u301.bin
+
+          - bash: |
+              set -euo pipefail
+              # The loader's slave SPI sequence against a model of the iCE40,
+              # with the u301.bin that the firmware embeds.
+              make -C tools/ice40/test U301_BIN="${U301_BIN}"
+              make -C tools/ice40/test clean
+            displayName: Host test of the iCE40 loader
+
+          - bash: |
+              set -euo pipefail
+              tools/sd/test/run.sh
+            displayName: Host tests of the SD card library
+
           - bash: |
               set -euo pipefail
               # The Arduino tools don't run pioasm, so the generated headers are
@@ -133,6 +223,7 @@ stages:
               test -x "${PIOASM}"
               STALE=0
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
+                         firmware/bench/exerciser/u301.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
                          firmware/supervisor/edge_count.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
@@ -153,30 +244,67 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # U1401's board build: the driver gate and the ROM image script.
+              make -C tools/u1401/test
+              make -C tools/u1401/test clean
+            displayName: Test U1401's board build on the host
+
+          - bash: |
+              set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
+              fi
+              # The clock synthesizer library against a model of the
+              # synthesizer (#156); a second.
+              make -C tools/clock/test
+            displayName: Test the clock synthesizer library on the host
+
+          - bash: |
+              set -euo pipefail
               if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
                 echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
                 exit 1
               fi
               # The supervisor's start-up state machine against a model of
-              # the board (#48); a few seconds.
+              # the board (#48), and the virtual drive against a model of
+              # the C64 (#99); some seconds.
               make -C tools/supervisor/test
             displayName: Run the host tests
 
           - bash: |
               set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null; then
+                echo "##vso[task.logissue type=error]No make or cc on this agent: the host tests need both"
+                exit 1
+              fi
+              # The USB keyboard mapping (#12): every entry of both mappings,
+              # Shift handling, staging, rollover and error reports; well
+              # under a second.
+              make -C tools/keys/test
+            displayName: Test the USB keyboard mapping on the host
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
               : > "${LOG}"
-              # build.sh target:board:clock in MHz (empty: the sketch's own)
+              # build.sh target:board:clock in MHz (empty: the sketch's own)[:DEFS,
+              # comma separated: a tuning build, compiled only, into a -tune folder]
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
+                      u1401-board:rp2354b:300 u1401-board:weact:300
+                      u1401:weact:300:BUS_BANK_SOURCE=1
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
-                      exerciser:rp2354b: exerciser:weact:
+                      exerciser:rp2354b: exerciser:weact: exerciser:rp2354b:300 exerciser:weact:300
                       clocksynth:rp2354b: clocksynth:weact:
+                      ice40-loader:rp2354b: ice40-loader:weact:
+                      sdcard:rp2354b: sdcard:weact:
                       supervisor:rp2354b: supervisor:weact:
-                      supervisor-drive:rp2354b: supervisor-drive:weact:)
+                      supervisor-drive:rp2354b: supervisor-drive:weact:
+                      keymap:rp2354b: keymap:weact:)
               for b in "${BUILDS[@]}"; do
-                IFS=: read -r SKETCH BOARD FREQ <<< "${b}"
-                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}"
-                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
+                IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
+                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
+                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" DEFS="${DEFS//,/ }" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
                 echo "##[endgroup]"
               done
               # arduino-cli doesn't fail on warnings; we do.
@@ -185,6 +313,9 @@ stages:
                 exit 1
               fi
             displayName: Compile all sketches
+            env:
+              # build.sh ice40-loader embeds this file (u301_image.py).
+              U301_BIN: $(U301_BIN)
 
           - bash: |
               set -euo pipefail
@@ -195,12 +326,18 @@ stages:
                       rp2354b/u1401-300mhz:u1401:u1401-firmware:u1401-rp2354b-300mhz
                       weact/u1401:u1401:u1401-firmware:u1401-weact-150mhz
                       weact/u1401-300mhz:u1401:u1401-firmware:u1401-weact-300mhz
+                      rp2354b/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-rp2354b-300mhz
+                      weact/u1401-board-300mhz:u1401:u1401-firmware:u1401-board-weact-300mhz
                       rp2354b/cia1-300mhz:cia:cia-firmware:cia1-rp2354b-300mhz
                       weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
                       weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
                       weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
+                      rp2354b/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-rp2354b-300mhz
+                      weact/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-weact-300mhz
+                      rp2354b/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-rp2354b-150mhz
+                      weact/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-weact-150mhz
                       rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
                       weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
                       rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-150mhz
@@ -219,13 +356,18 @@ stages:
                   cp "${SRC}" "$(OUT_DIR)/${ARTIFACT}/${NAME}-${V}.${ext}"
                 done
               done
-              for d in u1401-firmware cia-firmware exerciser-firmware supervisor-firmware; do
+              U301_SHA256=$(sha256sum "$(U301_BIN)" | cut -d' ' -f1)
+              U301_FROM=$(head -n 1 "$(dirname "$(U301_BIN)")/BUILD_INFO.txt")
+              for d in u1401-firmware cia-firmware exerciser-firmware ice40-loader-firmware supervisor-firmware; do
                 (
                   cd "$(OUT_DIR)/${d}"
                   {
                     echo "Compact 64 ${d} ${V}"
                     echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
                     echo "Arduino-Pico ${CORE_VERSION}"
+                    if [ "${d}" = ice40-loader-firmware ]; then
+                      echo "Embedded u301.bin: build ID ${U301_SHA256:0:16}, SHA-256 ${U301_SHA256}, from ${U301_FROM}"
+                    fi
                     echo
                     echo "Flash a .uf2: hold BOOTSEL while plugging in the board, then copy the file"
                     echo "to the RP2350 drive. firmware/README.md and firmware/bench/README.md describe"
@@ -259,6 +401,13 @@ stages:
               publishLocation: pipeline
 
           - task: PublishPipelineArtifact@1
+            displayName: Publish ice40-loader-firmware
+            inputs:
+              targetPath: '$(OUT_DIR)/ice40-loader-firmware'
+              artifact: ice40-loader-firmware
+              publishLocation: pipeline
+
+          - task: PublishPipelineArtifact@1
             displayName: Publish supervisor-firmware
             inputs:
               targetPath: '$(OUT_DIR)/supervisor-firmware'
@@ -267,10 +416,22 @@ stages:
 
           - bash: |
               set -euo pipefail
-              rm -rf "$(OUT_DIR)" firmware/build
-              echo "Removed $(OUT_DIR) and firmware/build"
+              rm -rf "$(OUT_DIR)" firmware/build "$(Agent.TempDirectory)/u301-configuration"
+              echo "Removed $(OUT_DIR), firmware/build and the downloaded u301-configuration"
             displayName: Clean up build folders
             condition: always()
+
+      - job: timing
+        displayName: Check the bus timing report
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+              python3 -B tools/timing/budget.py --check
+            displayName: Check bus-timing.md against budget.toml
 
       - job: cpld
         displayName: Check U301's design and configuration file
@@ -329,8 +490,8 @@ stages:
                 echo "OSS CAD Suite ${OSS_CAD_SUITE_RELEASE}"
                 echo
                 echo "The iCE40HX1K configuration file of U301, the PLA replacement. The"
-                echo "supervisor loads it over SPI at every power-up (#86). See"
-                echo "hardware/main-board/cpld/README.md."
+                echo "supervisor loads it over SPI at every power-up (#86); the firmware build"
+                echo "embeds it. See hardware/main-board/cpld/README.md."
               } > BUILD_INFO.txt
               sha256sum ./*.bin ./*.txt > SHA256SUMS
               ls -la
@@ -345,5 +506,125 @@ stages:
 
           - bash: |
               rm -rf "$(Build.ArtifactStagingDirectory)/u301-configuration" "$(Agent.TempDirectory)/u301"
+            displayName: Clean up build folders
+            condition: always()
+
+      - job: launcher
+        displayName: Build and test the launcher and the bring-up ROM
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          - bash: |
+              set -euo pipefail
+              DEST="$(Agent.ToolsDirectory)/cc65/${CC65_VERSION}"
+              if [ -x "${DEST}/bin/ca65" ] && [ -x "${DEST}/bin/ld65" ]; then
+                echo "cc65 ${CC65_VERSION} already installed in ${DEST}"
+              else
+                TMP="$(Agent.TempDirectory)/cc65-${CC65_VERSION}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}/x"
+                TGZ="${TMP}/cc65-${CC65_VERSION}.tar.gz"
+                echo "Downloading cc65 ${CC65_VERSION}"
+                curl -fsSL --retry 3 -o "${TGZ}" \
+                  "https://github.com/cc65/cc65/archive/refs/tags/V${CC65_VERSION}.tar.gz"
+                echo "${CC65_SHA256}  ${TGZ}" | sha256sum -c -
+                tar -xzf "${TGZ}" -C "${TMP}/x"
+                SRC="${TMP}/x/cc65-${CC65_VERSION}"
+                make -C "${SRC}/src" -j"$(nproc)" ca65 ld65
+                mkdir -p "${TMP}/install/bin"
+                cp "${SRC}/bin/ca65" "${SRC}/bin/ld65" "${TMP}/install/bin/"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/install" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              "${DEST}/bin/ca65" --version
+              echo "##vso[task.setvariable variable=CC65]${DEST}"
+            displayName: Install cc65 $(CC65_VERSION)
+
+          - bash: |
+              set -euo pipefail
+              make -C firmware/launcher/test
+            displayName: Build the launcher and test it
+            env:
+              CC65: $(CC65)
+
+          - bash: |
+              set -euo pipefail
+              make -C firmware/bringup-rom/test
+            displayName: Build the bring-up ROM and test it
+            env:
+              CC65: $(CC65)
+
+          - bash: |
+              set -euo pipefail
+              V="$(Build.BuildNumber)"
+              B=firmware/launcher/test/build
+              D="$(Build.ArtifactStagingDirectory)/launcher"
+              rm -rf "${D}"
+              mkdir -p "${D}"
+              for f in launcher.prg launcher.bin launcher.h launcher.map; do
+                cp "${B}/${f}" "${D}/${f%.*}-${V}.${f##*.}"
+              done
+              cd "${D}"
+              {
+                echo "Compact 64 launcher ${V}"
+                echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
+                echo "cc65 ${CC65_VERSION}"
+                echo
+                echo "The C64-side launcher (#97): launcher.prg loads and starts at \$C000"
+                echo "(SYS 49152); launcher.h has the same program for the supervisor"
+                echo "firmware, and the mailbox layout. See firmware/launcher/README.md."
+              } > BUILD_INFO.txt
+              sha256sum ./* > SHA256SUMS
+              ls -la
+            displayName: Collect the launcher
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish launcher
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/launcher'
+              artifact: launcher
+              publishLocation: pipeline
+
+          - bash: |
+              set -euo pipefail
+              V="$(Build.BuildNumber)"
+              B=firmware/bringup-rom/test/build
+              D="$(Build.ArtifactStagingDirectory)/bringup-rom"
+              rm -rf "${D}"
+              mkdir -p "${D}"
+              for f in bringup-kernal.bin bringup-char.bin bringup.h bringup.map; do
+                cp "${B}/${f}" "${D}/${f%.*}-${V}.${f##*.}"
+              done
+              cd "${D}"
+              {
+                echo "Compact 64 bring-up ROM ${V}"
+                echo "commit $(Build.SourceVersion), branch $(Build.SourceBranch), build $(Build.BuildId)"
+                echo "cc65 ${CC65_VERSION}"
+                echo
+                echo "The bring-up ROM (#259): bringup-kernal is the 8 KB image for the KERNAL"
+                echo "area, bringup-char the 4 KB character ROM image. For U1401's board build:"
+                echo "U1401_KERNAL=<bringup-kernal> U1401_CHAR=<bringup-char> firmware/build.sh u1401-board."
+                echo "See firmware/bringup-rom/README.md."
+              } > BUILD_INFO.txt
+              sha256sum ./* > SHA256SUMS
+              ls -la
+            displayName: Collect the bring-up ROM
+
+          - task: PublishPipelineArtifact@1
+            displayName: Publish bringup-rom
+            inputs:
+              targetPath: '$(Build.ArtifactStagingDirectory)/bringup-rom'
+              artifact: bringup-rom
+              publishLocation: pipeline
+
+          - bash: |
+              rm -rf "$(Build.ArtifactStagingDirectory)/launcher" firmware/launcher/test/build \
+                "$(Build.ArtifactStagingDirectory)/bringup-rom" firmware/bringup-rom/test/build
             displayName: Clean up build folders
             condition: always()

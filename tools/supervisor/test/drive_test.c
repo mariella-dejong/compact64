@@ -842,6 +842,21 @@ static void t_wildcards(void) {
     CHECK(r == K_NOT_FOUND, "LOAD\"TOOLS,P\" (a USR file): error %d, expected 4", r);
     r = k_load(8, "GONE", true);
     CHECK(r == K_NOT_FOUND, "LOAD\"GONE\" (scratched): error %d, expected 4", r);
+    // A drive or ':' before the '*' means the disk's first file, not the last.
+    r = k_load(8, "GA*", true);
+    CHECK(r == K_OK, "LOAD\"GA*\",8,1: error %d", r);
+    r = k_load(8, ":*", true);
+    CHECK(r == K_OK && loaded(hello, sizeof(hello), 0x0801), "LOAD\":*\": the first file (%d)", r);
+    r = k_load(8, "GA*", true);
+    r = k_load(8, "0:*", true);
+    CHECK(r == K_OK && loaded(hello, sizeof(hello), 0x0801), "LOAD\"0:*\": the first file (%d)", r);
+    // ... and the first PRG, past a SEQ file at the start of the directory.
+    format("SEQ FIRST", "66");
+    add_file("DATA", 0x81, one, sizeof(one));
+    add_file("MAIN", 0x82, hello, sizeof(hello));
+    r = k_load(8, "0:*", true);
+    CHECK(r == K_OK && loaded(hello, sizeof(hello), 0x0801), "LOAD\"0:*\" skips a SEQ file (%d)", r);
+    make_disk();
 }
 
 static void t_not_found(void) {
