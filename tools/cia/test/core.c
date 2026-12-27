@@ -160,6 +160,10 @@ static void dut_cycle(dut_t *d, int access, bool write, uint8_t v, bool tod, boo
     if (chg & CIA_CORE_TOD) {
         d->image[2] = cia_core_tod_word(&d->cia);
     }
+    // In a pass with time to spare; without it a tick works TOD out itself.
+    if (!d->cia.tod_next_ok && !(rnd() & 7u)) {
+        cia_core_tod_prepare(&d->cia);
+    }
 }
 
 static int compare(const dut_t *d, const cia_t *r, unsigned seed, unsigned cycle) {

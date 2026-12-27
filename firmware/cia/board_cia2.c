@@ -181,6 +181,7 @@ _Static_assert(CIA2_GPIO_PB0 + 6 == 33, "PB6 on GPIO33");
 const cia_board_t board = {.pins = pins,
                            .pins_levels = 0,
                            .outputs = outputs,
+                           .lines = 0,
                            .refresh = 0,
                            .in_mask = IN_MASK,
                            .in_mask_hi = IN_HI_MASK,
