@@ -80,6 +80,8 @@ trigger:
       - firmware/**
       # The exerciser compiles m6502.h from here (build.sh).
       - tools/cia/third_party/chips/**
+      # The host tests of the CIA firmware.
+      - tools/cia/test/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
@@ -101,8 +103,6 @@ trigger:
       - tools/link/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
-      # The host test of the CIA driver gate.
-      - tools/cia/test/**
       # Host side and host tests of the bench instrument.
       - tools/instrument/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
@@ -117,6 +117,8 @@ pr:
       - firmware/**
       # The exerciser compiles m6502.h from here (build.sh).
       - tools/cia/third_party/chips/**
+      # The host tests of the CIA firmware.
+      - tools/cia/test/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
       # Generates the clock synthesizer's register header (Compact64Clock).
@@ -138,8 +140,6 @@ pr:
       - tools/link/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
-      # The host test of the CIA driver gate.
-      - tools/cia/test/**
       # Host side and host tests of the bench instrument.
       - tools/instrument/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
@@ -299,12 +299,6 @@ stages:
 
           - bash: |
               set -euo pipefail
-              # The CIA controllers' driver gate (#276), plain C on the host.
-              make -C tools/cia/test gate
-            displayName: Test the CIA driver gate
-
-          - bash: |
-              set -euo pipefail
               # The bench instrument's arithmetic and its host script.
               make -C tools/instrument/test
               make -C tools/instrument/test clean
@@ -362,6 +356,18 @@ stages:
               set -euo pipefail
               python3 -B firmware/warnings/test.py
             displayName: Test the check of the compiler warnings
+
+          - bash: |
+              set -euo pipefail
+              if ! command -v make >/dev/null || ! command -v cc >/dev/null || ! command -v g++ >/dev/null; then
+                echo "##vso[task.logissue type=error]No make, cc or g++ on this agent: the host tests need them"
+                exit 1
+              fi
+              # The 6526 model, the bus loop's model, the keyboard matrix, the
+              # driver gate (#276), and the USB keyboard from its reports to
+              # the port lines; half a minute.
+              make -C tools/cia/test
+            displayName: Test the CIA firmware on the host
 
           - bash: |
               set -euo pipefail

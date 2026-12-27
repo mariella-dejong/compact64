@@ -82,11 +82,7 @@ static cia_model_t model = CIA_MODEL_6526;
 // the bench, so that it still answers if PHI2 never stops; 0, no limit, on
 // the board. DUT command `watch` sets it, to measure what leaving costs.
 static uint32_t watch_run_us = BENCH ? 1000000 : 0;
-// For the gate (below), core 0 does leave this often in the board build, and
-// in auto mode on both: to check PHI2's rate, as noise on a floating PHI2 or
-// a clock at a wrong rate would otherwise keep it in the watcher, and the
-// gate open, for good; and to see a gate_mode that a debug probe wrote.
-#define GATE_CHECK_US 1000000u
+// The driver gate (below) makes it shorter: watch_limits() in board_watch.h.
 
 // The driver gate (#276), at a fixed symbol for a debug probe, as
 // u1401_board (#262): `arm-none-eabi-nm cia.ino.elf | grep cia_board` gives
@@ -224,6 +220,7 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
 #if CIA_USB_HOST
 #include "watch_hook.h"  // here, so that its place in SCRATCH_Y stays
 #endif
+#include "board_watch.h"
 
 static void print_info() {
     CONSOLE.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s sample=%u usb=%s\n", board_name,
@@ -334,7 +331,8 @@ static void handle_command(char *line) {
         // for a keyboard's work; usb rekey US: sets the matrix up again
         // with the same keys (0: stops); usb report INSTANCE HEX: a boot
         // report as from a keyboard (plugged in with the first one), without
-        // the host stack; usb unplug INSTANCE; usb clear: the counters.
+        // the host stack; usb unplug INSTANCE; usb error: a data
+        // sequence error in the host stack; usb clear: the counters.
         const char *v1 = strtok(nullptr, " \t");
         if (arg && !strcmp(arg, "on")) {
             usb_host_start();
@@ -367,6 +365,8 @@ static void handle_command(char *line) {
             usb_keys_unplug(strtoul(v1, nullptr, 0));
             CONSOLE.println("ok");
             return;
+        } else if (arg && !strcmp(arg, "error")) {
+            usb_host_error();
         } else if (arg && !strcmp(arg, "clear")) {
             usb_host_clear();
         } else if (arg && !strcmp(arg, "time")) {
@@ -379,7 +379,7 @@ static void handle_command(char *line) {
                            (unsigned long)t[2], (unsigned long)t[3], (unsigned long)t[4], (unsigned long)t[5]);
             return;
         } else if (arg) {
-            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time]");
+            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|error|clear|time]");
             return;
         }
         usb_host_report(CONSOLE);
@@ -446,7 +446,7 @@ static void handle_command(char *line) {
     } else {
         CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] gate [auto|open|closed] sync bypass|normal fault bootsel"
 #if CIA_USB_HOST
-                       " usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time] restore key"
+                       " usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|error|clear|time] restore key"
 #endif
 #if CIA_LINK
                        " link [clear|off|on]"
@@ -512,12 +512,6 @@ void loop() {
     static size_t len = 0;
 
     if (core1_ready) {
-#if CIA_USB_HOST && !BENCH
-        // The keyboard port, once board_init() has set up its pins, and
-        // before the watcher, which does not return while PHI2 runs. On the
-        // bench `usb on` starts it: the port is on the PC there.
-        usb_host_start();
-#endif
 #if CIA_LINK
         static bool told = false;
         if (!told) {
@@ -529,18 +523,14 @@ void loop() {
             link_set_status(LINK_STATUS_READY, false);
         }
 #endif
-        // With the gate open in auto mode, the watcher returns soon after
-        // PHI2 stops, so that the gate closes in about 2 ms; while the gate
-        // is closed, every millisecond, to count PHI2. While PHI2 seems to
-        // run, at least every GATE_CHECK_US, in the board build in every
-        // mode. The bench build with a forced gate: as before.
-        const bool gate_auto = cia_board.gate_mode == 0;
-        uint32_t run_us = watch_run_us;
-        if (gate_auto || !BENCH) {
-            const uint32_t most = !gate_auto || cia_board.gate_open ? GATE_CHECK_US : CIA_GATE_WINDOW_US;
-            run_us = run_us && run_us < most ? run_us : most;
-        }
-        cia_bus_watch_ports(&board, gate_auto ? CIA_GATE_WINDOW_US : 100000, run_us);
+        uint32_t idle_us, run_us;
+        watch_limits(cia_board.gate_mode, cia_board.gate_open, watch_run_us, &idle_us, &run_us);
+#if CIA_USB_HOST && !BENCH
+        board_watch(&board, idle_us, run_us);  // also starts the USB host
+#else
+        // On the bench `usb on` starts the host: the port is on the PC there.
+        cia_bus_watch_ports(&board, idle_us, run_us);
+#endif
         gate_poll();
         waiting_beat();
     }

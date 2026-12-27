@@ -84,14 +84,30 @@ mapping: positional by default, symbolic after Scroll Lock.
   its keys.
 - If too many keys are down for a report (a keyboard then sends only error
   codes), the last good keys stay until the next good report.
-- The firmware adds at most about 2.1 ms from a report to the matrix, plus 40
+- The firmware adds at most about 2.1 ms from a report to the matrix, plus 10
   ms if one report changes Shift together with a key, or if the C64 needs Shift
-  for the key, as for cursor up (see the library's README). How often the
+  for the key, as for cursor up. A key stays down for at least 25 ms, so that
+  the KERNAL does not miss a short tap (see the library's README). How often the
   keyboard sends reports comes on top.
-- The board build turns the keyboard port on at its start. On the bench, the
-  console's `usb on` does, as the port is on the PC there.
+- The board build turns the keyboard port on once `PHI2` has run for 0.1 s:
+  U1502 gets +5V only with the other rails, and U1501 runs before them
+  (`cia/board_watch.h`). When the rails go down again, the driver gate of #276
+  turns it off. On the bench, the console's `usb on` does it, as the port is
+  on the PC there.
 - The keyboard's LEDs do not show Shift Lock or the mapping yet, and the
   port's overcurrent flag is not read yet.
+
+**USB errors.** TinyUSB answers some errors on the bus, such as a wrong data
+sequence bit, with a `panic()` that would stop the port pins, so the joysticks
+too. `build.sh` links `panic()` and failed asserts through `cia/usb_host.cpp`
+(`--wrap`). When one comes from TinyUSB, the firmware releases all USB keys,
+turns the keyboard port off for 0.5 s, resets the USB controller and starts
+the host again, and the keyboards enumerate anew, with their Shift Lock and
+mapping at the start values. A keyboard with constant errors goes through this
+again and again, about once a second. If the host cannot start again, the
+port stays off until the next reset, and everything else goes on. The `usb`
+line has `errors=`, `restarts=` and `error=`, the last message. A keyboard
+that stops answering without an error is not noticed.
 
 **RESTORE.** **Page Up** on the USB keyboard is RESTORE (#92): one pulse of
 about 20 us on `~NMI` per press, however long the key is held
@@ -638,7 +654,8 @@ hardware yet.
 `main` and on pull requests that change `firmware/`, the 6510 emulator the
 exerciser uses (`tools/cia/third_party/chips`), the clock synthesizer's
 header generator (`tools/clock`), the supervisor's host tests
-(`tools/supervisor`) or the host tests of the key mapping (`tools/keys`), on
+(`tools/supervisor`) or the host tests of the key mapping (`tools/keys`) and the CIA firmware
+(`tools/cia/test`), on
 the self-hosted `linux-x64` agents, with arduino-pico 6.3.2. A change to the
 main board README does not start it, because that would run the whole firmware
 build for every hardware change. If a change to the README's clock table makes
@@ -647,6 +664,8 @@ the header stale, the next firmware build fails instead. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
+- runs the host tests of the CIA firmware (`make -C tools/cia/test`), which
+  also need `g++`;
 - runs the host tests of the supervisor's link and the launcher hotkey
   (`make -C tools/link/test`) and of the warning check
   (`warnings/test.py`);

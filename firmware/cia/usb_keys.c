@@ -20,7 +20,7 @@
 #define STEP_US 2u
 // RESTORE waits for the keys that were pressed with it, but not longer than
 // this: while the bus stands still, no keys get through. Compact64Keys may
-// take a change with Shift in it in three words, two of them held for 40 ms.
+// keep the keys of a short tap for 25 ms, and Shift 10 ms apart from them.
 #define RESTORE_WAIT_US 100000u
 
 volatile bool usb_keys_work;
