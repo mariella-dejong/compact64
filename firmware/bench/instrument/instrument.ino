@@ -14,6 +14,7 @@
 // inline.
 
 #include <Compact64Bus.h>
+#include <stdarg.h>
 
 #include "hardware/adc.h"
 #include "hardware/dma.h"
@@ -71,6 +72,36 @@ static uint dma_ch;
 static int pio_offset = -1;
 static pio_program_t pio_prog;
 static uint16_t pio_instr[4];
+
+// All output goes through say(). SerialUSB::write() gives up when the host
+// takes nothing for a second, and drops the rest of the buffer: a busy host
+// then got half lines in a long list. say() sends the rest again as long as
+// the port is open and the host takes something within SAY_TIMEOUT_MS; after
+// that, the rest of this command's output is left out, and the host script
+// misses the `end` line.
+#define SAY_TIMEOUT_MS 20000u
+static bool say_lost;  // set when the host is gone, cleared by each command
+
+static void __attribute__((format(printf, 1, 2))) say(const char *format, ...) {
+    char text[320];
+    va_list ap;
+    va_start(ap, format);
+    const int n = vsnprintf(text, sizeof(text), format, ap);
+    va_end(ap);
+    size_t left = n < 0 ? 0 : (size_t)n < sizeof(text) ? (size_t)n : sizeof(text) - 1;
+    const char *p = text;
+    uint32_t last = millis();
+    while (left && !say_lost) {
+        const size_t sent = Serial.write((const uint8_t *)p, left);
+        p += sent;
+        left -= sent;
+        if (sent) {
+            last = millis();
+        } else if (!Serial || millis() - last > SAY_TIMEOUT_MS) {
+            say_lost = true;
+        }
+    }
+}
 
 // --- Output helpers: printf without 64-bit formats.
 
@@ -421,17 +452,26 @@ static void run_job(int j) {
 }
 
 static void cmd_info(void) {
-    Serial.printf("info firmware=instrument version=%d sys_hz=%lu counter=1,3,5,7 sampler=%u-%u adc=%u-%u "
-                  "sync=%u test=%u buffer_words=%u\n",
+    // The counter inputs' output enable, read back: `off` when the override
+    // of setup() holds on all four.
+    bool counter_off = true;
+    for (uint i = 0; i < 4; i++) {
+        const uint32_t ctrl = io_bank0_hw->io[counter_pin[i]].ctrl;
+        counter_off = counter_off && (ctrl & IO_BANK0_GPIO0_CTRL_OEOVER_BITS) >> IO_BANK0_GPIO0_CTRL_OEOVER_LSB ==
+                                         GPIO_OVERRIDE_LOW;
+    }
+    say("info firmware=instrument version=%d sys_hz=%lu counter=1,3,5,7 sampler=%u-%u adc=%u-%u "
+                  "sync=%u test=%u buffer_words=%u counter_oe=%s\n",
                   FIRMWARE_VERSION, (unsigned long)rp2040.f_cpu(), INST_SAMPLER_GPIO, INST_SAMPLER_GPIO + 15, INST_ADC_GPIO,
-                  INST_ADC_GPIO + 7, INST_PIN_SYNC, INST_PIN_TEST, BUF_WORDS);
+                  INST_ADC_GPIO + 7, INST_PIN_SYNC, INST_PIN_TEST, BUF_WORDS,
+                  counter_off ? "off" : "PWM");
 }
 
 static void cmd_count(void) {
     const uint32_t gate_ms = arg_u32("gate_ms", 1000);
     const uint32_t mask = arg_u32("mask", 0xF) & 0xFu;
     if (gate_ms < 1 || gate_ms > 60000 || !mask) {
-        Serial.println("error count: gate_ms 1 to 60000, mask 1 to 0xf");
+        say("error count: gate_ms 1 to 60000, mask 1 to 0xf\n");
         return;
     }
     cnt.gate_us = gate_ms * 1000u;
@@ -439,15 +479,15 @@ static void cmd_count(void) {
     run_job(JOB_COUNT);
     char a[24], b[24];
     put_u64(a, cnt.measured_us);
-    Serial.printf("count gate_us=%s", a);
+    say("count gate_us=%s", a);
     for (uint i = 0; i < 4; i++) {
         if (mask & (1u << i)) {
             put_u64(a, cnt.counts[i]);
             put_milli(b, inst_hz_milli(cnt.counts[i], cnt.measured_us));
-            Serial.printf(" c%u=%s hz%u=%s", i, a, i, b);
+            say(" c%u=%s hz%u=%s", i, a, i, b);
         }
     }
-    Serial.println();
+    say("\n");
     // Ratios of the channels counted in the same gate.
     for (uint i = 0; i < 4; i++) {
         for (uint k = i + 1; k < 4; k++) {
@@ -455,11 +495,11 @@ static void cmd_count(void) {
             uint32_t nano;
             if ((mask & (1u << i)) && (mask & (1u << k)) && inst_ratio(cnt.counts[i], cnt.counts[k], &whole, &nano)) {
                 put_u64(a, whole);
-                Serial.printf("ratio c%u/c%u=%s.%09lu\n", i, k, a, (unsigned long)nano);
+                say("ratio c%u/c%u=%s.%09lu\n", i, k, a, (unsigned long)nano);
             }
         }
     }
-    Serial.println("end");
+    say("end\n");
 }
 
 static void cmd_test(const char *arg) {
@@ -467,13 +507,13 @@ static void cmd_test(const char *arg) {
         pwm_set_enabled(TEST_SLICE, false);
         gpio_set_function(INST_PIN_TEST, GPIO_FUNC_SIO);
         gpio_set_dir(INST_PIN_TEST, GPIO_IN);
-        Serial.println("test off");
+        say("test off\n");
         return;
     }
     uint32_t div, wrap;
     const uint64_t milli = inst_pwm_settings(rp2040.f_cpu(), strtoul(arg, nullptr, 0), &div, &wrap);
     if (!milli) {
-        Serial.println("error test: frequency out of range");
+        say("error test: frequency out of range\n");
         return;
     }
     pwm_set_enabled(TEST_SLICE, false);
@@ -485,12 +525,12 @@ static void cmd_test(const char *arg) {
     pwm_set_enabled(TEST_SLICE, true);
     char a[24];
     put_milli(a, milli);
-    Serial.printf("test hz=%s div=%lu wrap=%lu\n", a, (unsigned long)div, (unsigned long)wrap);
+    say("test hz=%s div=%lu wrap=%lu\n", a, (unsigned long)div, (unsigned long)wrap);
 }
 
 static void emit_transition(void *ctx, size_t index, uint32_t value) {
     (void)ctx;
-    Serial.printf("t %lu %lx\n", (unsigned long)index, (unsigned long)value);
+    say("t %lu %lx\n", (unsigned long)index, (unsigned long)value);
 }
 
 static void cmd_cap(void) {
@@ -508,8 +548,8 @@ static void cmd_cap(void) {
     if ((cap.width != 8 && cap.width != 16) || cap.div < 1 || cap.div > 65535 || cap.samples < 2 ||
         cap.samples > max_samples || cap.ch >= cap.width || trig < 0 || trig > TRIG_PATTERN ||
         cap.timeout_ms > 60000) {
-        Serial.println("error cap: width 8|16 div 1..65535 samples 2..buffer ch <width "
-                       "trig none|rise|fall|high|low|pattern timeout_ms <=60000");
+        say("error cap: width 8|16 div 1..65535 samples 2..buffer ch <width "
+                       "trig none|rise|fall|high|low|pattern timeout_ms <=60000\n");
         return;
     }
     cap.trig = (uint32_t)trig;
@@ -520,11 +560,11 @@ static void cmd_cap(void) {
     char a[24];
     put_milli(a, (uint64_t)rp2040.f_cpu() * 1000ull / cap.div);
     const uint32_t first = cap.captured ? inst_sample(buf, cap.width, 0) & mask : 0;
-    Serial.printf("cap width=%lu rate_hz=%s samples=%lu timeout=%d stall=%d first=%lx\n", (unsigned long)cap.width,
+    say("cap width=%lu rate_hz=%s samples=%lu timeout=%d stall=%d first=%lx\n", (unsigned long)cap.width,
                   a, (unsigned long)cap.captured, cap.timed_out, cap.stalled, (unsigned long)first);
     const size_t found =
         inst_transitions(buf, cap.width, cap.captured, mask, emit_transition, nullptr, max_lines);
-    Serial.printf("end transitions=%lu truncated=%d\n", (unsigned long)found, found > max_lines);
+    say("end transitions=%lu truncated=%d\n", (unsigned long)found, found > max_lines);
 }
 
 static void cmd_rec(void) {
@@ -565,8 +605,8 @@ static void cmd_rec(void) {
     if (!ok || !rec.nch || !rate_milli || rec.frames < 2 || rec.frames > max_frames || rec.pre >= rec.frames ||
         rec.tchan >= rec.nch || rec.level > 4095 || every < 1 || rec.timeout_ms > 600000 ||
         (trig != TRIG_NONE && trig != TRIG_RISE && trig != TRIG_FALL && !gpio_trig) || (gpio_trig && (dch > 15 || clash))) {
-        Serial.println("error rec: ch up to 3 of 0..7 ascending, rate <=500000, frames 2..buffer, pre <frames, "
-                       "trig none|rise|fall|gpio_rise|gpio_fall, tchan, level 0..4095, dch 0..15 not an ADC pin");
+        say("error rec: ch up to 3 of 0..7 ascending, rate <=500000, frames 2..buffer, pre <frames, "
+                       "trig none|rise|fall|gpio_rise|gpio_fall, tchan, level 0..4095, dch 0..15 not an ADC pin\n");
         return;
     }
     if (trig == TRIG_NONE) {
@@ -578,20 +618,20 @@ static void cmd_rec(void) {
     char a[24], b[24];
     put_milli(a, rate_milli);
     put_milli(b, rate_milli / rec.nch);
-    Serial.printf("rec ch=%s rate_hz=%s frame_hz=%s frames=%lu triggered=%d overflow=%d errors=%lu\n", chs, a, b,
+    say("rec ch=%s rate_hz=%s frame_hz=%s frames=%lu triggered=%d overflow=%d errors=%lu\n", chs, a, b,
                   (unsigned long)rec.out_frames, rec.triggered, rec.overflow, (unsigned long)rec.errors);
     const uint16_t *ring = (const uint16_t *)buf;
     const uint32_t size = rec.frames * rec.nch;
     for (uint32_t f = 0; f < rec.out_frames; f += every) {
         const uint32_t abs_frame = rec.out_first + f;
         const uint32_t base = (abs_frame * rec.nch) % size;
-        Serial.printf("a %ld", (long)abs_frame - (long)rec.trigger_frame);
+        say("a %ld", (long)abs_frame - (long)rec.trigger_frame);
         for (uint32_t k = 0; k < rec.nch; k++) {
-            Serial.printf(" %u", ring[(base + k) % size]);
+            say(" %u", ring[(base + k) % size]);
         }
-        Serial.println();
+        say("\n");
     }
-    Serial.println("end");
+    say("end\n");
 }
 
 static void handle(char *line) {
@@ -599,6 +639,7 @@ static void handle(char *line) {
     if (!cmd) {
         return;
     }
+    say_lost = false;
     nargs = 0;
     char *t;
     while (nargs < 16 && (t = strtok(nullptr, " \t"))) {
@@ -615,7 +656,7 @@ static void handle(char *line) {
     } else if (!strcmp(cmd, "rec")) {
         cmd_rec();
     } else {
-        Serial.println("error commands: info count cap rec test (README.md)");
+        say("error commands: info count cap rec test (README.md)\n");
     }
 }
 
@@ -628,8 +669,11 @@ void setup() {
     for (uint i = 0; i < 4; i++) {
         gpio_init(counter_pin[i]);
         gpio_disable_pulls(counter_pin[i]);
-        gpio_set_oeover(counter_pin[i], GPIO_OVERRIDE_LOW);  // never driven
+        // Never driven. The override comes after gpio_set_function(), which
+        // writes the whole CTRL register and so clears it. Without it, a slice
+        // that has not counted yet drives its B pin low, against the signal.
         gpio_set_function(counter_pin[i], GPIO_FUNC_PWM);
+        gpio_set_oeover(counter_pin[i], GPIO_OVERRIDE_LOW);
     }
     gpio_init(INST_PIN_TEST);
     gpio_disable_pulls(INST_PIN_TEST);

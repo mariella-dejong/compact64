@@ -74,6 +74,24 @@ def test_parse():
         check(False, "parse_cap without header raises")
     except ValueError:
         check(True, "")
+    # Lines lost or cut on the way from the board raise too.
+    good = cap_lines([0, 0, 1, 1, 3, 2])
+    for name, lines in (("missing", good[:2] + good[3:]), ("joined", good[:1] + [good[1] + " " + good[2]] + good[3:])):
+        try:
+            ins.parse_cap(lines)
+            check(False, f"parse_cap with a {name} line raises")
+        except ValueError:
+            check(True, f"parse_cap with a {name} line raises")
+    rec = ["rec ch=5,6 rate_hz=1000.000 frame_hz=500.000 frames=3 triggered=1 overflow=0 errors=0",
+           "a 0 1 2", "a 1 1 2", "a 2 1 2", "end"]
+    check(len(ins.parse_rec(rec)[2]) == 3, "parse_rec, all frames")
+    check(len(ins.parse_rec([rec[0], rec[1], rec[3], rec[4]], 2)[2]) == 2, "parse_rec, every second frame")
+    for name, lines in (("missing", rec[:2] + rec[3:]), ("cut", rec[:3] + ["a 2 1"] + rec[4:])):
+        try:
+            ins.parse_rec(lines)
+            check(False, f"parse_rec with a {name} line raises")
+        except ValueError:
+            check(True, f"parse_rec with a {name} line raises")
 
 
 def test_edges_and_delay():
