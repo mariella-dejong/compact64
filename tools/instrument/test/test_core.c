@@ -136,6 +136,36 @@ static void test_level(void) {
     CHECK(!inst_level_crossed(100, 200, 2048, false), "below, no fall");
 }
 
+// The recorder's trigger as run_rec() steps it: one value per frame, armed
+// from frame `pre` on. Returns the trigger frame, or -1.
+static int trigger_frame(const uint16_t *v, int frames, int pre, uint16_t level, bool rising) {
+    inst_trigger_t t = {false, 0};
+    for (int f = 0; f < frames; f++) {
+        if (inst_trigger_step(&t, v[f], level, rising, f >= pre)) {
+            return f;
+        }
+    }
+    return -1;
+}
+
+static void test_trigger(void) {
+    // A pin that rises at frame 3 (before pre = 5), falls at 7, rises at 9:
+    // the trigger is the rise at 9, not frame 5 (the rise at 3 seen late).
+    const uint16_t pin[12] = {0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1, 1};
+    CHECK(trigger_frame(pin, 12, 5, 1, true) == 9, "pin rise in the part before the trigger is not the trigger");
+    CHECK(trigger_frame(pin, 12, 5, 1, false) == 7, "pin fall after pre");
+    // An edge between frames pre - 1 and pre fires at pre.
+    const uint16_t at_pre[8] = {0, 0, 0, 0, 0, 1, 1, 1};
+    CHECK(trigger_frame(at_pre, 8, 5, 1, true) == 5, "edge right at pre");
+    // Level trigger: a rail above the level from the start never fires; one
+    // that crosses during pre and again after it fires at the second.
+    const uint16_t high[6] = {3000, 3000, 3000, 3000, 3000, 3000};
+    CHECK(trigger_frame(high, 6, 2, 2048, true) == -1, "already above the level");
+    const uint16_t twice[8] = {100, 3000, 3000, 100, 100, 2500, 2600, 2700};
+    CHECK(trigger_frame(twice, 8, 3, 2048, true) == 5, "level crossing after pre");
+    CHECK(trigger_frame(twice, 8, 0, 2048, true) == 1, "level crossing with no pre");
+}
+
 int main(void) {
     test_counter();
     test_hz();
@@ -144,6 +174,7 @@ int main(void) {
     test_adc();
     test_transitions();
     test_level();
+    test_trigger();
     printf("instrument core: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

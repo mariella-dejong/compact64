@@ -25,7 +25,12 @@ typedef struct {
 } inst_counter_t;
 
 void inst_counter_start(inst_counter_t *c, uint16_t raw);
-void inst_counter_update(inst_counter_t *c, uint16_t raw);
+
+// Inline, so that it runs from RAM inside the counter's gate loop.
+static inline void inst_counter_update(inst_counter_t *c, uint16_t raw) {
+    c->total += (uint16_t)(raw - c->last);
+    c->last = raw;
+}
 
 // `count` edges in `gate_us` microseconds, in millihertz (0 if gate_us is 0).
 uint64_t inst_hz_milli(uint64_t count, uint64_t gate_us);
@@ -60,6 +65,25 @@ size_t inst_transitions(const uint32_t *words, unsigned width, size_t samples, u
 // in the given direction (rising: prev below level, cur at or above it).
 static inline bool inst_level_crossed(uint16_t prev, uint16_t cur, uint16_t level, bool rising) {
     return rising ? (prev < level && cur >= level) : (prev >= level && cur < level);
+}
+
+// The recorder's trigger, one step per frame. `value` is the trigger
+// channel's code for `rise` and `fall` (level: the trigger level), or the
+// sampler input's level 0 or 1 for `gpio_rise` and `gpio_fall` (level: 1).
+// The value before is kept in every frame, also in the part before the
+// trigger, so that an edge there does not show up at the first frame where a
+// trigger may fire. Returns true when `armed` and the value crosses `level`
+// in the given direction since the frame before.
+typedef struct {
+    bool have_prev;
+    uint16_t prev;
+} inst_trigger_t;
+
+static inline bool inst_trigger_step(inst_trigger_t *t, uint16_t value, uint16_t level, bool rising, bool armed) {
+    const bool hit = armed && t->have_prev && inst_level_crossed(t->prev, value, level, rising);
+    t->prev = value;
+    t->have_prev = true;
+    return hit;
 }
 
 // The ADC divider for `rate_hz` conversions per second from the 48 MHz ADC

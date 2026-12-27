@@ -140,17 +140,39 @@ def first_edge(ch_edges, kind, after=-1):
     return None
 
 
-def delay_samples(first, transitions, width, frm, to):
-    """Samples from the first `frm` edge to the next `to` edge, or None.
-    frm and to are (input, "rise"|"fall"|"any")."""
+def delay_samples(first, transitions, width, frm, to, window=None):
+    """Samples from the first `frm` edge to a `to` edge, or None. frm and to
+    are (input, "rise"|"fall"|"any").
+
+    On the same input, the `to` edge is the next one after the `frm` edge
+    (a pulse width or a period). On another input, it is the `to` edge
+    nearest the `frm` edge, before or after it, so that a delay can come out
+    zero or negative. It must lie within `window` samples of the `frm` edge;
+    without a window, within half the `frm` input's period, when the capture
+    has a second `frm` edge of the same kind to tell it (a nearer edge of the
+    next or the last period would be the wrong one), else the nearest one."""
     e = edges(first, transitions, width)
     start = first_edge(e[frm[0]], frm[1])
     if start is None:
         return None
-    end = first_edge(e[to[0]], to[1], after=start - 1 if to[0] != frm[0] else start)
-    if end is None:
-        return None
-    return end - start
+    if to[0] == frm[0]:
+        end = first_edge(e[to[0]], to[1], after=start)
+        return None if end is None else end - start
+    if window is None:
+        again = first_edge(e[frm[0]], frm[1], after=start)
+        if again is not None:
+            window = (again - start) / 2
+    best = None
+    for index, level in e[to[0]]:
+        if to[1] != "any" and (to[1] == "rise") != (level == 1):
+            continue
+        d = index - start
+        if window is not None and abs(d) > window:
+            continue
+        # The nearest; of two as near, the one after the `frm` edge.
+        if best is None or abs(d) < abs(best) or (abs(d) == abs(best) and d > best):
+            best = d
+    return best
 
 
 def summarize(values):
@@ -228,6 +250,24 @@ def parse_edge(text):
 
 # --- The port.
 
+def command_timeout_s(line):
+    """How long to wait for the answer to a command line: its own time (the
+    gate, the wait for a trigger, the capture or the recording) and 30 s for
+    the output over USB. The capture time assumes 150 MHz, the slowest
+    clock the firmware is built for."""
+    word, kv = parse_kv(line)
+    t = 30.0
+    if word == "count":
+        t += int(kv.get("gate_ms", 1000)) / 1000
+    elif word == "cap":
+        width = int(kv.get("width", 16))
+        samples = int(kv.get("samples", 80 * 1024 * (32 // width)))
+        t += int(kv.get("timeout_ms", 1000)) / 1000 + samples * int(kv.get("div", 1)) / 150e6
+    elif word == "rec":
+        t += int(kv.get("timeout_ms", 10000)) / 1000
+    return t
+
+
 class Port:
     """Line-based commands over USB serial."""
 
@@ -240,6 +280,7 @@ class Port:
     def command(self, line):
         """Sends a command; returns its lines up to `end`, or one line for
         info and test. Raises on `error`."""
+        self.s.timeout = command_timeout_s(line)
         self.s.write((line + "\n").encode())
         one_line = line.split()[0] in ("info", "test")
         out = []
@@ -264,6 +305,8 @@ def cap_command(a):
     if a.samples:
         parts.append(f"samples={a.samples}")
     parts.append(f"trig={a.trig} ch={a.ch} timeout_ms={a.timeout_ms}")
+    if getattr(a, "mask", None) is not None:
+        parts.append(f"mask={a.mask:#x}")
     if a.trig == "pattern":
         parts.append(f"pmask={a.pmask} pvalue={a.pvalue}")
     return " ".join(parts)
@@ -328,15 +371,27 @@ def do_delay(port, a, out=print):
     frm_ch, frm_kind = a.from_edge
     a.ch = frm_ch
     a.trig = {"rise": "fall", "fall": "rise"}.get(frm_kind, "none")
+    # Only the two inputs: open inputs read at random and would send lines
+    # that the delay does not need.
+    a.mask = (1 << frm_ch) | (1 << a.to_edge[0])
     if not a.samples:
         a.samples = 4096
+    if a.div != 1:
+        # The capture starts on the first system clock after the trigger, so
+        # its phase moves the sample grid by at most one clock, not by a whole
+        # sample step of `div` clocks: the mean does not settle below a step.
+        out(f"warning: at --div {a.div} the mean is only good to about one sample step "
+            f"({a.div} system clocks); use --div 1 for less")
+    window = None
     values = []
     sample_ns = None
     misses = 0
     for _ in range(a.repeat):
         header, first, trans = parse_cap(port.command(cap_command(a)))
         sample_ns = 1e9 / float(header["rate_hz"])
-        d = delay_samples(first, trans, int(header["width"]), a.from_edge, a.to_edge)
+        if getattr(a, "window_ns", None):
+            window = a.window_ns / sample_ns
+        d = delay_samples(first, trans, int(header["width"]), a.from_edge, a.to_edge, window)
         if d is None:
             misses += 1
             continue
@@ -431,6 +486,9 @@ def main(argv=None):
             sp.add_argument("--from", dest="from_edge", type=parse_edge, required=True)
             sp.add_argument("--to", dest="to_edge", type=parse_edge, required=True)
             sp.add_argument("--repeat", type=int, default=100)
+            sp.add_argument("--window-ns", type=float,
+                            help="take the --to edge within this many ns of the --from edge "
+                                 "(default: half the --from input's period)")
     sp = add("rec", help="ADC recorder on GPIO40 to GPIO47")
     sp.add_argument("--ch", default="5,6,7")
     sp.add_argument("--rate", type=int, default=500000, help="conversions per second, all channels")

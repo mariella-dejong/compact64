@@ -87,7 +87,10 @@ def test_edges_and_delay():
     check(e[0] == [(10, 0), (40, 1)] and e[1] == [(17, 0)], f"edges {e[0]} {e[1]}")
     check(ins.delay_samples(first, trans, 16, (0, "fall"), (1, "fall")) == 7, "delay 7 samples")
     check(ins.delay_samples(first, trans, 16, (0, "fall"), (0, "rise")) == 30, "same input: pulse width")
-    check(ins.delay_samples(first, trans, 16, (0, "rise"), (1, "fall")) is None, "no edge after")
+    # Input 1's only fall is 23 samples before input 0's rise: the nearest,
+    # a negative delay; with a window of 10 samples there is none.
+    check(ins.delay_samples(first, trans, 16, (0, "rise"), (1, "fall")) == -23, "negative delay")
+    check(ins.delay_samples(first, trans, 16, (0, "rise"), (1, "fall"), window=10) is None, "outside the window")
     check(ins.delay_samples(first, trans, 16, (2, "rise"), (1, "fall")) is None, "no from edge")
     check(ins.first_edge(e[0], "any") == 10, "any edge")
 
@@ -124,6 +127,71 @@ def test_delay_average():
     check("CAS fall to CASRAM fall" in out[0], f"label: {out[0]}")
     check("samples=4096" in port.sent[0], "delay default samples")
     check(not wrong, f"delay triggers on the opposite edge of input 0: {wrong[:1]}")
+
+
+def square_capture(rng, skew_samples, half=150, n=1000):
+    """A capture as delay takes it: triggered on input 0's fall (the trigger
+    of a `--from 0:rise`), input 0 a square wave of `half` samples high and
+    low, input 1 the same wave `skew_samples` later. The trigger falls at a
+    random phase of the sample clock, within the sample before the first."""
+    phase = rng.random()
+    s = []
+    for i in range(n):
+        t = i + phase  # samples since input 0 fell
+        a = int(t // half) % 2           # input 0: low, then high from `half` on
+        b = int((t - skew_samples) // half) % 2 if t >= skew_samples else 1
+        s.append(a | b << 1)
+    return cap_lines(s)
+
+
+def test_delay_signs():
+    """The review's case: two inputs on one square wave whose thresholds
+    differ by a fraction of a sample. Zero and negative delays must come out
+    as such, not one period later."""
+    step_ns = 1e9 / 300e6
+    for skew_ns in (1.0, 0.0, -0.33, -1.0, -5.0):
+        rng = random.Random(7)
+        port = FakePort(lambda line: square_capture(rng, skew_ns / step_ns))
+        out = []
+        s = ins.do_delay(port, args(from_edge=(0, "rise"), to_edge=(1, "rise"), repeat=500, width=16, div=1,
+                                    samples=0, timeout_ms=1000, names=None), out.append)
+        check(s is not None and abs(s["mean"] - skew_ns) < 0.15 and abs(s["max"] - s["min"]) <= step_ns + 1e-9,
+              f"skew {skew_ns} ns: mean {s and s['mean']:.3f}, min {s and s['min']:.2f}, max {s and s['max']:.2f}")
+    check("mask=0x3" in port.sent[0], f"delay sends only its two inputs: {port.sent[0]}")
+    # --window-ns: a delay of 20 ns falls outside a window of 10 ns.
+    rng = random.Random(3)
+    port = FakePort(lambda line: square_capture(rng, 20 / step_ns))
+    s = ins.do_delay(port, args(from_edge=(0, "rise"), to_edge=(1, "rise"), repeat=20, width=16, div=1, samples=0,
+                                timeout_ms=1000, names=None, window_ns=10.0), [].append)
+    check(s is None, "window excludes a later edge")
+    # Without a second `from` edge in the capture to tell the period, the
+    # nearest edge.
+    _, first, trans = ins.parse_cap(cap_lines([0] * 10 + [1] * 5 + [3] * 5))
+    check(ins.delay_samples(first, trans, 16, (0, "rise"), (1, "rise")) == 5, "one period only: the nearest")
+
+
+def test_delay_div_warning():
+    rng = random.Random(5)
+    out = []
+    ins.do_delay(FakePort(lambda line: square_capture(rng, 2.0)),
+                 args(from_edge=(0, "rise"), to_edge=(1, "rise"), repeat=5, width=16, div=2, samples=0,
+                      timeout_ms=1000, names=None), out.append)
+    check(out[0].startswith("warning: at --div 2"), f"div warning: {out[:1]}")
+    out = []
+    ins.do_delay(FakePort(lambda line: square_capture(rng, 2.0)),
+                 args(from_edge=(0, "rise"), to_edge=(1, "rise"), repeat=5, width=16, div=1, samples=0,
+                      timeout_ms=1000, names=None), out.append)
+    check(not out[0].startswith("warning"), "no warning at div 1")
+
+
+def test_timeouts():
+    t = ins.command_timeout_s
+    check(t("rec ch=5 rate=1000 trig=rise timeout_ms=600000 every=1") >= 630, "rec: its own timeout")
+    check(t("cap width=8 div=65535 samples=327680 trig=none ch=0 timeout_ms=1000") >= 30 + 1 + 143,
+          "cap: the capture time at 150 MHz on top of the trigger wait")
+    check(t("cap width=8 div=65535 trig=none ch=0 timeout_ms=1000") >= 30 + 1 + 143, "cap: the whole buffer")
+    check(t("count gate_ms=60000 mask=1") >= 90, "count: the gate")
+    check(t("info") == 30, "info")
 
 
 def test_vcd():
@@ -217,6 +285,9 @@ def main():
     test_parse()
     test_edges_and_delay()
     test_delay_average()
+    test_delay_signs()
+    test_delay_div_warning()
+    test_timeouts()
     test_vcd()
     test_adc_scaling()
     test_count_command()

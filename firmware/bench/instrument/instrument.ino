@@ -8,7 +8,10 @@
 // commands.
 //
 // Core 0: USB serial commands and the output. Core 1: the measurements, one
-// at a time, from RAM.
+// at a time, from RAM: run_count(), run_cap() and run_rec() are kept out of
+// line (__no_inline_not_in_flash_func), so that GCC does not inline them
+// into loop1(), which is in flash, and what they call in their loops is
+// inline.
 
 #include <Compact64Bus.h>
 
@@ -52,6 +55,7 @@ static struct {
 
 static struct {
     uint32_t width, div, samples, trig, ch, pmask, pvalue, timeout_ms;
+    uint32_t capture_us;  // the capture itself, added to the wait for the trigger
     uint32_t captured;  // samples
     bool timed_out, stalled;
 } cap;
@@ -134,7 +138,7 @@ static int arg_trig(uint32_t def) {
 
 // --- Core 1: counter.
 
-static void __not_in_flash_func(run_count)(void) {
+static void __no_inline_not_in_flash_func(run_count)(void) {
     inst_counter_t c[4];
     uint32_t en = 0;
     for (uint i = 0; i < 4; i++) {
@@ -174,12 +178,12 @@ static void __not_in_flash_func(run_count)(void) {
 
 // --- Core 1: sampler.
 
-static uint32_t sampler_pins(void) {
+static inline __attribute__((always_inline)) uint32_t sampler_pins(void) {
     const uint64_t v = ((uint64_t)sio_hw->gpio_hi_in << 32) | sio_hw->gpio_in;
     return (uint32_t)(v >> INST_SAMPLER_GPIO) & 0xFFFFu;
 }
 
-static void __not_in_flash_func(run_cap)(void) {
+static void __no_inline_not_in_flash_func(run_cap)(void) {
     PIO pio = pio0;
     const uint sm = 0;
     if (pio_offset >= 0) {
@@ -242,7 +246,9 @@ static void __not_in_flash_func(run_cap)(void) {
     const uint32_t irq = save_and_disable_interrupts();
     const uint32_t t0 = timer_hw->timerawl;
     const uint32_t timeout_us = cap.timeout_ms * 1000u;
+    const uint32_t stall_bit = 1u << (PIO_FDEBUG_RXSTALL_LSB + sm);
     cap.timed_out = false;
+    cap.stalled = false;
     if (cap.trig == TRIG_PATTERN) {
         while ((sampler_pins() & cap.pmask) != cap.pvalue) {
             if (timer_hw->timerawl - t0 >= timeout_us) {
@@ -253,8 +259,16 @@ static void __not_in_flash_func(run_cap)(void) {
     }
     if (!cap.timed_out) {
         pio_sm_set_enabled(pio, sm, true);
+        // A stall counts only while the DMA still takes samples. Once it has
+        // all of them, the state machine runs on until it is stopped below
+        // and fills the FIFO in about 18 clocks at div 1 and 16 inputs: that
+        // stall comes after the capture and loses nothing.
+        const uint32_t limit_us = timeout_us + cap.capture_us;
         while (dma_channel_is_busy(dma_ch)) {
-            if (timer_hw->timerawl - t0 >= timeout_us) {
+            if (pio->fdebug & stall_bit) {
+                cap.stalled = true;
+            }
+            if (timer_hw->timerawl - t0 >= limit_us) {
                 cap.timed_out = true;
                 break;
             }
@@ -266,7 +280,6 @@ static void __not_in_flash_func(run_cap)(void) {
     if (dma_channel_is_busy(dma_ch)) {
         dma_channel_abort(dma_ch);
     }
-    cap.stalled = (pio->fdebug & (1u << (PIO_FDEBUG_RXSTALL_LSB + sm))) != 0;
     const uint32_t got = (words - left) * per_word;
     cap.captured = got < cap.samples ? got : cap.samples;
     pio_sm_clear_fifos(pio, sm);
@@ -276,7 +289,7 @@ static void __not_in_flash_func(run_cap)(void) {
 
 // --- Core 1: recorder.
 
-static void __not_in_flash_func(run_rec)(void) {
+static void __no_inline_not_in_flash_func(run_rec)(void) {
     uint16_t *ring = (uint16_t *)buf;
     const uint32_t nch = rec.nch;
     const uint32_t size = rec.frames * nch;
@@ -297,9 +310,19 @@ static void __not_in_flash_func(run_rec)(void) {
     const uint32_t timeout_us = rec.timeout_ms * 1000u;
     const uint32_t post = rec.frames - rec.pre;
     uint32_t n = 0, frame = 0, slot = 0, pos = 0;
-    uint16_t prev = 0;
-    bool prev_pin = gpio_get(rec.pin);
-    bool have_prev = false;
+    const bool gpio_trig = rec.trig == TRIG_GPIO_RISE || rec.trig == TRIG_GPIO_FALL;
+    const bool rising = rec.trig == TRIG_RISE || rec.trig == TRIG_GPIO_RISE;
+    const uint16_t level = gpio_trig ? 1u : (uint16_t)rec.level;
+    // A pin trigger on GPIO40 or GPIO41: an earlier recording on ADC 0 or 1
+    // turned its digital input off (adc_gpio_init()).
+    if (gpio_trig) {
+        gpio_set_input_enabled(rec.pin, true);
+    }
+    // The pin in SIO's low or high input word (sampler inputs 0 to 5 are
+    // GPIO26 to GPIO31, 6 to 15 are GPIO32 to GPIO41).
+    const uint32_t pin_lo_bit = rec.pin < 32u ? 1u << rec.pin : 0u;
+    const uint32_t pin_hi_bit = rec.pin >= 32u ? 1u << (rec.pin - 32u) : 0u;
+    inst_trigger_t trig_state = {false, 0};
     rec.triggered = rec.trig == TRIG_NONE;
     rec.trigger_frame = 0;
     rec.errors = 0;
@@ -331,19 +354,16 @@ static void __not_in_flash_func(run_rec)(void) {
         }
         // A frame is complete.
         slot = 0;
-        if (!rec.triggered && frame >= rec.pre) {
-            bool hit = false;
-            if (rec.trig == TRIG_RISE || rec.trig == TRIG_FALL) {
-                const uint16_t cur = ring[(n - nch + rec.tchan) % size];
-                hit = have_prev && inst_level_crossed(prev, cur, (uint16_t)rec.level, rec.trig == TRIG_RISE);
-                prev = cur;
-                have_prev = true;
+        // The trigger looks at every frame, also before `pre`, so that it
+        // always compares with the frame before; it fires from `pre` on.
+        if (!rec.triggered) {
+            uint16_t cur;
+            if (gpio_trig) {
+                cur = pin_lo_bit ? (sio_hw->gpio_in & pin_lo_bit) != 0 : (sio_hw->gpio_hi_in & pin_hi_bit) != 0;
             } else {
-                const bool p = gpio_get(rec.pin);
-                hit = rec.trig == TRIG_GPIO_RISE ? (!prev_pin && p) : (prev_pin && !p);
-                prev_pin = p;
+                cur = ring[(n - nch + rec.tchan) % size];
             }
-            if (hit) {
+            if (inst_trigger_step(&trig_state, cur, level, rising, frame >= rec.pre)) {
                 rec.triggered = true;
                 rec.trigger_frame = frame;
             }
@@ -371,6 +391,7 @@ void setup1() {
 
 void loop1() {
     const int j = job;
+    __dmb();  // the job's settings, written by core 0 before `job`
     if (j == JOB_COUNT) {
         run_count();
     } else if (j == JOB_CAP) {
@@ -387,6 +408,7 @@ void loop1() {
 // --- Core 0: commands.
 
 static void run_job(int j) {
+    __dmb();  // the job's settings before `job`, for core 1
     job = j;
     uint32_t last = millis();
     while (job != JOB_NONE) {
@@ -491,6 +513,9 @@ static void cmd_cap(void) {
         return;
     }
     cap.trig = (uint32_t)trig;
+    // timeout_ms is the wait for the trigger; the capture itself comes on
+    // top (71.6 s for the whole buffer at 8 inputs and div 65535).
+    cap.capture_us = (uint32_t)((uint64_t)cap.samples * cap.div * 1000000ull / rp2040.f_cpu()) + 1000u;
     run_job(JOB_CAP);
     char a[24];
     put_milli(a, (uint64_t)rp2040.f_cpu() * 1000ull / cap.div);
