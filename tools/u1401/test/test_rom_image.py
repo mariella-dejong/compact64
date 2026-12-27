@@ -13,6 +13,7 @@ import re
 import shutil
 import subprocess
 import sys
+import zlib
 
 checks = 0
 failures = 0
@@ -82,6 +83,8 @@ def main():
     image, text = image_of(scratch / "files" / "u1401_rom_image.h")
     check(image == basic + bytes(kern) + chars, "files: layout BASIC, KERNAL, character ROM")
     check("U1401_ROM_STUB_MASK 0u" in text, "files: stub mask 0")
+    crcs = ", ".join(f"0x{zlib.crc32(d):08x}u" for d in (basic, bytes(kern), chars))
+    check(f"#define U1401_ROM_CRC32 {crcs}\n" in text, "files: CRC-32 of each part")
     check('kernal=kernal_x.bin' in text and 'basic=basic_test.bin' in text, "file names made plain")
 
     # KERNAL only, as with the bring-up ROM.

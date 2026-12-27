@@ -97,9 +97,13 @@ static int checks, failures;
 
 static size_t block_len;
 static uint8_t block_sum;
+static uint8_t block_error;  // not 0: the handler does not take the write
 static void block(uint8_t reg, const uint8_t *d, size_t len, uint8_t sum) {
     (void)d;
     (void)reg;
+    if (block_error) {
+        link_reject(block_error);
+    }
     block_len = len;
     block_sum = sum;
 }
@@ -192,6 +196,17 @@ static void test_blocks(void) {
     stop();
     CHECK(block_len == LINK_BLOCK_MAX);
     CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_TOO_LONG);
+
+    // The handler does not take it: ERROR says so, and it is counted.
+    link_stats_t before, after;
+    link_stats(&before);
+    block_error = LINK_ERR_READ_ONLY;
+    write_reg(LINK_REG_BULK_FIRST, 1);
+    block_error = 0;
+    CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_READ_ONLY);
+    CHECK(read_reg(LINK_REG_ERROR) == 0);
+    link_stats(&after);
+    CHECK(after.rejected == before.rejected + 1);
 }
 
 int main(void) {

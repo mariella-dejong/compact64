@@ -44,8 +44,8 @@
 # the RP2350's rating; the Arduino core offers overclocks up to 300), and of
 # the exerciser (default 250; 300 for the U301 mode's timing).
 #
-# LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
-# (#229), for comparisons.
+# LINK=0 builds u1401, u1401-board, cia1 or cia2 without the supervisor's
+# I2C link (#229), for comparisons.
 #
 # TRACE_PINS=1 builds U1401 with the trace pins (BUS_TRACE_PINS in
 # u1401/bus.h): GPIO44 and GPIO45 show where the bus loop is.
@@ -93,6 +93,9 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         flags="-DU1401_BOARD=1"
         rom=1
+        if [ "${LINK:-1}" != 1 ]; then
+            flags="$flags -DU1401_LINK=0"
+        fi
         ;;
     exerciser)
         # 250 MHz gives the exerciser 4 ns steps. FREQ=300 gives 3.3 ns, for
@@ -180,7 +183,7 @@ case ${1:-} in
 esac
 
 out=$here/build/${BOARD:-rp2354b}/$1
-if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
+if [[ "$1" = u1401* ]] && [ "${LINK:-1}" != 1 ]; then
     out=$out-nolink
 fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then

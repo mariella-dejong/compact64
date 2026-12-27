@@ -39,7 +39,11 @@
 //   0x1F SINK      w   block: LINK_SINK_LEN bytes whose sum is 0 mod 256, for
 //                      tests of long writes (the bench, the supervisor's
 //                      self-test)
-//   0x20 to 0x2F       reserved for #97 (bulk load, U1401 only)
+//   0x20 to 0x2F       block registers of U1401 (link_config_t.bulk):
+//                      0x20 to 0x27 are for the bulk load (#97)
+//   0x28 ROMS      r   block, U1401 only: its ROM images (#52), LINK_ROMS_LEN
+//                      bytes: LINK_ROMS_... flags, the flags inverted, and
+//                      the first 8 bytes of the SHA-256 of all three images
 //
 // Other registers read as 0xFF. A write to a register that does not exist
 // or cannot be written is ACKed but dropped, and sets ERROR: RP2350's I2C
@@ -87,6 +91,7 @@ extern "C" {
 #define LINK_REG_SINK 0x1F
 #define LINK_REG_BULK_FIRST 0x20  // #97
 #define LINK_REG_BULK_LAST 0x2F
+#define LINK_REG_ROMS 0x28  // #52
 
 #define LINK_ID 0xC6
 #define LINK_PROTOCOL 1
@@ -98,6 +103,14 @@ extern "C" {
 #define LINK_STATUS_READY 0x01u
 #define LINK_STATUS_PHI2 0x02u
 #define LINK_STATUS_TAKEN 0x04u
+#define LINK_ROMS_LEN 10u
+#define LINK_ROMS_BASIC 0x01u  // the image is there and its checksum is right
+#define LINK_ROMS_KERNAL 0x02u
+#define LINK_ROMS_CHAR 0x04u
+#define LINK_ROMS_ALL 0x07u
+#define LINK_ROMS_STUB_BASIC 0x10u  // it is a stub of rom_image.py
+#define LINK_ROMS_STUB_KERNAL 0x20u
+#define LINK_ROMS_STUB_CHAR 0x40u
 #define LINK_SETTINGS_NTSC 0x01u
 
 #define LINK_ERR_UNKNOWN 1    // write to a register that does not exist
@@ -115,6 +128,7 @@ extern "C" {
 // target holds SCL at the next byte, so it may take a while on U1401 (its
 // time adds to the stretch), but only a few hundred clocks on the CIA
 // controllers, whose port pins wait meanwhile.
+// A handler says with link_reject() that it did not take a write.
 typedef void (*link_block_fn)(uint8_t reg, const uint8_t *data, size_t len, uint8_t sum);
 // A read of one of 0x20 to 0x2F: byte `index` of the answer, on core 0.
 typedef uint8_t (*link_read_fn)(uint8_t reg, uint32_t index);
@@ -142,6 +156,9 @@ void link_service(void);
 extern volatile bool link_busy;  // in a transaction: call link_service()
 
 void link_set_status(uint8_t bits, bool on);
+// From the handler of a block (link_config_t.bulk): the write was not taken.
+// Sets ERROR (LINK_ERR_*), as for every other register, and counts it.
+void link_reject(uint8_t err);
 // Core 0: true once after the supervisor wrote SETTINGS, with the value.
 // The caller sets LINK_STATUS_TAKEN when it has applied it.
 bool link_settings(uint8_t *v);
