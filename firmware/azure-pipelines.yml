@@ -6,14 +6,16 @@
 #                        RP2354B and WeAct; the build job also runs the board
 #                        build's host tests (tools/u1401/test)
 #   cia-firmware         the CIA controllers U1501 (cia1) and U1601 (cia2) at 300 MHz,
-#                        RP2354B and WeAct
+#                        RP2354B and WeAct, and CIA 1 with the USB keyboard host
+#                        (cia1-usbhost)
 #   exerciser-firmware   the bus exerciser of the bench tests, at 250 MHz, and at
 #                        300 MHz for the U301 mode's timing in 3.3 ns steps
 #   ice40-loader-firmware  the bench loader for U301's iCE40 (#86), with
 #                        u301.bin embedded, RP2354B and WeAct
-#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct;
-#                        its start-up state machine is tested on the host
-#                        first (tools/supervisor/test)
+#   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct,
+#                        without and with the virtual drive (#99,
+#                        supervisor-drive); its start-up and the drive are
+#                        tested on the host first (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
 #                        compiles; the build job also checks that its
@@ -275,7 +277,8 @@ stages:
                 exit 1
               fi
               # The supervisor's start-up state machine against a model of
-              # the board (#48); a few seconds.
+              # the board (#48), and the virtual drive against a model of
+              # the C64 (#99); some seconds.
               make -C tools/supervisor/test
             displayName: Run the host tests
 
@@ -293,31 +296,39 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # The comparison of compiler warnings with firmware/warnings.
+              python3 -B firmware/warnings/test.py
+            displayName: Test the check of the compiler warnings
+
+          - bash: |
+              set -euo pipefail
               LOG="$(Agent.TempDirectory)/compile.log"
-              : > "${LOG}"
+              FAILED=0
               # build.sh target:board:clock in MHz (empty: the sketch's own)[:DEFS,
               # comma separated: a tuning build, compiled only, into a -tune folder]
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
                       u1401-board:rp2354b:300 u1401-board:weact:300
                       u1401:weact:300:BUS_BANK_SOURCE=1
                       cia1:rp2354b:300 cia1:weact:300 cia2:rp2354b:300 cia2:weact:300
+                      cia1-usbhost:rp2354b:300 cia1-usbhost:weact:300
                       exerciser:rp2354b: exerciser:weact: exerciser:rp2354b:300 exerciser:weact:300
                       clocksynth:rp2354b: clocksynth:weact:
                       ice40-loader:rp2354b: ice40-loader:weact:
                       sdcard:rp2354b: sdcard:weact:
                       supervisor:rp2354b: supervisor:weact:
+                      supervisor-drive:rp2354b: supervisor-drive:weact:
                       keymap:rp2354b: keymap:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
-                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" DEFS="${DEFS//,/ }" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee -a "${LOG}"
+                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" DEFS="${DEFS//,/ }" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee "${LOG}"
                 echo "##[endgroup]"
+                # arduino-cli doesn't fail on warnings; we do. The warnings of
+                # the core's Adafruit TinyUSB library in cia1-usbhost are
+                # listed in firmware/warnings; any difference fails (check.py).
+                python3 -B firmware/warnings/check.py "${SKETCH}" "${LOG}" || FAILED=1
               done
-              # arduino-cli doesn't fail on warnings; we do.
-              if grep -E ': warning:' "${LOG}"; then
-                echo "Compiler warnings (see above)" >&2
-                exit 1
-              fi
+              exit "${FAILED}"
             displayName: Compile all sketches
             env:
               # build.sh ice40-loader embeds this file (u301_image.py).
@@ -338,6 +349,8 @@ stages:
                       weact/cia1-300mhz:cia:cia-firmware:cia1-weact-300mhz
                       rp2354b/cia2-300mhz:cia:cia-firmware:cia2-rp2354b-300mhz
                       weact/cia2-300mhz:cia:cia-firmware:cia2-weact-300mhz
+                      rp2354b/cia1-usbhost-300mhz:cia:cia-firmware:cia1-usbhost-rp2354b-300mhz
+                      weact/cia1-usbhost-300mhz:cia:cia-firmware:cia1-usbhost-weact-300mhz
                       rp2354b/exerciser:exerciser:exerciser-firmware:exerciser-rp2354b-250mhz
                       weact/exerciser:exerciser:exerciser-firmware:exerciser-weact-250mhz
                       rp2354b/exerciser-300mhz:exerciser:exerciser-firmware:exerciser-rp2354b-300mhz
@@ -345,7 +358,9 @@ stages:
                       rp2354b/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-rp2354b-150mhz
                       weact/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-weact-150mhz
                       rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
-                      weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz)
+                      weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
+                      rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-150mhz
+                      weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"
                 mkdir -p "$(OUT_DIR)/${ARTIFACT}"
