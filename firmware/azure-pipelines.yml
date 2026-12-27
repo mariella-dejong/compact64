@@ -70,7 +70,7 @@ trigger:
       - firmware/**
       # The exerciser compiles m6502.h from here (build.sh).
       - tools/cia/third_party/chips/**
-      # The host tests of the CIA firmware.
+      # The host tests of the CIA firmware, with the driver gate's.
       - tools/cia/test/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
@@ -101,7 +101,7 @@ pr:
       - firmware/**
       # The exerciser compiles m6502.h from here (build.sh).
       - tools/cia/third_party/chips/**
-      # The host tests of the CIA firmware.
+      # The host tests of the CIA firmware, with the driver gate's.
       - tools/cia/test/**
       # U301's design and its configuration file (the cpld job).
       - hardware/main-board/cpld/**
