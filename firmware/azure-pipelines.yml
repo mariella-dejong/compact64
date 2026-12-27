@@ -15,9 +15,10 @@
 #   ice40-loader-firmware  the bench loader for U301's iCE40 (#86), with
 #                        u301.bin embedded, RP2354B and WeAct
 #   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct,
-#                        with u301.bin embedded (#86), without and with the
-#                        virtual drive (#99, supervisor-drive); its start-up
-#                        and the drive are tested on the host first
+#                        with u301.bin (#86) and the launcher (#97)
+#                        embedded, without and with the virtual drive (#99,
+#                        supervisor-drive); its start-up, the drive and the
+#                        launcher service are tested on the host first
 #                        (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
@@ -25,6 +26,9 @@
 #                        generated register header matches the README
 #   (not published)      the example of the SD card library Compact64Sd
 #                        (#96), built so that the library compiles
+#   (not published)      the example of the virtual Datasette library
+#                        Compact64Tape (#101), built so that the library
+#                        compiles; host tests in tools/tape
 #   (not published)      the example of the USB keyboard mapping library
 #                        Compact64Keys (#12), built so that the library
 #                        compiles; the mapping has host tests
@@ -33,7 +37,7 @@
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job
 #   launcher             the C64-side launcher (#97): launcher.prg and the
-#                        launcher.h that the supervisor firmware will embed,
+#                        launcher.h that the supervisor firmware embeds,
 #                        built with a pinned cc65 and tested on the host by
 #                        the launcher job
 #   bringup-rom          the bring-up ROM (#259): the 8 KB image for the KERNAL
@@ -41,9 +45,10 @@
 #                        build; built and tested by the launcher job with the
 #                        same cc65
 #
-# The build job waits for the cpld job and embeds the u301.bin of its
-# artifact in the sketches that load U301 (u301_image.py), so firmware is
-# only built with a tested configuration file.
+# The build job waits for the cpld job and the launcher job. It embeds the
+# u301.bin of the first in the sketches that load U301 (u301_image.py) and
+# the launcher.h of the second in the supervisor, so firmware is only built
+# with a tested configuration file and a tested launcher.
 #
 # The timing job also checks that hardware/main-board/bus-timing.md is the
 # report of tools/timing/budget.toml (#241).
@@ -84,6 +89,8 @@ trigger:
       - tools/u1401/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
+      # Host tests of the virtual Datasette (Compact64Tape).
+      - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
       # Host tests of the supervisor's start-up state machine.
@@ -113,6 +120,8 @@ pr:
       - tools/u1401/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
+      # Host tests of the virtual Datasette (Compact64Tape).
+      - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
       # Host tests of the supervisor's start-up state machine.
@@ -161,8 +170,9 @@ stages:
     jobs:
       - job: build
         displayName: Compile and publish firmware images
-        # Embeds the u301.bin that the cpld job built and tested.
-        dependsOn: cpld
+        # Embeds the u301.bin that the cpld job built and tested, and the
+        # launcher.h of the launcher job.
+        dependsOn: [cpld, launcher]
         steps:
           - checkout: self
             displayName: Checkout repository
@@ -222,6 +232,28 @@ stages:
               tools/sd/test/run.sh
             displayName: Host tests of the SD card library
 
+          - task: DownloadPipelineArtifact@2
+            displayName: Download launcher
+            inputs:
+              buildType: current
+              artifactName: launcher
+              targetPath: '$(Agent.TempDirectory)/launcher'
+
+          - bash: |
+              set -euo pipefail
+              cd "$(Agent.TempDirectory)/launcher"
+              sha256sum -c SHA256SUMS
+              H=$(ls "$(pwd)"/launcher-*.h)
+              test "$(echo "${H}" | wc -l)" = 1
+              echo "launcher.h for the supervisor: ${H}"
+              echo "##vso[task.setvariable variable=LAUNCHER_H]${H}"
+            displayName: Check launcher.h
+
+          - bash: |
+              set -euo pipefail
+              tools/tape/test/run.sh
+            displayName: Host tests of the virtual Datasette
+
           - bash: |
               set -euo pipefail
               # The Arduino tools don't run pioasm, so the generated headers are
@@ -233,7 +265,8 @@ stages:
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
                          firmware/bench/exerciser/u301.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
-                         firmware/supervisor/edge_count.pio; do
+                         firmware/supervisor/edge_count.pio \
+                         firmware/libraries/Compact64Tape/src/c64tape.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2
@@ -317,7 +350,8 @@ stages:
                       sdcard:rp2354b: sdcard:weact:
                       supervisor:rp2354b: supervisor:weact:
                       supervisor-drive:rp2354b: supervisor-drive:weact:
-                      keymap:rp2354b: keymap:weact:)
+                      keymap:rp2354b: keymap:weact:
+                      datasette:rp2354b: datasette:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
@@ -333,6 +367,8 @@ stages:
             env:
               # build.sh ice40-loader embeds this file (u301_image.py).
               U301_BIN: $(U301_BIN)
+              # The tested launcher.h of the launcher job, for the supervisor.
+              LAUNCHER_H: $(LAUNCHER_H)
 
           - bash: |
               set -euo pipefail

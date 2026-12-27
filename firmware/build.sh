@@ -10,7 +10,8 @@
 #                                       /dev/ttyACM0
 #
 # <sketch> is u1401, u1401-board, exerciser, cia1, cia2, clocksynth, keymap,
-# ice40-loader, sdcard, supervisor, instrument or supervisor-drive.
+# ice40-loader, sdcard, supervisor, datasette, instrument or
+# supervisor-drive.
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
 # U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
@@ -21,7 +22,9 @@
 # library, which programs the clock synthesizer (#156). keymap builds the
 # example of the USB keyboard mapping library Compact64Keys (#12).
 # sdcard builds the example of the Compact64Sd library, the supervisor's SD
-# card (#96).
+# card (#96); datasette the example of Compact64Tape, the virtual Datasette
+# (#101). supervisor embeds the C64-side launcher (#97), from LAUNCHER_H or
+# built with cc65 (CC65), see launcher/README.md.
 # supervisor and ice40-loader (the bench sketch that loads U301's
 # configuration into an iCE40, #86) embed u301.bin, which u301_image.py
 # takes from U301_BIN or builds with the OSS CAD Suite (OSS_CAD_SUITE), see
@@ -96,9 +99,11 @@ case ${1:-} in
         unit=${1#cia}
         ;;
     supervisor)
-        # The supervisor U1301 (#46, #48), with u301.bin embedded (#86).
+        # The supervisor U1301 (#46, #48), with u301.bin (#86) and the
+        # launcher (#97) embedded.
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
+        launcher=1
         u301=1
         ;;
     instrument)
@@ -112,6 +117,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         flags="-DSV_DRIVE=1"
         u301=1
+        launcher=1
         ;;
     clocksynth)
         # Example of the clock synthesizer library (#156), for the supervisor.
@@ -134,8 +140,13 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Keys/examples/keymap
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    datasette)
+        # Example of the virtual Datasette library (#101).
+        sketch=$here/libraries/Compact64Tape/examples/datasette
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|supervisor|instrument|supervisor-drive [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|supervisor|datasette|instrument|supervisor-drive [port]" >&2
         exit 2
         ;;
 esac
@@ -162,6 +173,18 @@ fi
 if [ -n "${u301:-}" ]; then
     python3 "$here/u301_image.py" "$out/u301"
     flags="$flags -I$out/u301"
+fi
+# launcher.h (the C64-side launcher as a C array, #97) goes into the output
+# folder, not into the repository: from LAUNCHER_H (the launcher.h of the
+# pipeline's launcher artifact) or built with ca65 and ld65 (CC65 or PATH).
+if [ -n "${launcher:-}" ]; then
+    mkdir -p "$out/launcher"
+    if [ -n "${LAUNCHER_H:-}" ]; then
+        cp "$LAUNCHER_H" "$out/launcher/launcher.h"
+    else
+        python3 "$here/launcher/build.py" "$out/launcher"
+    fi
+    flags="$flags -I$out/launcher"
 fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.
@@ -204,6 +227,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Ice40" \
     --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64Keys" \
+    --library "$here/libraries/Compact64Tape" \
     --output-dir "$out" "$sketch"
 
 if [ -n "${2:-}" ]; then

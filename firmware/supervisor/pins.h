@@ -3,8 +3,10 @@
 //
 // Pins of the supervisor U1301 (RP2354B) used by this firmware, from the pin
 // table in hardware/main-board/README.md (Supervisor microcontroller, Pins).
-// The SD card (GPIO33 to GPIO39), the cassette lines (GPIO24 to GPIO27),
-// VBUS_DET (GPIO13) and the SWD lines are left in their reset state. U301's
+// The SD card (GPIO33 to GPIO39), VBUS_DET (GPIO13) and the SWD lines are
+// left in their reset state. The cassette lines (GPIO24 to GPIO27) belong to
+// the virtual Datasette (Compact64Tape, tape_hw.cpp), which checks its own
+// pin numbers against these. U301's
 // SPI lines (GPIO44 to GPIO47, #86) belong to Compact64Ice40
 // (ICE40_CONFIG_U301). The serial bus inputs (GPIO8 to
 // GPIO10) are only set up by the virtual drive (drive.cpp, #99).
@@ -33,6 +35,10 @@
 #define SV_PIN_LED_RDY 21u     // white
 #define SV_PIN_LED_ERR 22u     // amber
 #define SV_PIN_LED_ACT 23u     // green
+#define SV_PIN_CASS_RD 24u     // CASS_RD through R1338: open drain, low = a falling edge on the read line
+#define SV_PIN_CASS_SENSE 25u  // CASS_SENSE through R1339: open drain, low = PLAY pressed
+#define SV_PIN_CASS_MOTOR 26u  // CASS_MOTOR (6510 P5) through R1340; never driven, low = motor on
+#define SV_PIN_CASS_WRT 27u    // CASS_WRT (6510 P3) through R1341; never driven (recording: not yet)
 #define SV_PIN_RUN_CIA2 30u    // RUN of U1601
 #define SV_PIN_PLA_CDONE 31u   // CDONE of U301, R306 pull-up
 #define SV_PIN_HEARTBEAT 32u   // D1301, bring-up boards only

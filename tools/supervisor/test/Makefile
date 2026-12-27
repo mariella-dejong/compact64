@@ -9,7 +9,11 @@
 # - settings_test: the settings in flash (settings.c), with the power cut
 #   at every point of a write;
 # - u301_test: loading U301 in the start-up (u301.c with Compact64Ice40)
-#   against a model of the iCE40.
+#   against a model of the iCE40;
+# - launch_test: the launcher's supervisor side (launch.c, launch_card.c,
+#   u1401_load.c, #97);
+# - tape_test: the virtual Datasette (tape.c, #100) on the PIO model of
+#   tools/tape/test.
 #   make                    build and run the tests
 #   make V=1                also print the event log and the directory listing
 #   make U301_BIN=u301.bin  load a real u301.bin in the U301 test
@@ -20,12 +24,19 @@ CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11
 CPPFLAGS += -I$(SV)
 
 DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c
+SD := ../../../firmware/libraries/Compact64Sd/src
+TAPE := ../../../firmware/libraries/Compact64Tape/src
+SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $(SD)/c64sd_card.c \
+         $(SD)/c64sd_detect.c \
+         $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
-all: build/startup_test build/drive_test build/settings_test build/u301_test
+all: build/startup_test build/drive_test build/settings_test build/u301_test build/launch_test build/tape_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
 	./build/settings_test
+	./build/launch_test $(if $(V),-v)
+	./build/tape_test $(if $(V),-v)
 
 build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
@@ -41,6 +52,23 @@ build/settings_test: settings_test.c $(SV)/settings.c $(SV)/settings.h | build
 
 build/drive_test: drive_test.c $(DRIVE) $(DRIVE:.c=.h) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)
+
+# The launcher's supervisor side (#97): launch.c and u1401_load.c against a
+# model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).
+# With the virtual Datasette (tape.c) on a port without timing: the .tap
+# entries of the launcher (#100).
+build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/launch_card.c $(SV)/launch_card.h \
+		../../sd/test/card_model.h $(SV)/u1401_load.c $(SV)/u1401_load.h \
+		$(SV)/tape.c $(SV)/tape.h $(TAPE)/c64tape.c $(TAPE)/c64tape.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I$(TAPE) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
+		$(SV)/launch.c $(SV)/launch_card.c $(SV)/u1401_load.c $(SV)/tape.c $(TAPE)/c64tape.c $(SDSRC)
+
+# The virtual Datasette (#100): tape.c and Compact64Tape on the PIO model
+# and the KERNAL loader model of tools/tape/test, .tap files on a FAT RAM disk.
+build/tape_test: tape_test.c $(SV)/tape.c $(SV)/tape.h $(wildcard $(TAPE)/*.c $(TAPE)/*.h) \
+		../../tape/test/pio_sim.h ../../tape/test/kernal.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I$(TAPE) -I../../sd/test -I../../tape/test -DC64SD_MKFS=1 $(CFLAGS) -pthread \
+		-o $@ tape_test.c $(SV)/tape.c $(TAPE)/c64tape.c $(SDSRC)
 
 build:
 	mkdir -p build
