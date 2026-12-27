@@ -77,7 +77,7 @@ static volatile uint32_t cia_bus_tod_edges;
 volatile bool cia_bus_tod_pin;
 volatile uint32_t __scratch_y("cia_watch_data") cia_bus_poll_run_us = 1000000;
 #if CIA_WATCH_HOOK
-void (*volatile __scratch_y("cia_watch_data") cia_bus_watch_hook)(void);
+uint32_t (*volatile __scratch_y("cia_watch_data") cia_bus_watch_hook)(void);
 volatile uint32_t __scratch_y("cia_watch_data") cia_bus_hook_us = 1000;
 bool (*volatile __scratch_y("cia_watch_data") cia_bus_watch_fast)(void);
 volatile uint32_t __scratch_y("cia_watch_data") cia_bus_fast_low_hi;
@@ -637,8 +637,7 @@ static void __attribute__((noinline, section(".scratch_y.cia_hooks"))) watch_hoo
         return;
     }
     if (cia_bus_watch_hook && now - t_hook >= cia_bus_hook_us) {
-        t_hook = now;
-        cia_bus_watch_hook();
+        t_hook = cia_bus_hook_from(now, cia_bus_watch_hook(), cia_bus_hook_us);
     } else if (cia_bus_watch_fast && (fast_busy || (~sio_hw->gpio_hi_in & cia_bus_fast_low_hi))) {
         fast_busy = cia_bus_watch_fast();
     }

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // Stand-ins for the Pico SDK, the Arduino core and TinyUSB's host stack, as
-// far as firmware/cia/usb_host.cpp uses them. usbhost.cpp has the model
+// far as firmware/cia/usb_host.cpp and board_restore.c use them. usbhost.cpp has the model
 // behind them.
 
 #ifndef USBHOST_SIM_H
@@ -40,8 +40,26 @@ extern usb_hw_t sim_usb;
 
 uint32_t time_us_32(void);
 void gpio_put(unsigned gpio, bool value);
-static inline uint32_t save_and_disable_interrupts(void) { return 0; }
-static inline void restore_interrupts(uint32_t) {}
+uint32_t save_and_disable_interrupts(void);
+void restore_interrupts(uint32_t status);
+
+// SIO, as far as board_restore.c uses it: a write to an output enable
+// register takes effect at once, in the model.
+void sim_oe(uint32_t pins, bool on);
+uint32_t sim_in(void);
+struct sio_hw_t {
+    struct {
+        operator uint32_t() const { return sim_in(); }
+    } gpio_in;
+    struct {
+        void operator=(uint32_t pins) { sim_oe(pins, true); }
+    } gpio_oe_set;
+    struct {
+        void operator=(uint32_t pins) { sim_oe(pins, false); }
+    } gpio_oe_clr;
+};
+extern sio_hw_t sim_sio;
+#define sio_hw (&sim_sio)
 
 // ---- TinyUSB ----------------------------------------------------------------
 
