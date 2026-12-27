@@ -19,10 +19,10 @@
 
 // U1401, the RAM and ROM controller (firmware/u1401).
 #define U1401_VERSION_MAJOR 0
-#define U1401_VERSION_MINOR 3  // 2: LINK_REG_ROMS (#52), 3: LINK_REG_CLEAR (#88)
+#define U1401_VERSION_MINOR 4  // 2: LINK_REG_ROMS (#52), 3: LINK_REG_CLEAR (#88), 4: the direct RAM load (#97)
 
 // U1501 and U1601, the CIA controllers (firmware/cia).
 #define CIA_VERSION_MAJOR 0
-#define CIA_VERSION_MINOR 1
+#define CIA_VERSION_MINOR 2  // 2: the launcher hotkey in EVENTS (#12)
 
 #endif
