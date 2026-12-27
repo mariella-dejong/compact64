@@ -33,7 +33,7 @@ sv_tape_t *tape_hw(void);
 void tape_hw_set_standard(int standard);
 // From the main loop, every pass.
 void tape_hw_poll(void);
-// The card is going away (launch_hw_poll(), with the card's lock held).
+// The card is going away (sd_hw_poll(), with the card's lock held).
 void tape_hw_card_gone(void);
 // The flash-write rule of #243, for flash_begin(): true once the deck plays
 // on by itself for worst_us (SV_TAPE_ERASE_US or SV_TAPE_PROGRAM_US),

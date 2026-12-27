@@ -78,11 +78,11 @@ typedef enum {
 // (can_mount is cleared too: the caller sets it again).
 void dos_reset(dos_t *dos, const vd_image_t *img, uint8_t device);
 void dos_set_image(dos_t *dos, const vd_image_t *img);
-// The answer to mount_pending: `img` is the image to go on with (the new
-// one when `ok`; otherwise the old one, or NULL). The channels opened
+// The answer to mount_pending: `img` is the image to go on with (after a
+// failure the old one, or NULL), `status` the status code of the CD:. The channels opened
 // meanwhile are opened now. Also valid when nothing is pending any more
 // (a bus reset came in between): it then only sets the image.
-void dos_mount_done(dos_t *dos, const vd_image_t *img, bool ok);
+void dos_mount_done(dos_t *dos, const vd_image_t *img, unsigned status);
 
 // The bus layer, in the order it sees them. Under LISTEN: a secondary
 // address with OPEN (0xF0), data (0x60) or CLOSE (0xE0), then the data
@@ -99,10 +99,13 @@ void dos_advance(dos_t *dos, uint8_t sa);
 // Status codes (the 1541's numbers).
 enum {
     DOS_OK = 0,
+    DOS_READ_ERROR = 20,
     DOS_WRITE_PROTECT = 26,
     DOS_SYNTAX = 31,
     DOS_SYNTAX_NAME = 34,
     DOS_NOT_FOUND = 62,
+    DOS_TYPE_MISMATCH = 64,
+    DOS_DIR_ERROR = 71,
     DOS_VERSION = 73,
     DOS_NOT_READY = 74,
 };

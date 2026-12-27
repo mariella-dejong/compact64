@@ -14,7 +14,7 @@
 //     at the next pass. The ring holds at least 0.2 s of the fastest turbo
 //     tape, so a few busy passes do no harm; lock_misses counts them.
 //   - When the card is taken out, sv_tape_card_gone() ejects the tape
-//     before the card is unmounted (launch_hw_poll()).
+//     before the card is unmounted (sd_hw_poll()).
 //
 // Flash writes (#243): erasing a sector of the supervisor's flash keeps the
 // interrupts of core 0 off for up to SV_TAPE_ERASE_US, and with them the

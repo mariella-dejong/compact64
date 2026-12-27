@@ -475,7 +475,7 @@ static void test_card_gone(void) {
     for (unsigned i = 0; i < 300; i++) {
         pass();
     }
-    // launch_hw_poll(): the card is out; with its lock, the tape comes out first.
+    // sd_hw_poll(): the card is out; with its lock, the tape comes out first.
     c64sd_lock();
     sv_tape_card_gone(&t);
     c64sd_unlock();

@@ -6,6 +6,8 @@
 #   against a model of the board;
 # - drive_test: the virtual drive (iec.c, dos.c, d64.c) against a model of
 #   the C64's KERNAL on the serial bus;
+# - drive_sd_test: the same drive and C64 with .d64 images from the SD card
+#   (drive_card.c, launch_card.c, Compact64Sd), on a model of the card;
 # - settings_test: the settings in flash (settings.c), with the power cut
 #   at every point of a write;
 # - controllers_test: the readiness and version checks of the controllers
@@ -35,10 +37,11 @@ SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $
          $(SD)/c64sd_detect.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
-all: build/startup_test build/drive_test build/settings_test build/controllers_test build/u301_test build/launch_test build/tape_test
+all: build/startup_test build/drive_test build/drive_sd_test build/settings_test build/controllers_test build/u301_test build/launch_test build/tape_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
+	./build/drive_sd_test
 	./build/settings_test
 	./build/controllers_test
 	./build/launch_test $(if $(V),-v)
@@ -78,6 +81,12 @@ build/tape_test: tape_test.c $(SV)/tape.c $(SV)/tape.h $(wildcard $(TAPE)/*.c $(
 		../../tape/test/pio_sim.h ../../tape/test/kernal.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I$(TAPE) -I../../sd/test -I../../tape/test -DC64SD_MKFS=1 $(CFLAGS) -pthread \
 		-o $@ tape_test.c $(SV)/tape.c $(TAPE)/c64tape.c $(SDSRC)
+
+# drive_test.c is included for its model of the C64; not all of it is used.
+build/drive_sd_test: drive_sd_test.c drive_test.c $(DRIVE) $(DRIVE:.c=.h) $(SV)/drive_card.c $(SV)/drive_card.h \
+		$(SV)/launch_card.c $(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -Wno-unused-function -pthread \
+		-o $@ drive_sd_test.c $(DRIVE) $(SV)/drive_card.c $(SV)/launch_card.c $(SDSRC)
 
 build:
 	mkdir -p build

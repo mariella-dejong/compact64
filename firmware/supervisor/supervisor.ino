@@ -40,7 +40,8 @@
 // PLAY), `tape play`, `tape stop`, `tape eject`, `tape status`.
 //
 // With SV_DRIVE=1 (`build.sh supervisor-drive`) the supervisor is also a
-// disk drive on the serial bus (#99, drive.cpp, on core 1), with the
+// disk drive on the serial bus (#99, drive.cpp, on core 1), with .d64
+// images from the SD card (drive_card.c, `CD:name` from the C64) and the
 // commands `drive` (its counters), `drive <4-30>` (device number),
 // `drive off` and `drive bench` (timing of its code).
 //
@@ -55,9 +56,11 @@
 #include <Compact64Sd.h>
 
 #include "drive.h"
+#include "drive_card.h"
 #include "hw.h"
 #include "launch.h"
 #include "launch_hw.h"
+#include "sd_hw.h"
 #include "startup.h"
 #include "sv_hw.h"
 #include "tape_hw.h"
@@ -79,8 +82,48 @@ static_assert(LAUNCHER_MB_REQ == LAUNCH_MB_REQ && LAUNCHER_MB_RSP == LAUNCH_MB_R
 static sv_t sv;
 static sv_settings_t settings;
 
+// While the SD card is waited for, up to 1 s when it starts: the watchdog,
+// and the state machine while the C64 runs, so that the reset button and
+// the checks go on. (Start-up steps may take longer than the card's
+// timeouts, so they wait.) sv_step() itself never uses the card.
+static void sd_service() {
+    hw_watchdog_feed();
+    if (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET) {
+        sv_step(&sv);
+    }
+}
+
 #if SV_DRIVE
 #define SV_DRIVE_HELP " drive"
+
+// The drive's disks, from the SD card.
+static drive_card_t drive_card;
+
+static_assert(DRIVE_CARD_BUSY == DRIVE_MOUNT_BUSY, "drive_card.h and drive.h agree");
+
+static int drive_card_step(const char *name, bool first, const vd_image_t **img) {
+    return drive_card_mount(&drive_card, name, first, img);
+}
+
+static uint32_t drive_card_now(void *) {
+    return millis();
+}
+
+static void drive_setup() {
+    static const drive_card_hooks_t hooks = {nullptr,       sd_hw_mount,    sd_hw_card_failed,
+                                             sd_hw_card_generation, sd_hw_card_in, drive_card_now};
+    drive_card_init(&drive_card, &hooks, drive_demo_image());
+    drive_set_mounter(drive_card_step);
+    drive_init(settings.drive_device);  // starts core 1
+}
+
+static void print_drive_card() {
+    hw_printf("drive disk=%s folder=%s/ card=%s\n",
+              drive_card.current == nullptr                ? "none"
+              : drive_card.current == &drive_card.loaded ? drive_card.image
+                                                           : "demo",
+              drive_card.folder, sd_hw_mounted() ? "mounted" : "-");
+}
 #else
 #define SV_DRIVE_HELP ""
 #endif
@@ -118,16 +161,16 @@ static void launch_setup() {
     cfg.link = &launch_hw_link;
     cfg.reset_c64 = lnch_reset;
     cfg.c64_running = lnch_running;
-    cfg.mount = launch_hw_mount;
-    cfg.card_failed = launch_hw_card_failed;
-    cfg.card_generation = launch_hw_card_generation;
+    cfg.mount = sd_hw_mount;
+    cfg.card_failed = sd_hw_card_failed;
+    cfg.card_generation = sd_hw_card_generation;
     cfg.log = lnch_log;
     cfg.keepalive = lnch_keepalive;
     cfg.launcher = launcher_code;
     cfg.launcher_len = LAUNCHER_SIZE;
     cfg.launcher_load = LAUNCHER_LOAD;
-    launch_hw_init();
-    if (tape_hw_init(launch_hw_mount, launch_hw_card_failed)) {
+    if (tape_hw_init(sd_hw_mount, sd_hw_card_failed)) {
+        sd_hw_on_unmount(tape_hw_card_gone);  // its image stays open on the card (#100)
         tape_hw_set_standard(sv.cfg.standard);
         cfg.tape_insert = lnch_tape_insert;
         cfg.tape_play = lnch_tape_play;
@@ -140,7 +183,7 @@ static void print_launch() {
               "usb_hotkeys=%lu keys_errors=%lu error=\"%s\"\n",
               launch_state_name(lnch.state), lnch.path, lnch.image[0] ? lnch.image : "-", lnch.select,
               (unsigned long)lnch.runs, (unsigned long)lnch.failures, (unsigned long)lnch.requests,
-              launch_hw_mounted() ? "mounted" : "-", (unsigned long)lnch.usb_hotkeys,
+              sd_hw_mounted() ? "mounted" : "-", (unsigned long)lnch.usb_hotkeys,
               (unsigned long)lnch.keys_errors, lnch.error_text);
 }
 
@@ -451,6 +494,7 @@ static void handle_command(const char *line) {
 #if SV_DRIVE
     } else if (!strcmp(line, "drive")) {
         drive_print_status();
+        print_drive_card();
     } else if (!strcmp(line, "drive bench")) {
         drive_bench();
     } else if (!strcmp(line, "drive off")) {
@@ -478,6 +522,7 @@ void setup() {
     // #111: the newest good copy of the settings, or the defaults. Every
     // start-up runs the full sequence, whatever ended the last one.
     hw_settings_load(&settings);
+    sd_hw_init(sd_service);  // before core 1 starts
     if (settings.standard > 1) {
         settings.standard = C64CLOCK_STANDARD_DEFAULT;
     }
@@ -488,7 +533,7 @@ void setup() {
     settings.bringup_run &= SV_RUN_ALL;
     settings.bringup_hold = settings.bringup_hold == 1;
 #if SV_DRIVE
-    drive_init(settings.drive_device);  // starts core 1
+    drive_setup();
 #endif
     Serial.begin(115200);
     // TODO(#96, #156): a standard set on the SD card comes first.
@@ -507,7 +552,7 @@ void loop() {
     const uint32_t now = millis();
     launch_button(&lnch, sv_button_held(&sv), sv.cold || !sv_c64_on(&sv), now);
     launch_step(&lnch, now);
-    launch_hw_poll(now);
+    sd_hw_poll(now);
     // #100: the deck reads the card and fills its ring; PLAY comes up when
     // the C64 is switched off or faults (a soft reset keeps it down).
     tape_hw_poll();
@@ -516,7 +561,7 @@ void loop() {
     }
     save_settings_pending();
 #if SV_DRIVE
-    drive_poll();  // CD: from the C64, on this core (no mounter yet: #96)
+    drive_poll();  // CD: from the C64, on this core
     static bool core1_logged;
     if (!core1_logged && hw_core1_faulted()) {
         core1_logged = true;

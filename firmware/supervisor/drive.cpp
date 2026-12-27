@@ -55,7 +55,7 @@ static volatile int device_request = -1;
 static char mount_name[DOS_NAME_MAX];
 static volatile uint32_t mount_seq, mount_done;
 static const vd_image_t *volatile mount_img;
-static volatile bool mount_ok;
+static volatile uint8_t mount_status;
 static volatile bool mount_posted;  // core 1: asked, no answer yet
 static drive_mounter_t mounter;
 
@@ -191,16 +191,16 @@ void drive_poll(void) {
         first = true;
     }
     const vd_image_t *img = nullptr;
-    const drive_mount_t r = mounter(mount_name, first, &img);
+    const int r = mounter(mount_name, first, &img);
     first = false;
     if (r == DRIVE_MOUNT_BUSY) {
         return;  // again in the next pass of the loop
     }
     char line[80];
-    snprintf(line, sizeof(line), "drive cd %s %s", mount_name, r == DRIVE_MOUNT_OK ? "ok" : "failed");
+    snprintf(line, sizeof(line), "drive cd %s status=%d", mount_name, r);
     sv_hw_log(line);
     mount_img = img;
-    mount_ok = r == DRIVE_MOUNT_OK;
+    mount_status = (uint8_t)r;
     __dmb();
     mount_done = seq;
 }
@@ -292,7 +292,7 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
         // An answer to a CD: from before a bus reset is dropped if a new CD:
         // waits; core 0 is asked again, with the new name.
         if (!(*mount_stale && dos.mount_pending)) {
-            dos_mount_done(&dos, mount_img, mount_ok);
+            dos_mount_done(&dos, mount_img, mount_status);
         }
         mount_posted = false;
         *mount_stale = false;
