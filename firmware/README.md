@@ -58,8 +58,14 @@ FREQ=300 BOARD=weact firmware/build.sh cia1-usbhost  # CIA 1 with the USB keyboa
 `cia1-usbhost` uses the core's "Adafruit TinyUSB Host (native)" USB stack:
 the USB port is a host, so the build has no USB serial (its bench console
 and uploads are in [bench/README.md](bench/README.md), CIA 1's USB host).
-The pipeline does not build it yet, as the Adafruit TinyUSB library itself
-compiles with warnings.
+The core's Adafruit TinyUSB library warns in its own sources and in a
+header (`cdc_host.h`). Our files include it only through
+`cia/tinyusb.h`, which turns that header's warning off around the include.
+The warnings that remain, all in the library's own code, are listed in
+`warnings/cia1-usbhost.txt`. The pipeline compares each build with that list
+(`warnings/check.py`) and fails on any difference, so a new warning at a
+place in the library, for example from one of its macros that we use, is not
+hidden. A new version of the core needs a new list (`--update`).
 
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
@@ -394,13 +400,15 @@ the header stale, the next firmware build fails instead. It:
   the build;
 - runs the host tests of the USB keyboard mapping (`make -C tools/keys/test`);
   an agent without `make` or `cc` fails the build;
-- builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz, the exerciser at 250 and 300 MHz, the iCE40 loader and the
+- tests the check of the compiler warnings (`warnings/test.py`);
+- builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1`, `cia2` and
+  `cia1-usbhost`, CIA 1 with the USB host) at 300 MHz, the exerciser at 250 and 300 MHz, the iCE40 loader and the
   supervisor (without and with the virtual drive) at 150 MHz, and at 150 MHz
   the examples of the clock synthesizer (`clocksynth`), `Compact64Keys`
   (`keymap`) and the SD card (`sdcard`), which are not published, each for the
   RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
-  compiler warning;
+  compiler warning that is not in the sketch's list in `warnings/` (only
+  `cia1-usbhost` has one, for the core's Adafruit TinyUSB library);
 - publishes five pipeline artifacts, `u1401-firmware`, `cia-firmware`,
   `exerciser-firmware`, `ice40-loader-firmware` and `supervisor-firmware`: the
   `.uf2` and `.elf` files named after the board, the clock and the build
