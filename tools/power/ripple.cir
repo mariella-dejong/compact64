@@ -1,0 +1,67 @@
+Buck ripple on the 12 V nets and behind the linear regulators (risk 5 of #113)
+* SPDX-License-Identifier: Apache-2.0
+* SPDX-FileCopyrightText: 2026 Compact 64 contributors
+* Run through ripple.py. The converters are their input currents (trapezoids of
+* the inductor current while the high side switch is on) and their inductor
+* currents, both switching on the same edge because both lock to SYNC_CLK.
+.include values.inc
+.include parts.inc
+@PARAMS@
+.param t={1/f} d5={5/vin} d3={3.32/vin}
+.param r5={(vin-5)*5/vin/(l701*kl)/f} r3={(vin-3.32)*3.32/vin/(l1001*kl)/f}
+Vad ad 0 {vin}
+Lcab ad a1 1u
+Rl1 ad a1 100
+Rcab a1 main 0.12
+.subckt CER a b c=1u esl=0.8n esr=4m
+C1 a x {c}
+R1 x y {esr}
+L1 y b {esl}
+R2 y b 2
+.ends
+XC601 main 0 CER c={c601*k12}
+Xc1001 main 0 CER c={2*c1001*k12} esl=0.4n esr=2m
+C602 main m1 {c602}
+R602 m1 0 1
+Rsw main insw 28m
+XC701 insw 0 CER c={2*c701*k12} esl=0.4n esr=2m
+XC1101 insw 0 CER c={c1101*k12}
+I3 main 0 PULSE(0 {i33} 0 10n 10n {d3*t-10n} {t})
+I5 insw 0 PULSE(0 {i5*0.9091} 0 10n 10n {d5*t-10n} {t})
+* outputs: triangular ripple current into the output capacitors
+Il5 0 v5 PULSE({-r5/2} {r5/2} 0 {d5*t} {(1-d5)*t} 1n {t})
+Xc5 v5 0 CER c={3*c708*k5} esl=0.3n esr=2m
+C714 v5 p5 {c714}
+R714 p5 0 40m
+Rx5 v5 0 1k
+Il3 0 v33 PULSE({-r3/2} {r3/2} 0 {d3*t} {(1-d3)*t} 1n {t})
+Xc3 v33 0 CER c={4*c1009*k3} esl=0.2n esr=1m
+Rx3 v33 0 1k
+* CAN+5V: the ripple at U801's input
+D801 insw d1 M7
+D802 d1 d2 M7
+D803 d2 d3 M7
+D804 d3 d4 M7
+XC801 d4 0 CER c={c801n*0.8}
+I801 d4 0 {ican}
+* +9V: FB901 is about 0.35 uH below its resonance
+Rfb insw i9a 0.15
+Lfb i9a i9 0.35u
+XC904 i9 0 CER c={c904*k12}
+XC905 i9 0 CER c={c905*0.8}
+I902 i9 0 45m
+* HF module
+R501 insw hf {r501}
+XC501 hf 0 CER c={c501*0.5}
+I501 hf 0 60m
+.options reltol=1e-4 method=gear gmin=1e-10
+.save v(main) v(insw) v(v5) v(v33) v(d4) v(i9) v(hf)
+.tran 10n 1.5m 1.4m 10n
+.control
+set filetype=ascii
+run
+set wr_singlescale
+option numdgt=8
+wrdata @OUT@ v(main) v(insw) v(v5) v(v33) v(d4) v(i9) v(hf)
+.endc
+.end

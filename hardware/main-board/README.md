@@ -472,8 +472,10 @@ supervisor.
   the gates at the source voltage when the adapter is plugged in, so the
   MOSFETs' gate-drain capacitance cannot turn them on briefly. And it slows
   down switching: the gates move with a time constant of about 2.4 ms when
-  turning on and about 4.8 ms when turning off, which limits the inrush
-  current into the input capacitors of the rails to well under 1 A.
+  turning on and about 4.8 ms when turning off. It does not control the
+  slope of `12V_IN_SW`: in simulation the input capacitors of the rails
+  charge in about 0.2 ms with a peak of 3 A to 6 A, which the MOSFETs and
+  `12V_MAIN` tolerate (`tools/power`, #113).
 - A PWR_FLAG on `12V_IN_SW` tells ERC that the MOSFETs drive this net.
 
 **Operation** (12 V input):
@@ -736,11 +738,13 @@ U1001 (3V3 buck) ─────────────────────
   It can carry the whole `+3V3` load only for a short time before its
   thermal shutdown, which is enough: if `+3V3` collapses, the supervisor
   resets, `POWER_ON` goes low and the input switch turns `+5V` off within
-  a few milliseconds (see [Input switch](#input-switch)). Continuously, it
+  about 10 ms to 15 ms (see [Input switch](#input-switch)). Continuously, it
   can carry only about 100 mA to 150 mA.
 - **`+5V` falls as well:** U1002 goes into dropout, and `+3V3` follows
-  `+5V` at about 0.5 V below it (dropout plus diode). A pin on a 5 V net is
-  then never more than about 0.5 V above the 3.3 V supply.
+  `+5V` about 0.5 V below it at light load (dropout plus diode). At 0.8 A
+  the gap reaches 1.7 V. In simulation the pins on 5 V nets still stay at
+  least 0.35 V under the RP2350's limit for their momentary supply when the
+  power goes off (`tools/power`, #113).
 - **`CAN+5V`:** its L78M05 sits behind four diodes and drops out at about
   10 V input, long before the 5 V buck converter (about 5.5 V), so it is
   always gone before `+5V`, and the backup from `+5V` covers it too. `+9V`
@@ -748,8 +752,9 @@ U1001 (3V3 buck) ─────────────────────
 - **No back-feeding:**
   - With `+5V` off, D1001 blocks, so `+3V3` does not drain into U1002.
   - U1001's high-side MOSFET could only pass current back into its input
-    if `+3V3` were above `12V_MAIN`, which cannot happen, because `+3V3`
-    stays below `+5V`, which is made from that same input.
+    if `+3V3` were above `12V_MAIN`. That only happens when the 12 V input
+    is shorted: then both buck converters pass their output charge back
+    into the short, and the rails are gone in less than 0.1 ms.
 - **What it does not give:** no hold-up time. Once `+5V` collapses,
   `+3V3` follows within milliseconds, so the firmware must tolerate a
   sudden loss of power (#111).
@@ -759,8 +764,10 @@ U1001 (3V3 buck) ─────────────────────
   as the LDO needs for stability. U1002 draws a few tens of uA from `+5V`
   while idle.
 - **To check on the prototype:** unplug the adapter under full and light
-  load and measure `+5V`, `CAN+5V` and `+3V3`: `+3V3` must never be more
-  than about 0.5 V below `+5V` while `+5V` is above about 3.5 V.
+  load and measure `+5V`, `CAN+5V` and `+3V3`. The RP2350 allows 3.63 V on
+  a pin with its supply at 0 V to 1.8 V, 4.2 V at 2.5 V and 5.5 V at 3.3 V;
+  neither 5 V rail may be above that. Repeat it with an interruption of 1 ms
+  to 10 ms: in simulation `CAN+5V` then comes back about 6 ms before `+3V3`.
 
 Datasheet: [LM61440](https://www.ti.com/lit/ds/symlink/lm61440.pdf).
 
@@ -837,23 +844,21 @@ measure on the first prototype. The schematic changes it proposes are in
 
 **Start-up and sequencing:**
 
-- All rails except `+3V3` ramp up together when the input switch turns on,
-  with the gate time constant of about 2.4 ms set by C603. Each rail starts
-  at a different point of that ramp: `+5V` from about 5.5 V on `12V_IN_SW`,
-  the HF module 5 V from about 7 V, and `CAN+5V` and `+9V` last, from about
-  10 V to 10.7 V. Expect all rails up within about 5 ms to 10 ms of
-  `POWER_ON`. At power-down the order reverses: `CAN+5V` and `+9V` go first,
-  as [Backup from `+5V`](#backup-from-5v-110) relies on.
+- All rails except `+3V3` start when the input switch turns on. `CAN+5V`
+  and `+9V` follow the input and are up about 0.5 ms to 1.1 ms after
+  `POWER_ON`. `+5V` comes last, after 6.4 ms to 6.9 ms, because U701 has a
+  soft start of about 5 ms (simulated, `tools/power`). At power-down `CAN+5V`
+  and `+9V` go first, as [Backup from `+5V`](#backup-from-5v-110) relies on.
 - For the start-up firmware (#48): wait until `PGOOD`, `CAN5V_PROBE` and
   `9V_PROBE` are all high, then wait at least another 10 ms before releasing
   `~RESET`. The probes switch at about 3 V and 6 V, 60 % to 65 % of the
   nominal voltage, so they show that a rail is coming up, not that it is in
   regulation. If they are not all high after about 100 ms, treat it as a
   failed rail and switch off.
-- `+5V` is up for a few milliseconds before `CAN+5V`, so the 6510 and the
-  other 5 V parts are connected to the VIC-II while it is still unpowered,
-  and R512 (1k) can feed up to 5 mA from the HF module 5 V into its luma
-  pin. The original board had the same: `CAN+5V` came from its own 7805,
+- `CAN+5V` is up for about 6 ms before `+5V`, so the VIC-II is powered while
+  the 6510 and the other 5 V parts are not, and at power-down it is the other
+  way round. R512 (1k) can then feed up to 5 mA from the HF module 5 V into
+  the VIC-II's luma pin. The original board had the same: `CAN+5V` came from its own 7805,
   without sequencing. Accepted.
 - U302 and U1002 are on the always-on side. `+1.2V` comes up with `+3V3`,
   long before the supervisor configures U301.

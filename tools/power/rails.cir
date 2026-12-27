@@ -1,0 +1,129 @@
+Compact 64 power sequencing (risk 4 of #113); run through run.py
+* SPDX-License-Identifier: Apache-2.0
+* SPDX-FileCopyrightText: 2026 Compact 64 contributors
+.include values.inc
+* corner (run.py replaces these): capacitors under DC bias, loads, thresholds
+@PARAMS@
+.include parts.inc
+
+* 12 V adapter with its output capacitor and 1 m of cable. Switches make the
+* event: sm mains off, sj plug out, ss the jack shorted, sp the case switch.
+.model SWX SW(vt=0.5 vh=0 ron=10m roff=100meg)
+.model SWS SW(vt=0.5 vh=0 ron=50m roff=100meg)
+Vsrc src 0 {vin}
+Vsm csm 0 @SM@
+Vsj csj 0 @SJ@
+Vss css 0 @SS@
+Vsp csp 0 @SP@
+Rsrc src src1 60m
+Ssm src1 ad csm 0 SWX
+Cad ad ada {cad}
+Rad ada 0 30m
+Lcab ad j1 1u
+Rcab j1 j2 40m
+Ssj j2 jack csj 0 SWX
+Sss jack 0 css 0 SWS
+Rjk jack 0 1meg
+* F601 (2.5 A polyfuse), then the reverse polarity pair
+Rf601 jack qd 40m
+MQ601 qd gate prot AO3401A
+MQ602 qd gate prot AO3401A
+R601 0 gate {r601}
+.model DZ10 D(Is=1e-12 N=1 BV=10 IBV=5m)
+D601 gate prot DZ10
+C605 prot 0 {c605}
+* power switch, closed (the event may drive pswg)
+MQ606 qm1 pswg prot AO3401A
+MQ607 qm2 pswg prot AO3401B
+Vi606 qm1 main 0
+Vi607 qm2 main 0
+R606 pswg prot {r606}
+R607 pswg psw2 {r607}
+C604 prot pswg {c604}
+Ssp psw2 0 csp 0 SWX
+* 12V_MAIN: C602 is the 47 uF electrolytic, ESR about 1 Ohm; the rest is ceramic
+C602 main ma {c602}
+Rc602 ma 0 1
+Cmain main 0 {(ctot_main-c602)*k12}
+* input switch; AO3401B is an AO3401A with the threshold vtp2
+MQ604 qi1 sg main AO3401A
+MQ605 qi2 sg main AO3401B
+Vi604 qi1 insw 0
+Vi605 qi2 insw 0
+R605 sg main {r605}
+C603 sg main {c603}
+@EXTRA@
+R604 q3d sg {r604}
+* proposal (fix = 4700): a resistor pulls the drain of Q603 up, a 1N4148W empties C603 fast
+.model D4148 D(Is=4e-9 N=1.9 Rs=0.6 Cjo=1p)
+.if (fix > 0)
+Rfix q3d main {fix}
+Dfix q3d sg D4148
+.endif
+MQ603 q3d q3g 0 AO3400A
+R602 pon q3g {r602}
+R603 q3g 0 {r603}
+* POWER_ON: the supervisor needs its core up; run.py gives the command
+* Once +3V3 falls below vsup the supervisor resets; it needs over 500 ms to raise
+* POWER_ON again, longer than any run here, so that is a latch.
+Clat lat 0 1n IC=1
+Blat lat 0 I=(time>30m && V(v33)<{vsup}) ? 1m*V(lat) : 0
+* The firmware's rail watch (#111): PGOOD low for three samples of 0.5 ms
+Cwat wat 0 1n
+Bwat 0 wat I=time<45m ? 0 : (V(pg)<0.8 ? 0.667u-10u*max(0,V(wat)-1.05) : -10u*V(wat))
+Rwat wat 0 1G
+Bwl lat 0 I=({watch}>0.5 && V(wat)>1) ? 1m*V(lat) : 0
+Bpon pon 0 V=(V(v33)>1.5 ? min(V(v33),3.3) : 0)*V(cmd)*(V(lat)>0.5 ? 1 : 0)
+Vcmd cmd 0 @CMD@
+Cinsw insw 0 {(ctot_insw+0.3u)*k12}
+* bucks
+XU1001 main v33 pg BUCK vset=3.318 l={l1001} dcr=40.4m tfail={tfail}
+XU701 insw v5 pg BUCK vset=5 l={l701} dcr=54m
+C5 v5 0 {(ctot_5v-c714)*k5+c714*0.8}
+C33 v33 0 {ctot_3v3*k3}
+* backup U1002, D1001
+XU1002 v5 ldo ME6211 ldo={ldo}
+C1015 ldo 0 {c1015*0.6}
+D1001 ldo v33 SS34
+* CAN+5V
+D801 insw d1 M7
+D802 d1 d2 M7
+D803 d2 d3 M7
+D804 d3 d4 M7
+C801 d4 0 {c801*0.8}
+XU801 d4 can REG78 vset=5
+Ccan can 0 {ctot_can5v*k5}
+R706 can pg {r706*r1003/(r706+r1003)}
+Cpg pg 0 20p
+* +9V
+R901 insw i9 0.15
+C904 i9 0 {c904*k12+c905}
+XU902 i9 v9 REG78 vset=9 ilim=0.5
+C907 v9 0 {ctot_9v*k9}
+* HF module replacement
+R501 insw hfi {r501}
+C501 hfi 0 {c501*k9}
+Bhf hfi 0 I=60m*tanh(V(hfi)/3)
+* loads: constant current above the knee, resistive below it
+B5 v5 0 I={i5}*tanh(max(V(v5),0)/1.5)
+B33 v33 0 I={i33}*tanh(max(V(v33),0)/1.0)
+Bcan can 0 I={ican}*tanh(max(V(can),0)/2)
+B9 v9 0 I=40m*tanh(max(V(v9),0)/3)
+@BACK@
+* The RP2350's limit for a fault tolerant pin against IOVDD (table 1680: 3.63 V
+* at 0 and 1.8 V, 4.2 V at 2.5 V, 5.5 V at 3.3 V; straight lines between them)
+Blim lim 0 V=V(v33)<1.8 ? 3.63 : (V(v33)<2.5 ? 3.63+0.57*(V(v33)-1.8)/0.7 : min(5.5,4.2+1.3*(V(v33)-2.5)/0.8))
+Bviol viol 0 V=V(v5)-V(lim)
+Bvcan vcan 0 V=V(can)-V(lim)
+.options reltol=2e-3 abstol=1e-7 vntol=1e-4 method=gear itl4=100
+.tran 5u @TSTOP@ 0 @TMAX@ uic
+.control
+set filetype=ascii
+run
+linearize
+set wr_vecnames
+set wr_singlescale
+option numdgt=5
+wrdata @OUT@ v(jack) v(prot) v(main) v(insw) v(v5) v(v33) v(can) v(v9) v(pg) v(pon) v(viol) v(vcan) v(sg) i(vi604) i(vi605) i(vi606) i(vi607)
+.endc
+.end
