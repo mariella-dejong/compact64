@@ -1477,7 +1477,7 @@ What the LEDs say, without any tools:
 | on | off | off | The supervisor does not run | Its firmware is missing: load it over USB |
 | on | blinks quickly (twice a second) | off | Starting up; takes a few seconds at most | Wait |
 | on | on | off | The C64 runs | |
-| on | flickers (five times a second) | off | Cold reset, after holding the reset button for 2 s | Release the button |
+| on | flickers (five times a second) | off | Cold reset, after holding the reset button for 5 s | Release the button |
 | on | blinks slowly (one second on, one second off) | off | Start-up stopped on purpose with the C64 in reset (bring-up option, or U301 without its configuration) | See the supervisor firmware |
 | on | off | flashes in two groups | Start-up refused, or switched off after a fault | Count the flashes, see below |
 | on | off | on, steady | The supervisor's firmware crashed; everything is switched off | Press the reset button |
