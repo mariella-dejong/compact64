@@ -1,0 +1,913 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Compact 64 contributors
+#
+# Timing budget of the C64 bus with the replacement parts (#241).
+# budget.py reads this file and writes hardware/main-board/bus-timing.md.
+# Change a figure here and run `tools/timing/budget.py` again.
+#
+# All times are in ns. Each parameter has `min` and `max` (or one `value`),
+# a `kind` and a `source`:
+#   datasheet   manufacturer's data sheet, worst case over its conditions
+#   model       the iCE40 timing model of the open-source tools (#93)
+#   bench       measured on the bench (#159, #182 to #184)
+#   firmware    worked out from the firmware's code
+#   literature  measured by others on original C64 boards
+#   assumption  an estimate; a path that uses one is flagged
+# `scale = "cycle"` marks a time that the VIC-II derives from its clocks:
+# it is scaled with the cycle time of the condition (PAL or NTSC, and the
+# speed). The VIC-II figures are the 6567's, for an NTSC cycle of
+# `ref_cycle` ns. All other times are fixed gate and access delays, as on
+# the bench, where "cycle times scale with speed, chip delays do not".
+# `at` gives a value per condition instead of `min` and `max`.
+# `measure` says what to measure, and where: #158 is the main board's
+# bring-up, #225 the iCE40 test board, #159 the U1401 bench.
+
+[clock]
+# Cycle = 8 dot clocks. PAL: 4.43361875 MHz * 16 / 9; NTSC: 14.31818 MHz * 4 / 7.
+dot_mhz = { pal = 7.881984, ntsc = 8.181816 }
+ref_cycle = 977.78   # the 6567's datasheet is for NTSC
+
+[[condition]]
+id = "pal_100"
+name = "PAL 100 %"
+std = "pal"
+speed = 1.00
+
+[[condition]]
+id = "pal_110"
+name = "PAL 110 %"
+std = "pal"
+speed = 1.10
+
+[[condition]]
+id = "ntsc_100"
+name = "NTSC 100 %"
+std = "ntsc"
+speed = 1.00
+
+[[condition]]
+id = "ntsc_110"
+name = "NTSC 110 %"
+std = "ntsc"
+speed = 1.10
+
+[report]
+margin = 10    # flag every path with less slack than this, in ns
+
+# ---------------------------------------------------------------------------
+# Sources, cited by key in the parameters.
+
+[source]
+mos6567 = "Commodore Semiconductor Group, 6567 Video Interface Chip, preliminary specification sheet (A.C. characteristics, 60 pF load), https://archive.org/details/mos_6567_vic_ii_preliminary"
+mos6510 = "Commodore Semiconductor Group, 6510 microprocessor data sheet (1 MHz column, 1 TTL load, 30 pF), https://zxgit.org/RomanRom2/awesome-cpus/raw/branch/master/MCS6500/mos_6510_mpu.pdf"
+mos6526 = "MOS 6526 CIA data sheet, bus timing characteristics (1 MHz), https://ftp.pigwa.net/upload/mirror%20z%2085.11.68.68/85.11.68.68/stuff/collections/nir_dary_cds/Tech%20Info/CIA/BUSCHARS.HTM"
+mos6581 = "MOS 6581 SID preliminary data sheet, October 1982 (read cycle), https://archive.org/details/mos_6581_sid_preliminary_october_1982"
+c64wiki = "C64-Wiki, Hardware internals of the C64 (clock and bus timing measured on original boards), https://www.c64-wiki.com/wiki/Hardware_internals_of_the_C64"
+bauer = "Christian Bauer, The MOS 6567/6569 video controller (VIC-II) and its application in the Commodore 64 (bus cycles, bad lines, BA and AEC), http://www.zimmers.net/cbmpics/cbm/c64/vic-ii.txt"
+skoe = "Thomas 'skoe' Giesel, The C64 PLA Dissected (PLA equations and timing), https://skoe.de/docs/c64-dissected/pla/c64_pla_dissected_a4ds.pdf"
+lvc244 = "Nexperia 74LVC244A data sheet rev. 8, VCC 3.0 V to 3.6 V, -40 to +85 C"
+lvc257 = "Nexperia 74LVC257A data sheet rev. 10, VCC 3.0 V to 3.6 V, -40 to +85 C (LCSC C548514)"
+lvc373 = "Nexperia 74LVC373A data sheet rev. 6, VCC 3.0 V to 3.6 V, -40 to +85 C (LCSC C5916208)"
+lvc2g17 = "TI SN74LVC2G17 data sheet, VCC 3.3 V +/- 0.3 V, -40 to +85 C"
+ice40 = "hardware/main-board/cpld/ice40/timing.txt (IceStorm timing model of U301, pin to pin, nextpnr seed 1, #93)"
+pr177 = "PR #177 (#159): bench.py timings at 300 MHz and 1.20 V, first passing sample point after the select, calibration removed"
+benchreadme = "firmware/bench/README.md (#159, #184)"
+handoff = "firmware/bench/README.md, VIC-II bank (#184), and hardware/main-board/README.md, CIA 2 pull-ups (#214)"
+ciapio = "firmware/libraries/Compact64Cia/src/cia_bus.pio (read driver and samplers)"
+u1401pio = "firmware/u1401/bus.pio and PR #177"
+
+# ---------------------------------------------------------------------------
+# Parameters
+
+# VIC-II (U504, 8565; 8562 for NTSC). The 856x has no public AC table; its
+# timing is assumed to follow the 6567's, scaled with the cycle.
+[param."vic.tph"]
+min = 465
+max = 500
+scale = "cycle"
+kind = "datasheet"
+source = "mos6567"
+desc = "PHI0 high (Tph)"
+
+[param."vic.tpl"]
+min = 475
+max = 510
+scale = "cycle"
+kind = "datasheet"
+source = "mos6567"
+desc = "PHI0 low (Tpl)"
+
+[param."vic.trhl"]
+min = 155
+max = 190
+scale = "cycle"
+kind = "datasheet"
+source = "mos6567"
+desc = "PHI0 edge to ~RAS low (Trhl)"
+
+[param."vic.trcd"]
+min = 25
+max = 65
+scale = "cycle"
+kind = "datasheet"
+source = "mos6567"
+desc = "~RAS low to ~CAS low (Trcd)"
+
+[param."vic.cas_fall"]
+min = 180
+max = 220
+scale = "cycle"
+kind = "datasheet"
+source = "mos6567"
+desc = "PHI0 edge to ~CAS low: Trhl min + Trcd min to Tchl max"
+measure = "#158: ~RAS and ~CAS against PHI0 on the 8565, in both halves of the cycle; the 856x has no published AC table."
+
+[param."vic.tclh"]
+min = 15
+max = 35
+kind = "datasheet"
+source = "mos6567"
+desc = "PHI0 edge to ~CAS high (Tclh)"
+
+[param."vic.taec"]
+min = 18
+max = 30
+kind = "datasheet"
+source = "mos6567"
+desc = "PHI0 edge to AEC (Taec)"
+
+[param."vic.tba"]
+min = 0
+max = 300
+scale = "cycle"
+kind = "datasheet"
+source = "mos6567"
+desc = "PHI0 edge to BA (Tba)"
+
+[param."vic.tasrout"]
+value = 35
+kind = "datasheet"
+source = "mos6567"
+desc = "VIC-II address out, set-up to ~RAS low (Tasrout, minimum)"
+
+[param."vic.tasrin"]
+value = 25
+kind = "datasheet"
+source = "mos6567"
+desc = "register address in, set-up to ~RAS low (Tasrin, minimum)"
+
+[param."vic.tcs_ras"]
+value = 25
+kind = "assumption"
+source = "mos6567"
+desc = "~VIC (CS) set-up to ~RAS low; the data sheet gives none, Tasrin assumed"
+measure = "#158: ~VIC_SELECT against ~RAS in a 6510 cycle that reads a VIC-II register."
+
+[param."vic.col_after_cas"]
+min = -20
+max = 0
+kind = "assumption"
+source = "mos6567"
+desc = "column address (A12, A13 on VA4, VA5) valid after ~CAS low; 6567 Tasc >= 0, 856x not published, the bench uses +10 (t_col)"
+measure = "#158: VA4 and VA5 against ~CAS in VIC-II cycles on the 8565 (the original PAL board slowed ~CAS with C203, probably because of this)."
+
+[param."vic.tds"]
+value = 50
+kind = "datasheet"
+source = "mos6567"
+desc = "data set-up to the PHI0 edge for VIC-II fetches (Tds)"
+
+[param."vic.tdh"]
+value = 40
+kind = "datasheet"
+source = "mos6567"
+desc = "data hold after the PHI0 edge for VIC-II fetches (Tdh)"
+
+# 6510 / 8500 (U201). The 8500 is taken to have the 6510's timing.
+[param."cpu.phi2_lag"]
+min = 30
+max = 40
+kind = "literature"
+source = "c64wiki"
+desc = "PHI0 to PHI2 through the 6510"
+measure = "#158: PHI2 against PHI0 at U201."
+
+[param."cpu.taes"]
+min = 30
+max = 75
+kind = "literature"
+source = "mos6510"
+desc = "AEC high to address valid (tAES max 75 from the data sheet, which gives no minimum; 30 from the C64-Wiki's 60 to 75 ns after PHI2 on original boards)"
+measure = "#158: A0 to A15 against PHI2 in 6510 cycles (C64-Wiki: 60 to 75 ns after PHI2 rises on an original board)."
+
+[param."cpu.taes_drive"]
+min = 30
+max = 75
+kind = "assumption"
+source = "mos6510"
+desc = "AEC high to the 6510 starting to drive A0 to A15, which can be before the address is valid; not given anywhere, taken as the earliest valid address"
+measure = "#158: the overlap of U508's output and the 6510's address on A0 to A7 when AEC rises."
+
+[param."cpu.taed"]
+min = 30
+max = 120
+kind = "datasheet"
+source = "mos6510"
+desc = "AEC low to address off (tAED max 120)"
+
+[param."cpu.tdsu"]
+value = 100
+kind = "datasheet"
+source = "mos6510"
+desc = "read data set-up before PHI2 falls (tDSU)"
+
+[param."cpu.thr"]
+value = 10
+kind = "datasheet"
+source = "mos6510"
+desc = "read data hold after PHI2 falls (tHR)"
+
+[param."cpu.thw"]
+value = 10
+kind = "datasheet"
+source = "mos6510"
+desc = "write data hold after PHI2 falls (tHW min; typ 30)"
+
+[param."cpu.tmds"]
+min = 80
+max = 200
+kind = "datasheet"
+source = "mos6510"
+desc = "PHI2 high to write data valid (tMDS max 200; C64-Wiki measures about 80)"
+
+[param."cpu.rdy_setup"]
+value = 100
+kind = "assumption"
+source = "mos6510"
+desc = "RDY set-up before PHI2 falls; not in the 6510 data sheet"
+
+# Level shifters and buffers
+[param."u303.tpd"]
+min = 1.5
+max = 5.9
+kind = "datasheet"
+source = "lvc244"
+desc = "U303, U304, U306 (74LVC244A) A to Y, 5 V side to U301"
+
+[param."u304.tpd"]
+min = 1.5
+max = 5.9
+kind = "datasheet"
+source = "lvc244"
+desc = "U304 (74LVC244A) A8 to A15 to U301"
+
+[param."u306.tpd"]
+min = 1.5
+max = 5.9
+kind = "datasheet"
+source = "lvc244"
+desc = "U306 (74LVC244A) AEC, ~DMA, VA4, VA5, ~VA14 to U301"
+
+[param."u305.tpd"]
+min = 1.5
+max = 5.9
+kind = "datasheet"
+source = "lvc244"
+desc = "U305 (74LVC244A) U301 to the 5 V side"
+
+[param."u505.tpd"]
+min = 1.0
+max = 4.6
+kind = "datasheet"
+source = "lvc257"
+desc = "U505, U506 (74LVC257A) I to Y"
+
+[param."u505.ten"]
+min = 1.0
+max = 5.6
+kind = "datasheet"
+source = "lvc257"
+desc = "U505, U506 ~OE to Y, enable"
+
+[param."u505.tdis"]
+min = 1.0
+max = 4.3
+kind = "datasheet"
+source = "lvc257"
+desc = "U505, U506 ~OE to Y, disable"
+
+[param."u508.tpd"]
+min = 1.5
+max = 7.2
+kind = "datasheet"
+source = "lvc373"
+desc = "U508 (74LVC373A) D or LE to Q"
+
+[param."u508.ten"]
+min = 1.5
+max = 7.7
+kind = "datasheet"
+source = "lvc373"
+desc = "U508 ~OE to Q, enable"
+
+[param."u508.tdis"]
+min = 1.5
+max = 6.1
+kind = "datasheet"
+source = "lvc373"
+desc = "U508 ~OE to Q, disable"
+
+[param."u508.tsu"]
+value = 2.0
+kind = "datasheet"
+source = "lvc373"
+desc = "U508 D set-up to LE (~RAS) falling"
+
+[param."u508.th"]
+value = 1.5
+kind = "datasheet"
+source = "lvc373"
+desc = "U508 D hold after LE (~RAS) falling"
+
+[param."u1402.tpd"]
+min = 2.2
+max = 5.9
+kind = "datasheet"
+source = "lvc2g17"
+desc = "U1402 (74LVC2G17) PHI2 and ~CAS to U1401"
+
+# U301 (iCE40HX1K), pin to pin. Paths with only a maximum in timing.txt
+# get 6.3 ns as their minimum, the shortest path in the report.
+[param."u301.cas_casram"]
+min = 19.66
+max = 26.30
+kind = "model"
+source = "ice40"
+desc = "~CAS to ~CASRAM through the delay chain (15 LUTs)"
+measure = "#225 and #158: ~CAS to ~CASRAM, both edges, at room temperature and warm; the chain length is a build setting."
+
+[param."u301.va_casram_short"]
+min = 9.10
+max = 12.66
+kind = "model"
+source = "ice40"
+desc = "VA4, VA5 to ~CASRAM, short path (holds ~CASRAM high for a late char ROM select)"
+measure = "#225: VA4 to ~CASRAM (short path) against ~CAS to ~CASRAM (chain), with VA4 stepped 0 to 10 ns after ~CAS."
+
+[param."u301.va14_casram"]
+min = 9.15
+max = 11.67
+kind = "model"
+source = "ice40"
+desc = "~VA14 to ~CASRAM, short path"
+
+[param."u301.aec_aecoe"]
+min = 6.92
+max = 8.69
+kind = "model"
+source = "ice40"
+desc = "AEC to AEC_~{OE} (U508)"
+
+[param."u301.aec_naec"]
+min = 6.94
+max = 8.72
+kind = "model"
+source = "ice40"
+desc = "AEC to ~AEC (U505, U506)"
+
+[param."u301.aec_caec"]
+min = 6.48
+max = 8.12
+kind = "model"
+source = "ice40"
+desc = "AEC to CAEC (6510 AEC)"
+
+[param."u301.ba_rdy"]
+min = 6.55
+max = 8.18
+kind = "model"
+source = "ice40"
+desc = "BA to RDY"
+
+[param."u301.cas_grw"]
+min = 7.38
+max = 9.26
+kind = "model"
+source = "ice40"
+desc = "~CAS to GR/~W"
+measure = "#158: GR/~W against D0 to D3 and PHI2 in colour RAM writes."
+
+[param."u301.dec_cia"]
+min = 6.3
+max = 13.14
+kind = "model"
+source = "ice40"
+desc = "address to ~CIA1, ~CIA2"
+
+[param."u301.dec_vic"]
+min = 6.3
+max = 12.35
+kind = "model"
+source = "ice40"
+desc = "address to ~VIC"
+
+[param."u301.dec_sid"]
+min = 6.3
+max = 12.84
+kind = "model"
+source = "ice40"
+desc = "address to ~SID"
+
+[param."u301.dec_io"]
+min = 6.3
+max = 13.98
+kind = "model"
+source = "ice40"
+desc = "address to ~I/O1, ~I/O2"
+
+[param."u301.dec_roml"]
+min = 6.3
+max = 11.96
+kind = "model"
+source = "ice40"
+desc = "address to ~ROML, ~ROMH"
+
+[param."u301.dec_coloram"]
+min = 6.3
+max = 13.24
+kind = "model"
+source = "ice40"
+desc = "address or AEC to ~COLORAM"
+
+[param."u301.dec_charom"]
+min = 6.3
+max = 13.34
+kind = "model"
+source = "ice40"
+desc = "address, VA4, VA5 or AEC to ~CHAROM"
+
+[param."u301.dec_rom"]
+min = 6.3
+max = 11.47
+kind = "model"
+source = "ice40"
+desc = "address or AEC to ~BASIC, ~KERNAL"
+
+# U1401 (RAM and ROM controller), measured on the bench at 300 MHz
+[param."u1401.ram_after_select"]
+value = 60
+kind = "bench"
+source = "pr177"
+desc = "6510 RAM read, D valid after ~CASRAM falls (address valid 185 ns before ~CASRAM)"
+
+[param."u1401.rom_after_select"]
+value = 140
+kind = "bench"
+source = "pr177"
+desc = "BASIC, KERNAL read (core 1), D valid after the select falls"
+
+[param."u1401.char_after_select"]
+value = 92
+kind = "bench"
+source = "pr177"
+desc = "6510 character ROM read, D valid after ~CHAROM falls"
+
+[param."u1401.colour_after_select"]
+value = 180
+kind = "bench"
+source = "pr177"
+desc = "6510 colour RAM read (core 1), D0 to D3 valid after ~COLORAM falls"
+measure = "#159: colour RAM reads with ~COLORAM 130 to 150 ns after PHI2 rises (t_addr), at 110 %."
+
+[param."u1401.vic_ram_after_select"]
+value = 84
+kind = "bench"
+source = "pr177"
+desc = "VIC-II RAM fetch, D valid after ~CASRAM falls (address 85 ns before ~CASRAM)"
+
+[param."u1401.vic_char_after_select"]
+value = 28
+kind = "bench"
+source = "pr177"
+desc = "VIC-II character ROM fetch, D valid after ~CHAROM falls"
+
+[param."u1401.addr_to_d"]
+min = 85
+max = 142
+kind = "assumption"
+source = "pr177"
+desc = "address change to D (or COLORD) through the watcher and DMA; 85 to 125 ns on the first PIO build (#159), plus the second sample of the final firmware (about 17 ns); not measured on the final firmware"
+measure = "#159: sweep t_addr (6510) and t_vaddr (VIC-II) towards ~CASRAM until reads fail, at 100 % and 110 %."
+
+[param."u1401.vic_addr_to_d"]
+min = 85
+max = 169
+kind = "bench"
+source = "pr177"
+desc = "VIC-II RAM fetch, D valid after the VIC-II address (A0 to A11): the bench passed with the address 85 ns before ~CASRAM and D 84 ns after it; how the 169 ns split between address and select is not measured"
+measure = "#159: sweep t_vaddr towards t_cas until VIC-II reads fail, at 100 % and 110 %."
+
+[param."u1401.bank_to_d"]
+at = { pal_100 = [237, 247], pal_110 = [220, 230], ntsc_100 = [237, 247], ntsc_110 = [220, 230] }
+kind = "bench"
+source = "handoff"
+desc = "~VA14, ~VA15 change to D valid for the next VIC-II fetch: the bench passed with the change 160 ns after PHI2 falls and failed at 170 (100 %, latch point 407 ns), and passed at 140 ns and failed at 150 at 110 % (latch point 370 ns); NTSC assumed the same as PAL at the same speed"
+
+[param."u1401.release"]
+min = 10
+max = 40
+kind = "assumption"
+source = "u1401pio"
+desc = "select high to D released; max from the bench's release check (t_rel_sample 40), min 3 PIO clocks after the input synchroniser"
+measure = "#158: D0 to D7 release after ~CASRAM, ~CHAROM and the ROM selects rise."
+
+[param."u1401.fall_sample_lag"]
+min = 0
+max = 3.4
+kind = "firmware"
+source = "u1401pio"
+desc = "last sample of D before U1401 sees PHI2 low, after the fall at its pin (one PIO clock)"
+
+[param."u1401.grw_sample_lag"]
+min = 0
+max = 20
+kind = "assumption"
+source = "u1401pio"
+desc = "core 1 takes the colour nibble while GR/~W is low: last sample after GR/~W rises"
+
+# CIA controllers (U1501, U1601)
+[param."cia.rise_sample"]
+min = 133.3
+max = 136.7
+kind = "firmware"
+source = "ciapio"
+desc = "PHI2 rise to the one sample of A0 to A3, R/~W and ~CS: 40 to 41 PIO clocks at 300 MHz (CIA_BUS_SAMPLE_CLOCKS, plus up to one until the next clock; PHI2 and ~CS go through the same input synchroniser, which cancels)"
+
+[param."cia.read_drive"]
+min = 267
+max = 300
+kind = "firmware"
+source = "ciapio"
+desc = "PHI2 rise to D driven in a read, if the register image is ready: 80 to 90 PIO clocks at 300 MHz (2 to 3 in the synchroniser, mov pindirs 77 clocks after the wait sees PHI2 high plus 3 for each byte the shift loop skips, 0 to 3, and 1 until the pins change)"
+
+[param."cia.fall_sample_lag"]
+min = 0
+max = 3.4
+kind = "firmware"
+source = "ciapio"
+desc = "last sample of D after PHI2 falls at the controller (one PIO clock)"
+
+[param."cia.bank_out"]
+value = 50
+kind = "bench"
+source = "handoff"
+desc = "PHI2 falls to ~VA14, ~VA15 set by cia_bank.pio (falling edges)"
+
+[param."cia.bank_rise"]
+min = 30.6
+max = 76.5
+kind = "assumption"
+source = "handoff"
+desc = "released bank line to 2.0 V: 0.51 x 1.5k x 40 to 100 pF (capacitance estimated)"
+measure = "#158: rising edge of ~VA14 and ~VA15 at U1401 and U306 after a bank switch."
+
+# Other chips and allowances
+[param."sid.tacc"]
+value = 350
+kind = "datasheet"
+source = "mos6581"
+desc = "SID read access time (6581; assumed for the 8580)"
+
+[param."board.bus"]
+min = 20
+max = 25
+kind = "assumption"
+source = "benchreadme"
+desc = "allowance for the real bus (load, U1402) that the bench does not have"
+measure = "#158: D0 to D7 rise and fall times at the 6510 and the VIC-II with U1401 at its board drive strength."
+
+# ---------------------------------------------------------------------------
+# Events: named times used by several paths. Phase 2 events are counted
+# from the PHI0 rise, phase 1 events from the PHI0 fall.
+
+[event]
+caec = "vic.taec + u306.tpd + u301.aec_caec + u305.tpd"
+cpu_addr = "caec + cpu.taes"
+casram = "vic.cas_fall + u303.tpd + u301.cas_casram"
+cpu_deadline = "vic.tph + cpu.phi2_lag - cpu.tdsu"
+vic_addr = "max(vic.trhl - vic.tasrout + u508.tpd, vic.taec + u306.tpd + u301.aec_aecoe + u508.ten, caec + cpu.taed)"
+
+# ---------------------------------------------------------------------------
+# Paths. `slack` is an expression; its minimum over the corners is the
+# slack. Times that cancel (the same edge on both sides) are left out of
+# the expression, so that interval arithmetic does not count them twice.
+# kind: "setup" and "hold" give a slack; "info" gives a time, not compared.
+
+[[path]]
+id = "cia-cs"
+group = "CIA controllers"
+name = "~CIA1, ~CIA2 and A0 to A3 valid at the controller's sample"
+slack = "cpu.phi2_lag + cia.rise_sample - (cpu_addr + u304.tpd + u301.dec_cia)"
+note = "The controllers take one sample of A0 to A3, R/~W and ~CS, 40 clocks after PHI2 rises (cia_read, cia_cycle and cia_bank.pio, CIA_BUS_SAMPLE_CLOCKS, #247). On the board ~CIA1 and ~CIA2 can only fall after AEC rises and the 6510 has put its address on the bus, 60 to 75 ns after PHI2 rises on an original board (C64-Wiki). These delays are the chips' own, so the slack is the same at every speed. ~CS stays low until AEC falls, long after the sample. The bench drives ~CS 114 ns after the rise (cia_cs_at)."
+measure = "#158: ~CIA1 against PHI2."
+
+[[path]]
+id = "cia-read"
+group = "CIA controllers"
+name = "CIA register read: D valid before PHI2 falls"
+slack = "vic.tph - cpu.tdsu - cia.read_drive - board.bus"
+note = "From the PHI2 rise, so the lag of PHI2 cancels. Holds as long as a fixed ~CS sample stays before the drive point."
+
+[[path]]
+id = "cia-write-hold"
+kind = "hold"
+group = "CIA controllers"
+name = "CIA register write: 6510 data hold against the controller's last sample"
+slack = "cpu.thw - cia.fall_sample_lag"
+note = "The controller and the 6510 see the same PHI2 edge. The bus keeps the written value for longer in practice, since nothing drives it right after the 6510 lets go."
+
+[[path]]
+id = "ram-read"
+group = "U1401, 6510 cycles"
+name = "6510 RAM read: D valid before PHI2 falls"
+slack = "cpu_deadline - max(cpu_addr + u1401.addr_to_d, casram + u1401.ram_after_select) - board.bus"
+
+[[path]]
+id = "rom-read"
+group = "U1401, 6510 cycles"
+name = "6510 BASIC or KERNAL read (core 1): D valid before PHI2 falls"
+slack = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_rom + u1401.rom_after_select + board.bus)"
+
+[[path]]
+id = "char-read"
+group = "U1401, 6510 cycles"
+name = "6510 character ROM read: D valid before PHI2 falls"
+slack = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_charom + u1401.char_after_select + board.bus)"
+
+[[path]]
+id = "colour-read"
+group = "U1401, 6510 cycles"
+name = "6510 colour RAM read (core 1): D0 to D3 valid before PHI2 falls"
+slack = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_coloram + u1401.colour_after_select + board.bus)"
+
+[[path]]
+id = "ram-write-hold"
+kind = "hold"
+group = "U1401, 6510 cycles"
+name = "6510 RAM write: data hold against U1401's last sample before PHI2 falls"
+slack = "cpu.thw - (u1402.tpd + u1401.fall_sample_lag)"
+note = "U1401 sees PHI2 through U1402 and D directly. The bus keeps the value in practice."
+
+[[path]]
+id = "colour-write"
+kind = "hold"
+group = "U1401, 6510 cycles"
+name = "Colour RAM write: data hold against GR/~W rising"
+slack = "cpu.phi2_lag + cpu.thw - (vic.tclh + u303.tpd + u301.cas_grw + u1401.grw_sample_lag)"
+note = "Counted from the PHI0 fall. GR/~W rises with ~CAS, after the 6510's guaranteed hold; it worked on the original board only because the bus keeps the value until the next driver, and GR/~W now rises earlier than from the PLA (20 to 40 ns)."
+
+[[path]]
+id = "read-hold-ram"
+kind = "hold"
+group = "U1401, 6510 cycles"
+name = "6510 RAM read: D held after PHI2 falls"
+slack = "vic.tclh + u303.tpd + u301.cas_casram + u1401.release - (cpu.phi2_lag + cpu.thr)"
+note = "Counted from the PHI0 fall. U1401 lets go after ~CASRAM rises; after that the bus keeps the value, as on the original board."
+
+[[path]]
+id = "read-hold-rom"
+kind = "hold"
+group = "U1401, 6510 cycles"
+name = "6510 ROM read: D held after PHI2 falls"
+slack = "vic.taec + u306.tpd + u301.dec_rom + u1401.release - (cpu.phi2_lag + cpu.thr)"
+note = "The ROM selects rise when AEC falls. The bus keeps the value after U1401 lets go."
+
+[[path]]
+id = "vic-reg-addr"
+group = "VIC-II registers"
+name = "Register address on VA0 to VA5 set-up to ~RAS (phase 2)"
+slack = "vic.trhl - vic.tasrin - max(cpu_addr + u505.tpd, vic.taec + u306.tpd + u301.aec_naec + u505.ten)"
+note = "On paper this rests on the 6510's worst-case tAES; the 74LS257 of the original board was slower than U505 (4.6 ns at most)."
+
+[[path]]
+id = "vic-reg-cs"
+group = "VIC-II registers"
+name = "~VIC set-up to ~RAS (phase 2)"
+slack = "vic.trhl - vic.tcs_ras - (cpu_addr + u304.tpd + u301.dec_vic + u305.tpd)"
+note = "The data sheet gives no set-up time for the chip select; Tasrin is assumed. The original board decoded ~VIC through the PLA and a 74LS139, which took longer than U304, U301 and U305."
+
+[[path]]
+id = "u508-off"
+group = "Bus hand-over"
+name = "U508 off before the 6510 drives A0 to A7 (AEC rises)"
+slack = "u301.aec_caec + u305.tpd + cpu.taes_drive - (u301.aec_aecoe + u508.tdis)"
+note = "AEC and U306 are common to both sides. Rests on the 6510 not starting to drive sooner than 30 ns after its AEC rises (cpu.taes_drive, an assumption); with 0 the slack is about -7 ns, a few ns of overlap between an LVC driver and an NMOS output."
+
+[[path]]
+id = "u505-off"
+kind = "info"
+group = "Bus hand-over"
+name = "U505, U506 still drive VA0 to VA7 after the PHI0 fall (AEC falls)"
+value = "vic.taec + u306.tpd + u301.aec_naec + u505.tdis"
+note = "The VIC-II only needs its row address 35 ns before ~RAS (155 ns or later), so any overlap with its own address drivers is short and between push-pull drivers of similar strength."
+
+[[path]]
+id = "cpu-off"
+kind = "info"
+group = "Bus hand-over"
+name = "6510 still drives A0 to A15 after the PHI0 fall (CAEC falls, tAED)"
+value = "caec + cpu.taed"
+note = "The same on the original board, through the 7408. During that time A8 to A11 are driven by both the 6510 and the VIC-II."
+
+[[path]]
+id = "vic-ram"
+group = "U1401, VIC-II cycles"
+name = "VIC-II RAM fetch in phase 1 (g-, p- and s-access): D valid before PHI0 rises"
+slack = "vic.tpl - vic.tds - max(vic_addr + u1401.vic_addr_to_d, casram + u1401.vic_ram_after_select) - board.bus"
+note = "The VIC-II address at U1401 is the latest of the row address through U508, U508's output enable, and the 6510 letting go of A8 to A11 (tAED). The bench put ~CAS 260 ns into the half and checked D 100 ns before its end; the 6567 has ~CAS 180 to 220 ns into the half and needs D 50 ns before the end, so the address, not ~CASRAM, sets U1401's answer here."
+
+[[path]]
+id = "vic-ram-phi2"
+group = "U1401, VIC-II cycles"
+name = "VIC-II RAM fetch in phase 2 (bad line c-access, sprite s-access): D valid before PHI0 falls"
+slack = "vic.tph - vic.tds - max(vic.trhl - vic.tasrout + u508.tpd + u1401.vic_addr_to_d, casram + u1401.vic_ram_after_select) - board.bus"
+note = "In phase 2 the 6510 has been off the bus since phase 1, so only the row address and ~CASRAM count."
+
+[[path]]
+id = "vic-char"
+group = "U1401, VIC-II cycles"
+name = "VIC-II character ROM fetch: D valid before PHI0 rises"
+slack = "vic.tpl - vic.tds - (vic.cas_fall + vic.col_after_cas + u306.tpd + u301.dec_charom + u1401.vic_char_after_select + board.bus)"
+
+[[path]]
+id = "vic-colour"
+group = "U1401, VIC-II cycles"
+name = "Colour nibble (c-access, phase 2): COLORD valid before PHI0 falls"
+slack = "vic.tph - vic.tds - (vic.trhl - vic.tasrout + u508.tpd + u1401.addr_to_d)"
+note = "COLORD0 to COLORD3 follow the address, not a select. COLORD goes straight to the VIC-II, without the data bus allowance."
+
+[[path]]
+id = "col-glitch"
+group = "U1401, VIC-II cycles"
+name = "VA4, VA5 column address: char ROM select settles before the delayed ~CAS (no ~CASRAM runt)"
+slack = "u303.tpd + u301.cas_casram - (vic.col_after_cas + u306.tpd + u301.va_casram_short)"
+note = "In a VIC-II character ROM fetch VA4 and VA5 change from the row address to A12 and A13 around ~CAS. If the short path that holds ~CASRAM high arrives after the delayed ~CAS, ~CASRAM falls for a few ns. With the 6567's Tasc (column valid when ~CAS falls) 2.6 ns are left at the worst corners, which do not occur together on one die; with the bench's assumption (10 ns after ~CAS) the runt occurs. The current firmware recovers: char_drive writes D and its direction again every few PIO clocks until ~CHAROM rises, so the VIC-II still latches the character byte. The reverse case is not covered by the bench: in a RAM fetch whose row address has A5 low and A4 high in bank 0 or 2, U301 pulls ~CHAROM low from the row address until the column address arrives, as the PLA did, and char_drive's release (it clears the shared pin directions) can come after ram_drive has enabled D. Each LUT added to the delay chain adds about 1.3 to 1.8 ns to ~CASRAM."
+measure = "#159: let the exerciser pull ~CHAROM low during the row address of VIC-II RAM fetches with A5 low and A4 high (banks 0 and 2), as U301 does, and move VA4 and VA5 0 to 10 ns after ~CAS."
+
+[[path]]
+id = "col-setup"
+group = "U1401, VIC-II cycles"
+name = "VA4, VA5 set-up at U1401 when ~CASRAM falls"
+slack = "u303.tpd + u301.cas_casram - vic.col_after_cas"
+note = "ram_drive picks the candidate twice after the fall, so a little less is tolerated too."
+
+[[path]]
+id = "vic-hold-ram"
+kind = "hold"
+group = "U1401, VIC-II cycles"
+name = "VIC-II fetch: D held after PHI0 rises (RAM, Tdh 40)"
+slack = "vic.tclh + u303.tpd + u301.cas_casram + u1401.release - vic.tdh"
+note = "After U1401 lets go the bus keeps the value, until the 6510 drives it."
+
+[[path]]
+id = "vic-hold-char"
+kind = "hold"
+group = "U1401, VIC-II cycles"
+name = "VIC-II fetch: D held after PHI0 rises (character ROM, Tdh 40)"
+slack = "vic.taec + u306.tpd + u301.dec_charom + u1401.release - vic.tdh"
+note = "~CHAROM rises with AEC. The bus keeps the value after U1401 lets go, as it did after the 2332 ROM."
+
+[[path]]
+id = "bank-u1401"
+group = "VIC-II bank (CIA 2)"
+name = "~VA14, ~VA15 after a write to $DD00: D of the next VIC-II fetch valid in time"
+slack = "vic.tpl - vic.tds - (cpu.phi2_lag + cia.bank_out + cia.bank_rise + u1401.bank_to_d + board.bus)"
+note = "Counted from the PHI0 fall; PHI2 falls cpu.phi2_lag later. Rising edge through the 1.5k pull-ups (#214) with 40 to 100 pF. On the bench the bank deadline was 160 ns after PHI2 fell at 100 % and 140 ns at 110 %; on the board the VIC-II takes D 50 ns later in the cycle than the bench checked it, which gives a little back."
+
+[[path]]
+id = "bank-u301"
+group = "VIC-II bank (CIA 2)"
+name = "~VA14 at U301 before the delayed ~CAS of the next VIC-II fetch"
+slack = "vic.cas_fall + u303.tpd + u301.cas_casram - (cpu.phi2_lag + cia.bank_out + cia.bank_rise + u306.tpd + u301.va14_casram)"
+note = "Counted from the PHI0 fall; PHI2 falls cpu.phi2_lag later."
+
+[[path]]
+id = "ba-rdy"
+group = "Bad lines"
+name = "BA to RDY at the 6510 before PHI2 falls"
+slack = "vic.tph + cpu.phi2_lag - cpu.rdy_setup - (vic.tba + u303.tpd + u301.ba_rdy + u305.tpd)"
+note = "BA falls three cycles before the VIC-II keeps AEC low in phase 2 (Bauer), so the 6510 has stopped by then. U303, U301 and U305 take 9.6 to 20 ns, about what the 7408 took."
+
+[[path]]
+id = "sid-read"
+group = "SID and expansion port"
+name = "SID read: D valid before PHI2 falls (6581 access time)"
+slack = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_sid + u305.tpd + sid.tacc)"
+note = "The SID itself is unchanged; ~SID now falls earlier than from the PLA and the 74LS139. On paper the 6581's access time does not fit after the 6510's worst-case address time, on the original board even less."
+
+[[path]]
+id = "sid-read-phi2"
+group = "SID and expansion port"
+name = "SID read, access time counted from the PHI2 rise"
+slack = "vic.tph - cpu.tdsu - sid.tacc"
+note = "If the 6581's access time counts from PHI2 rising rather than from ~SID, the read fits at 100 %; the data sheet does not say. The C64-Wiki gives 370 ns after the PHI2 rise as the latest time for read data."
+
+[[path]]
+id = "cart-window"
+kind = "info"
+group = "SID and expansion port"
+name = "Time a cartridge has from ~I/O1, ~I/O2 to the 6510's data set-up"
+value = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_io + u305.tpd)"
+note = "About 25 to 50 ns more than on the original board, where the select came through the PLA (20 to 40 ns) and the 74LS139."
+
+[[path]]
+id = "roml-window"
+kind = "info"
+group = "SID and expansion port"
+name = "Time a cartridge has from ~ROML, ~ROMH to the 6510's data set-up"
+value = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_roml + u305.tpd)"
+
+[[path]]
+id = "phi2-u1401"
+kind = "info"
+group = "Clocks"
+name = "PHI2 at U1401 after the PHI0 rise (U1402)"
+value = "cpu.phi2_lag + u1402.tpd"
+
+# ---------------------------------------------------------------------------
+# Cycle diagrams: events on a time line of one cycle, from the PHI0 fall
+# (phase 1, VIC-II) to the next fall. `at` is counted from the PHI0 fall;
+# `phi0_rise` is the length of phase 1.
+
+[[cycle]]
+id = "cpu-read"
+name = "VIC-II fetch in phase 1, then a 6510 read in phase 2"
+text = "A character pointer, character, bitmap, sprite pointer or sprite data fetch (g-, p- and s-accesses) in phase 1 all look the same on the bus; only the address differs (Bauer). In phase 2 the 6510 reads RAM."
+events = [
+  ["AEC low", "vic.taec"],
+  ["6510 address off (tAED)", "caec + cpu.taed"],
+  ["U508 drives A0 to A7", "vic.taec + u306.tpd + u301.aec_aecoe + u508.ten"],
+  ["~RAS low", "vic.trhl"],
+  ["~CAS low", "vic.cas_fall"],
+  ["~CASRAM low", "casram"],
+  ["VIC-II address at U1401", "vic_addr"],
+  ["D valid from U1401 (RAM)", "max(vic_addr + u1401.vic_addr_to_d, casram + u1401.vic_ram_after_select) + board.bus"],
+  ["VIC-II latches D", "vic.tpl - vic.tds"],
+  ["PHI0 rises", "vic.tpl"],
+  ["AEC high", "vic.tpl + vic.taec"],
+  ["PHI2 rises", "vic.tpl + cpu.phi2_lag"],
+  ["6510 address valid", "vic.tpl + cpu_addr"],
+  ["~RAS low", "vic.tpl + vic.trhl"],
+  ["~CAS low", "vic.tpl + vic.cas_fall"],
+  ["~CASRAM low", "vic.tpl + casram"],
+  ["D valid from U1401 (RAM)", "vic.tpl + max(cpu_addr + u1401.addr_to_d, casram + u1401.ram_after_select) + board.bus"],
+  ["6510 needs D", "cycle + cpu.phi2_lag - cpu.tdsu"],
+  ["PHI2 falls", "cycle + cpu.phi2_lag"],
+]
+
+[[cycle]]
+id = "cpu-write"
+name = "6510 write in phase 2 (RAM, colour RAM, a CIA register)"
+text = "Phase 1 as above. The colour nibble is taken when GR/~W rises, a RAM byte and a CIA register from the last sample before PHI2 falls."
+events = [
+  ["PHI0 rises", "vic.tpl"],
+  ["PHI2 rises", "vic.tpl + cpu.phi2_lag"],
+  ["CIA controller samples ~CS", "vic.tpl + cpu.phi2_lag + cia.rise_sample"],
+  ["6510 address valid", "vic.tpl + cpu_addr"],
+  ["~CIA1, ~CIA2 low", "vic.tpl + cpu_addr + u304.tpd + u301.dec_cia"],
+  ["~CAS low", "vic.tpl + vic.cas_fall"],
+  ["GR/~W low", "vic.tpl + vic.cas_fall + u303.tpd + u301.cas_grw"],
+  ["write data valid (tMDS)", "vic.tpl + cpu.phi2_lag + cpu.tmds"],
+  ["PHI2 falls", "cycle + cpu.phi2_lag"],
+  ["6510 write data held to", "cycle + cpu.phi2_lag + cpu.thw"],
+  ["GR/~W rises", "cycle + vic.tclh + u303.tpd + u301.cas_grw"],
+]
+
+[[cycle]]
+id = "bad-line"
+name = "Bad line or sprite cycle: the VIC-II keeps the bus in phase 2"
+text = "BA goes low three cycles before the first c-access (or the sprite's p-access); from then on the 6510 stops at its next read. AEC stays low in phase 2 and the VIC-II reads 12 bits: the video matrix byte on D0 to D7 and the colour nibble on D8 to D11 (Bauer). The refresh cycles (five per line, phase 1) have ~RAS only: ~CAS and ~CASRAM stay high and U1401 does nothing."
+events = [
+  ["BA low (3 cycles ahead)", "vic.tpl + vic.tba"],
+  ["RDY low at the 6510", "vic.tpl + vic.tba + u303.tpd + u301.ba_rdy + u305.tpd"],
+  ["PHI0 rises (AEC stays low)", "vic.tpl"],
+  ["~RAS low", "vic.tpl + vic.trhl"],
+  ["~CAS low", "vic.tpl + vic.cas_fall"],
+  ["~CASRAM low", "vic.tpl + casram"],
+  ["COLORD valid", "vic.tpl + vic.trhl - vic.tasrout + u508.tpd + u1401.addr_to_d"],
+  ["D valid from U1401", "vic.tpl + max(vic.trhl - vic.tasrout + u508.tpd + u1401.vic_addr_to_d, casram + u1401.vic_ram_after_select) + board.bus"],
+  ["VIC-II latches D0 to D11", "cycle - vic.tds"],
+]
+
+[[cycle]]
+id = "bank"
+name = "VIC-II bank switch: a write to $DD00, then the next VIC-II fetch"
+text = "The fetch in phase 1 of the cycle after the write already uses the new bank, as on the 250407 board (#184)."
+events = [
+  ["PHI2 falls (end of the write)", "cpu.phi2_lag"],
+  ["~VA14, ~VA15 falling edge", "cpu.phi2_lag + cia.bank_out"],
+  ["~VA14, ~VA15 rising edge at 2.0 V", "cpu.phi2_lag + cia.bank_out + cia.bank_rise"],
+  ["~CASRAM low", "casram"],
+  ["D valid from U1401 (new bank)", "cpu.phi2_lag + cia.bank_out + cia.bank_rise + u1401.bank_to_d + board.bus"],
+  ["VIC-II latches D", "vic.tpl - vic.tds"],
+]

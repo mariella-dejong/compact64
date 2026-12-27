@@ -15,7 +15,14 @@ contains the Pico SDK.
 | `libraries/Compact64Cia/` | The 6526 model of the CIA controllers (#182), also used by the exerciser; host tests in [`tools/cia`](../tools/cia/README.md) |
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
+| `bringup-rom/` | The bring-up ROM (#259), a diagnostic 6502 program of our own in place of the KERNAL for the first boards, see [bringup-rom/README.md](bringup-rom/README.md) |
+| `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
+| `libraries/Compact64Ice40/` | Loads an iCE40's configuration over slave SPI: the supervisor's loader for U301 (#86), see [Loading U301](#loading-u301) |
+| `bench/ice40-loader/` | Bench sketch that loads `u301.bin` into the iCE40 test board (#225) with that library, see [bench/README.md](bench/README.md#ice40-loader) |
+| `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
+| `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
+| `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
 The host side of the bench test is in [`tools/bench`](../tools/bench).
@@ -41,6 +48,7 @@ BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 firmware/build.sh clocksynth                # the clock synthesizer example
 FREQ=300 firmware/build.sh u1401-board     # U1401's board build, stub ROM images
+BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
 firmware/build.sh supervisor                # the supervisor U1301
 firmware/build.sh supervisor-drive          # ... with the virtual drive (#99)
 make -C tools/supervisor/test               # its start-up, drive and settings, on the host
@@ -74,10 +82,53 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 | `weact` | WeAct Studio RP2350B core board | `rp2040:rp2040:weact_rp2350b:flash=16777216_0` |
 
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
-`libraries/Compact64Cia`, `libraries/Compact64Clock` and
-`libraries/Compact64Link` into the `libraries` folder of your sketchbook. For
+`libraries/Compact64Cia`, `libraries/Compact64Clock`,
+`libraries/Compact64Keys`, `libraries/Compact64Ice40`,
+`libraries/Compact64Link` and `libraries/Compact64Sd` into the
+`libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
-flash; then the CPU speed above, and open the sketch.
+flash; then the CPU speed above, and open the sketch. `ice40-loader` needs
+the generated `u301_image.h`, so build it with `build.sh`.
+
+## Loading U301
+
+U301, the iCE40HX1K that replaces the PLA, keeps its configuration in SRAM,
+so the supervisor loads it at every power-up (#86), before it lets the other
+controllers run. The loader is the `Compact64Ice40` library
+(`libraries/Compact64Ice40/src/ice40_load.h`): Lattice's slave SPI sequence
+(FPGA-TN-02001, FPGA-DS-02029) on SPI1 with DMA, 18.75 MHz by default, about
+15 ms for the 32,220 bytes, with a status, timing and retries. The header
+describes the sequence and where each wait comes from, and
+[`tools/ice40`](../tools/ice40/README.md) tests it on the host against a
+model of the iCE40's configuration port. The supervisor firmware itself does
+not exist yet; until then the bench sketch `bench/ice40-loader` uses the
+library.
+
+**Where `u301.bin` comes from.** It is not in the repository
+([Configuration file](../hardware/main-board/cpld/README.md#configuration-file)).
+`build.sh` runs `u301_image.py` for the sketches that need it, which writes
+`u301_image.h` into the build's output folder (for example
+`build/weact/ice40-loader/u301/`), from:
+
+1. `U301_BIN`, the path of a `u301.bin`, for example the `u301-<build>.bin`
+   of the pipeline's `u301-configuration` artifact. The pipeline does this.
+2. Otherwise a build with `hardware/main-board/cpld/ice40/build.sh`, with
+   the OSS CAD Suite in `OSS_CAD_SUITE` or on the `PATH`. A different
+   release than the pipeline's may give a different file; the script then
+   says that the timing report differs from the committed `timing.txt`.
+
+```sh
+OSS_CAD_SUITE=/path/to/oss-cad-suite BOARD=weact firmware/build.sh ice40-loader
+U301_BIN=~/Downloads/u301-configuration/u301-20261223.1.bin BOARD=weact firmware/build.sh ice40-loader
+```
+
+**Build ID.** The iCE40 has no USERCODE, and the supervisor does not ask U301
+what it runs: it always loads what it carries. The header gives the
+firmware `U301_IMAGE_SIZE`, `U301_IMAGE_SHA256`, `U301_BUILD_ID` (the
+first 16 hex digits of the SHA-256) and `U301_IMAGE_ORIGIN` (the pipeline
+build, or a local build with the tool versions and the commit of
+`hardware/main-board/cpld`). The build is reproducible, so the same sources
+and tools give the same ID.
 
 The PIO programs are in `u1401/bus.pio`, `bench/exerciser/exerciser.pio`,
 `libraries/Compact64Cia/src/cia_bus.pio`, `cia/cia_bank.pio` and
@@ -112,15 +163,21 @@ falling edges, and core 0 checks the count every millisecond
 (`u1401/gate.c`):
 
 - The drivers go on after 50 ms in a row with 800 to 2600 edges per ms. The
-  board makes about 1970 at PAL and 2045 at NTSC, the bench exerciser about
-  985 while it runs batches.
+  board makes about 1970 at PAL and 2045 at NTSC.
 - They go off after 2 ms in a row outside that range, for example when
   `~CAS` stops.
 
-The supervisor holds `~RESET` for 500 ms after `POWER_ON`, so the 50 ms cost
-nothing. The serial command `gate [auto|open|closed]` shows the gate and can
-force it, for the bench: the exerciser pauses between batches, so use
-`gate open` there for ordinary runs. Host tests of the gate are in
+The supervisor (#235) holds `~RESET` for at least 100 ms after it found the
+clocks good, so the pins are driven before the 6510 starts.
+
+The serial command `gate [auto|open|closed]` shows the gate and can force it,
+for the bench. The gate does not open by itself during the exerciser's runs:
+a batch gives about 985 edges per ms, but lasts only about 0.5 ms, and
+`~CAS` stops between batches. So use `gate open` there for ordinary runs. To
+see the gate open and close by itself, it needs a continuous `~CAS`, which no
+exerciser command gives: load a small sketch on the exerciser's board that
+makes a square wave of about 985 kHz on GPIO47 with a PWM slice and leaves
+all other pins as inputs. Host tests of the gate are in
 [`tools/u1401/test`](../tools/u1401/test) (`make -C tools/u1401/test`).
 
 **ROM images.** The BASIC, KERNAL and character ROM images are embedded at
@@ -233,10 +290,21 @@ synthesizer Y1202 (MS5351M) at 0x60 on I2C0, GPIO40 and GPIO41 (#76, #156):
 - `c64clock_program()` writes the register set of a standard with the
   outputs disabled, in AN619's order (outputs off and powered down, PLL,
   multisynths, outputs powered up, PLL reset 0xAC), waits for the PLL to lock
-  and reads every configuration register back. `c64clock_set_outputs()`
-  enables the outputs later, once `CAN+5V` is up (#48). Errors (no answer,
-  bus held low, no lock, a register that reads back wrong) come back as a
-  code and a report with the register concerned.
+  and reads every configuration register back. Only the bits that do
+  something on the 10-pin part are compared: not the bits of CLK3 to CLK7
+  (bit 7 of 22 and 23, bits 7:6 of 24), not reserved bits (15, 28, 44, 52,
+  60, 165 to 167, 183), which the MS5351M may not keep; the masks are in
+  `tools/clock/si5351_check.py` and still need a register dump of the real
+  part (#158). `c64clock_set_outputs()` enables the outputs later, once
+  `CAN+5V` is up (#48), and reads back only the enables of CLK0 to CLK2
+  (bits 2:0 of register 3). Errors (no answer, bus held low,
+  no lock, a register that reads back wrong) come back as a code and a
+  report with the register concerned.
+- `c64clock_bus_init()` clears the bus first (nine clocks on SCL and a
+  stop), and every call does the same after a bus timeout, so that a retry
+  starts on a free bus. The bus is shared with U1401 and the CIA
+  controllers, which the supervisor resets through `RUN`, possibly in the
+  middle of a transfer.
 - PAL is the default (`C64CLOCK_STANDARD_DEFAULT`). `c64clock_parse_standard()`
   reads "PAL" or "NTSC", for a setting on the SD card.
 - `c64clock_frequencies()` gives the exact clocks of a standard, including
@@ -253,35 +321,92 @@ programs the synthesizer and takes the commands `pal`, `ntsc`, `verify`,
 `on`, `off` and `status` over USB serial. The pipeline builds it so that the
 library compiles; it has not run on hardware yet.
 
+`make -C tools/clock/test` runs host tests of the library against a model of
+the synthesizer on I2C0: both register sequences, the read-back with the bits
+a 10-pin part does not keep, a part that does not answer during its
+power-up, no lock, the lock time when reprogramming, and a slave that holds
+SDA low. The pipeline runs them too; an agent without `make` or `cc` fails
+the build.
+
+## SD card
+
+`libraries/Compact64Sd` is the supervisor's SD card (#96). The supervisor
+firmware (#48) calls it; its example `examples/sdcard` (`build.sh sdcard`)
+mounts a card and lists it over USB serial. None of it has run on hardware
+yet.
+
+- **Card:** SPI mode on SPI0 (GPIO34 to GPIO36, chip select GPIO39), 400 kHz
+  until the card is ready, then 25 MHz; SDSC, SDHC and SDXC cards, with CRC
+  checks on commands and data, a block with a bad CRC read again once
+  (`c64sd_card.h`). The driver talks through a small bus interface, so the
+  host tests run it against a card model.
+- **Card detect:** GPIO33, debounced for 50 ms (`c64sd_detect.h`). The
+  socket's drawing does not say whether the switch closes or opens with a
+  card in; the library assumes low means a card (`C64SD_DET_CARD_LEVEL`),
+  to be checked on the prototype.
+- **File system:** [FatFs](libraries/Compact64Sd/src/fatfs/README.md) R0.16
+  by ChaN, built in: FAT12, FAT16, FAT32 and exFAT, long file names in
+  UTF-8, read and write. FatFs is plain C, so the host tests run the same
+  code on RAM disks; it has a permissive BSD-style licence, and is the
+  usual choice on small systems. The Arduino-Pico core's own SdFat (MIT,
+  C++, tied to the Arduino SPI and file classes) and its FatFS library (set
+  up for the flash) are not used.
+- **Images:** `.prg`, `.d64` (35, 40 and 42 tracks, error tables), `.t64`
+  and `.tap` (header and pulse stream) in `c64img.h`, listing and reading
+  only, every offset and chain checked. `c64media.h` shows the card as
+  folders and images, and an image as files with name, type, size and load
+  address, for #97 and #99.
+- **Settings:** `/compact64.ini`, `key = value` lines; `video = PAL` or
+  `video = NTSC` (#156). No card, no file, no line or a wrong value give
+  PAL (`c64set.h`). `c64set_video_t` has the values of the clock library's
+  `c64clock_standard_t` (PAL 0, NTSC 1).
+- **Both cores:** one lock guards the card, SPI0 and FatFs
+  (`c64sd_lock.h`). Every FatFs call takes it by itself and gives up with
+  `FR_TIMEOUT` after 1 s; card start-up, `f_mount` and `f_unmount` need it
+  held. It is recursive per core and never for interrupt handlers. A
+  time-critical loop, such as the virtual drive's bus loop on core 1 (#99),
+  uses `c64sd_lock_try()` and comes back later, or leaves the card work
+  (mounting an image) to core 0. With long file names FatFs needs about
+  1.1 KB of stack per call.
+- **Not yet:** USB mass storage for a PC, writing images, `.d71`, `.d81`
+  and `.g64`, and the status indicator (#55).
+
 ## Continuous integration
 
 [`azure-pipelines.yml`](azure-pipelines.yml) builds every sketch on pushes to
 `main` and on pull requests that change `firmware/`, the 6510 emulator the
 exerciser uses (`tools/cia/third_party/chips`), the clock synthesizer's
-header generator (`tools/clock`) or the supervisor's host tests
-(`tools/supervisor`), on the self-hosted `linux-x64` agents, with
-arduino-pico 6.3.2. A change to the main board README does not start it,
-because that would run the whole firmware build for every hardware change. If
-a change to the README's clock table makes the header stale, the next
-firmware build fails instead. It:
+header generator (`tools/clock`), the supervisor's host tests
+(`tools/supervisor`) or the host tests of the key mapping (`tools/keys`), on
+the self-hosted `linux-x64` agents, with arduino-pico 6.3.2. A change to the
+main board README does not start it, because that would run the whole firmware
+build for every hardware change. If a change to the README's clock table makes
+the header stale, the next firmware build fails instead. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
-- runs the host tests of the supervisor's start-up
+- runs the host test of the supervisor's link (`make -C tools/link/test`);
+- runs the host tests of the clock synthesizer library
+  (`make -C tools/clock/test`);
+- runs the host tests of the supervisor's start-up and virtual drive
   (`make -C tools/supervisor/test`); an agent without `make` or `cc` fails
   the build;
-- runs the host test of the supervisor's link (`make -C tools/link/test`);
+- runs the host tests of the USB keyboard mapping (`make -C tools/keys/test`);
+  an agent without `make` or `cc` fails the build;
 - builds U1401 at 150 and 300 MHz, the CIA controllers (`cia1` and `cia2`) at
-  300 MHz, the exerciser at 250 MHz, the supervisor (without and with the
-  virtual drive) and the clock synthesizer
-  example (`clocksynth`, not published) at 150 MHz, each for the RP2354B board and the
-  WeAct board, with `CLEAN=1 build.sh`, and fails on any compiler warning;
-- publishes four pipeline artifacts, `u1401-firmware`, `cia-firmware`,
-  `exerciser-firmware` and `supervisor-firmware`: the `.uf2` and `.elf` files named after the board,
-  the clock and the build number (for example
-  `u1401-weact-300mhz-20261125.1.uf2`), a `BUILD_INFO.txt` with the commit,
-  and `SHA256SUMS`.
+  300 MHz, the exerciser at 250 and 300 MHz, the iCE40 loader and the
+  supervisor (without and with the virtual drive) at 150 MHz, and at 150 MHz
+  the examples of the clock synthesizer (`clocksynth`), `Compact64Keys`
+  (`keymap`) and the SD card (`sdcard`), which are not published, each for the
+  RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
+  compiler warning;
+- publishes five pipeline artifacts, `u1401-firmware`, `cia-firmware`,
+  `exerciser-firmware`, `ice40-loader-firmware` and `supervisor-firmware`: the
+  `.uf2` and `.elf` files named after the board, the clock and the build
+  number (for example `u1401-weact-300mhz-20261125.1.uf2`), a `BUILD_INFO.txt`
+  with the commit (and, for the loader, the build ID of the embedded
+  `u301.bin`), and `SHA256SUMS`.
 
 A second job, `cpld`, which also runs on changes to
 `hardware/main-board/cpld/`, builds U301's configuration file `u301.bin`
@@ -290,8 +415,22 @@ A second job, `cpld`, which also runs on changes to
 differs from the committed `timing.txt`, and publishes the tested file as
 the artifact `u301-configuration`, see
 [Configuration file](../hardware/main-board/cpld/README.md#configuration-file).
+The firmware job waits for it, downloads that artifact, checks it against
+its `SHA256SUMS` and embeds it (`U301_BIN`), so the firmware only carries a
+tested `u301.bin`, and fails when the `cpld` job fails.
 It downloads the release once per agent (about 690 MB, checked against its
 SHA-256) and keeps it in the agent's tools directory.
+
+A third job, `launcher`, builds the C64-side launcher (#97) with `ca65` and
+`ld65` from a pinned cc65 release, runs its host test
+(`firmware/launcher/test`) and publishes `launcher.prg` and the C header
+`launcher.h` for the supervisor as the artifact `launcher`, see
+[launcher/README.md](launcher/README.md#building). cc65 has no Linux
+binaries, so the job builds the two tools from the release's source archive
+(checked against its SHA-256) once per agent and keeps them in the agent's
+tools directory; this needs a C compiler and `make` on the agent. The same
+job builds and tests the bring-up ROM (#259, `firmware/bringup-rom/test`) and
+publishes its two images as the artifact `bringup-rom`.
 
 ### Setting it up in Azure DevOps
 

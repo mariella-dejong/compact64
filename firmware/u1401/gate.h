@@ -39,8 +39,11 @@ extern "C" {
 #ifndef U1401_GATE_MAX_EDGES
 #define U1401_GATE_MAX_EDGES 2600u
 #endif
-// Windows in a row: the supervisor holds ~RESET for 500 ms after POWER_ON,
-// so 50 ms costs nothing; 2 ms after ~CAS stops, the pins are inputs.
+// Windows in a row. The supervisor (#235) holds ~RESET for at least 100 ms
+// after it found the clocks good (reset_clocks_ms), so the gate is open
+// before the 6510 starts. The 500 ms after POWER_ON alone would not do: the
+// clocks may start later than that. 2 ms after ~CAS stops, the pins are
+// inputs.
 //
 // What the gate cannot see: on a power-down ~CAS keeps running while
 // CAN+5V sags, until the VIC-II stops, and for that time D0 to D7 still
