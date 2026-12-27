@@ -76,6 +76,7 @@ struct Config {
     const uint8_t *roml = nullptr, *romh = nullptr;
     // Supervisor.
     bool u301_loader = true;  // false: SV_SKIP, as the hook in main
+    int write_end_clocks = -1;  // see Machine::write_end()
     bool reset_wait = true;   // false: ~RESET released without its waits
     Faults f = {};
 };
@@ -109,6 +110,9 @@ struct Machine {
     // More of the supervisor's main loop, after sv_step().
     std::function<void()> supervisor_loop;
     std::function<void()> each_cycle;
+
+    void write_end(unsigned clocks);
+    unsigned write_end_wrong = 0;  // writes whose byte was no longer on D
 
     // Controls and the outside world.
     uint64_t keys = 0;      // the keyboard: bit 8 * column + row

@@ -303,6 +303,9 @@ static void serial_load(Config c, bool good) {
     }
     const double s = (double)m.cpu_cycles / 985249.0;
     m.run_cycles(40000);
+    if (c.write_end_clocks >= 0) {
+        printf("  %d clocks: %u writes had lost their byte on D\n", c.write_end_clocks, m.write_end_wrong);
+    }
     char message[33] = "";
     for (unsigned i = 0; i < 32; i++) {
         message[i] = (char)m.ram((uint16_t)(0x0350 + i));
@@ -567,6 +570,22 @@ static std::vector<Scenario> scenarios() {
                      Config c;
                      c.cias = CiaKind::FIRMWARE;
                      serial_load(c, true);
+                 }});
+#if HAVE_CHAR_DELAY
+    // tools/timing/budget.toml leaves at most 7 clocks (cia-write-char and
+    // ram-write-char, #314); U1401 answers after 10.
+    s.push_back({"write_end", "7 PIO clocks between ~CHAROM and the last sample of a write", [] {
+                     Config c;
+                     c.cias = CiaKind::FIRMWARE;
+                     c.write_end_clocks = 7;
+                     serial_load(c, true);
+                 }});
+#endif
+    s.push_back({"fault_write_end", "the same with 12 clocks", [] {
+                     Config c;
+                     c.cias = CiaKind::FIRMWARE;
+                     c.write_end_clocks = 12;
+                     serial_load(c, false);
                  }});
     s.push_back({"link_firmware", "the I2C link to all three controllers, while the C64 runs", [] { link_all(false, false); }});
     s.push_back({"link_ntsc", "the same on an NTSC machine: the CIA controllers know it", [] { link_all(false, true); }});

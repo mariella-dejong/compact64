@@ -104,6 +104,10 @@ state machine does so. All other scenarios run as if the loader were there.
   drive changes to a `.d64` on the card; the reset button held for 5 s clears
   RAM. They are built only if the firmware has these parts
   (`firmware/supervisor/launch.c`, and `drive_card.c` for the drive).
+- `write_end`: the end of each write gets a fixed number of PIO clocks between
+  the moment U1401 can see `~CHAROM` fall and the last sample of the byte. The
+  timing budget leaves at most 7 (#314). It is built only if `char_drive` has
+  its delay. With 12 clocks (`fault_write_end`) the load has to fail.
 - `fault_*`: one wiring fault each, such as crossed bank lines, a select with
   the wrong polarity or a missing CIA. The table in `main.cpp` names what has to
   notice each of them: tests of the ROM, the scoreboard, or both. The scenario
