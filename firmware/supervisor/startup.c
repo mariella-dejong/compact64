@@ -63,11 +63,12 @@ void sv_default_config(sv_config_t *cfg) {
         .count_window_us = 10000,
         .freq_tolerance_ppm = 5000,
         .reset_min_ms = 500,
+        .reset_clocks_ms = 100,
         .release_check_ms = 10,
         .soft_reset_ms = 500,
         .debounce_ms = 20,
         .clock_attempts = 2,
-        .cold_press_ms = 2000,
+        .cold_press_ms = 5000,
         .clear_ram_timeout_ms = 500,
         .dip_min_run_ms = 10000,
         .dip_restart_ms = 1000,
@@ -604,6 +605,7 @@ static void step_state(sv_t *sv, uint32_t now) {
                 break;
             }
         }
+        sv->t_clocks = sv_hw_now_ms();  // counting took 20 ms
         // #48, #86: U301's outputs on once +5V is good and before ~RESET is
         // released, so that the 6510 starts with RDY, CAEC and the selects.
         if (sv->u301_loaded && sv_hw_get(SV_IN_CDONE)) {
@@ -614,8 +616,12 @@ static void step_state(sv_t *sv, uint32_t now) {
 
     case SV_RESET_WAIT:
         // #88: at least the 0.5 s of the old power-on reset (U20B), for
-        // disk drives and cartridges.
-        if (now - sv->t_power < c->reset_min_ms) {
+        // disk drives and cartridges. And long enough after the clocks
+        // came: the controllers drive the bus only after 50 ms of ~CAS
+        // (U1401, #262) or PHI2 (the CIAs, #276), and the 6510 needs them
+        // from its first cycle. The clocks start only when the controllers
+        // are ready, which may take longer than reset_min_ms.
+        if (now - sv->t_power < c->reset_min_ms || now - sv->t_clocks < c->reset_clocks_ms) {
             break;
         }
         if (!sv->out[SV_OUT_PLA_ENABLE] || c->hold) {
@@ -625,6 +631,8 @@ static void step_state(sv_t *sv, uint32_t now) {
             enter(sv, SV_HELD, now);
             break;
         }
+        // A `reset` during the start-up does nothing, as the button.
+        sv->reset_request = false;
         set(sv, SV_OUT_RESET_HOLD, false);
         enter(sv, SV_RELEASE_CHECK, now);
         break;

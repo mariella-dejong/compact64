@@ -178,13 +178,23 @@ static void board_poll(void) {
 static void fill_memory(uint32_t seed) {
     c64bench_fill(seed, bus_ram, bus_color, bus_rom);
     bus_rebuild_tables();
+    bus_bank_reset();
     pattern_seed = seed;
 }
 
 static void print_stats() {
+#if BUS_BANK_SOURCE
+    Serial.printf("stats ram_write=%lu rom_read=%lu color_read=%lu color_write=%lu bank_writes=%lu "
+                  "bank_mismatch=%lu bank_fixes=%lu bank_vectors=%lu\n",
+                  (unsigned long)bus_stats.ram_write, (unsigned long)bus_stats.rom_read,
+                  (unsigned long)bus_stats.color_read, (unsigned long)bus_stats.color_write,
+                  (unsigned long)bus_stats.bank_writes, (unsigned long)bus_stats.bank_mismatch,
+                  (unsigned long)bus_stats.bank_fixes, (unsigned long)bus_stats.bank_vectors);
+#else
     Serial.printf("stats ram_write=%lu rom_read=%lu color_read=%lu color_write=%lu\n",
                   (unsigned long)bus_stats.ram_write, (unsigned long)bus_stats.rom_read,
                   (unsigned long)bus_stats.color_read, (unsigned long)bus_stats.color_write);
+#endif
 }
 
 // The board build's ROM images (bench build: the test pattern of `fill`).
@@ -261,10 +271,12 @@ static void clear_ram(void) {
 #endif
 
 static void print_info() {
-    Serial.printf("info firmware=%s sys_hz=%lu vreg=%u seed=%lu aecsettle=%lu trace_pins=%d\n",
+    static const char *const bank_source[] = {"pins", "writes", "compare"};
+    Serial.printf("info firmware=%s sys_hz=%lu vreg=%u seed=%lu aecsettle=%lu trace_pins=%d "
+                  "bank=%s\n",
                   U1401_BOARD ? "u1401-board" : "u1401-bench", (unsigned long)rp2040.f_cpu(),
                   (unsigned)vreg_get_voltage(), (unsigned long)pattern_seed, (unsigned long)bus_aec_settle,
-                  BUS_TRACE_PINS);
+                  BUS_TRACE_PINS, bank_source[BUS_BANK_SOURCE]);
 #if U1401_BOARD
     Serial.printf("info rom=%s stubs=%u %s\n", U1401_ROM_ID, (unsigned)U1401_ROM_STUB_MASK, U1401_ROM_ORIGIN);
 #endif
@@ -427,6 +439,11 @@ void loop() {
         u1401_clear_poll(&clear_request, millis(), clear_ram);
 #endif
     }
+#if BUS_BANK_SOURCE
+    if (bus_pins_ready) {
+        bus_bank_poll();  // a reset of CIA 2
+    }
+#endif
     // Fast while waiting for ~CAS, that is for the rails and the VIC-II.
     if (!BUS_TRACE_PINS && millis() - last_beat >= c64_heartbeat_half_ms(!cas_runs())) {
         last_beat = millis();

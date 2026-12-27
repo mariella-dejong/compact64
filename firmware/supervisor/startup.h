@@ -137,6 +137,7 @@ typedef struct {
     uint32_t count_window_us;         // PHI0 and PHI2 counting time
     uint32_t freq_tolerance_ppm;      // PHI0 against phi0_hz, PHI2 against PHI0
     uint32_t reset_min_ms;            // ~RESET low at least this long after POWER_ON
+    uint32_t reset_clocks_ms;         // and this long after PHI0 and PHI2 were found good
     uint32_t release_check_ms;        // ~RESET must read high within this
     uint32_t soft_reset_ms;           // soft reset pulse
     uint32_t debounce_ms;             // reset button
@@ -188,6 +189,7 @@ typedef struct {
     sv_error_t error;
     uint32_t t_state;       // entry into the state
     uint32_t t_power;       // POWER_ON high
+    uint32_t t_clocks;      // PHI0 and PHI2 found good
     uint32_t t_mark;        // per state: rails last on (SV_RAILS_DOWN), rails up since (SV_POWER_UP)
     bool entered;           // the state's entry actions are done
     bool rails_on;          // monitoring the rails
