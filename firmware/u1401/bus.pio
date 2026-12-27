@@ -67,10 +67,16 @@ cpu:
 ; ~CHAROM, for the VIC-II and the 6510: the character ROM byte for A0 to
 ; A11 (RX register 0), kept fresh, and D kept enabled, until the select
 ; rises. jmp_pin ~CHAROM.
+; The delay after the fall (#314): when AEC falls at the end of a 6510 cycle,
+; ~CHAROM can fall for the VIC-II's next fetch while PHI2 is still high. Drive
+; D only after the CIA controllers, and core 1 here, have taken their last
+; sample of a write. CHAR_DELAY clocks count in tools/timing/budget.toml
+; (u1401.char_drive_start and u1401.char_drive_delay).
 .program char_drive
+.define CHAR_DELAY 6
 .fifo txget
 .wrap_target
-    wait 0 gpio 27
+    wait 0 gpio 27 [CHAR_DELAY]
 hold:
     mov osr, rxfifo[0]
     out pins, 8
