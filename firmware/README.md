@@ -450,8 +450,8 @@ the header stale, the next firmware build fails instead. It:
   supervisor (without and with the virtual drive) at 150 MHz, and at 150 MHz
   the examples of the clock synthesizer (`clocksynth`), `Compact64Keys`
   (`keymap`), the SD card (`sdcard`) and the virtual Datasette (`datasette`),
-  which are not published, each for the RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
-  compiler warning;
+  which are not published, each for the RP2354B board and the WeAct board,
+  with `CLEAN=1 build.sh`, and fails on any compiler warning;
 - publishes five pipeline artifacts, `u1401-firmware`, `cia-firmware`,
   `exerciser-firmware`, `ice40-loader-firmware` and `supervisor-firmware`: the
   `.uf2` and `.elf` files named after the board, the clock and the build
