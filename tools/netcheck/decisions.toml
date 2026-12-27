@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Compact 64 contributors
+#
+# Decisions on the findings of netcheck.py (#226). Each entry matches
+# finding ids with a shell-style pattern (fnmatch, case-sensitive; the first
+# entry that matches wins):
+#   verdict  accepted (by design, see `see`) or problem (needs a change or a
+#            decision by the maintainer; listed in #226)
+#   why      the reason, in a sentence or two
+#   see      where the design is described
+# Back-feeding ids name the kinds of drivers ("B firmware D0"), so a new
+# kind of driver on a net, such as a pull-up to +3V3, is a new finding.
+
+# --- Back-feeding: 3-state level shifters and latches -----------------------
+
+[[decision]]
+id = "B 3-state CAEC"
+verdict = "accepted"
+why = "U305 is off while +5V is off: U301 holds its ~OE high (or R308 does while U301 is not configured), and the supervisor keeps PLA_ENABLE low until +5V is up."
+see = "hardware/main-board/README.md, PLA replacement > Power and back-feeding"
+
+[[decision]]
+id = "B 3-state RDY"
+verdict = "accepted"
+why = "As for CAEC: U305 is off while +5V is off."
+see = "hardware/main-board/README.md, PLA replacement > Power and back-feeding"
+
+[[decision]]
+id = "B 3-state ~{VIC}"
+verdict = "accepted"
+why = "As for CAEC: U305 is off while +5V is off."
+see = "hardware/main-board/README.md, PLA replacement > Power and back-feeding"
+
+[[decision]]
+id = "B 3-state ~{SID_ENABLE}"
+verdict = "accepted"
+why = "As for CAEC: U305 is off while +5V is off."
+see = "hardware/main-board/README.md, PLA replacement > Power and back-feeding"
+
+[[decision]]
+id = "B 3-state VA[0-7]"
+verdict = "accepted"
+why = "U505 and U506 are off while ~AEC is high: U301 drives it high while PLA_ENABLE is low, and R303 (4.7k to +3V3) holds it high while U301 is not configured."
+see = "hardware/main-board/README.md, VIC-II > Parts (Power) and PLA replacement > Circuit (~AEC)"
+
+[[decision]]
+id = "B 3-state+firmware VA[45]"
+verdict = "accepted"
+why = "U505 as for VA0 to VA3; U1401 GPIO30 and GPIO31 are inputs (with pull-down in reset) and only ever read VA4 and VA5."
+see = "hardware/main-board/README.md, VIC-II > Parts (Power); RAM and ROM replacement > Power and back-feeding"
+
+[[decision]]
+id = "B 3-state+firmware A[0-7]"
+verdict = "accepted"
+why = "U508 is off while AEC_~{OE} is high (U301, or R304 to +3V3 while U301 is not configured); U1401, U1501 and U1601 keep their bus pins as inputs until the rails are up."
+see = "hardware/main-board/README.md, PLA replacement > Circuit (AEC_~{OE}); RAM and ROM replacement > Power and back-feeding"
+
+# --- Back-feeding: bus pins of the controllers (firmware) --------------------
+
+[[decision]]
+id = "B firmware D[0-7]"
+verdict = "accepted"
+why = "U1401, U1501 and U1601 come out of reset with their bus pins as inputs with pull-downs, and the firmware keeps them as inputs until the rails are up."
+see = "hardware/main-board/README.md, RAM and ROM replacement > Power and back-feeding; CIA 1 and CIA 2 > Power and back-feeding"
+
+[[decision]]
+id = "B firmware A[0-9]"
+verdict = "accepted"
+why = "Address inputs of U1401 (and of the CIA controllers for A0 to A3); inputs until the rails are up."
+see = "hardware/main-board/README.md, RAM and ROM replacement > Power and back-feeding"
+
+[[decision]]
+id = "B firmware A1[0-5]"
+verdict = "accepted"
+why = "Address inputs of U1401; inputs only."
+see = "hardware/main-board/README.md, RAM and ROM replacement > Power and back-feeding"
+
+[[decision]]
+id = "B firmware COLORD[0-3]"
+verdict = "accepted"
+why = "U1401 drives the colour data only in VIC-II cycles; the firmware keeps GPIO36 to GPIO39 as inputs until the rails are up."
+see = "hardware/main-board/README.md, RAM and ROM replacement > Power and back-feeding"
+
+[[decision]]
+id = "B firmware AEC"
+verdict = "accepted"
+why = "U1401 GPIO35 is an input."
+see = "hardware/main-board/README.md, RAM and ROM replacement > Pins"
+
+[[decision]]
+id = "B firmware R\\~{W}"
+verdict = "accepted"
+why = "U1401, U1501 and U1601 only read R/~W."
+see = "hardware/main-board/README.md, RAM and ROM replacement > Power and back-feeding"
+
+[[decision]]
+id = "B firmware ~{VA1[45]}"
+verdict = "accepted"
+why = "U1601 drives ~VA14 and ~VA15 open drain (pull low or release) against R1629 and R1630; U1401 only reads them."
+see = "hardware/main-board/README.md, CIA 2 > Level shifting"
+
+[[decision]]
+id = "B firmware PHI2"
+verdict = "accepted"
+why = "The CIA controllers and the supervisor (through R215) only read PHI2."
+see = "hardware/main-board/README.md, CIA 1 > Pins; Supervisor > Pins"
+
+[[decision]]
+id = "B firmware PH2_FB"
+verdict = "accepted"
+why = "The same PHI2 line, on the 6510 side of FB205: inputs only."
+see = "hardware/main-board/README.md, CIA 1 > Pins"
+
+[[decision]]
+id = "B firmware ~{RESET}"
+verdict = "accepted"
+why = "U1501, U1601 and the supervisor (GPIO1 through R1315) only read ~RESET; the supervisor pulls it low through Q1301."
+see = "hardware/main-board/README.md, Supervisor > Soft reset"
+
+# --- Back-feeding: open-drain lines with pull-ups to +5V (firmware) ---------
+
+[[decision]]
+id = "B firmware ~{IRQ}"
+verdict = "accepted"
+why = "U1501 drives ~IRQ open drain; in reset an input with pull-down."
+see = "hardware/main-board/README.md, CIA 1 > Level shifting; Power and back-feeding"
+
+[[decision]]
+id = "B firmware ~{NMI}"
+verdict = "accepted"
+why = "U1501 GPIO27 and U1601 GPIO22 only pull ~NMI low or release it."
+see = "hardware/main-board/README.md, CIA 1 > RESTORE (Back-feeding)"
+
+[[decision]]
+id = "B firmware CIA1/[CS][NP]*"
+verdict = "accepted"
+why = "CNT and SP of CIA 1 are open drain against R1532 and R1531; the firmware never drives them high and never turns on internal pull-ups."
+see = "hardware/main-board/README.md, CIA 1 > Level shifting; Power and back-feeding"
+
+[[decision]]
+id = "B firmware CIA1_PA[67]"
+verdict = "accepted"
+why = "Open drain against R1704 and R1705 (10k to +5V), which also give the 4066 its 3.5 V high level."
+see = "hardware/main-board/README.md, CIA 1 > Level shifting"
+
+[[decision]]
+id = "B firmware ~{LP}"
+verdict = "accepted"
+why = "PB4 and the light pen input: open drain against R1519."
+see = "hardware/main-board/README.md, CIA 1 > Level shifting"
+
+[[decision]]
+id = "B firmware Net-(U1501-GPIO3[0-9])"
+verdict = "accepted"
+why = "Joystick lines: open drain against R1511 to R1520 (10k to +5V), behind R1521 to R1530."
+see = "hardware/main-board/README.md, CIA 1 > Level shifting; Power and back-feeding"
+
+[[decision]]
+id = "B firmware CASS_RD"
+verdict = "accepted"
+why = "U1501 GPIO23 (~FLAG) is an input; the supervisor's GPIO24 only pulls the line low through R1338."
+see = "hardware/main-board/README.md, Supervisor > Pins (Back-feeding)"
+
+[[decision]]
+id = "B firmware CASS_SENSE"
+verdict = "accepted"
+why = "The supervisor's GPIO25 only pulls the line low through R1339."
+see = "hardware/main-board/README.md, Supervisor > Pins (Back-feeding)"
+
+[[decision]]
+id = "B firmware CASS_[MW]*"
+verdict = "accepted"
+why = "CASS_MOTOR and CASS_WRT: supervisor inputs behind R1340 and R1341 (1k)."
+see = "hardware/main-board/README.md, Supervisor > Pins (Back-feeding)"
+
+[[decision]]
+id = "B firmware CIA2/[CS][NP]*"
+verdict = "accepted"
+why = "CNT and SP of CIA 2 are open drain against R1623 and R1624."
+see = "hardware/main-board/README.md, CIA 2 > Level shifting; Power and back-feeding"
+
+[[decision]]
+id = "B firmware P[AB][0-7]"
+verdict = "accepted"
+why = "User port lines: open drain against R1615 to R1626 (3.3k to +5V); the firmware never drives them high and never turns on internal pull-ups."
+see = "hardware/main-board/README.md, CIA 2 > Level shifting; Power and back-feeding"
+
+[[decision]]
+id = "B firmware ~{[FP]*}"
+verdict = "accepted"
+why = "~FLAG is an input and ~PC is open drain, against R1628 and R1625."
+see = "hardware/main-board/README.md, CIA 2 > Level shifting; Power and back-feeding"
+
+[[decision]]
+id = "B firmware ATN"
+verdict = "accepted"
+why = "Serial bus ATN: the supervisor (GPIO8 to GPIO10) and U1601 (GPIO35, GPIO37) only read the bus lines, through 100 Ohm; U1602 only sinks."
+see = "hardware/main-board/README.md, Supervisor > Pins (Back-feeding); CIA 2 > Serial port"
+
+[[decision]]
+id = "B firmware CLK"
+verdict = "accepted"
+why = "Serial bus CLK: the supervisor (GPIO8 to GPIO10) and U1601 (GPIO35, GPIO37) only read the bus lines, through 100 Ohm; U1602 only sinks."
+see = "hardware/main-board/README.md, Supervisor > Pins (Back-feeding); CIA 2 > Serial port"
+
+[[decision]]
+id = "B firmware DATA"
+verdict = "accepted"
+why = "Serial bus DATA: the supervisor (GPIO8 to GPIO10) and U1601 (GPIO35, GPIO37) only read the bus lines, through 100 Ohm; U1602 only sinks."
+see = "hardware/main-board/README.md, Supervisor > Pins (Back-feeding); CIA 2 > Serial port"
+
+# --- Back-feeding: supervisor inputs of the chip and rail checks ------------
+
+[[decision]]
+id = "B firmware PHI0_IN"
+verdict = "accepted"
+why = "GPIO6 reads PHI0 through R514 (1k); the firmware never drives the chip and rail check pins."
+see = "hardware/main-board/README.md, Supervisor > Chip and rail checks"
+
+[[decision]]
+id = "B firmware Net-(U504-PHI0)"
+verdict = "accepted"
+why = "The same PHI0 tap, on the VIC-II side; input only."
+see = "hardware/main-board/README.md, Supervisor > Chip and rail checks"
+
+[[decision]]
+id = "B firmware PGOOD"
+verdict = "accepted"
+why = "GPIO3 reads PGOOD through R1330 (1k); input only."
+see = "hardware/main-board/README.md, Supervisor > Chip and rail checks"
+
+[[decision]]
+id = "B firmware *_PROBE"
+verdict = "accepted"
+why = "GPIO4 and GPIO5 read the dividers from CAN+5V and +9V; inputs only."
+see = "hardware/main-board/README.md, Supervisor > Chip and rail checks"
+
+# --- Board off, a device with its own supply on the port --------------------
+
+[[decision]]
+id = "X U1601.* *"
+verdict = "problem"
+why = "User port lines straight to U1601 behind 100 Ohm, with R1615 to R1628 (3.3k) to the unpowered +5V: a user port device with its own supply and a 1k pull-up reaches 3.75 V on an unpowered RP2350 pin (limit 3.63 V), a push-pull 5 V output 4.85 V. Maintainer to decide (#226): accept and document the power-on order, or raise the 100 Ohm series resistors."
+see = "#226"
+
+[[decision]]
+id = "X U1501.1[12] *"
+verdict = "problem"
+why = "CNT1 and SP1 (user port pins 4 and 5) to U1501, as for the CIA 2 lines."
+see = "#226"
+
+[[decision]]
+id = "X * CASS_RD"
+verdict = "problem"
+why = "Serial port SRQ (pin 1) is on CASS_RD, straight to U1501 GPIO23, with R1534 (3.3k) to the unpowered +5V: a powered serial device that pulls SRQ up with 1k reaches 3.84 V. Maintainer to decide (#226)."
+see = "#226"
+
+[[decision]]
+id = "X U1301.25 *"
+verdict = "problem"
+why = "The supervisor's GPIO24 on CASS_RD through R1338 (220 Ohm): the same as CASS_RD."
+see = "#226"
