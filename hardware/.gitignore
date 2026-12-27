@@ -1,0 +1,6 @@
+# BOM and position files that KiCad exports into a project folder
+*.csv
+
+# Manufacturing files of released boards: never ignore anything here, whatever
+# the rules above and in the top folder say. Keep this rule last.
+!**/dfm/**

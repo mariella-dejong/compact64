@@ -267,7 +267,8 @@ board:
 - `ice40-test-board-all-pos.csv`: component placement (CPL) file, with
   JLCPCB's column headers
 
-`*.csv` is git-ignored, so add the BOM and CPL files with `git add -f`.
+`hardware/.gitignore` never ignores files in a `dfm` folder, so a plain
+`git add` takes all of them, including the two CSV files.
 
 ## Licence
 
