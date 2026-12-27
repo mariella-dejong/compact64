@@ -1,0 +1,6 @@
+(version 1)
+# The USB-C footprint has its outer ground pads 0.18 mm from the holes of the
+# locating pegs, as in the manufacturer's recommended layout.
+(rule "usb_c_pegs"
+	(condition "A.memberOfFootprint('J9') && B.memberOfFootprint('J9')")
+	(constraint hole_clearance (min 0.18mm)))

@@ -696,9 +696,14 @@ static void test_run_and_load(void) {
     check_row(23, 0, "LOADING ...");
     run_ms(400);
     check_row(23, 0, "NO ANSWER - F1 TRIES AGAIN");
+    press(K_L);  // not before F1
+    check_no_request(n);
+    press(K_F1);
+    n = sv.nlog;
     press(K_L);
     check_request(n, LAUNCHER_CMD_LOAD, 1);
     run_ms(5200);
+    press(K_F1);
     n = sv.nlog;
     press(K_UP);  // GAMES: a folder cannot be loaded
     press(K_L);
@@ -803,6 +808,84 @@ static void test_ntsc(void) {
     hz = PAL_HZ;
 }
 
+static bool row_has(unsigned r, const char *s) {
+    return strstr(row_text(r), s) != NULL;
+}
+
+static void late_answer(void) {  // to the last request, from sv's folder
+    sv.silent = false;
+    answer(mem[LAUNCHER_REQ_SEQ]);
+}
+
+static void test_late_answer(void) {
+    // LIST for the second page: the answer comes after the timeout.
+    start(0x04);
+    sv.silent = true;
+    press(K_RIGHT);
+    run_ms(5300);
+    const unsigned n = sv.nlog;
+    press(K_DOWN);
+    press(K_RET);
+    press(K_L);
+    check(sv.nlog == n, "no request but F1 while an answer is missing");
+    check(row_has(3, "FILE 01.PRG"), "the old page stays after the timeout");
+    make_page(20);
+    late_answer();
+    run_ms(100);
+    check(row_has(2, "FILE 20.PRG") && row_has(3, "MORE GAMES"), "a late page is shown as a whole");
+    press(K_DOWN);
+    press(K_RET);
+    request_t r = last_request();
+    check(r.cmd == LAUNCHER_CMD_OPEN && r.arg == 21, "RETURN acts on the entry it shows");
+
+    // OPEN: the supervisor is in the new folder already.
+    start(0x04);
+    sv.silent = true;
+    press(K_RET);
+    run_ms(5300);
+    sv.folder = F_GAMES;
+    sv.select = 0;
+    make_page(0);
+    late_answer();
+    run_ms(100);
+    check(row_has(0, "/GAMES") && row_has(2, "ELITE") && row_text(5)[1] == ' ', "a late folder is shown as a whole");
+
+    // F1 after the timeout gets a new answer.
+    start(0x04);
+    sv.silent = true;
+    press(K_RIGHT);
+    run_ms(5300);
+    sv.silent = false;
+    press(K_F1);
+    run_ms(100);
+    check(row_has(3, "FILE 01.PRG") && row_has(23, "ENTRIES 1-20 OF 48"), "F1 asks again after a timeout");
+    press(K_DOWN);
+    press(K_DOWN);
+    press(K_RET);
+    r = last_request();
+    check(r.cmd == LAUNCHER_CMD_RUN && r.arg == 2, "every key works again after F1");
+}
+
+static void test_start_again(void) {
+    // SYS 49152 after RUN/STOP, with whatever is left in the mailbox.
+    start(0x04);
+    press(K_STOP);
+    check(returned, "RUN/STOP returns");
+    const unsigned n = sv.nlog;
+    returned = false;
+    mem[0x01FF] = (RETURN_TRAP - 1) >> 8;
+    mem[0x01FE] = (RETURN_TRAP - 1) & 0xFF;
+    pins = M6502_SYNC;
+    M6502_SET_ADDR(pins, LAUNCHER_LOAD);
+    M6502_SET_DATA(pins, mem[LAUNCHER_LOAD]);
+    m6502_set_pc(&cpu, LAUNCHER_LOAD);
+    m6502_set_s(&cpu, 0xFD);
+    key_head = key_tail = 0;
+    run_ms(300);
+    check(sv.nlog == n + 1 && last_request().cmd == LAUNCHER_CMD_LIST, "a second start sends a new request");
+    check(row_has(0, "SD CARD /"), "a second start shows the page");
+}
+
 int main(void) {
     printf("launcher: %u bytes at $%04X\n", LAUNCHER_SIZE, LAUNCHER_LOAD);
     check(LAUNCHER_SIZE <= 4096, "at most 4 KB");
@@ -817,6 +900,8 @@ int main(void) {
     test_run_and_load();
     test_answer_comes_whole();
     test_stale_answer();
+    test_late_answer();
+    test_start_again();
     test_stop();
     test_screen_elsewhere();
     test_ntsc();
