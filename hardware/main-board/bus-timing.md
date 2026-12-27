@@ -52,17 +52,17 @@ own operating point.
 | Path | PAL 100 % | Worst | Flags | Assumptions |
 | ---- | ----: | ----: | ----- | ----------- |
 | [SID read: D valid before PHI2 falls (6581 access time)](#sid-read) | -86.9 | -146.8 | **below 0** | - |
-| [~VA14, ~VA15 after a write to $DD00: D of the next VIC-II fetch valid in time](#bank-u1401) | 4.6 | -39.7 | **below 0**, assumption | `board.bus`, `cia.bank_rise` |
+| [~VA14, ~VA15 after a write to $DD00: D of the next VIC-II fetch valid in time](#bank-u1401) | -1.7 | -46.0 | **below 0**, assumption | `board.bus`, `cia.bank_rise` |
 | [~VIC set-up to ~RAS (phase 2)](#vic-reg-cs) | -13.2 | -33.2 | **below 0**, assumption | `vic.tcs_ras` |
 | [Colour RAM write: data hold against GR/~W rising](#colour-write) | -30.2 | -30.2 | **below 0**, assumption | `u1401.grw_sample_lag` |
 | [SID read, access time counted from the PHI2 rise](#sid-read-phi2) | 32.7 | -27.3 | **below 0** | - |
 | [6510 ROM read: D held after PHI2 falls](#read-hold-rom) | -14.2 | -14.2 | **below 0**, assumption | `u1401.release` |
 | [Register address on VA0 to VA5 set-up to ~RAS (phase 2)](#vic-reg-addr) | 6.4 | -13.6 | **below 0** | - |
+| [~VA14 at U301 before the delayed ~CAS of the next VIC-II fetch](#bank-u301) | 17.6 | -5.6 | **below 0**, assumption | `cia.bank_rise` |
 | [VIC-II fetch: D held after PHI0 rises (character ROM, Tdh 40)](#vic-hold-char) | -4.2 | -4.2 | **below 0**, assumption | `u1401.release` |
 | [6510 RAM read: D held after PHI2 falls](#read-hold-ram) | -3.8 | -3.8 | **below 0**, assumption | `u1401.release` |
 | [CIA register read: D valid before PHI2 falls](#cia-read) | 57.7 | -2.3 | **below 0**, assumption | `board.bus` |
 | [6510 RAM write: data hold against U1401's last sample before PHI2 falls](#ram-write-hold) | 0.7 | 0.7 | **under 10 ns** | - |
-| [~VA14 at U301 before the delayed ~CAS of the next VIC-II fetch](#bank-u301) | 23.9 | 0.7 | **under 10 ns**, assumption | `cia.bank_rise` |
 | [VA4, VA5 column address: char ROM select settles before the delayed ~CAS (no ~CASRAM runt)](#col-glitch) | 2.6 | 2.6 | **under 10 ns**, assumption | `vic.col_after_cas` |
 | [6510 colour RAM read (core 1): D0 to D3 valid before PHI2 falls](#colour-read) | 63.6 | 3.7 | **under 10 ns**, assumption | `board.bus` |
 | [VIC-II fetch: D held after PHI0 rises (RAM, Tdh 40)](#vic-hold-ram) | 6.2 | 6.2 | **under 10 ns**, assumption | `u1401.release` |
@@ -163,9 +163,9 @@ The fetch in phase 1 of the cycle after the write already uses the new bank, as 
                                    |-----------------------------------------------------------------------|
 PHI2 falls (end of the write)        []  30.0 to 40.0
 ~VA14, ~VA15 falling edge                |  80.0 to 90.0
-~VA14, ~VA15 rising edge at 2.0 V          [===]  110.6 to 166.5
+~VA14, ~VA15 rising edge at 2.0 V          [===]  110.6 to 172.8
 ~CASRAM low                                       [==]  208.0 to 260.6
-D valid from U1401 (new bank)                                [====]  367.6 to 438.5
+D valid from U1401 (new bank)                                [=====]  367.6 to 444.8
 VIC-II latches D                                                  [==]  443.1 to 479.4
 ```
 
@@ -210,9 +210,13 @@ VIC-II latches D                                                  [==]  443.1 to
 | Path | PAL 100 % | PAL 110 % | NTSC 100 % | NTSC 110 % | Rests on | Flags |
 | ---- | ----: | ----: | ----: | ----: | -------- | ----- |
 | <a id="vic-reg-addr"></a>Register address on VA0 to VA5 set-up to ~RAS (phase 2) | 6.4 | -8.3 | 0.5 | -13.6 | datasheet, model, literature | **below 0** |
+| <a id="u508-setup"></a>Row address set-up at U508 when ~RAS falls | 33.0 | 33.0 | 33.0 | 33.0 | datasheet | - |
+| <a id="u508-hold"></a>Row address hold at U508 after ~RAS falls (hold) | 28.5 | 28.5 | 28.5 | 28.5 | datasheet | - |
 | <a id="vic-reg-cs"></a>~VIC set-up to ~RAS (phase 2) | -13.2 | -27.8 | -19.1 | -33.2 | datasheet, model, literature, assumption | **below 0**, assumption |
 
 - **vic-reg-addr:** `vic.trhl - vic.tasrin - max(cpu_addr + u505.tpd, vic.taec + u306.tpd + u301.aec_naec + u505.ten)`. On paper this rests on the 6510's worst-case tAES; the 74LS257 of the original board was slower than U505 (4.6 ns at most).
+- **u508-setup:** `vic.tasrout - u508.tsu`. U508 takes VA0 to VA7 directly and LE is ~RAS itself, so nothing else adds to the path.
+- **u508-hold:** `vic.trahout - u508.th`. The VIC-II keeps its row address 30 ns after ~RAS falls and then puts the column address on the same pins.
 - **vic-reg-cs:** `vic.trhl - vic.tcs_ras - (cpu_addr + u304.tpd + u301.dec_vic + u305.tpd)`. The data sheet gives no set-up time for the chip select; Tasrin is assumed. The original board decoded ~VIC through the PLA and a 74LS139, which took longer than U304, U301 and U305.
 
 ### Bus hand-over
@@ -253,8 +257,8 @@ VIC-II latches D                                                  [==]  443.1 to
 
 | Path | PAL 100 % | PAL 110 % | NTSC 100 % | NTSC 110 % | Rests on | Flags |
 | ---- | ----: | ----: | ----: | ----: | -------- | ----- |
-| <a id="bank-u1401"></a>~VA14, ~VA15 after a write to $DD00: D of the next VIC-II fetch valid in time | 4.6 | -23.3 | -13.5 | -39.7 | datasheet, bench, literature, assumption | **below 0**, assumption |
-| <a id="bank-u301"></a>~VA14 at U301 before the delayed ~CAS of the next VIC-II fetch | 23.9 | 7.0 | 17.1 | 0.7 | datasheet, model, bench, literature, assumption | **under 10 ns**, assumption |
+| <a id="bank-u1401"></a>~VA14, ~VA15 after a write to $DD00: D of the next VIC-II fetch valid in time | -1.7 | -29.6 | -19.8 | -46.0 | datasheet, bench, literature, assumption | **below 0**, assumption |
+| <a id="bank-u301"></a>~VA14 at U301 before the delayed ~CAS of the next VIC-II fetch | 17.6 | 0.7 | 10.8 | -5.6 | datasheet, model, bench, literature, assumption | **below 0**, assumption |
 
 - **bank-u1401:** `vic.tpl - vic.tds - (cpu.phi2_lag + cia.bank_out + cia.bank_rise + u1401.bank_to_d + board.bus)`. Counted from the PHI0 fall; PHI2 falls cpu.phi2_lag later. Rising edge through the 1.5k pull-ups (#214) with 40 to 100 pF. On the bench the bank deadline was 160 ns after PHI2 fell at 100 % and 140 ns at 110 %; on the board the VIC-II takes D 50 ns later in the cycle than the bench checked it, which gives a little back.
 - **bank-u301:** `vic.cas_fall + u303.tpd + u301.cas_casram - (cpu.phi2_lag + cia.bank_out + cia.bank_rise + u306.tpd + u301.va14_casram)`. Counted from the PHI0 fall; PHI2 falls cpu.phi2_lag later.
@@ -333,6 +337,7 @@ brackets link to the tables above.
 | `vic.taec` | 18.0 | 30.0 |  | datasheet | [mos6567](#sources) | PHI0 edge to AEC (Taec) |
 | `vic.tba` | 0.0 | 300.0 | yes | datasheet | [mos6567](#sources) | PHI0 edge to BA (Tba) |
 | `vic.tasrout` | 35.0 | 35.0 |  | datasheet | [mos6567](#sources) | VIC-II address out, set-up to ~RAS low (Tasrout, minimum) |
+| `vic.trahout` | 30.0 | 45.0 |  | datasheet | [mos6567](#sources) | VIC-II row address out, hold after ~RAS low (Trahout) |
 | `vic.tasrin` | 25.0 | 25.0 |  | datasheet | [mos6567](#sources) | register address in, set-up to ~RAS low (Tasrin, minimum) |
 | `vic.tcs_ras` | 25.0 | 25.0 |  | assumption | [mos6567](#sources) | ~VIC (CS) set-up to ~RAS low; the data sheet gives none, Tasrin assumed |
 | `vic.col_after_cas` | -20.0 | 0.0 |  | assumption | [mos6567](#sources) | column address (A12, A13 on VA4, VA5) valid after ~CAS low; 6567 Tasc >= 0, 856x not published, the bench uses +10 (t_col) |
@@ -392,7 +397,7 @@ brackets link to the tables above.
 | `cia.read_drive` | 267.0 | 300.0 |  | firmware | [ciapio](#sources) | PHI2 rise to D driven in a read, if the register image is ready: 80 to 90 PIO clocks at 300 MHz (2 to 3 in the synchroniser, mov pindirs 77 clocks after the wait sees PHI2 high plus 3 for each byte the shift loop skips, 0 to 3, and 1 until the pins change) |
 | `cia.fall_sample_lag` | 0.0 | 3.4 |  | firmware | [ciapio](#sources) | last sample of D after PHI2 falls at the controller (one PIO clock) |
 | `cia.bank_out` | 50.0 | 50.0 |  | bench | [handoff](#sources) | PHI2 falls to ~VA14, ~VA15 set by cia_bank.pio (falling edges) |
-| `cia.bank_rise` | 30.6 | 76.5 |  | assumption | [handoff](#sources) | released bank line to 2.0 V: 0.51 x 1.5k x 40 to 100 pF (capacitance estimated) |
+| `cia.bank_rise` | 30.6 | 82.8 |  | assumption | [handoff](#sources) | released bank line to 2.0 V: 0.51 x 1.5k x 40 pF, up to 0.55 x 1.515k x 100 pF with +5V at 4.75 V (tools/edges; capacitance estimated) |
 | `sid.tacc` | 350.0 | 350.0 |  | datasheet | [mos6581](#sources) | SID read access time (6581; assumed for the 8580) |
 | `board.bus` | 20.0 | 25.0 |  | assumption | [benchreadme](#sources) | allowance for the real bus (load, U1402) that the bench does not have |
 
