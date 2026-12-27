@@ -13,11 +13,71 @@
 
 #include "engine.h"
 #include "gen.h"
+#include "hardware/pio.h"
 #include "u301.h"
 #include "hardware/sync.h"
 #include "hardware/vreg.h"
 
 C64BUS_CORE_VOLTAGE()
+
+// The console of a board under test whose USB port is not free (CIA 1
+// with the USB host, #228): a UART on GPIO42 (from the DUT) and GPIO43 (to
+// it), on PIO2, in CIA mode only (in U1401 mode GPIO42 and GPIO43 are the
+// release check's sense inputs). Started by the first `dut` command.
+#define DUT_CON_RX 42
+#define DUT_CON_TX 43
+static SerialPIO dut_con(DUT_CON_TX, DUT_CON_RX, 512);
+static bool dut_con_on = false;
+
+static void dut_con_end() {
+    if (dut_con_on) {
+        dut_con.end();
+        gpio_init(DUT_CON_RX);
+        gpio_init(DUT_CON_TX);
+        dut_con_on = false;
+    }
+}
+
+// dut LINE: sends LINE to the DUT's console and prints what it answers,
+// until it has been quiet for 20 ms (1 s for the first character).
+static void dut_relay(const char *line) {
+    if (!ex_engine_cia()) {
+        Serial.println("error dut: CIA mode only");
+        return;
+    }
+    if (!dut_con_on) {
+        pio_set_gpio_base(pio2, 16);  // so that SerialPIO takes PIO2, which the engine leaves free
+        dut_con.begin(115200);
+        dut_con_on = true;
+        // The DUT may have seen a stray character when the pin became an
+        // output: end that line first, and drop its answer below.
+        dut_con.print('\n');
+        for (uint32_t t0 = millis(), t = t0; millis() - t < 30u && millis() - t0 < 500u;) {
+            if (dut_con.available()) {
+                (void)dut_con.read();
+                t = millis();
+            }
+        }
+    }
+    while (dut_con.available()) {
+        (void)dut_con.read();
+    }
+    dut_con.print(line);
+    dut_con.print('\n');
+    bool any = false;
+    for (uint32_t t = millis();;) {
+        if (dut_con.available()) {
+            Serial.write((uint8_t)dut_con.read());
+            any = true;
+            t = millis();
+        } else if (millis() - t >= (any ? 20u : 1000u)) {
+            break;
+        }
+    }
+    if (!any) {
+        Serial.println("error no answer from the DUT");
+    }
+}
 
 static uint32_t next_seed = 1;
 static uint32_t pattern_seed = 1;
@@ -285,6 +345,10 @@ static void pulse(uint32_t gpio, uint32_t timeout_ms) {
 }
 
 static void handle_command(char *line) {
+    if (!strncmp(line, "dut ", 4) && !u301_on) {
+        dut_relay(line + 4);
+        return;
+    }
     char *argv[8] = {};
     int argc = 0;
     for (char *t = strtok(line, " \t"); t && argc < 8; t = strtok(nullptr, " \t")) {
@@ -318,6 +382,9 @@ static void handle_command(char *line) {
                            !strcmp(cmd, "dut") || !strcmp(cmd, "i2c"))) {
         Serial.println("error not in mode u301");
     } else if (!strcmp(cmd, "mode") && argc == 2 && (!strcmp(argv[1], "cia") || !strcmp(argv[1], "u1401"))) {
+        if (strcmp(argv[1], "cia")) {
+            dut_con_end();
+        }
         if (u301_on) {
             u301_hw_leave();
             ex_engine_attach(!strcmp(argv[1], "cia"));
@@ -370,8 +437,8 @@ static void handle_command(char *line) {
     } else {
         Serial.println("error commands: info get set <name> <value> pal ntsc fill [seed] "
                        "run [batches] [seed] trace [cycles] [step] [phase] [seed] cal <out> <in> <from> <to> [reps] "
-                       "mark on|off mode u1401|cia|u301 pulse <gpio> [ms] pull <hex> u301 ... "
-                       "(trace and cal: u1401 only; pulse and pull: cia only; u301: u301 only)");
+                       "mark on|off mode u1401|cia|u301 pulse <gpio> [ms] pull <hex> dut <line> u301 ... "
+                       "(trace and cal: u1401 only; pulse, pull and dut: cia only; u301: u301 only)");
     }
 }
 

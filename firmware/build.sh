@@ -9,16 +9,19 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, u1401-board, exerciser, cia1, cia2, clocksynth,
-# keymap, ice40-loader, sdcard, supervisor or supervisor-drive (the supervisor
-# with the virtual drive, #99).
+# <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost,
+# clocksynth, keymap, ice40-loader, sdcard, supervisor or supervisor-drive
+# (the supervisor with the virtual drive, #99).
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
 # U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
-# or U1601 (#182). clocksynth builds the example of the Compact64Clock
-# library, which programs the clock synthesizer (#156). keymap builds the
-# example of the USB keyboard mapping library Compact64Keys (#12).
+# or U1601 (#182). cia1-usbhost builds CIA 1 with the USB host for the
+# keyboard (#228); it has no USB serial, so its upload needs the board in
+# its bootloader (the `bootsel` command, bench/README.md). clocksynth
+# builds the example of the Compact64Clock library, which programs the clock
+# synthesizer (#156). keymap builds the example of the USB keyboard mapping
+# library Compact64Keys (#12).
 # ice40-loader is the bench sketch that loads U301's configuration into an
 # iCE40 (#86); it embeds u301.bin, which u301_image.py takes from U301_BIN or
 # builds with the OSS CAD Suite (OSS_CAD_SUITE), see README.md.
@@ -109,6 +112,14 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Clock/examples/clocksynth
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    cia1-usbhost)
+        # CIA 1 with TinyUSB's host stack on its USB port, for the keyboard
+        # (#228); its console is a UART (cia/usb_host.h).
+        sketch=$here/cia
+        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
+        unit=1
+        flags="-DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1"
+        ;;
     ice40-loader)
         # Bench loader for U301's iCE40 (#86), with u301.bin embedded.
         sketch=$here/bench/ice40-loader
@@ -126,7 +137,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|clocksynth|keymap|ice40-loader|sdcard|supervisor|supervisor-drive [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|supervisor|supervisor-drive [port]" >&2
         exit 2
         ;;
 esac
