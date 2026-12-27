@@ -36,7 +36,7 @@ struct Firmware {
 };
 
 // U1401 with the bring-up ROM, the same with BUS_BANK_SOURCE=1, and with
-// programs/memmap.s and programs/serial.s in place of the KERNAL.
-extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_map, fw_u1401_serial, fw_cia1, fw_cia2;
+// programs/memmap.s, programs/serial.s (twice) and programs/os.s in place of the KERNAL.
+extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_cia1, fw_cia2;
 
 #endif

@@ -60,4 +60,15 @@ extern const DriveBoard fw_drive = {
         image_seq = image_seq + 1;
     },
     [] { return (unsigned)iec.stats.frame_errors + (unsigned)iec.stats.aborts; },
+#if __has_include("drive_card.h")
+    [] {
+        rp::cur = &chip;
+        drive_poll();
+        rp::cur = nullptr;
+    },
+    [](int (*fn)(const char *, bool, const void **)) { drive_set_mounter((drive_mounter_t)fn); },
+#else
+    nullptr,
+    nullptr,
+#endif
 };

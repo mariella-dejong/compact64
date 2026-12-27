@@ -20,7 +20,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,13 +27,14 @@
 #include "c64link.h"
 #include "images.h"
 #include "machine.h"
+#include "scenarios.h"
 
 static int checks, failures;
-static bool verbose, full_faults;
+bool verbose;
+static bool full_faults;
 static const char *picture_folder;
 
-static void check(bool ok, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void check(bool ok, const char *fmt, ...) {
+void check(bool ok, const char *fmt, ...) {
     checks++;
     if (!ok) {
         failures++;
@@ -47,7 +47,7 @@ static void check(bool ok, const char *fmt, ...) {
     }
 }
 
-static void save_picture(const Machine &m, const char *name) {
+void save_picture(const Machine &m, const char *name) {
     if (picture_folder) {
         m.vic.save_ppm((std::string(picture_folder) + "/" + name + ".ppm").c_str());
     }
@@ -91,7 +91,7 @@ static std::string failed_tests(const Machine &m) {
     return s;
 }
 
-static void print_coverage(const Machine &m) {
+void print_coverage(const Machine &m) {
     printf("  6510 reads:");
     for (int i = 0; i < (int)From::COUNT; i++) {
         if (m.sb.reads_from[i]) {
@@ -113,7 +113,7 @@ static void print_coverage(const Machine &m) {
     }
 }
 
-static void check_scoreboard(const Machine &m) {
+void check_scoreboard(const Machine &m) {
     check(m.sb.bad() == 0, "scoreboard: %llu wrong reads, %llu wrong VIC-II fetches, %llu wrong colours, %llu times two drivers\n%s",
           (unsigned long long)m.sb.bad_reads, (unsigned long long)m.sb.bad_fetches, (unsigned long long)m.sb.bad_colours,
           (unsigned long long)m.sb.contention, m.sb.first.c_str());
@@ -533,11 +533,6 @@ static void unseen_aec_high() {
 
 // ---- Running them ------------------------------------------------------------------------
 
-struct Scenario {
-    std::string name, what;
-    std::function<void()> run;
-};
-
 static std::vector<Scenario> scenarios() {
     std::vector<Scenario> s;
     s.push_back({"startup", "the supervisor's start-up, in order", startup_order});
@@ -581,6 +576,9 @@ static std::vector<Scenario> scenarios() {
                      c.f.serial_swap = true;
                      serial_load(c, false);
                  }});
+#if HAVE_MEDIA
+    media_scenarios(s);
+#endif
     s.push_back({"fault_va14_high_u301", "~VA14 stuck high at U301, with the memory map program", fault_va14});
     for (const FaultCase &f : faults) {
         s.push_back({std::string("fault_") + f.name, f.what, [&f] { fault_case(f); }});

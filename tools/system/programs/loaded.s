@@ -10,7 +10,17 @@
 RESULT = $0344                  ; $5A: every byte is right
 
 .segment "LOADADDR"
+.ifdef BASIC
+        .word stub
+
+.segment "STUB"                 ; 10 SYS2061
+stub:   .word @next, 10
+        .byte $9E, "2061", 0
+@next:  .word 0
+        .assert * = 2061, error
+.else
         .word start
+.endif
 
 .segment "CODE"
 start:  ldx #$00
@@ -31,7 +41,9 @@ start:  ldx #$00
         cmp ($FB),y
         bne @bad
         iny
+        cpy #<TABLE_LEN
         bne @byte
+        ldy #$00
         inc $FC
         lda $FD
         clc
@@ -49,10 +61,16 @@ start:  ldx #$00
 
 text:   .byte "LOADED AND RUNNING", 0  ; the bring-up character set has ASCII codes
 
+.ifdef SHORT                     ; for the tape, which takes minutes to simulate
+TABLE_PAGES = 1
+TABLE_LEN = 64
+.else
 TABLE_PAGES = 3
+TABLE_LEN = 256
+.endif
 table:
         .repeat TABLE_PAGES, p
-        .repeat 256, i
+        .repeat TABLE_LEN, i
         .byte <(i ^ (p * 37))
         .endrepeat
         .endrepeat

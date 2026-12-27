@@ -27,8 +27,10 @@ the parts agree on **what** happens in each phase: who drives the bus, which
 byte, which address bit is on which pin, in which order things start.
 
 It does **not** show **when**. A firmware loop that is too slow by 10 ns works
-here. Nanoseconds are the subject of the [timing budget](../timing) and the
-bench tests, and analogue behaviour needs the board.
+here. U1401's core 0 copies a loaded program into RAM in one moment here, so
+the simulation cannot show what the copy does to core 1's timing. Nanoseconds
+are the subject of the [timing budget](../timing) and the bench tests, and
+analogue behaviour needs the board.
 
 One thing had to be taken from the budget. At the end of the 6510's half of
 the cycle, `~CAS` rises and AEC and PHI2 fall within some 25 ns. U301 and the
@@ -54,6 +56,8 @@ schematic.
 | Supervisor | **Real source**: the state machine `startup.c`. Its hardware functions (`sv_hw.h`) are played by the simulation: the clock synthesizer always answers, and the load of U301 always works |
 | Virtual drive | **Real source**, in the scenarios `serial_*`: core 1 of the supervisor, `drive.cpp`, `iec.c`, `dos.c` and `d64.c`. The disk is an image in memory, made by `programs/make_d64.py` |
 | I2C link to the supervisor | **Real source** in the controllers (`Compact64Link`), in the scenarios with their firmware. The I2C blocks are models that pass whole bytes, without bits or arbitration. The supervisor's side is a test of ours, until `controllers.c` is there |
+| Programs from the SD card | **Real source**, in the scenarios `media_*`: the supervisor's `launch.c`, `launch_card.c`, `u1401_load.c`, `tape.c`, `drive_card.c` and `controllers.c`, the SD card driver and FatFs, `Compact64Link` and `Compact64Load` in the controllers, `c64tape.c`, and the launcher that runs on the C64. `media.c` does what `loop()` in `supervisor.ino` does. The SD card, the I2C blocks (byte by byte, no bits) and the state machine of the tape output are models. `c64tape_rp2350.c`, which feeds that state machine by DMA, is not in here |
+| KERNAL and BASIC for these | A stand-in of our own (`programs/os.s`): READY., the keyboard, `RUN`, `SYS`, `LOAD` from tape, and three KERNAL entries. It shows that the parts work together, not that they work with the real KERNAL |
 | Bring-up ROM | **Real source**, built by its own `build.py` |
 | RP2350B | Model (`rp2350/`): GPIOs, the PIO instructions these programs use, DMA, SIO, FIFOs, and two cores. The firmware is compiled for the host, so no Arm code runs. `rp2350/sdk.h` stands in for the Pico SDK. Something that is not modelled ends the simulation with an error |
 | 6510 | Model: `m6502.h` of the bus exerciser, with the port at `$00` and `$01` added |
@@ -94,6 +98,12 @@ state machine does so. All other scenarios run as if the loader were there.
   controllers who they are, and writes and reads a register, while the 6510 and
   the VIC-II use their buses. `link_ntsc` does the same on an NTSC machine.
   Both check that the CIA controllers were told the video standard.
+- `media_*`: a `.prg` on the SD card goes over the I2C link into RAM and
+  starts; the launcher is called with the reset button, shows folders and
+  starts a program; a `.tap` plays into CIA 1's FLAG; `CD:` on the virtual
+  drive changes to a `.d64` on the card; the reset button held for 5 s clears
+  RAM. They are built only if the firmware has these parts
+  (`firmware/supervisor/launch.c`, and `drive_card.c` for the drive).
 - `fault_*`: one wiring fault each, such as crossed bank lines, a select with
   the wrong polarity or a missing CIA. The table in `main.cpp` names what has to
   notice each of them: tests of the ROM, the scoreboard, or both. The scenario
