@@ -63,6 +63,7 @@ static struct {
 
 static struct {
     uint32_t nch, ch[3], div_8_8, frames, pre, trig, tchan, level, pin, timeout_ms;
+    bool timed_out;  // no trigger within timeout_ms
     uint32_t out_first, out_frames, trigger_frame;  // frames; out_first is absolute
     bool triggered, overflow;
     uint32_t errors;
@@ -357,19 +358,21 @@ static void __no_inline_not_in_flash_func(run_rec)(void) {
     rec.triggered = rec.trig == TRIG_NONE;
     rec.trigger_frame = 0;
     rec.errors = 0;
-    bool timed_out = false;
+    rec.timed_out = false;
 
+    // timeout_ms is the wait for the trigger. After it the recording ends by
+    // itself, as the ADC runs on.
     const uint32_t irq = save_and_disable_interrupts();
     const uint32_t t0 = timer_hw->timerawl;
     adc_run(true);
     for (;;) {
         while (adc_fifo_is_empty()) {
-            if (timer_hw->timerawl - t0 >= timeout_us) {
-                timed_out = true;
+            if (!rec.triggered && timer_hw->timerawl - t0 >= timeout_us) {
+                rec.timed_out = true;
                 break;
             }
         }
-        if (timed_out) {
+        if (rec.timed_out) {
             break;
         }
         uint16_t v = (uint16_t)adc_hw->fifo;
@@ -414,7 +417,6 @@ static void __no_inline_not_in_flash_func(run_rec)(void) {
     if (!rec.triggered) {
         rec.trigger_frame = frame;  // none: every index is negative
     }
-    (void)timed_out;
 }
 
 void setup1() {
@@ -618,8 +620,8 @@ static void cmd_rec(void) {
     char a[24], b[24];
     put_milli(a, rate_milli);
     put_milli(b, rate_milli / rec.nch);
-    say("rec ch=%s rate_hz=%s frame_hz=%s frames=%lu triggered=%d overflow=%d errors=%lu\n", chs, a, b,
-                  (unsigned long)rec.out_frames, rec.triggered, rec.overflow, (unsigned long)rec.errors);
+    say("rec ch=%s rate_hz=%s frame_hz=%s frames=%lu triggered=%d timeout=%d overflow=%d errors=%lu\n", chs, a, b,
+                  (unsigned long)rec.out_frames, rec.triggered, rec.timed_out, rec.overflow, (unsigned long)rec.errors);
     const uint16_t *ring = (const uint16_t *)buf;
     const uint32_t size = rec.frames * rec.nch;
     for (uint32_t f = 0; f < rec.out_frames; f += every) {

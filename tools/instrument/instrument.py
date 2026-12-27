@@ -275,7 +275,11 @@ def command_timeout_s(line):
         samples = int(kv.get("samples", 80 * 1024 * (32 // width)))
         t += int(kv.get("timeout_ms", 1000)) / 1000 + samples * int(kv.get("div", 1)) / 150e6
     elif word == "rec":
-        t += int(kv.get("timeout_ms", 10000)) / 1000
+        # The buffer holds 160 K conversions; the recording comes on top of
+        # the wait for the trigger.
+        nch = len(kv.get("ch", "5,6,7").split(","))
+        conversions = int(kv["frames"]) * nch if "frames" in kv else 160 * 1024
+        t += int(kv.get("timeout_ms", 10000)) / 1000 + conversions / int(kv.get("rate", 500000))
     return t
 
 
@@ -443,6 +447,8 @@ def do_rec(port, a, out=print):
              for k, ch in enumerate(channels)}
     out(f"{len(frames)} frames at {frame_hz:.1f} Hz per channel, triggered={header['triggered']} "
         f"overflow={header['overflow']} errors={header['errors']}")
+    if header.get("timeout") == "1":
+        out(f"warning: no trigger within {a.timeout_ms} ms; these are the last frames before that")
     for ch in channels:
         v = volts[ch]
         if not v:
