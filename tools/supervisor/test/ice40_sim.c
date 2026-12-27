@@ -6,8 +6,8 @@
 // configuration port, for u301_test.c. The full check of the loader's
 // sequence and timing is tools/ice40/test; this model only answers as an
 // iCE40 does: it takes the image after the reset and the dummy clocks, and
-// raises CDONE about 100 clocks after SPI_SS rose if the image was the
-// expected one.
+// raises CDONE about 100 clocks after the end of the image if the image was
+// the expected one. The end of the image is its byte count, as in the iCE40.
 
 #include "ice40_sim.h"
 
@@ -58,24 +58,26 @@ static void update(void) {
     if (ice40.state == ICE40_DUMMY && ice40.ss_now && !ss) {
         ice40.state = ICE40_IMAGE;
     }
-    if (ice40.state == ICE40_IMAGE && !ice40.ss_now && ss) {
-        ice40.state = ICE40_AFTER;
-        ice40.after = 0;
-    }
     ice40.creset = creset;
     ice40.ss_now = ss;
 }
 
 static void take(const uint8_t *data, size_t len) {
     sim_ns += (uint64_t)len * 8u * 1000000000u / hz;
+    size_t i = 0;
     if (ice40.state == ICE40_IMAGE) {
-        for (size_t i = 0; i < len; i++, ice40.received++) {
-            if (ice40.received >= ice40.expect_len || data[i] != ice40.expect[ice40.received]) {
+        for (; i < len && ice40.received < ice40.expect_len; i++, ice40.received++) {
+            if (data[i] != ice40.expect[ice40.received]) {
                 ice40.match = false;
             }
         }
-    } else if (ice40.state == ICE40_AFTER) {
-        ice40.after += (unsigned)len * 8u;
+        if (ice40.received == ice40.expect_len) {
+            ice40.state = ICE40_AFTER;
+            ice40.after = 0;
+        }
+    }
+    if (ice40.state == ICE40_AFTER) {
+        ice40.after += (unsigned)(len - i) * 8u;
         if (ice40.after >= 100 && ice40.match && ice40.received == ice40.expect_len && ice40.attempts_to_fail == 0) {
             if (!ice40.cdone) {
                 ice40.loads++;
