@@ -41,7 +41,7 @@ Nothing of this has run on a board yet.
 | `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
 | `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the version check (#53) and the ROM image check (#52) | all passed | 41 to 43 after 2 s; 44 to 46; 51 to 53 |
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
-| `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON` | 500 ms | |
+| `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON`, and at least 100 ms after `PHI0` and `PHI2` were found good | both | |
 | `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
 | `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is only logged | | rails: 12, 13, 14 |
 | `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61, 62 |
@@ -87,12 +87,13 @@ They are in `sv_default_config()` in `startup.c`.
 | Count window | 10 ms per clock | about 9850 edges at PAL, enough for 0.5 % |
 | Frequency tolerance | 0.5 % | PAL and NTSC are 3.8 % apart; the crystals are within 0.01 % |
 | `~RESET` after `POWER_ON` | at least 500 ms | the old power-on pulse of U20B (#88), for disk drives and cartridges |
+| `~RESET` after the clocks | at least 100 ms | the controllers drive the bus only after 50 ms of `~CAS` or `PHI2` (#262, #276), and the 6510 needs them from its first cycle. It counts when the controllers take more than about 400 ms to become ready |
 | `~RESET` release check | 10 ms | R201 (1k) pulls the line up in microseconds |
 | Soft reset pulse | 500 ms | the same as the power-on reset, so that every device on the line sees a full reset |
 | Button debounce | 20 ms | the level must be stable this long |
 | Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
 | Watchdog | 500 ms | more than the longest step of the main loop, one attempt at programming the clock synthesizer (about 210 ms) |
-| Cold reset | button held 2 s | long enough not to happen by accident, short enough to wait for |
+| Cold reset | button held 5 s | long enough not to happen by accident; a release after 2 to 5 s is kept free for the launcher (#97) |
 | RAM clearing | at most 500 ms | U1401 clears 64 KB in well under a frame; after that the reset goes on as a soft reset |
 | Restart after a power dip | 1 s after the fault, only after 10 s of running, at most 3 times | see [Power loss](#power-loss-111) |
 | ACT after activity | 100 ms | a single byte stays visible |
@@ -104,7 +105,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Start-up checks running | blinks at 2 Hz | off | on while the clock synthesizer is programmed, U301 is loaded and the controllers are asked |
 | Running | on | off | activity |
 | Soft reset | on | off | activity |
-| Cold reset (button held 2 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
+| Cold reset (button held 5 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
 | Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | activity |
 | Start refused or switched off | off | error code | activity |
 | Firmware crashed (fault handler) | off | steady on | off |
@@ -223,7 +224,7 @@ loop runs from flash.
   - **While running:** a press that is stable for 20 ms starts a soft
     reset at once. `~RESET` stays low while the button is held, and at
     least 500 ms.
-  - **Held for 2 s:** the reset becomes a cold reset. RDY blinks fast to
+  - **Held for 5 s:** the reset becomes a cold reset. RDY blinks fast to
     show it, and U1401 clears the RAM while `~RESET` is still low.
   - **From a fault:** a press starts a new attempt.
   - **During the start-up and in `held`:** it does nothing.
@@ -417,9 +418,10 @@ host reads again. `status` shows the number of dropped lines
 Issue #99, level 1: the supervisor acts as a disk drive on the serial bus
 with the plain KERNAL protocol, as SD2IEC does. No fast loaders yet. It is
 built only with `SV_DRIVE=1`: `firmware/build.sh supervisor-drive`. The
-default build, `supervisor`, leaves it out until it has run on the bench.
-Nothing of it has run on a board yet; the host test runs it against a
-model of the C64.
+default build, `supervisor`, leaves it out until it has run with a real C64
+or on the Compact 64 board. It has run on a WeAct board on the bench, with a
+second board playing the C64 (results in #239); the host test runs it
+against a model of the C64.
 
 ### What it does
 
@@ -436,7 +438,8 @@ model of the C64.
   makes the directory listing as a BASIC program, as a 1541 does. LOAD of a
   file by name with the 1541's patterns (`*` for the rest of the name, `?`
   for one character, an optional `0:` and `,P`, `,S`, `,U` for the type);
-  LOAD"*" loads the file loaded last, or the first file. Files opened on
+  LOAD"*" loads the file loaded last, or the first PRG file; LOAD":*" and
+  LOAD"0:*" always load the first PRG file. Files opened on
   channels 2 to 14 can be read with GET# and INPUT#.
 - **Command channel 15:** the status message, read once, then
   `00, OK,00,00`. At power-on and after a reset of the drive:
@@ -525,7 +528,8 @@ running as well.
 ### Image source
 
 `d64.h` defines the image as a `vd_image_t` with a `read_sector` function
-(and, for later, `write_sector`). Until the SD card code is there, the
+(and, for later, `write_sector`). Until the drive mounts images from the SD
+card (with `libraries/Compact64Sd`, #96, which it does not use yet), the
 drive starts with a demo disk made on the fly: `COMPACT 64 DEMO` with one
 program, `HELLO` (`10 PRINT"HELLO FROM COMPACT 64"`).
 

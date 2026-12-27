@@ -247,6 +247,8 @@ static void open_file(dos_t *dos, uint8_t sa, char *name) {
         write = true;
         name++;
     }
+    // Only a '*' at the very start, without ':' or "0:", means the last file.
+    const bool bare = name[0] == '*';
     char *colon = strchr(name, ':');
     if (colon) {
         name = colon + 1;
@@ -284,8 +286,16 @@ static void open_file(dos_t *dos, uint8_t sa, char *name) {
         dos_set_status(dos, DOS_WRITE_PROTECT);  // read-only for now
         return;
     }
-    // LOAD"*": the file loaded last, or the first file.
-    const char *pattern = (!strcmp(name, "*") && dos->last_file[0]) ? dos->last_file : name;
+    // LOAD"*": the file loaded last, else (as for ":*" and "0:*") the first
+    // PRG on the disk, as LOAD without a type only takes a PRG there.
+    const char *pattern = name;
+    if (!strcmp(name, "*")) {
+        if (bare && dos->last_file[0]) {
+            pattern = dos->last_file;
+        } else if (sa == 0 && type == D64_DEL) {
+            type = D64_PRG;
+        }
+    }
     d64_entry_t e;
     const int r = d64_find(dos->img, pattern, type, &e);
     if (r <= 0) {

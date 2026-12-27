@@ -52,14 +52,14 @@ const ex_param_ref_t ex_param_refs[] = {
     P(half_ns), P(t_cas), P(t_addr), P(t_vaddr), P(t_dv), P(t_setup),
     P(t_cas_rise), P(d_casram), P(t_col), P(t_pla), P(t_dhold),
     P(t_pre_start), P(t_pre_end), P(t_rel_drive), P(t_rel_sample),
-    P(sample_mode), P(sample_off), P(speed), P(cycles), P(bank), P(bank_switch), P(bank_at),
+    P(sample_mode), P(sample_off), P(speed), P(cycles), P(bank), P(bank_switch), P(bank_at), P(bank_writes),
     W(v_refresh, K_V_REFRESH), W(v_ram, K_V_RAM), W(v_char, K_V_CHAR),
     W(ram_r, K_C_RAM_R), W(ram_w, K_C_RAM_W), W(basic, K_C_BASIC), W(kernal, K_C_KERNAL),
     W(char, K_C_CHAR), W(col_r, K_C_COL_R), W(col_w, K_C_COL_W), W(idle, K_C_IDLE),
     W(release, K_C_RELEASE), W(readback, K_C_READBACK), W(cacc, K_B_CACC),
     P(cia_w_idle), P(cia_w_read), P(cia_w_write), P(cia_ports), P(cia_settle), P(cia_tod), P(cia_flag),
     P(cia_serial), P(cia_cnt), P(cia_model), P(cia_cpu), P(cia_cpu_pct), P(cia_rdy), P(cia_poll), P(cia_poll_serial), P(cia_poll_min), P(cia_unit),
-    P(cia_keys_lo), P(cia_keys_hi), P(cia_pins), P(cia_pin_at), P(cia_pin_setup), P(cia_drive), P(cia_bus_ns),
+    P(cia_keys_lo), P(cia_keys_hi), P(cia_pins), P(cia_pin_at), P(cia_pin_setup), P(cia_drive), P(cia_bus_ns), P(cia_cs_at), P(cia_cs_off),
 };
 const unsigned ex_param_count = sizeof(ex_param_refs) / sizeof(ex_param_refs[0]);
 
@@ -90,6 +90,7 @@ void ex_params_default_pal(void) {
     ex_params.bank = 4;
     ex_params.bank_switch = 0;
     ex_params.bank_at = 100;
+    ex_params.bank_writes = 0;
     const int32_t w[K_COUNT] = {
         [K_V_REFRESH] = 1, [K_V_RAM] = 6, [K_V_CHAR] = 2,
         [K_C_RAM_R] = 4, [K_C_RAM_W] = 3, [K_C_BASIC] = 1, [K_C_KERNAL] = 2, [K_C_CHAR] = 1,
@@ -120,6 +121,12 @@ void ex_params_default_pal(void) {
     ex_params.cia_pin_setup = 300;
     ex_params.cia_drive = 0;
     ex_params.cia_bus_ns = 1000;
+    // The board's worst case (hardware/main-board/bus-timing.md, #247): the
+    // 6510's address 95 ns after PHI2 rises, ~CS 114 ns after it through
+    // U304 and U301, and ~CS high again when AEC falls, up to 14 ns before
+    // PHI2 falls.
+    ex_params.cia_cs_at = 114;
+    ex_params.cia_cs_off = -14;
 }
 
 // NTSC (8562, 1.023 MHz).
@@ -134,8 +141,15 @@ static uint8_t model_ram[C64_RAM_SIZE];
 static uint8_t model_color[C64_COLOR_SIZE];
 static uint32_t model_seed = 1;
 
+// bank_writes: CIA 2's PRA and DDRA as the exerciser's writes left them.
+// `fill` (bench.py gives it to both) starts them as after a reset, as the
+// DUT does.
+static uint8_t ex_pra, ex_ddra;
+
 void ex_model_fill(uint32_t seed) {
     model_seed = seed;
+    ex_pra = 0;
+    ex_ddra = 0;
     for (uint32_t a = 0; a < C64_RAM_SIZE; a++) {
         model_ram[a] = c64bench_byte(seed, C64BENCH_REGION_RAM, a);
     }
@@ -380,6 +394,9 @@ void sample(uint32_t t, const rec_t *r) {
 float ks, kd;  // ticks per ns: cycle times (scaled), chip delays
 static uint32_t bank;
 static uint32_t bank_rng;  // bank_switch: its own, so that the traffic stays the same
+// bank_writes: the write of a K_C_IO_W half.
+static uint32_t io_addr;
+static uint8_t io_data;
 
 static uint32_t sample_tick(uint32_t end, uint32_t fall) {
     return p->sample_mode ? DL(fall, p->sample_off) : SC(end, -p->t_setup);
@@ -491,6 +508,14 @@ static void gen_cpu_half(uint32_t s, uint32_t e, int kind, uint32_t cycle) {
     switch (kind) {
     case K_C_RAM_W:
         addr = rnd() & 0xFFFFu;
+        if (p->bank_writes && (rnd() & 7u) == 0) {
+            // CIA 2's port A address, but in RAM (~CASRAM): no bank switch.
+            addr = 0xDD00u | (rnd() & 0xF2u);
+        }
+        rw = false;
+        break;
+    case K_C_IO_W:
+        addr = io_addr;
         rw = false;
         break;
     case K_C_BASIC:
@@ -528,7 +553,7 @@ static void gen_cpu_half(uint32_t s, uint32_t e, int kind, uint32_t cycle) {
 
     uint8_t data = 0;
     if (!rw) {
-        data = (uint8_t)rnd();
+        data = kind == K_C_IO_W ? io_data : (uint8_t)rnd();
         uint32_t start = ta;
         if ((int32_t)(start - (d_end + 4)) < 0) {
             start = d_end + 4;
@@ -619,6 +644,9 @@ static void gen_cpu_half(uint32_t s, uint32_t e, int kind, uint32_t cycle) {
 
 static uint64_t idle_pins(void) {
     uint64_t v = M_SELECTS | M_RW | M_GRW | M_A | M_AEC | M_CAS;
+    if (p->bank_writes == 2) {
+        return v;  // ~VA14 and ~VA15 stay low
+    }
     if (!(bank & 1u)) {
         v |= M_VA14N;
     }
@@ -697,6 +725,34 @@ static int pick(const int *kinds, unsigned n) {
     return kinds[n - 1];
 }
 
+// CIA 2's PA0 and PA1: an input reads high through the pull-up.
+static uint32_t port_a_pins(uint32_t pra, uint32_t ddra) {
+    return (pra | ~ddra) & 3u;
+}
+
+// bank_writes: a write to CIA 2's port A that makes its pins show `nb`
+// (PA0 and PA1 at the level 3 - nb), into io_addr and io_data. False if
+// one write cannot do it from the registers as they are.
+static bool bank_write(uint32_t nb, uint32_t h) {
+    const uint32_t pa = 3u - nb, low = ~pa & 3u;  // the lines that must be low
+    const bool by_pra = (low & ex_ddra) == low;   // outputs already
+    const bool by_ddra = (low & ex_pra) == 0;     // PRA already low there
+    if (!by_pra && !by_ddra) {
+        return false;
+    }
+    const bool ddra = by_ddra && (!by_pra || (h & 1u));
+    io_addr = 0xDD00u | (h & 0xF0u) | (ddra ? 2u : 0u);
+    if (ddra) {
+        // Outputs where low, the others inputs or (if PRA is high there) outputs.
+        io_data = (uint8_t)(((h >> 8) & 0xFCu) | low | ((h >> 16) & pa & ex_pra));
+        ex_ddra = io_data;
+    } else {
+        io_data = (uint8_t)(((h >> 8) & 0xFCu) | pa);
+        ex_pra = io_data;
+    }
+    return true;
+}
+
 static const int vic_kinds[] = {K_V_REFRESH, K_V_RAM, K_V_CHAR};
 static const int cpu_kinds[] = {K_C_RAM_R, K_C_RAM_W, K_C_BASIC, K_C_KERNAL, K_C_CHAR, K_C_COL_R,
                                 K_C_COL_W, K_C_IDLE, K_C_RELEASE, K_C_READBACK, K_B_CACC};
@@ -706,12 +762,19 @@ static uint32_t build_batch(uint32_t seed, ex_lists_t *l, uint64_t *first) {
     rng = c64bench_hash32(seed) | 1u;
     bank = p->bank >= 0 && p->bank < 4 ? (uint32_t)p->bank : (rnd() & 3u);
     bank_rng = c64bench_hash32(seed ^ 0x42414E4Bu) | 1u;
+    // bank_writes: CIA 2's pins start as the last batch's writes left them,
+    // and the first two cycles switch to the batch's bank.
+    const uint32_t target = bank;
+    if (p->bank_writes) {
+        bank = 3u - port_a_pins(ex_pra, ex_ddra);
+    }
     *first = idle_pins();
     lists_begin(seed, *first);
 
     const uint32_t t0 = DL(0, 2000);
     w_high(t0, M_MARK);
     const float half = (float)p->half_ns * ks;
+    int32_t pending = -1;  // bank_writes: the bank of the next cycle, after this cycle's write
     uint32_t c = 0;
     for (; c < (uint32_t)p->cycles; c++) {
         if (full || l_w0.n + 64 > l_w0.cap || l_w1.n + 32 > l_w1.cap || l_d.n + 32 > l_d.cap ||
@@ -721,9 +784,42 @@ static uint32_t build_batch(uint32_t seed, ex_lists_t *l, uint64_t *first) {
         const uint32_t s0 = t0 + (uint32_t)lroundf((float)(2 * c) * half);
         const uint32_t s1 = t0 + (uint32_t)lroundf((float)(2 * c + 1) * half);
         const uint32_t s2 = t0 + (uint32_t)lroundf((float)(2 * c + 2) * half);
-        const int kv = pick(vic_kinds, sizeof(vic_kinds) / sizeof(vic_kinds[0]));
-        const int kc = pick(cpu_kinds, sizeof(cpu_kinds) / sizeof(cpu_kinds[0]));
-        if (p->bank_switch > 0 && c > 0) {
+        int kv = pick(vic_kinds, sizeof(vic_kinds) / sizeof(vic_kinds[0]));
+        int kc = pick(cpu_kinds, sizeof(cpu_kinds) / sizeof(cpu_kinds[0]));
+        if (p->bank_writes) {
+            // The DUT learns the bank from writes. The first two cycles set
+            // DDRA, then PRA for the batch's bank (no VIC-II reads before);
+            // after that each switch is a write in the cycle before.
+            bank_rng = c64bench_hash32(bank_rng);
+            if (pending >= 0) {
+                bank = (uint32_t)pending;
+                pending = -1;
+                if (p->bank_writes == 1) {
+                    w_set(DL(s0, p->bank_at), M_VA14N | M_VA15N,
+                          ((bank & 1u) ? 0 : M_VA14N) | ((bank & 2u) ? 0 : M_VA15N));
+                }
+            }
+            const uint32_t h = c64bench_hash32(bank_rng ^ 0x494F5752u);
+            if (c < 2) {
+                kv = K_V_REFRESH;
+                kc = K_C_IO_W;
+                io_addr = 0xDD00u | (h & 0xF0u) | (c == 0 ? 2u : 0u);
+                io_data = (uint8_t)(((h >> 8) & 0xFCu) | (c == 0 ? 3u : 3u - target));
+                if (c == 0) {
+                    ex_ddra = io_data;
+                } else {
+                    ex_pra = io_data;
+                }
+                pending = (int32_t)(3u - port_a_pins(ex_pra, ex_ddra));
+            } else if ((int32_t)(bank_rng % 100u) < p->bank_switch && kc != K_B_CACC &&
+                       c + 1 < (uint32_t)p->cycles) {
+                const uint32_t nb = (bank + 1u + (bank_rng >> 8) % 3u) & 3u;
+                if (bank_write(nb, h)) {
+                    kc = K_C_IO_W;
+                    pending = (int32_t)nb;
+                }
+            }
+        } else if (p->bank_switch > 0 && c > 0) {
             // A bank switch, as CIA 2 makes it after a write in the cycle
             // before: ~VA14 and ~VA15 change bank_at ns after PHI2 falls,
             // and this cycle's VIC-II reads are from the new bank.
@@ -747,6 +843,9 @@ static uint32_t build_batch(uint32_t seed, ex_lists_t *l, uint64_t *first) {
             }
         }
         q_flush(s1);  // no later half places an edge before s1
+    }
+    if (pending >= 0) {
+        bank = (uint32_t)pending;  // the idle pins show it (ex_go_idle())
     }
     uint32_t t_end = t0 + (uint32_t)lroundf((float)(2 * c) * half) + DL(0, 300);
     if (qn && (int32_t)(q[qn - 1].tick + 4u - t_end) > 0) {
@@ -806,6 +905,7 @@ void ex_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *st) {
     uint64_t first;
     ex_run_result_t res;
     for (uint32_t b = 0; b < batches; b++) {
+        const uint8_t pra = ex_pra, ddra = ex_ddra;  // bank_writes: CIA 2 as the DUT saw it
         const uint32_t cycles = build_batch(seed + b, &l, &first);
         st->moved += moved;
         if (max_move > st->max_move) {
@@ -815,6 +915,8 @@ void ex_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *st) {
             st->overflow++;
         }
         if (full) {
+            ex_pra = pra;
+            ex_ddra = ddra;
             continue;  // lists are incomplete; the model may now differ from the DUT
         }
         ex_run(&l, first, &res);
