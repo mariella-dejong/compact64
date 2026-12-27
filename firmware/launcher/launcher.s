@@ -85,8 +85,15 @@ start:  tsx
         sta     first+1
         sta     total
         sta     total+1
-        lda     RSP_SEQ         ; never mistake an old answer for a new one
-        sta     seq
+        ; The first number is this plus one. It must differ from RSP_SEQ, or
+        ; an old answer would pass for the new one, and from REQ_SEQ, or the
+        ; supervisor would see no change (a start with SYS after QUIT).
+        ldx     RSP_SEQ
+        inx
+        cpx     REQ_SEQ
+        beq     @seq            ; start from REQ_SEQ: one past it
+        dex
+@seq:   stx     seq
         jsr     draw_help
         ; Where the supervisor was: the page with its selection.
         lda     #$FF
@@ -98,9 +105,24 @@ start:  tsx
 
 ; ---- Keys ------------------------------------------------------------------------
 
-loop:   jsr     GETIN
+loop:   lda     waiting
+        beq     @key
+        ; The last request timed out. Its answer may still come, and the page
+        ; in the mailbox may change at any time until then, so nothing is
+        ; read from it: only F1 and RUN/STOP work.
+        lda     RSP_SEQ
+        cmp     seq
+        bne     @key
+        jsr     show_answer
+@key:   jsr     GETIN
         beq     loop
-        ldx     #KEYS-1
+        ldx     waiting
+        beq     @any
+        cmp     #K_F1
+        beq     @any
+        cmp     #K_STOP
+        bne     loop
+@any:   ldx     #KEYS-1
 @find:  cmp     keys,x
         beq     @found
         dex
@@ -286,6 +308,8 @@ request:
         inc     seq
         lda     seq
         sta     REQ_SEQ
+        lda     #1
+        sta     waiting
         ldx     #<msg_wait
         ldy     #>msg_wait
         lda     last_cmd
@@ -323,6 +347,11 @@ request:
         ldy     #>msg_late
         jmp     status_text
 @answer:
+        ; fall through
+; Shows the answer in the mailbox, whose RSP_SEQ is that of the last request.
+show_answer:
+        lda     #0
+        sta     waiting
         lda     RSP_STATUS
         beq     @ok
         ; An error: the page stays as it is, the text goes on the status line.
@@ -758,6 +787,7 @@ msg_help:    .byte "RETURN RUN  L LOAD  ", $5F, " BACK  STOP END", 0 ; 36 column
 saved_sp: .res  1
 seq:      .res  1
 last_cmd: .res  1
+waiting:  .res  1               ; not 0: the last request has no answer yet
 want:     .res  1               ; cursor after a LIST answer; $FF: the selection
 cursor:   .res  1
 count:    .res  1

@@ -519,9 +519,18 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c, bool in
     w_set(s1, CM_PHI2, CM_PHI2);
     w_set(s2, CM_PHI2, 0);
 
-    // ~CS and the address: released shortly after the previous cycle,
-    // then set for this one.
+    // ~CS and the address. cia_cs_at < 0 (as before #247): ~CS released
+    // shortly after the previous cycle, the address t_addr into phase 1
+    // and ~CS t_pla later. Else as on the board: in phase 1 the VIC-II has
+    // the bus, so A0 to A3 carry its address (random here) and R/~W is
+    // high; the 6510 drives them once AEC is high, t_pla before ~CS falls
+    // cia_cs_at ns after PHI2 rises, and ~CS rises again cia_cs_off ns
+    // after PHI2 falls, when AEC falls.
+    const bool board_cs = p->cia_cs_at >= 0;
     w_set(DL(s0, 10), CM_CS, CM_CS);
+    if (board_cs) {
+        w_set(DL(s0, 30), CM_A | CM_RW, ((uint64_t)(c64bench_hash32(c ^ 0x56494341u) & 0xFu) << CIA_GPIO_A0) | CM_RW);
+    }
     int acc;
     unsigned reg;
     uint8_t wvalue = 0;
@@ -543,10 +552,13 @@ static void gen_cycle(uint32_t s0, uint32_t s1, uint32_t s2, uint32_t c, bool in
     if (serial_driven && reg == CIA_CRA) {
         wvalue &= (uint8_t)~0x40u;  // the CIA must not drive CNT and SP
     }
-    const uint32_t t_a = SC(s0, p->t_addr);
+    const uint32_t t_a = board_cs ? DL(s1, p->cia_cs_at - p->t_pla) : SC(s0, p->t_addr);
     w_set(t_a, CM_A | CM_RW, ((uint64_t)reg << CIA_GPIO_A0) | (rw ? CM_RW : 0));
     if (acc != A_IDLE) {
         w_set(DL(t_a, p->t_pla), CM_CS, 0);
+        if (board_cs) {
+            w_set(DL(s2, p->cia_cs_off), CM_CS, CM_CS);
+        }
     }
 
     rec_t r = {.check = CK_CIA_IRQ, .addr = (uint16_t)reg, .cycle = c};

@@ -302,16 +302,13 @@ because the 856x has no published AC table.
 
 Findings, at PAL and 100 % unless stated:
 
-- **CIA controllers (firmware):** U1501 and U1601 take one sample of
-  `~CS`, A0 to A3 and `R/~W` when `PHI2` rises. On the board `~CIA1` and
-  `~CIA2` can only fall after `AEC` rises and the 6510 drives its address,
-  so that sample always sees `~CS` high: 15 to 107 ns too early. The bench
-  drives `~CS` in phase 1 and could not show this. The 6526 times a read
-  from the later of `PHI2` rising and `~CS` falling, so the firmware has to
-  wait for `~CS` while `PHI2` is high (#247). The register read leaves 58
-  ns (40 ns at NTSC), and 2 ns too few at NTSC and 110 %: the read driver
-  takes 3 PIO clocks longer for each byte it skips in its FIFO entry, up to
-  300 ns from the rise to D.
+- **CIA controllers (firmware):** on the board `~CIA1` and `~CIA2` can
+  only fall after `AEC` rises and the 6510 drives its address, up to 114 ns
+  after `PHI2` rises. U1501 and U1601 take their one sample of `~CS`, A0 to
+  A3 and `R/~W` 133 ns after the rise (#247), which leaves 19 ns at every
+  speed. The register read leaves 58 ns (40 ns at NTSC), and 2 ns too few
+  at NTSC and 110 %: the read driver takes 3 PIO clocks longer for each
+  byte it skips in its FIFO entry, up to 300 ns from the rise to D.
 - **VIC-II bank switch:** with the 1.5k pull-ups (#214) and 40 pF a
   released `~VA14` or `~VA15` leaves 50 ns, with 100 pF only 5 ns, and less
   than nothing at 110 %. U1401 could take the bank from the write to
@@ -1808,8 +1805,12 @@ for the XC9572XL's output enable and JTAG pull-ups; they are free now.
   | 46 | `SPI_SI` (`PLA_SDI`) | GPIO47 (SPI1 TX) | Configuration data into U301 |
   | 45 | `SPI_SO` (`PLA_SDO`) | GPIO44 (SPI1 RX) | Not used for configuration; free for the design after it |
 
-  - The HX1K's configuration is about 32 KB, so loading takes about 12 ms
-    at 25 MHz, including the 800 us wait after `CRESET_B` rises.
+  - The HX1K's configuration is 32,220 bytes, so loading takes about 15 ms
+    at 18.75 MHz (the loader's default), including the 1200 us wait after
+    `CRESET_B` rises (FPGA-TN-02001; the data sheet gives 800 us for the
+    HX1K).
+  - The supervisor has to keep driving `PLA_RESET` high while U301 runs:
+    R307 resets U301 as soon as GPIO20 lets go.
   - R307 pulls `CRESET_B` down, so U301 stays unconfigured while the
     supervisor is in reset or has no firmware. R307 is below the 8.2 kOhm
     that RP2350 erratum E9 calls for.
@@ -1983,8 +1984,9 @@ U301 uses the symbol `compact64:ICE40HX1K-VQ100` (#221).
   is built in the firmware pipeline with the open-source iCE40 tools (Yosys, nextpnr, IceStorm), so
   nobody needs vendor tools to build the board.
 - **Supervisor (#86):** loads the configuration over SPI after every
-  power-up of `+3V3` and checks `CDONE`. The iCE40 has no USERCODE; how the
-  supervisor identifies the loaded design is part of #86.
+  power-up of `+3V3` and checks `CDONE`, with the `Compact64Ice40` library
+  (`firmware/README.md`, Loading U301). The iCE40 has no USERCODE; the
+  firmware carries the SHA-256 of the `u301.bin` it embeds as its build ID.
 
 Datasheets:
 [iCE40 LP/HX family (FPGA-DS-02029)](https://www.latticesemi.com/view_document?document_id=49312),
@@ -2161,7 +2163,10 @@ the C64 chips are not.
 - In reset, all bus pins of U1401 are inputs with the internal pull-down on,
   so they do not feed the unpowered chips.
 - Once it runs, the firmware must keep all bus pins as inputs until the
-  rails are up, and turn the pull-downs off then (see below).
+  rails are up. The board build (#258, firmware/README.md) does so: it drives
+  D0 to D7 and `COLORD0` to `COLORD3` only while `~CAS` runs. It turns the
+  pull-downs off at start (RP2350 erratum E9); an input without a pull-down
+  cannot feed the unpowered chips either.
 - U1402's inputs tolerate signals from unpowered chips; its outputs only go
   to U1401.
 

@@ -32,8 +32,8 @@
 //     takes the lock with c64sd_lock_try() ("not yet" when that fails),
 //     closes its files, unmounts and detaches the disk, and lets go. While
 //     the PC has the card, the disk is detached and every FatFs call
-//     returns FR_NOT_READY at once, so the PC side needs no lock of this
-//     kind.
+//     fails at once (FR_NOT_ENABLED with a path, FR_INVALID_OBJECT on an
+//     open file), so the PC side needs no lock of this kind.
 #ifndef C64SD_LOCK_H
 #define C64SD_LOCK_H
 
