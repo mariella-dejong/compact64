@@ -877,7 +877,7 @@ In U1401 mode:
 
 [`ice40-loader/`](ice40-loader) loads U301's configuration (`u301.bin`) into
 an iCE40HX1K over slave SPI from a WeAct RP2350B board, with the
-`Compact64Ice40` library that the supervisor will use (#86), and reports
+`Compact64Ice40` library that the supervisor uses (#86), and reports
 `CDONE` and the timing. It is for the iCE40 test board (#271, next section),
 which has U301's chip and the same configuration pins. Not tried on hardware
 yet: the test board has not been made.
