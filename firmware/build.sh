@@ -37,6 +37,9 @@
 # the RP2350's rating; the Arduino core offers overclocks up to 300), and of
 # the exerciser (default 250; 300 for the U301 mode's timing).
 #
+# LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
+# (#229), for comparisons.
+#
 # TRACE_PINS=1 builds U1401 with the trace pins (BUS_TRACE_PINS in
 # u1401/bus.h): GPIO44 and GPIO45 show where the bus loop is.
 #
@@ -71,6 +74,9 @@ case ${1:-} in
         # U1401 runs at the RP2350's rated 150 MHz (README, Timing).
         sketch=$here/u1401
         fqbn=$board,freq=${FREQ:-150}
+        if [ "${LINK:-1}" != 1 ]; then
+            flags="-DU1401_LINK=0"
+        fi
         ;;
     u1401-board)
         # The board build (#258): ROM images from U1401_BASIC, U1401_KERNAL
@@ -118,7 +124,7 @@ case ${1:-} in
         sketch=$here/cia
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
         unit=1
-        flags="-DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1"
+        flags="-DCIA_USB_HOST=1"
         ;;
     ice40-loader)
         # Bench loader for U301's iCE40 (#86), with u301.bin embedded.
@@ -143,6 +149,9 @@ case ${1:-} in
 esac
 
 out=$here/build/${BOARD:-rp2354b}/$1
+if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
+    out=$out-nolink
+fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
     out=$out-${FREQ}mhz
 fi
@@ -152,6 +161,16 @@ fi
 extra=()
 if [ -n "${unit:-}" ]; then
     flags="$flags -DCIA_UNIT=$unit"
+    # The supervisor's I2C link (#229), served by the port pin watcher's
+    # hooks; LINK=0 builds the controller without it, for comparisons.
+    if [ "${LINK:-1}" = 1 ]; then
+        flags="$flags -DCIA_LINK=1 -DCIA_WATCH_HOOK=1"
+    else
+        out=$out-nolink
+        if [ "$1" = cia1-usbhost ]; then
+            flags="$flags -DCIA_WATCH_HOOK=1"
+        fi
+    fi
 fi
 # u1401_rom_image.h (the board build's ROM images as a C array) goes into
 # the output folder, not into the repository.
@@ -203,6 +222,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Bus" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
+    --library "$here/libraries/Compact64Link" \
     --library "$here/libraries/Compact64Ice40" \
     --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64Keys" \
