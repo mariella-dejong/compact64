@@ -150,6 +150,13 @@ kind = "datasheet"
 source = "mos6567"
 desc = "VIC-II address out, set-up to ~RAS low (Tasrout, minimum)"
 
+[param."vic.trahout"]
+min = 30
+max = 45
+kind = "datasheet"
+source = "mos6567"
+desc = "VIC-II row address out, hold after ~RAS low (Trahout)"
+
 [param."vic.tasrin"]
 value = 25
 kind = "datasheet"
@@ -565,10 +572,10 @@ desc = "PHI2 falls to ~VA14, ~VA15 set by cia_bank.pio (falling edges)"
 
 [param."cia.bank_rise"]
 min = 30.6
-max = 76.5
+max = 82.8
 kind = "assumption"
 source = "handoff"
-desc = "released bank line to 2.0 V: 0.51 x 1.5k x 40 to 100 pF (capacitance estimated)"
+desc = "released bank line to 2.0 V: 0.51 x 1.5k x 40 pF, up to 0.55 x 1.515k x 100 pF with +5V at 4.75 V (tools/edges; capacitance estimated)"
 measure = "#158: rising edge of ~VA14 and ~VA15 at U1401 and U306 after a bank switch."
 
 # Other chips and allowances
@@ -688,6 +695,21 @@ group = "VIC-II registers"
 name = "Register address on VA0 to VA5 set-up to ~RAS (phase 2)"
 slack = "vic.trhl - vic.tasrin - max(cpu_addr + u505.tpd, vic.taec + u306.tpd + u301.aec_naec + u505.ten)"
 note = "On paper this rests on the 6510's worst-case tAES; the 74LS257 of the original board was slower than U505 (4.6 ns at most)."
+
+[[path]]
+id = "u508-setup"
+group = "VIC-II registers"
+name = "Row address set-up at U508 when ~RAS falls"
+slack = "vic.tasrout - u508.tsu"
+note = "U508 takes VA0 to VA7 directly and LE is ~RAS itself, so nothing else adds to the path."
+
+[[path]]
+id = "u508-hold"
+kind = "hold"
+group = "VIC-II registers"
+name = "Row address hold at U508 after ~RAS falls"
+slack = "vic.trahout - u508.th"
+note = "The VIC-II keeps its row address 30 ns after ~RAS falls and then puts the column address on the same pins."
 
 [[path]]
 id = "vic-reg-cs"

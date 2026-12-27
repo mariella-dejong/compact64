@@ -2727,7 +2727,7 @@ or `$DD02`, as on the original board:
   #184), so about 90 ns are left for a rising edge.
 - **Rising edge:** a released line reaches 2.0 V, the input high level of
   U1401 and of the level shifter U306, after 0.51 × R × C: about 30 ns with 1.5k and an
-  estimated 40 pF, and under 80 ns even with 100 pF. With 4.7k it took
+  estimated 40 pF, and at most 83 ns with 100 pF. See `tools/edges`. With 4.7k it took
   about 95 ns with 40 pF.
 - **Current:** a line held low sinks 3.3 mA (3.5 mA at 5.25 V), within the
   RP2350's default drive strength of 4 mA, for which it guarantees at most
