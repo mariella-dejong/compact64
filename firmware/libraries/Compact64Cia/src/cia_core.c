@@ -41,6 +41,7 @@ void CIA_FN(cia_core_init)(cia_core_t *k, const cia_t *cia) {
 // the ICR bit set.
 uint32_t CIA_FN(cia_core_tod_write)(cia_t *cia, unsigned reg, uint8_t value) {
     cia->icr = 0;
+    cia->tod_next_ok = false;
     cia_write(cia, reg, value);
     return cia->icr;
 }
@@ -50,9 +51,10 @@ static inline __attribute__((always_inline)) uint32_t bcd_next(uint32_t v) {
     return (v & 0xFu) == 9u ? v + 7u : v + 1u;
 }
 
-// The tenths move: as cia_tod_tick(), but on one word, as the bus loop has
-// little time even for the carries.
-uint32_t CIA_FN(cia_core_tod_edge)(cia_t *cia) {
+// What the next tick makes of TOD: as cia_tod_tick(), but on one word. The bus
+// loop has little time even for the carries, so it calls this in a pass with
+// time to spare, after a reset, a tick or a write to TOD or the alarm.
+void CIA_FN(cia_core_tod_prepare)(cia_t *cia) {
     uint32_t tod, alarm;  // tenths in bits 0 to 7, hours in bits 24 to 31
     memcpy(&tod, cia->tod, sizeof(tod));
     memcpy(&alarm, cia->alarm, sizeof(alarm));
@@ -73,9 +75,18 @@ uint32_t CIA_FN(cia_core_tod_edge)(cia_t *cia) {
             }
         }
     }
-    memcpy(cia->tod, &tod, sizeof(tod));
+    cia->tod_next = tod;
+    cia->tod_next_match = tod == alarm;
+    cia->tod_next_ok = true;
+}
+
+// The tenths move, without that preparation.
+uint32_t CIA_FN(cia_core_tod_edge)(cia_t *cia) {
+    cia_core_tod_prepare(cia);
+    memcpy(cia->tod, &cia->tod_next, sizeof(cia->tod));
     cia->tod_div = 0;
+    cia->tod_next_ok = false;
     const bool before = cia->tod_match;
-    cia->tod_match = tod == alarm;
+    cia->tod_match = cia->tod_next_match;
     return cia->tod_match && !before ? CIA_INT_ALARM : 0;
 }
