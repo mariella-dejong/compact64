@@ -29,9 +29,11 @@ fp-info-cache
 *.dsn
 *.ses
 
-# Exported BOM files
+# Exported BOM files (CSV files: see hardware/.gitignore)
 *.xml
-*.csv
+
+# Results of the bench scripts (--csv), written to the top folder
+/*.csv
 
 # Archived Backups (KiCad 6.0)
 **/*-backups/*.zip
