@@ -94,6 +94,9 @@ void Machine::service() {
         next_step = ns + 1000000u;
         in_step = true;
         sv_step(&sv);
+        if (supervisor_loop) {
+            supervisor_loop();
+        }
         in_step = false;
     }
     const uint64_t us = ns / 1000u;
@@ -652,6 +655,9 @@ void Machine::cycle() {
     if (cfg.drive) {
         run_drive();
     }
+    if (each_cycle) {
+        each_cycle();
+    }
     cycles++;
     ns_part += cycle_ns;
     const uint64_t whole = (uint64_t)ns_part;
@@ -837,6 +843,11 @@ void Machine::cia_clock_all() {
         if (n == 0) {
             c->pa_pins = (uint8_t)(cia_pa_out(c) & ~joy2);
             c->pb_pins = cia_pb_out(c);
+            for (unsigned col = 0; keys && col < 8; col++) {
+                if (!((c->pa_pins >> col) & 1u)) {
+                    c->pb_pins &= (uint8_t)~(keys >> (8 * col));
+                }
+            }
         } else {
             c->pa_pins = (uint8_t)((cia_pa_out(c) & 0x3Fu) | (serial_clk ? 0x40 : 0) | (serial_data ? 0x80 : 0));
             c->pb_pins = cia_pb_out(c);
