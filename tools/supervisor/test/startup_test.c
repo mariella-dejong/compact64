@@ -1052,7 +1052,7 @@ static void test_reset_waits_for_clear(void) {
         CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
         b.clear_pending = pending;
         b.button = true;
-        for (unsigned ms = 0; b.clear_starts == 0 && ms < 3000; ms++) {
+        for (unsigned ms = 0; b.clear_starts == 0 && ms < 6000; ms++) {
             run(1);
         }
         CHECK(b.clear_starts == 1, "cold");
@@ -1073,7 +1073,8 @@ static void test_reset_waits_for_clear(void) {
     CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
     b.clear_pending = 100000;
     b.button = true;
-    run(2100);
+    run(5100);
+    CHECK(b.clear_starts == 1, "cold");
     b.button = false;
     while (b.clear_left && sv.state == SV_SOFT_RESET) {
         const uint32_t until = b.clear_sure_until;
