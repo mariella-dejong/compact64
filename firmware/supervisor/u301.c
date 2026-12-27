@@ -10,7 +10,8 @@
 
 // SPI_SCK and SPI_SDI become plain outputs, high as the SPI block left
 // them; then SPI1 is switched off. The design does not use the
-// configuration pins (u301.pcf), so U301 does not drive them.
+// configuration pins (u301.pcf), so U301 does not drive them. SPI_SO is not
+// read after the load, so the loader's pull-down on it comes off.
 static void release_spi(const ice40_config_t *cfg) {
     const uint8_t pins[] = {cfg->sck, cfg->sdi};
     for (unsigned i = 0; i < sizeof(pins); i++) {
@@ -19,6 +20,9 @@ static void release_spi(const ice40_config_t *cfg) {
         gpio_set_dir(pins[i], true);
     }
     spi_deinit(cfg->spi);
+    if (cfg->sdo != ICE40_NO_GPIO) {
+        gpio_disable_pulls(cfg->sdo);
+    }
 }
 
 sv_result_t sv_u301_load(sv_u301_t *u, const ice40_config_t *cfg, const uint8_t *image, size_t len) {
