@@ -1,0 +1,115 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- SPDX-FileCopyrightText: 2026 Compact 64 contributors -->
+
+# Simulation of the whole computer
+
+The bench tests and the host tests look at one controller at a time. This
+simulation (#306) puts them together on one bus, on the host: a 6510 runs the
+bring-up ROM (#259) from reset, and every byte it reads or writes goes through
+U301's logic and U1401's firmware, as on the main board.
+
+```bash
+make -C tools/system                              # build it, run all scenarios
+make -C tools/system RUN='-v bringup_pal'         # one of them, with the log and the screen
+make -C tools/system RUN='-p /tmp map_*'          # some, with a picture of each (.ppm)
+make -C tools/system RUN='-f fault_*'             # each fault to the end of the ROM
+```
+
+It needs x86-64 Linux, `g++` with C++20, GNU binutils, Python 3, cc65 (folder
+in `CC65`, or on the `PATH`) and Verilator (from the OSS CAD Suite in
+`OSS_CAD_SUITE`, or on the `PATH`). `JOBS` scenarios run at the same time.
+
+## What it shows, and what it does not
+
+It is a functional simulation in steps of half a bus cycle. After each change
+of a level the simulation waits until every part has settled. So it shows that
+the parts agree on **what** happens in each phase: who drives the bus, which
+byte, which address bit is on which pin, in which order things start.
+
+It does **not** show **when**. A firmware loop that is too slow by 10 ns works
+here. Nanoseconds are the subject of the [timing budget](../timing) and the
+bench tests, and analogue behaviour needs the board.
+
+One thing had to be taken from the budget. At the end of the 6510's half of
+the cycle, `~CAS` rises and AEC and PHI2 fall within some 25 ns. U301 and the
+multiplexers follow each edge, but the controllers do not react faster than
+that, so the simulation lets them react after the last one. Two scenarios give
+them the time after each edge, in two orders (`bringup_cas_first`,
+`bringup_edges`). Two others show what depends on the budget here:
+`fault_aec_early`, where U1401 puts character ROM data into the end of a CIA
+register write (#314), and `fault_bank_writes_cas`, where the option
+`BUS_BANK_SOURCE=1` takes a write to the RAM under `$DD00` for one to CIA 2.
+
+The simulation is also only as right as the wiring in `machine.cpp`, which was
+written from the main board README and the pin headers, not generated from the
+schematic.
+
+## What is real and what is a model
+
+| Part | In the simulation |
+|---|---|
+| U1401 (RAM, ROM, colour RAM) | **Real source**, unmodified: `firmware/u1401` in its board build with `bus.c`, `gate.c`, `u1401.ino` and the ROM image of `rom_image.py`. Its PIO programs run as assembled in `bus.pio.h` |
+| CIA 1 and CIA 2 (U1501, U1601) | **Real source**, unmodified: `firmware/cia` and `Compact64Cia`, with their PIO programs, in the scenarios `*_firmware`, `bringup_edges` and `fault_aec_early`. The others use only the 6526 model `cia6526.c` from the same library, called directly, because that is faster |
+| U301 | **Real source**: `u301.v` and `casram_delay.v`, compiled by Verilator. The delay has no length here |
+| Supervisor | **Real source**: the state machine `startup.c`. Its hardware functions (`sv_hw.h`) are played by the simulation: the clock synthesizer always answers, and the load of U301 always works |
+| Virtual drive | **Real source**, in the scenarios `serial_*`: core 1 of the supervisor, `drive.cpp`, `iec.c`, `dos.c` and `d64.c`. The disk is an image in memory, made by `programs/make_d64.py` |
+| I2C link to the supervisor | **Real source** in the controllers (`Compact64Link`), in the scenarios with their firmware. The I2C blocks are models that pass whole bytes, without bits or arbitration. The supervisor's side is a test of ours, until `controllers.c` is there |
+| Bring-up ROM | **Real source**, built by its own `build.py` |
+| RP2350B | Model (`rp2350/`): GPIOs, the PIO instructions these programs use, DMA, SIO, FIFOs, and two cores. The firmware is compiled for the host, so no Arm code runs. `rp2350/sdk.h` stands in for the Pico SDK. Something that is not modelled ends the simulation with an error |
+| 6510 | Model: `m6502.h` of the bus exerciser, with the port at `$00` and `$01` added |
+| VIC-II | Model (`vic.cpp`): the order of accesses, bad lines, sprites, BA and AEC, interrupts, collisions, and the picture |
+| KERNAL for the serial bus | A program of our own (`programs/serial.s`), written from the documented protocol. It has the protocol's steps, but it is not the KERNAL, and its timing is its own |
+| SID | Model: only the two read registers that the ROM looks at |
+| U305, U505, U506, U508, U1602, pull-ups | Model (`machine.cpp`) |
+
+On `main` the supervisor's own `sv_hw_u301_load()` does not load U301 yet, so
+the real computer would stay in reset; `startup_no_loader` shows that the
+state machine does so. All other scenarios run as if the loader were there.
+
+## How it finds errors
+
+- **The ROM's own tests**, from its result block at `$0200`.
+- **A scoreboard** that knows from the 6510's writes alone what memory should
+  hold, and from the documented memory map (written down a second time in
+  `machine.cpp`, not taken from U301) which chip should answer. It checks every
+  read of the 6510, every fetch of the VIC-II and every colour, and that never
+  two chips drive the data bus.
+- **All of U1401's memory** compared with the scoreboard's at the end.
+- **The picture**, read back from the pixels with the character set.
+
+## Scenarios
+
+- `startup*`: order of the supervisor's start-up, U1401's bus gate, the reset
+  button, and the start without a loader for U301.
+- `bringup_*`: the whole bring-up ROM. PAL, NTSC, with the CIA controllers'
+  firmware, with `BUS_BANK_SOURCE=1` in U1401, and with the edges at the end of
+  the cycle far apart, in two orders, the second with late write data.
+- `map_*`: a test program (`programs/memmap.s`) reads every 4 KB page in all
+  eight settings of `$01`, without a cartridge, with 8K, 16K and Ultimax, and
+  shows the VIC-II all four banks.
+- `serial_*`: a 6502 program opens a file on the virtual drive over ATN, CLK
+  and DATA, loads it, reads the status, and starts it. The loaded program
+  checks its own bytes. Once with the CIA model, once with the CIA firmware.
+- `link_firmware`: the supervisor's place on the I2C bus asks all three
+  controllers who they are, and writes and reads a register, while the 6510 and
+  the VIC-II use their buses.
+- `fault_*`: one wiring fault each, such as crossed bank lines, a select with
+  the wrong polarity or a missing CIA. The table in `main.cpp` names what has to
+  notice each of them: tests of the ROM, the scoreboard, or both. The scenario
+  passes only if all of these do. They show that the checks above can fail.
+
+## A fault that it does not see
+
+With AEC stuck high at U1401 (`unseen_aec_u1401_high`), the whole bring-up ROM
+passes and the scoreboard finds nothing. U1401 then takes the `~COLORAM` of
+each VIC-II cycle for a colour RAM access of the 6510 and drives a colour onto
+D0 to D3, until its own answer to the VIC-II replaces it. Here only the last
+value counts. On the board it is a matter of timing, so AEC at U1401 has to be
+checked with an oscilloscope; neither this simulation nor the ROM can do it.
+
+## A known fault
+
+When the 6510 writes a byte that the VIC-II is already pointing at in the
+next half cycle, U1401 gives the VIC-II the value from before the write
+(#313). The scoreboard counts these fetches apart from the wrong ones and
+prints them; everything else has to be right.

@@ -46,6 +46,10 @@
 # artifact in the sketches that load U301 (u301_image.py), so firmware is
 # only built with a tested configuration file.
 #
+# The system job runs the simulation of the whole computer (#306): the real
+# firmware of U1401 and the CIA controllers, U301's Verilog and the supervisor's
+# start-up, with the bring-up ROM (tools/system). It publishes nothing.
+#
 # The timing job also checks that hardware/main-board/bus-timing.md is the
 # report of tools/timing/budget.toml (#241).
 #
@@ -61,7 +65,8 @@
 #
 # Requires agents on pool `linux-x64` with `arduino-cli`, `curl`, `python3`
 # (3.11 or later, for the timing job), `make` and a C compiler (`cc`) on
-# PATH; the host tests fail without them, and cc65 is built with them.
+# PATH; the host tests fail without them, and cc65 is built with them. The
+# system job also needs `g++` (C++20) and GNU binutils.
 
 name: $(Date:yyyyMMdd)$(Rev:.r)
 
@@ -97,6 +102,8 @@ trigger:
       - tools/cia/test/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
       - tools/keys/**
+      # The simulation of the whole computer (the system job).
+      - tools/system/**
 
 pr:
   branches:
@@ -130,6 +137,8 @@ pr:
       - tools/cia/test/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
       - tools/keys/**
+      # The simulation of the whole computer (the system job).
+      - tools/system/**
 
 pool:
   name: linux-x64
@@ -673,5 +682,84 @@ stages:
           - bash: |
               rm -rf "$(Build.ArtifactStagingDirectory)/launcher" firmware/launcher/test/build \
                 "$(Build.ArtifactStagingDirectory)/bringup-rom" firmware/bringup-rom/test/build
+            displayName: Clean up build folders
+            condition: always()
+
+      - job: system
+        displayName: Simulate the whole computer
+        timeoutInMinutes: 90
+        steps:
+          - checkout: self
+            displayName: Checkout repository
+            clean: true
+
+          # The same as in the cpld job.
+          - bash: |
+              set -euo pipefail
+              DATE="${OSS_CAD_SUITE_RELEASE//-/}"
+              DEST="$(Agent.ToolsDirectory)/oss-cad-suite/${DATE}"
+              if [ -x "${DEST}/bin/nextpnr-ice40" ]; then
+                echo "OSS CAD Suite ${OSS_CAD_SUITE_RELEASE} already installed in ${DEST}"
+              else
+                TMP="$(Agent.TempDirectory)/oss-cad-suite-${DATE}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}/x"
+                TGZ="${TMP}/oss-cad-suite-linux-x64-${DATE}.tgz"
+                echo "Downloading OSS CAD Suite ${OSS_CAD_SUITE_RELEASE}"
+                curl -fsSL --retry 3 -o "${TGZ}" \
+                  "https://github.com/YosysHQ/oss-cad-suite-build/releases/download/${OSS_CAD_SUITE_RELEASE}/oss-cad-suite-linux-x64-${DATE}.tgz"
+                echo "${OSS_CAD_SUITE_SHA256}  ${TGZ}" | sha256sum -c -
+                tar -xzf "${TGZ}" -C "${TMP}/x"
+                test -x "${TMP}/x/oss-cad-suite/bin/nextpnr-ice40"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/x/oss-cad-suite" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              echo "##vso[task.setvariable variable=OSS_CAD_SUITE]${DEST}"
+            displayName: Install OSS CAD Suite $(OSS_CAD_SUITE_RELEASE)
+
+          # The same as in the launcher job.
+          - bash: |
+              set -euo pipefail
+              DEST="$(Agent.ToolsDirectory)/cc65/${CC65_VERSION}"
+              if [ -x "${DEST}/bin/ca65" ] && [ -x "${DEST}/bin/ld65" ]; then
+                echo "cc65 ${CC65_VERSION} already installed in ${DEST}"
+              else
+                TMP="$(Agent.TempDirectory)/cc65-${CC65_VERSION}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}/x"
+                TGZ="${TMP}/cc65-${CC65_VERSION}.tar.gz"
+                echo "Downloading cc65 ${CC65_VERSION}"
+                curl -fsSL --retry 3 -o "${TGZ}" \
+                  "https://github.com/cc65/cc65/archive/refs/tags/V${CC65_VERSION}.tar.gz"
+                echo "${CC65_SHA256}  ${TGZ}" | sha256sum -c -
+                tar -xzf "${TGZ}" -C "${TMP}/x"
+                SRC="${TMP}/x/cc65-${CC65_VERSION}"
+                make -C "${SRC}/src" -j"$(nproc)" ca65 ld65
+                mkdir -p "${TMP}/install/bin"
+                cp "${SRC}/bin/ca65" "${SRC}/bin/ld65" "${TMP}/install/bin/"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/install" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              "${DEST}/bin/ca65" --version
+              echo "##vso[task.setvariable variable=CC65]${DEST}"
+            displayName: Install cc65 $(CC65_VERSION)
+
+          - bash: |
+              set -euo pipefail
+              make -C tools/system JOBS=2
+            displayName: Run the bring-up ROM on the simulated computer
+            env:
+              CC65: $(CC65)
+              OSS_CAD_SUITE: $(OSS_CAD_SUITE)
+
+          - bash: rm -rf tools/system/build
             displayName: Clean up build folders
             condition: always()

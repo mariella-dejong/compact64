@@ -426,10 +426,11 @@ yet.
 `main` and on pull requests that change `firmware/`, the 6510 emulator the
 exerciser uses (`tools/cia/third_party/chips`), the clock synthesizer's
 header generator (`tools/clock`), the supervisor's host tests
-(`tools/supervisor`) or the host tests of the key mapping (`tools/keys`), on
-the self-hosted `linux-x64` agents, with arduino-pico 6.3.2. A change to the
-main board README does not start it, because that would run the whole firmware
-build for every hardware change. If a change to the README's clock table makes
+(`tools/supervisor`), the host tests of the key mapping (`tools/keys`) or the
+simulation of the whole computer (`tools/system`), on the self-hosted
+`linux-x64` agents, with arduino-pico 6.3.2. A change to the main board README
+does not start it, because that would run the whole firmware build for every
+hardware change. If a change to the README's clock table makes
 the header stale, the next firmware build fails instead. It:
 
 - checks that the generated `.pio.h` files match their `.pio` sources;
@@ -484,6 +485,14 @@ binaries, so the job builds the two tools from the release's source archive
 tools directory; this needs a C compiler and `make` on the agent. The same
 job builds and tests the bring-up ROM (#259, `firmware/bringup-rom/test`) and
 publishes its two images as the artifact `bringup-rom`.
+
+Another job, `system`, runs the simulation of the whole computer (#306): the
+sources of U1401, of both CIA controllers, of the supervisor's start-up and
+virtual drive, and U301's Verilog, together with the bring-up ROM on a
+modelled 6510 and VIC-II, and then the same with one wiring fault at a time,
+see [`tools/system`](../tools/system/README.md). It needs `g++` with C++20 and
+GNU binutils on the agent, uses the OSS CAD Suite and cc65 of the other jobs,
+and publishes nothing.
 
 ### Setting it up in Azure DevOps
 

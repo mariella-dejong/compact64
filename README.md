@@ -73,7 +73,7 @@ The work is tracked in the issue tracker. In broad strokes:
 | `hardware/led-module` | KiCad project of the status LED module, cabled to the main board |
 | `hardware/bench-tools` | KiCad projects of bench tools, such as the iCE40 test board for U301 |
 | `firmware/`           | Firmware for the microcontrollers, and the U1401 bench test (#159) |
-| `tools/`              | Host tools, such as the bench test driver and its simulation    |
+| `tools/`              | Host tools, such as the bench test driver, and the simulation of the whole computer (`tools/system`) |
 | `LICENSES/`           | Full texts of all licences used in this repository              |
 | `LICENSE.md`          | Which licence applies to which part of the repository           |
 | `NOTICE.md`           | Credits, third-party attributions and trademark notices         |
