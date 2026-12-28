@@ -69,6 +69,15 @@ The warnings that remain, all in the library's own code, are listed in
 place in the library, for example from one of its macros that we use, is not
 hidden. A new version of the core needs a new list (`--update`).
 
+**Launcher hotkey.** `cia1-usbhost` watches the USB keyboard for **Alt + F12**
+(either Alt key) and sets bit 0 of the link's `EVENTS` register (0x09,
+`c64link.h`). The supervisor polls that register, starts the launcher (#97),
+and clears the bit by writing a 1 to it. Neither key gives a C64 key in the
+key mapping of #12, so no C64 program can see the hotkey or type anything
+with it. `firmware/cia/launch_hotkey.h` has the exact rule, and
+`tools/link/test` is its host test. The `usb` console line counts the
+presses as `hotkeys=`.
+
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).
@@ -436,7 +445,8 @@ the header stale, the next firmware build fails instead. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
-- runs the host test of the supervisor's link (`make -C tools/link/test`);
+- runs the host tests of the supervisor's link and the launcher hotkey
+  (`make -C tools/link/test`);
 - runs the host tests of the ROM image store (`make -C tools/romstore/test`);
 - runs the host tests of the clock synthesizer library
   (`make -C tools/clock/test`);

@@ -449,6 +449,9 @@ void setup() {
     lc.unit = CIA_UNIT == 1 ? LINK_UNIT_U1501 : LINK_UNIT_U1601;
     lc.version = CIA_VERSION_MAJOR;
     lc.minor = CIA_VERSION_MINOR;
+#if CIA_USB_HOST
+    lc.caps = LINK_CAPS_HOTKEY;  // the launcher hotkey in EVENTS (launch_hotkey.h)
+#endif
     lc.settings = LINK_SETTINGS_NTSC;
     lc.cycles = cia_bus_passes;  // in SCRATCH_Y, as the watcher
     link_start(&lc);
