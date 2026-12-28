@@ -69,6 +69,19 @@
 //                      LINK_CLEAR_MAX_AGE_MS (LINK_CLEAR_EXPIRED; ask again
 //                      with a new number), and the supervisor keeps ~RESET
 //                      low for at least 100 ms after its last request
+//   0x2A STORE     rw  block, U1401's board build only: writes the ROM images
+//                      in the staging buffer of the bulk load (#97) into the
+//                      EEPROM (#52), only on the supervisor's command, while
+//                      ~RESET is low. First BEGIN with address 0 and 20 KB,
+//                      and all chunks, but no COMMIT. Then write
+//                      LINK_STORE_REQUEST, a number that differs from the last
+//                      request's, the images that are there (bits as in
+//                      ROMS), the CRC-32 of the 20 KB (4 bytes), and a byte
+//                      that makes the sum 0 mod 256. Read LINK_STORE_READ_LEN
+//                      bytes: the state (LINK_STORE_...), the number of the
+//                      request, its error (c64rs_error_t or
+//                      LINK_STORE_E_STAGE), 1 if the EEPROM had the same
+//                      images already, and the byte that makes the sum 0
 //
 // Other registers read as 0xFF. A write to a register that does not exist
 // or cannot be written is ACKed but dropped, and sets ERROR: RP2350's I2C
@@ -119,6 +132,7 @@ extern "C" {
 #define LINK_REG_BULK_LAST 0x2F
 #define LINK_REG_ROMS 0x28   // #52
 #define LINK_REG_CLEAR 0x29  // #88
+#define LINK_REG_STORE 0x2A  // #52
 
 #define LINK_ID 0xC6
 #define LINK_PROTOCOL 1
@@ -152,6 +166,14 @@ extern "C" {
 #define LINK_CLEAR_EXPIRED 3u  // dropped: U1401 came to it too late
 // U1401 begins a clear within this time of the request, or not at all.
 #define LINK_CLEAR_MAX_AGE_MS 20u
+#define LINK_STORE_WRITE_LEN 8u
+#define LINK_STORE_READ_LEN 5u
+#define LINK_STORE_REQUEST 0xE5u
+#define LINK_STORE_IDLE 0u  // no request since power-on
+#define LINK_STORE_WORKING 1u
+#define LINK_STORE_DONE 2u
+#define LINK_STORE_FAILED 3u
+#define LINK_STORE_E_STAGE 0x40u  // no complete 20 KB in the staging buffer, or another CRC-32
 #define LINK_SETTINGS_NTSC 0x01u
 #define LINK_EVENT_HOTKEY 0x01u  // the launcher hotkey (firmware/cia/launch_hotkey.h)
 

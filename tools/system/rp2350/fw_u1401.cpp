@@ -15,6 +15,9 @@
 #if __has_include("roms.h")
 #include "roms.c"
 #endif
+#if __has_include("store.h")
+#include "store.c"
+#endif
 #if __has_include("c64link.h")
 #include "c64link.c"
 #endif
@@ -31,6 +34,11 @@ c64rs_error_t c64rs_load(i2c_inst_t *, uint8_t *, c64rs_info_t *, c64rs_report_t
     *report = {};
     report->error = C64RS_NO_ANSWER;
     report->bad = C64RS_ALL;
+    return C64RS_NO_ANSWER;
+}
+c64rs_error_t c64rs_store(i2c_inst_t *, const uint8_t *, const uint8_t[8], uint8_t, uint8_t, c64rs_report_t *report) {
+    *report = {};
+    report->error = C64RS_NO_ANSWER;
     return C64RS_NO_ANSWER;
 }
 const char *c64rs_error_name(c64rs_error_t) { return "no-answer"; }

@@ -20,8 +20,9 @@
 // U1401, the RAM and ROM controller (firmware/u1401).
 #define U1401_VERSION_MAJOR 0
 // 2: LINK_REG_ROMS (#52), 3: LINK_REG_CLEAR (#88), 5: the source of the ROM
-// images in LINK_REG_ROMS (#52), 6: the direct RAM load (#97). 4 is not used.
-#define U1401_VERSION_MINOR 6
+// images in LINK_REG_ROMS (#52), 6: the direct RAM load (#97), 7:
+// LINK_REG_STORE (#52). 4 is not used.
+#define U1401_VERSION_MINOR 7
 
 // U1501 and U1601, the CIA controllers (firmware/cia).
 #define CIA_VERSION_MAJOR 0

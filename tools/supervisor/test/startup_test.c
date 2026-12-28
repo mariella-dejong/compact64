@@ -863,6 +863,48 @@ static void test_bringup_stubs(void) {
     CHECK(run_until(SV_RUNNING, 3000) && b.rom_stubs, "the option reaches the ROM check");
 }
 
+// The one-time start for writing the ROM images (#52).
+static void test_service_start(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "runs");
+    const unsigned roms = b.rom_calls;
+    sv_request_service(&sv);
+    run(1);
+    safe_off("service start");
+    b.first_high[SV_OUT_RUN_CIA1] = b.first_high[SV_OUT_RUN_CIA2] = b.first_high[SV_OUT_PLA_ENABLE] = NEVER;
+    CHECK(sv.service && run_until(SV_HELD, 3000), "ends in held: %s", sv_state_name(sv.state));
+    run(500);
+    CHECK(sv.state == SV_HELD && b.out[SV_OUT_RESET_HOLD] && b.out[SV_OUT_POWER_ON] && b.out[SV_OUT_RUN_U1401],
+          "U1401 runs, ~RESET low");
+    CHECK(b.first_high[SV_OUT_RUN_CIA1] == NEVER && b.first_high[SV_OUT_RUN_CIA2] == NEVER &&
+              b.first_high[SV_OUT_PLA_ENABLE] == NEVER && !b.clocks_on,
+          "nothing else runs");
+    CHECK(b.ready_run == SV_RUN_U1401 && b.version_run == SV_RUN_U1401 && b.rom_calls == roms,
+          "U1401 asked, but not for its ROM images");
+    sv_request_restart(&sv);
+    run(1);
+    CHECK(!sv.service && run_until(SV_RUNNING, 3000) && b.rom_calls == roms + 1, "then a normal start");
+    CHECK(b.out[SV_OUT_RUN_CIA1] && b.out[SV_OUT_RUN_CIA2], "with all controllers");
+    // The last request counts.
+    sv_request_service(&sv);
+    sv_request_restart(&sv);
+    run(1);
+    CHECK(!sv.service, "a restart replaces it");
+    // From a fault, and whatever run_mask says; a fault ends it.
+    CHECK(run_until(SV_RUNNING, 3000), "runs");
+    sv.cfg.run_mask = SV_RUN_CIA1;
+    sv_request_service(&sv);
+    CHECK(run_until(SV_POWER_UP, 3000), "on its way");
+    b.rail_up_ms = NEVER;
+    b.t_power_change = b.now;
+    CHECK(run_until(SV_FAULT, 3000) && !sv.service, "a fault ends it: %s", sv_state_name(sv.state));
+    b.rail_up_ms = 5;
+    sv_request_service(&sv);
+    CHECK(run_until(SV_POWER_UP, 3000) && sv.service && run_until(SV_HELD, 3000) && b.out[SV_OUT_RUN_U1401],
+          "from a fault");
+}
+
 static void test_bringup_hold(void) {
     board_reset();
     start();
@@ -1418,6 +1460,7 @@ int main(int argc, char **argv) {
         {"bring-up: skip the PHI0 and PHI2 checks", test_bringup_skip_checks},
         {"bring-up: RUN lines", test_bringup_run_mask},
         {"bring-up: stub ROM images", test_bringup_stubs},
+        {"service start", test_service_start},
         {"bring-up: held on request", test_bringup_hold},
         {"bring-up: repeat mode", test_bringup_repeat},
         {"reset button held", test_reset_button_held},

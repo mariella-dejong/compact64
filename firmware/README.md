@@ -314,8 +314,9 @@ on the bench they are the way in. `drive` goes through `u1401_board` as well.
 
 `libraries/Compact64RomStore` keeps one set of ROM images (BASIC, KERNAL and
 character ROM, 20 KB) in the EEPROM U1403, an AT24C256C at 0x57 on U1401's
-I2C1 (#52). U1401's board build loads them at its start; writing them there
-from the SD card comes later.
+I2C1 (#52). U1401's board build loads them at its start. The supervisor's
+command `roms write` puts them there from the SD card
+([supervisor/README.md](supervisor/README.md#rom-images-from-the-sd-card-52)).
 
 - `c64rs_load()` reads the set into the array that U1401 serves, and checks
   the CRC-32 of each part. It names the parts that are missing or damaged;

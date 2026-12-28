@@ -33,6 +33,9 @@
 // commands `drive` (its counters), `drive <4-30>` (device number),
 // `drive off` and `drive bench` (timing of its code).
 //
+// `roms write [folder]` writes the C64's ROM images from the SD card into
+// U1401's EEPROM (#52, rom_write.c), `roms` says how it went.
+//
 // `cold` makes a cold reset (#88). `pal`, `ntsc` and `drive <n>` are kept
 // in the settings in flash (#111, settings.c).
 //
@@ -48,6 +51,7 @@
 #include "hw.h"
 #include "launch.h"
 #include "launch_hw.h"
+#include "rom_write.h"
 #include "sd_hw.h"
 #include "startup.h"
 #include "sv_hw.h"
@@ -138,6 +142,59 @@ static void launch_setup() {
     cfg.launcher_len = LAUNCHER_SIZE;
     cfg.launcher_load = LAUNCHER_LOAD;
     launch_init(&lnch, &cfg);
+}
+
+// `roms write` (#52, rom_write.h).
+static rw_t romw;
+
+static void romw_service(void *) {
+    sv_request_service(&sv);
+}
+
+static void romw_restart(void *) {
+    sv_request_restart(&sv);
+}
+
+static rw_service_t romw_state(void *) {
+    if (sv.restart_request) {
+        return RW_SERVICE_WAIT;
+    }
+    if (!sv.service) {  // a fault, or another restart
+        return RW_SERVICE_GONE;
+    }
+    return sv.state == SV_HELD ? RW_SERVICE_READY : RW_SERVICE_WAIT;
+}
+
+static void romw_setup() {
+    rw_config_t cfg = {};
+    cfg.link = &launch_hw_link;
+    cfg.mount = sd_hw_mount;
+    cfg.card_failed = sd_hw_card_failed;
+    cfg.keepalive = lnch_keepalive;
+    cfg.start_service = romw_service;
+    cfg.service = romw_state;
+    cfg.restart = romw_restart;
+    cfg.log = lnch_log;
+    cfg.lock_ms = 200;  // well below the watchdog's time
+    rw_init(&romw, &cfg);
+}
+
+// `roms`: how the last write went. `roms write [folder]`: the ROM images from
+// the SD card into U1401's EEPROM. It switches the C64 off and on again.
+static void handle_roms(const char *arg) {
+    if (!*arg) {
+        hw_printf("roms state=%s result=\"%s\"\n", rw_state_name(&romw), romw.result);
+    } else if (strcmp(arg, "write") && strncmp(arg, "write ", 6)) {
+        hw_printf("error usage: roms [write [folder]]\n");
+    } else if (rw_busy(&romw) || (lnch.state != LAUNCH_IDLE && lnch.state != LAUNCH_SERVE)) {
+        hw_printf("error busy\n");
+    } else if (sv.cfg.repeat_on_ms) {
+        hw_printf("error the repeat mode is on (bringup off)\n");
+    } else if (rw_begin(&romw, arg[5] ? arg + 6 : "", millis())) {
+        hw_printf("ok\n");
+    } else {
+        hw_printf("error %s\n", romw.result);
+    }
 }
 
 static void print_launch() {
@@ -413,6 +470,10 @@ static void handle_command(const char *line) {
     if (!strcmp(line, "status")) {
         print_status();
         print_launch();
+    } else if (!strcmp(line, "roms") || !strncmp(line, "roms ", 5)) {
+        handle_roms(line[4] ? line + 5 : "");
+    } else if (rw_busy(&romw) && (!strcmp(line, "launch") || !strncmp(line, "run ", 4) || !strncmp(line, "load ", 5))) {
+        hw_printf("error busy: roms write\n");  // they use the same staging buffer in U1401
     } else if (!strcmp(line, "launch")) {
         if (launch_start_launcher(&lnch, millis())) {
             hw_printf("ok\n");
@@ -465,7 +526,7 @@ static void handle_command(const char *line) {
         }
 #endif
     } else {
-        hw_printf("error commands: status log reset cold restart pal ntsc launch run load controllers bringup" SV_DRIVE_HELP "\n");
+        hw_printf("error commands: status log reset cold restart pal ntsc launch run load roms controllers bringup" SV_DRIVE_HELP "\n");
     }
 }
 
@@ -492,6 +553,7 @@ void setup() {
     // Each start-up asks sv_hw_standard(): the SD card's setting comes first.
     configure(settings.standard);
     launch_setup();
+    romw_setup();
     hw_watch_start(&sv);
     hw_watchdog_start();
 }
@@ -508,6 +570,7 @@ void loop() {
     launch_button(&lnch, sv_button_held(&sv), sv.cold || !on, now);
     launch_step(&lnch, now);
     sd_hw_poll(now);
+    rw_step(&romw, now);
 #if SV_DRIVE
     drive_poll();  // CD: from the C64, on this core
     static bool core1_logged;
