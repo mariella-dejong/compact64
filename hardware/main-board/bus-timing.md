@@ -74,9 +74,9 @@ own operating point.
 | [6510 RAM read: D valid before PHI2 falls](#ram-read) | 67.1 | 35.5 | assumption | `board.bus`, `u1401.addr_to_d` |
 | [6510 BASIC or KERNAL read (core 1): D valid before PHI2 falls](#rom-read) | 105.4 | 45.4 | assumption | `board.bus` |
 | [BA to RDY at the 6510 before PHI2 falls](#ba-rdy) | 81.3 | 60.0 | assumption | `cpu.rdy_setup` |
+| [6510 character ROM read: D valid before PHI2 falls](#char-read) | 131.5 | 71.6 | assumption | `board.bus` |
 | [Colour nibble (c-access, phase 2): COLORD valid before PHI0 falls](#vic-colour) | 121.3 | 85.8 | assumption | `u1401.addr_to_d` |
-| [6510 character ROM read: D valid before PHI2 falls](#char-read) | 151.5 | 91.6 | assumption | `board.bus` |
-| [VIC-II character ROM fetch: D valid before PHI0 rises](#vic-char) | 142.5 | 109.6 | assumption | `board.bus`, `vic.col_after_cas` |
+| [VIC-II character ROM fetch: D valid before PHI0 rises](#vic-char) | 122.5 | 89.6 | assumption | `board.bus`, `vic.col_after_cas` |
 
 ## Cycles
 
@@ -178,10 +178,12 @@ VIC-II latches D                                                  [==]  443.1 to
 | <a id="cia-cs"></a>~CIA1, ~CIA2 and A0 to A3 valid at the controller's sample | 19.3 | 19.3 | 19.3 | 19.3 | datasheet, model, firmware, literature | - |
 | <a id="cia-read"></a>CIA register read: D valid before PHI2 falls | 57.7 | 13.8 | 40.0 | -2.3 | datasheet, firmware, assumption | **below 0**, assumption |
 | <a id="cia-write-hold"></a>CIA register write: 6510 data hold against the controller's last sample (hold) | 6.6 | 6.6 | 6.6 | 6.6 | datasheet, firmware | **under 10 ns** |
+| <a id="cia-write-char"></a>CIA register write: U1401 drives a character ROM byte after the controller's last sample (hold) | 19.1 | 19.1 | 19.1 | 19.1 | datasheet, model, firmware, literature | - |
 
 - **cia-cs:** `cpu.phi2_lag + cia.rise_sample - (cpu_addr + u304.tpd + u301.dec_cia)`. The controllers take one sample of A0 to A3, R/~W and ~CS, 40 clocks after PHI2 rises (cia_read, cia_cycle and cia_bank.pio, CIA_BUS_SAMPLE_CLOCKS, #247). On the board ~CIA1 and ~CIA2 can only fall after AEC rises and the 6510 has put its address on the bus, 60 to 75 ns after PHI2 rises on an original board (C64-Wiki). These delays are the chips' own, so the slack is the same at every speed. ~CS stays low until AEC falls, long after the sample. The bench drives ~CS 114 ns after the rise (cia_cs_at).
 - **cia-read:** `vic.tph - cpu.tdsu - cia.read_drive - board.bus`. From the PHI2 rise, so the lag of PHI2 cancels. Holds as long as a fixed ~CS sample stays before the drive point.
-- **cia-write-hold:** `cpu.thw - cia.fall_sample_lag`. The controller and the 6510 see the same PHI2 edge. The bus keeps the written value for longer in practice, since nothing drives it right after the 6510 lets go.
+- **cia-write-hold:** `cpu.thw - cia.fall_sample_lag`. The controller and the 6510 see the same PHI2 edge. The bus keeps the written value for longer in practice, until the next driver: see cia-write-char.
+- **cia-write-char:** `vic.taec + u306.tpd + u301.dec_charom + u1401.char_drive_start - (cpu.phi2_lag + cia.fall_sample_lag)`. Counted from the PHI0 fall. AEC falls before PHI2. U301 then decodes the VIC-II's address, and ~CHAROM can fall for the next fetch while PHI2 is still high at the controllers. char_drive in U1401 answers ~CHAROM alone, so it waits CHAR_DELAY clocks before it drives D (#314). Without them 20 ns less would be left. Found with the system simulation (#306).
 
 ### U1401, 6510 cycles
 
@@ -189,18 +191,20 @@ VIC-II latches D                                                  [==]  443.1 to
 | ---- | ----: | ----: | ----: | ----: | -------- | ----- |
 | <a id="ram-read"></a>6510 RAM read: D valid before PHI2 falls | 67.1 | 44.0 | 57.8 | 35.5 | datasheet, model, bench, literature, assumption | assumption |
 | <a id="rom-read"></a>6510 BASIC or KERNAL read (core 1): D valid before PHI2 falls | 105.4 | 61.5 | 87.7 | 45.4 | datasheet, model, bench, literature, assumption | assumption |
-| <a id="char-read"></a>6510 character ROM read: D valid before PHI2 falls | 151.5 | 107.6 | 133.8 | 91.6 | datasheet, model, bench, literature, assumption | assumption |
+| <a id="char-read"></a>6510 character ROM read: D valid before PHI2 falls | 131.5 | 87.6 | 113.8 | 71.6 | datasheet, model, bench, firmware, literature, assumption | assumption |
 | <a id="colour-read"></a>6510 colour RAM read (core 1): D0 to D3 valid before PHI2 falls | 63.6 | 19.7 | 45.9 | 3.7 | datasheet, model, bench, literature, assumption | **under 10 ns**, assumption |
 | <a id="ram-write-hold"></a>6510 RAM write: data hold against U1401's last sample before PHI2 falls (hold) | 0.7 | 0.7 | 0.7 | 0.7 | datasheet, firmware | **under 10 ns** |
+| <a id="ram-write-char"></a>6510 RAM write: U1401 drives a character ROM byte after its own last sample (hold) | 13.2 | 13.2 | 13.2 | 13.2 | datasheet, model, firmware, literature | - |
 | <a id="colour-write"></a>Colour RAM write: data hold against GR/~W rising (hold) | -30.2 | -30.2 | -30.2 | -30.2 | datasheet, model, literature, assumption | **below 0**, assumption |
 | <a id="read-hold-ram"></a>6510 RAM read: D held after PHI2 falls (hold) | -3.8 | -3.8 | -3.8 | -3.8 | datasheet, model, literature, assumption | **below 0**, assumption |
 | <a id="read-hold-rom"></a>6510 ROM read: D held after PHI2 falls (hold) | -14.2 | -14.2 | -14.2 | -14.2 | datasheet, model, literature, assumption | **below 0**, assumption |
 
 - **ram-read:** `cpu_deadline - max(cpu_addr + u1401.addr_to_d, casram + u1401.ram_after_select) - board.bus`.
 - **rom-read:** `cpu_deadline - (cpu_addr + u304.tpd + u301.dec_rom + u1401.rom_after_select + board.bus)`.
-- **char-read:** `cpu_deadline - (cpu_addr + u304.tpd + u301.dec_charom + u1401.char_after_select + board.bus)`.
+- **char-read:** `cpu_deadline - (cpu_addr + u304.tpd + u301.dec_charom + u1401.char_after_select + u1401.char_drive_delay + board.bus)`.
 - **colour-read:** `cpu_deadline - (cpu_addr + u304.tpd + u301.dec_coloram + u1401.colour_after_select + board.bus)`.
 - **ram-write-hold:** `cpu.thw - (u1402.tpd + u1401.fall_sample_lag)`. U1401 sees PHI2 through U1402 and D directly. The bus keeps the value in practice.
+- **ram-write-char:** `vic.taec + u306.tpd + u301.dec_charom + u1401.char_drive_start - (cpu.phi2_lag + u1402.tpd + u1401.fall_sample_lag)`. Counted from the PHI0 fall. The same as cia-write-char, for a write to RAM: core 1 samples D until it sees PHI2 low, which reaches it through U1402.
 - **colour-write:** `cpu.phi2_lag + cpu.thw - (vic.tclh + u303.tpd + u301.cas_grw + u1401.grw_sample_lag)`. Counted from the PHI0 fall. GR/~W rises with ~CAS, after the 6510's guaranteed hold; it worked on the original board only because the bus keeps the value until the next driver, and GR/~W now rises earlier than from the PLA (20 to 40 ns).
 - **read-hold-ram:** `vic.tclh + u303.tpd + u301.cas_casram + u1401.release - (cpu.phi2_lag + cpu.thr)`. Counted from the PHI0 fall. U1401 lets go after ~CASRAM rises; after that the bus keeps the value, as on the original board.
 - **read-hold-rom:** `vic.taec + u306.tpd + u301.dec_rom + u1401.release - (cpu.phi2_lag + cpu.thr)`. The ROM selects rise when AEC falls. The bus keeps the value after U1401 lets go.
@@ -237,7 +241,7 @@ VIC-II latches D                                                  [==]  443.1 to
 | ---- | ----: | ----: | ----: | ----: | -------- | ----- |
 | <a id="vic-ram"></a>VIC-II RAM fetch in phase 1 (g-, p- and s-access): D valid before PHI0 rises | 73.5 | 34.3 | 61.1 | 17.9 | datasheet, model, bench, assumption | assumption |
 | <a id="vic-ram-phi2"></a>VIC-II RAM fetch in phase 2 (bad line c-access, sprite s-access): D valid before PHI0 falls | 63.1 | 40.0 | 53.8 | 31.5 | datasheet, model, bench, assumption | assumption |
-| <a id="vic-char"></a>VIC-II character ROM fetch: D valid before PHI0 rises | 142.5 | 118.4 | 132.8 | 109.6 | datasheet, model, bench, assumption | assumption |
+| <a id="vic-char"></a>VIC-II character ROM fetch: D valid before PHI0 rises | 122.5 | 98.4 | 112.8 | 89.6 | datasheet, model, bench, firmware, assumption | assumption |
 | <a id="vic-colour"></a>Colour nibble (c-access, phase 2): COLORD valid before PHI0 falls | 121.3 | 95.3 | 110.8 | 85.8 | datasheet, assumption | assumption |
 | <a id="col-glitch"></a>VA4, VA5 column address: char ROM select settles before the delayed ~CAS (no ~CASRAM runt) | 2.6 | 2.6 | 2.6 | 2.6 | datasheet, model, assumption | **under 10 ns**, assumption |
 | <a id="col-setup"></a>VA4, VA5 set-up at U1401 when ~CASRAM falls | 21.2 | 21.2 | 21.2 | 21.2 | datasheet, model, assumption | assumption |
@@ -246,7 +250,7 @@ VIC-II latches D                                                  [==]  443.1 to
 
 - **vic-ram:** `vic.tpl - vic.tds - max(vic_addr + u1401.vic_addr_to_d, casram + u1401.vic_ram_after_select) - board.bus`. The VIC-II address at U1401 is the latest of the row address through U508, U508's output enable, and the 6510 letting go of A8 to A11 (tAED). The bench put ~CAS 260 ns into the half and checked D 100 ns before its end; the 6567 has ~CAS 180 to 220 ns into the half and needs D 50 ns before the end, so the address, not ~CASRAM, sets U1401's answer here.
 - **vic-ram-phi2:** `vic.tph - vic.tds - max(vic.trhl - vic.tasrout + u508.tpd + u1401.vic_addr_to_d, casram + u1401.vic_ram_after_select) - board.bus`. In phase 2 the 6510 has been off the bus since phase 1, so only the row address and ~CASRAM count.
-- **vic-char:** `vic.tpl - vic.tds - (vic.cas_fall + vic.col_after_cas + u306.tpd + u301.dec_charom + u1401.vic_char_after_select + board.bus)`.
+- **vic-char:** `vic.tpl - vic.tds - (vic.cas_fall + vic.col_after_cas + u306.tpd + u301.dec_charom + u1401.vic_char_after_select + u1401.char_drive_delay + board.bus)`.
 - **vic-colour:** `vic.tph - vic.tds - (vic.trhl - vic.tasrout + u508.tpd + u1401.addr_to_d)`. COLORD0 to COLORD3 follow the address, not a select. COLORD goes straight to the VIC-II, without the data bus allowance.
 - **col-glitch:** `u303.tpd + u301.cas_casram - (vic.col_after_cas + u306.tpd + u301.va_casram_short)`. In a VIC-II character ROM fetch VA4 and VA5 change from the row address to A12 and A13 around ~CAS. If the short path that holds ~CASRAM high arrives after the delayed ~CAS, ~CASRAM falls for a few ns. With the 6567's Tasc (column valid when ~CAS falls) 2.6 ns are left at the worst corners, which do not occur together on one die; with the bench's assumption (10 ns after ~CAS) the runt occurs. The current firmware recovers: char_drive writes D and its direction again every few PIO clocks until ~CHAROM rises, so the VIC-II still latches the character byte. The reverse case is not covered by the bench: in a RAM fetch whose row address has A5 low and A4 high in bank 0 or 2, U301 pulls ~CHAROM low from the row address until the column address arrives, as the PLA did, and char_drive's release (it clears the shared pin directions) can come after ram_drive has enabled D. Each LUT added to the delay chain adds about 1.3 to 1.8 ns to ~CASRAM.
 - **col-setup:** `u303.tpd + u301.cas_casram - vic.col_after_cas`. ram_drive picks the candidate twice after the fall, so a little less is tolerated too.
@@ -384,6 +388,8 @@ brackets link to the tables above.
 | `u1401.ram_after_select` | 60.0 | 60.0 |  | bench | [pr177](#sources) | 6510 RAM read, D valid after ~CASRAM falls (address valid 185 ns before ~CASRAM) |
 | `u1401.rom_after_select` | 140.0 | 140.0 |  | bench | [pr177](#sources) | BASIC, KERNAL read (core 1), D valid after the select falls |
 | `u1401.char_after_select` | 92.0 | 92.0 |  | bench | [pr177](#sources) | 6510 character ROM read, D valid after ~CHAROM falls |
+| `u1401.char_drive_start` | 36.7 | 43.3 |  | firmware | [u1401pio](#sources) | ~CHAROM falls to char_drive driving D: 11 to 13 PIO clocks at 300 MHz (1 to 2 in the synchroniser, 4 instructions, the 6 of CHAR_DELAY, and up to 1 until the pins change) |
+| `u1401.char_drive_delay` | 20.0 | 20.0 |  | firmware | [u1401pio](#sources) | CHAR_DELAY of char_drive, 6 PIO clocks at 300 MHz (#314): added to the bench's figures for D after ~CHAROM, which were taken without it |
 | `u1401.colour_after_select` | 180.0 | 180.0 |  | bench | [pr177](#sources) | 6510 colour RAM read (core 1), D0 to D3 valid after ~COLORAM falls |
 | `u1401.vic_ram_after_select` | 84.0 | 84.0 |  | bench | [pr177](#sources) | VIC-II RAM fetch, D valid after ~CASRAM falls (address 85 ns before ~CASRAM) |
 | `u1401.vic_char_after_select` | 28.0 | 28.0 |  | bench | [pr177](#sources) | VIC-II character ROM fetch, D valid after ~CHAROM falls |

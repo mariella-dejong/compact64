@@ -78,7 +78,7 @@ static inline pio_sm_config ram_drive_program_get_default_config(uint offset) {
 
 static __pio_const uint16_t char_drive_program_instructions[] = {
             //     .wrap_target
-    0x201b, //  0: wait   0 gpio, 27
+    0x261b, //  0: wait   0 gpio, 27             [6]
     0x8098, //  1: mov    osr, rxfifo[0]
     0x6008, //  2: out    pins, 8
     0xa06b, //  3: mov    pindirs, ~null

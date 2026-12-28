@@ -479,6 +479,19 @@ kind = "bench"
 source = "pr177"
 desc = "6510 character ROM read, D valid after ~CHAROM falls"
 
+[param."u1401.char_drive_start"]
+min = 36.7
+max = 43.3
+kind = "firmware"
+source = "u1401pio"
+desc = "~CHAROM falls to char_drive driving D: 11 to 13 PIO clocks at 300 MHz (1 to 2 in the synchroniser, 4 instructions, the 6 of CHAR_DELAY, and up to 1 until the pins change)"
+
+[param."u1401.char_drive_delay"]
+value = 20
+kind = "firmware"
+source = "u1401pio"
+desc = "CHAR_DELAY of char_drive, 6 PIO clocks at 300 MHz (#314): added to the bench's figures for D after ~CHAROM, which were taken without it"
+
 [param."u1401.colour_after_select"]
 value = 180
 kind = "bench"
@@ -631,7 +644,16 @@ kind = "hold"
 group = "CIA controllers"
 name = "CIA register write: 6510 data hold against the controller's last sample"
 slack = "cpu.thw - cia.fall_sample_lag"
-note = "The controller and the 6510 see the same PHI2 edge. The bus keeps the written value for longer in practice, since nothing drives it right after the 6510 lets go."
+note = "The controller and the 6510 see the same PHI2 edge. The bus keeps the written value for longer in practice, until the next driver: see cia-write-char."
+
+[[path]]
+id = "cia-write-char"
+kind = "hold"
+group = "CIA controllers"
+name = "CIA register write: U1401 drives a character ROM byte after the controller's last sample"
+slack = "vic.taec + u306.tpd + u301.dec_charom + u1401.char_drive_start - (cpu.phi2_lag + cia.fall_sample_lag)"
+note = "Counted from the PHI0 fall. AEC falls before PHI2. U301 then decodes the VIC-II's address, and ~CHAROM can fall for the next fetch while PHI2 is still high at the controllers. char_drive in U1401 answers ~CHAROM alone, so it waits CHAR_DELAY clocks before it drives D (#314). Without them 20 ns less would be left. Found with the system simulation (#306)."
+measure = "#158: AEC at U306 and ~CHAROM against PHI2 at U1501 and U1601, and D0 to D7 at the end of a write to $DD00 with the VIC-II in bank 0 or 2: U1401 must not drive D before PHI2 is low."
 
 [[path]]
 id = "ram-read"
@@ -649,7 +671,7 @@ slack = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_rom + u1401.rom_after_se
 id = "char-read"
 group = "U1401, 6510 cycles"
 name = "6510 character ROM read: D valid before PHI2 falls"
-slack = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_charom + u1401.char_after_select + board.bus)"
+slack = "cpu_deadline - (cpu_addr + u304.tpd + u301.dec_charom + u1401.char_after_select + u1401.char_drive_delay + board.bus)"
 
 [[path]]
 id = "colour-read"
@@ -664,6 +686,14 @@ group = "U1401, 6510 cycles"
 name = "6510 RAM write: data hold against U1401's last sample before PHI2 falls"
 slack = "cpu.thw - (u1402.tpd + u1401.fall_sample_lag)"
 note = "U1401 sees PHI2 through U1402 and D directly. The bus keeps the value in practice."
+
+[[path]]
+id = "ram-write-char"
+kind = "hold"
+group = "U1401, 6510 cycles"
+name = "6510 RAM write: U1401 drives a character ROM byte after its own last sample"
+slack = "vic.taec + u306.tpd + u301.dec_charom + u1401.char_drive_start - (cpu.phi2_lag + u1402.tpd + u1401.fall_sample_lag)"
+note = "Counted from the PHI0 fall. The same as cia-write-char, for a write to RAM: core 1 samples D until it sees PHI2 low, which reaches it through U1402."
 
 [[path]]
 id = "colour-write"
@@ -759,7 +789,7 @@ note = "In phase 2 the 6510 has been off the bus since phase 1, so only the row 
 id = "vic-char"
 group = "U1401, VIC-II cycles"
 name = "VIC-II character ROM fetch: D valid before PHI0 rises"
-slack = "vic.tpl - vic.tds - (vic.cas_fall + vic.col_after_cas + u306.tpd + u301.dec_charom + u1401.vic_char_after_select + board.bus)"
+slack = "vic.tpl - vic.tds - (vic.cas_fall + vic.col_after_cas + u306.tpd + u301.dec_charom + u1401.vic_char_after_select + u1401.char_drive_delay + board.bus)"
 
 [[path]]
 id = "vic-colour"
