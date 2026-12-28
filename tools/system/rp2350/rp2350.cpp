@@ -390,7 +390,13 @@ bool Chip::exec(Pio &p, Sm &s, uint16_t ins, bool direct) {
             s.osr = v;
             s.osr_count = 0;
             break;
-        default: die("PIO MOV EXEC is not modelled");
+        default:  // EXEC: v runs as an instruction in the next clock, with its own delay
+            if (((v >> 13) & 7u) != 3) {
+                die("PIO MOV EXEC of 0x%04x: only OUT is modelled", v & 0xFFFFu);  // sm_sens() does not see it
+            }
+            s.exec_ins = (uint16_t)v;
+            s.exec_due = true;
+            break;
         }
         break;
     }
@@ -427,7 +433,7 @@ bool Chip::exec(Pio &p, Sm &s, uint16_t ins, bool direct) {
         }
         return true;
     }
-    s.delay = (ins >> 8) & 31u;
+    s.delay = s.exec_due ? 0 : (ins >> 8) & 31u;  // MOV EXEC has none of its own
     const uint8_t from = s.pc;
     s.pc = jump >= 0 ? (uint8_t)jump : s.pc == s.c.wrap ? s.c.wrap_target : (uint8_t)((s.pc + 1) & 31u);
     if (s.pc <= from) {
@@ -435,7 +441,7 @@ bool Chip::exec(Pio &p, Sm &s, uint16_t ins, bool direct) {
         // last time, it will stay so until something changes from outside.
         auto &l = s.loop;
         if (l.pc == s.pc && l.x == s.x && l.y == s.y && l.isr == s.isr && l.osr == s.osr &&
-            l.isr_count == s.isr_count && l.osr_count == s.osr_count && l.effects == s.effects) {
+            l.isr_count == s.isr_count && l.osr_count == s.osr_count && l.effects == s.effects && !s.exec_due) {
             awake &= (uint16_t)~s.bit;
         }
         l = {s.pc, s.isr_count, s.osr_count, s.x, s.y, s.isr, s.osr, s.effects};
@@ -456,7 +462,16 @@ void Chip::step_sm(Pio &p, Sm &s) {
         return;
     }
     const uint32_t out = p.out, oe = p.oe;
-    if (!exec(p, s, p.mem[s.pc], false)) {
+    if (s.exec_due) {
+        // The program goes on after the MOV EXEC, unless this one jumps.
+        s.exec_due = false;
+        if (exec(p, s, s.exec_ins, true)) {
+            s.delay = (s.exec_ins >> 8) & 31u;
+        } else {
+            s.exec_due = true;
+            awake &= (uint16_t)~s.bit;
+        }
+    } else if (!exec(p, s, p.mem[s.pc], false)) {
         awake &= (uint16_t)~s.bit;
         s.loop.pc = 0xFF;  // not a loop
     }
