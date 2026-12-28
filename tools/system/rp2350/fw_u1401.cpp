@@ -11,6 +11,8 @@
 #include "gate.c"
 #if __has_include("clear.h")
 #include "clear.c"
+#endif
+#if __has_include("roms.h")
 #include "roms.c"
 #endif
 #if __has_include("c64link.h")

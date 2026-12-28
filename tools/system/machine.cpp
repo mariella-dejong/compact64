@@ -308,10 +308,7 @@ static const ct_link_t controllers_link = {link_read, sv_hw_log};
 sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
     return ct_ready(&controllers_link, run, board->now_ms(), which);
 }
-sv_result_t sv_hw_rom_check(unsigned *which) {  // not over the link yet (#52)
-    *which = 0;
-    return SV_SKIP;
-}
+sv_result_t sv_hw_rom_check(unsigned *which) { return ct_roms(&controllers_link, which); }
 sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) { return ct_versions(&controllers_link, run, which); }
 sv_result_t sv_hw_clear_ram(bool) { return SV_SKIP; }  // not over the link yet (#88)
 #else
