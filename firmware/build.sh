@@ -14,7 +14,7 @@
 # (the supervisor with the virtual drive, #99).
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
-# U1401_CHAR (u1401/rom_image.py; a stub for each one not set).
+# U1401_CHAR (u1401/rom_image.py; a stub or our own character set for those not set).
 # cia1 and cia2 build the CIA controller firmware (firmware/cia) for U1501
 # or U1601 (#182). cia1-usbhost builds CIA 1 with the USB host for the
 # keyboard (#228); it has no USB serial, so its upload needs the board in
@@ -83,7 +83,7 @@ case ${1:-} in
         ;;
     u1401-board)
         # The board build (#258): ROM images from U1401_BASIC, U1401_KERNAL
-        # and U1401_CHAR (u1401/rom_image.py; stubs for those not set), and
+        # and U1401_CHAR (u1401/rom_image.py; defaults for those not set), and
         # D0 to D7 and COLORD0 to COLORD3 inputs until the rails are up.
         sketch=$here/u1401
         fqbn=$board,freq=${FREQ:-150}

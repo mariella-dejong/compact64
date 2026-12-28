@@ -39,6 +39,38 @@ def image_of(header):
     return bytes(int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})", body)), text
 
 
+def check_default_charset(char, folder):
+    """The order of the screen codes, and that text can be told apart."""
+    sys.path.insert(0, str(folder.parent / "bringup-rom"))
+    import font
+    sets = [[char[b + 8 * c:b + 8 * c + 8] for c in range(256)] for b in (0, 2048)]
+    ascii_ = {ch: bytes(font.glyph_bytes(rows)) for ch, rows in font.GLYPHS.items()}
+    for n, s in enumerate(sets):
+        check(all(s[c + 128] == bytes(b ^ 0xFF for b in s[c]) for c in range(128)), f"set {n}: reverse video")
+        check(all(s[c] == ascii_[chr(c)] for c in range(0x20, 0x40)), f"set {n}: digits and punctuation")
+        check(s[0x20] == s[0x60] == bytes(8), f"set {n}: spaces are blank")
+        check(len(set(s[:0x40])) == 0x40, f"set {n}: $00 to $3F all differ")
+        check([c for c in range(128) if s[c] == bytes(8)] == [0x20, 0x60], f"set {n}: nothing else is blank")
+    upper = [ascii_[chr(ord("A") + i)] for i in range(26)]
+    check(sets[0][1:27] == upper, "first set: upper case at $01")
+    check(sets[1][0x41:0x5B] == upper, "second set: upper case at $41")
+    check(len(set(sets[1][1:27] + upper)) == 52, "second set: 52 different letters")
+    # Codes that touch: lines and blocks fill the cell up to its edges.
+    s = sets[0]
+    check(s[0x40][3:5] == b"\xff\xff" and all(b & 0x18 == 0x18 for b in s[0x5D]), "lines reach both edges")
+    left, right, top, bottom = 0x80, 0x01, 0, 7
+    for code, edges in {0x5B: "lrtb", 0x6B: "rtb", 0x73: "ltb", 0x71: "lrt", 0x72: "lrb", 0x70: "rb",
+                        0x6E: "lb", 0x6D: "rt", 0x7D: "lt", 0x55: "rb", 0x49: "lb", 0x4A: "rt",
+                        0x4B: "lt"}.items():
+        g = s[code]
+        got = "".join(e for e, hit in (("l", g[3] & left and g[4] & left), ("r", g[3] & right and g[4] & right),
+                                       ("t", g[top] == 0x18), ("b", g[bottom] == 0x18)) if hit)
+        check(got == edges, f"line character ${code:02X} joins {edges}, got {got}")
+    for code, quarter in {0x7E: (0, 0), 0x7C: (1, 0), 0x7B: (0, 1), 0x6C: (1, 1)}.items():
+        want = bytes((0x0F if quarter[0] else 0xF0) if (y >= 4) == bool(quarter[1]) else 0 for y in range(8))
+        check(s[code] == want, f"block ${code:02X}")
+
+
 def main():
     script = pathlib.Path(sys.argv[1]).resolve()
     scratch = pathlib.Path(sys.argv[2])
@@ -59,12 +91,12 @@ def main():
     check(kernal[:11] == bytes([0x78, 0xD8, 0xA2, 0xFF, 0x9A, 0xEE, 0x20, 0xD0, 0x4C, 0x05, 0xE0]),
           "stub KERNAL: code")
     char = image[0x4000:]
-    check(char[:8] == bytes([0xFF, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0xFF]) and char == char[:8] * 512,
-          "stub character ROM: boxes")
+    check_default_charset(char, script.parent)
+    check("char=default" in text, "default character ROM: named in the origin")
     digest = hashlib.sha256(image).hexdigest()
     check(f'U1401_ROM_SHA256 "{digest}"' in text, "SHA-256 of the array")
     check(f'U1401_ROM_ID "{digest[:16]}"' in text, "ID")
-    check("U1401_ROM_STUB_MASK 7u" in text, "stub mask 7")
+    check("U1401_ROM_STUB_MASK 3u" in text, "stub mask 3")
 
     # Files, made up here (no ROM content).
     basic = bytes((i * 7) & 0xFF for i in range(0x2000))
@@ -88,7 +120,7 @@ def main():
     r = run(script, scratch / "kernal", {"U1401_KERNAL": env["U1401_KERNAL"]})
     image, text = image_of(scratch / "kernal" / "u1401_rom_image.h")
     check(r.returncode == 0 and image[0x2000:0x4000] == bytes(kern), "KERNAL only")
-    check("U1401_ROM_STUB_MASK 5u" in text, "KERNAL only: stub mask 5")
+    check("U1401_ROM_STUB_MASK 1u" in text, "KERNAL only: stub mask 1")
 
     # Wrong sizes and missing files fail.
     (scratch / "short.bin").write_bytes(bytes(100))

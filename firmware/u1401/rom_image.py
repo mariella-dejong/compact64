@@ -14,22 +14,23 @@ committed (NOTICE.md: the Commodore ROM images are not part of this project):
   U1401_KERNAL   an 8 KB KERNAL image, for example the bring-up ROM (#259)
   U1401_CHAR     a 4 KB character ROM image
 
-Each one that is not set is replaced by a stub written here:
+Each one that is not set is replaced, BASIC and KERNAL by a stub written here:
 
   BASIC          zeros
   KERNAL         SEI, CLD, LDX #$FF, TXS, then INC $D020 in a loop: the border
                  changes colour all the time once the 6510, the VIC-II, U301
                  and U1401 work. NMI and IRQ go to an RTI.
-  character ROM  every character a box (a full top and bottom row, the
-                 left and right pixel in the six rows between)
+  character ROM  the project's own character set (default_charset.py), which
+                 is a full replacement and not a stub
 
 The header defines:
 
   u1401_rom_image[]     the 20 KB array, static const, for one translation unit
   U1401_ROM_SHA256      the SHA-256 of the array, 64 hex digits
   U1401_ROM_ID          the first 16 of them, as the firmware reports it
-  U1401_ROM_ORIGIN      for each part, the file name or "stub"
-  U1401_ROM_STUB_MASK   bit 0 BASIC, bit 1 KERNAL, bit 2 character ROM: stubs
+  U1401_ROM_ORIGIN      for each part, the file name, "stub" or "default"
+  U1401_ROM_STUB_MASK   bit 0 BASIC, bit 1 KERNAL: stubs. Bit 2, the
+                        character ROM, is never set: its default is no stub
 """
 
 import hashlib
@@ -37,6 +38,9 @@ import os
 import pathlib
 import re
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import default_charset  # noqa: E402
 
 BASIC_SIZE = 0x2000
 KERNAL_SIZE = 0x2000
@@ -74,11 +78,6 @@ def stub_kernal():
     return bytes(image)
 
 
-def stub_char():
-    glyph = bytes([0xFF, 0x81, 0x81, 0x81, 0x81, 0x81, 0x81, 0xFF])
-    return glyph * (CHAR_SIZE // len(glyph))
-
-
 def check_kernal(image, name):
     reset = image[0x1FFC] | image[0x1FFD] << 8
     if reset < 0xE000 and not 0xA000 <= reset < 0xC000:
@@ -86,10 +85,10 @@ def check_kernal(image, name):
               "outside the ROMs", file=sys.stderr)
 
 
-def part(variable, size, stub):
+def part(variable, size, stub, default):
     path = os.environ.get(variable)
     if not path:
-        return stub(), "stub", True
+        return (default(), "default", False) if default else (stub(), "stub", True)
     p = pathlib.Path(path)
     try:
         data = p.read_bytes()
@@ -124,15 +123,15 @@ def main(argv):
         fail("usage: rom_image.py <output folder>")
     out = pathlib.Path(argv[1])
     parts = [
-        ("U1401_BASIC", BASIC_SIZE, stub_basic, "basic"),
-        ("U1401_KERNAL", KERNAL_SIZE, stub_kernal, "kernal"),
-        ("U1401_CHAR", CHAR_SIZE, stub_char, "char"),
+        ("U1401_BASIC", BASIC_SIZE, stub_basic, None, "basic"),
+        ("U1401_KERNAL", KERNAL_SIZE, stub_kernal, None, "kernal"),
+        ("U1401_CHAR", CHAR_SIZE, None, default_charset.charset, "char"),
     ]
     image = bytearray()
     origin = []
     stub_mask = 0
-    for bit, (variable, size, stub, label) in enumerate(parts):
-        data, name, is_stub = part(variable, size, stub)
+    for bit, (variable, size, stub, default, label) in enumerate(parts):
+        data, name, is_stub = part(variable, size, stub, default)
         if label == "kernal" and not is_stub:
             check_kernal(data, name)
         image += data
