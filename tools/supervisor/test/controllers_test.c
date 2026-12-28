@@ -311,7 +311,7 @@ static void test_roms(void) {
         target[0].roms[10] = (uint8_t)(LINK_ROMS_ALL & ~(1u << i));
         target[0].roms[11] = LINK_ROMS_EE_PARTIAL;
         CHECK(ct_roms(&link, false, &which) == SV_PASS && which == 0, "%u built in: which=%u", i, which);
-        CHECK(strstr(log_text, "eeprom=partial") && strstr(log_text, "not in the EEPROM"), "log: %s", log_text);
+        CHECK(strstr(log_text, "eeprom=partial") && strstr(log_text, "not usable from the EEPROM"), "log: %s", log_text);
         // A stub is refused, unless the bring-up option allows it.
         all_good();
         set_roms((uint8_t)(LINK_ROMS_ALL | LINK_ROMS_STUB_BASIC << i));

@@ -148,7 +148,7 @@ sv_result_t ct_roms(const ct_link_t *l, bool stubs, unsigned *which) {
         } else if (stub) {
             text = stubs ? "missing, a stub is in its place" : "missing, its stub is refused (bringup stubs)";
         } else if (!(r[10] & (LINK_ROMS_BASIC << i))) {
-            text = "not in the EEPROM, using the one in U1401's firmware";
+            text = "not usable from the EEPROM, using the one in U1401's firmware";
         }
         if (text) {
             snprintf(line, sizeof(line), "roms: %s %s", names[i], text);
