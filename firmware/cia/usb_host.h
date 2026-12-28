@@ -6,7 +6,8 @@
 // watcher. Only in the build with CIA_USB_HOST 1 (build.sh cia1-usbhost).
 //
 // For now this is the bench test of #228: it counts what the host stack
-// does and how long core 0 spends on it, and it passes no keys on to the
+// does and how long core 0 spends on it. Of the keys, only RESTORE (Page Up,
+// #92) and the launcher hotkey do something: it passes no keys on to the
 // matrix yet (that is #12).
 
 #ifndef USB_HOST_H
