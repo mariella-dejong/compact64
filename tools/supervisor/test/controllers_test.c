@@ -12,6 +12,7 @@
 
 #include "../../../firmware/u1401/clear.h"
 #include "controllers.h"
+#include "link_bus.h"
 
 static int failures, checks;
 
@@ -538,6 +539,29 @@ static void test_clear_never_late(void) {
           given_up, dropped);
 }
 
+// After a failed transfer (link_bus.h): when the bus is freed, and logged.
+static void test_link_bus(void) {
+    link_bus_t b = {0};
+    for (unsigned i = 0; i < 100; i++) {
+        CHECK(link_bus_failed(&b, LINK_ADDR_U1501, false, true) == LINK_BUS_FINE, "no answer is not a stuck bus");
+    }
+    CHECK(b.recoveries == 0, "and nothing is counted");
+    CHECK(link_bus_failed(&b, LINK_ADDR_U1501, true, true) == LINK_BUS_RECOVER_LOG, "a timeout");
+    unsigned logged = 0;
+    for (unsigned i = 0; i < 100; i++) {
+        logged += link_bus_failed(&b, LINK_ADDR_U1501, true, false) == LINK_BUS_RECOVER_LOG;
+        link_bus_good(&b, LINK_ADDR_U1401);  // the others answer in between
+        link_bus_good(&b, LINK_ADDR_U1601);
+    }
+    CHECK(logged == 0 && b.recoveries == 101, "a bus stuck in every poll: %u lines, %u recoveries", logged,
+          (unsigned)b.recoveries);
+    CHECK(link_bus_failed(&b, LINK_ADDR_U1401, false, false) == LINK_BUS_RECOVER_LOG, "SDA low, another address");
+    CHECK(link_bus_failed(&b, LINK_ADDR_U1501, false, true) == LINK_BUS_FINE, "no answer does not end the row ...");
+    CHECK(link_bus_failed(&b, LINK_ADDR_U1501, true, true) == LINK_BUS_RECOVER, "... so it is not logged again");
+    link_bus_good(&b, LINK_ADDR_U1501);
+    CHECK(link_bus_failed(&b, LINK_ADDR_U1501, true, true) == LINK_BUS_RECOVER_LOG, "after a good answer it is");
+}
+
 int main(void) {
     test_absent_log();
     test_table();
@@ -548,6 +572,7 @@ int main(void) {
     test_roms();
     test_clear_ram();
     test_clear_never_late();
+    test_link_bus();
     printf("controllers_test: %d checks, %d failures\n", checks, failures);
     return failures != 0;
 }

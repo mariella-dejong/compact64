@@ -14,6 +14,7 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `startup.c`, `startup.h` | The start-up state machine, in plain C |
 | `sv_hw.h` | The hardware interface of the state machine |
 | `hw.cpp`, `hw.h` | That interface on the board, and the hooks for the pieces that come later |
+| `link_bus.h` | When to free a stuck I2C bus, and when to log it, in plain C |
 | `pins.h` | The pins used, from the pin table in the main board README |
 | `u301.c`, `u301.h` | Loading U301 with Compact64Ice40, in plain C (#86, #257) |
 | `settings.c`, `settings.h` | The settings in flash, two copies that survive a power loss (#111) |
@@ -200,7 +201,8 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   answer) of at most 10 ms each. After a timeout, or when SDA stays low
   after a failed transfer, the supervisor clocks SCL until SDA is free,
   sends a STOP and tries again. It logs the first of these recoveries in a
-  row, and `controllers` shows their number (`bus_recoveries`). It cannot
+  row for each controller, and `controllers` shows their number
+  (`bus_recoveries`). The launcher's transfers do the same. It cannot
   free a bus whose SCL a controller holds low. The version check tries three
   times.
 
@@ -427,7 +429,10 @@ launcher itself:
    COMMITTED. The supervisor gives up after 8 s.
 
 A missing file, a card error or a link error leaves the C64 untouched at
-READY, and is logged and kept as the last error (`status`). The launcher
+READY, and is logged and kept as the last error (`status`). A transfer to
+U1401 that hangs is given up after 25 ms and the bus is freed, as in
+[Controllers over I2C](#controllers-over-i2c-229-52-53); U1401 drops the
+block that was cut off, and the next load can start at once. The launcher
 is started with the program padded with zeros up to `$CF0F`, which clears
 an old answer and an old `LNCH` that an earlier run left in RAM.
 
