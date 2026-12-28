@@ -9,6 +9,7 @@
 #   make busrules only the bus rules of 6510 traffic (busrules.c)
 #   make matrix   only CIA 1's keyboard matrix (matrix.c)
 #   make drive    only the bench's fast loader (drive.c)
+#   make gate     only the board builds' driver gate (gate.c, #276)
 #   make usbhost  only the hook of CIA 1's USB host (usbhost.cpp)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
@@ -24,7 +25,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive usbhost
+all: unit lorenz core busrules matrix drive gate usbhost
 
 unit: build/unit
 	./build/unit
@@ -62,6 +63,12 @@ drive: build/drive
 build/drive: drive.c $(EX)/cia_drive.c $(EX)/cia_drive.h $(EX)/cia_cpu.c $(EX)/cia_cpu.h $(CHIPS)/m6502.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
 	$(CC) $(CPPFLAGS) -I$(EX) -I$(CHIPS) $(CFLAGS) -Wno-unused-parameter -o $@ drive.c $(EX)/cia_drive.c $(EX)/cia_cpu.c $(CIA)/cia6526.c -lm
 
+gate: build/gate
+	./build/gate
+
+build/gate: gate.c $(CIA)/cia_gate.c $(CIA)/cia_gate.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ gate.c $(CIA)/cia_gate.c
+
 usbhost: build/usbhost
 	./build/usbhost
 
@@ -74,4 +81,4 @@ build:
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive usbhost clean
+.PHONY: all unit lorenz core busrules matrix drive gate usbhost clean

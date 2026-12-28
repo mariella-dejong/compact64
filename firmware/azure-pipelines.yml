@@ -93,6 +93,8 @@ trigger:
       - tools/romstore/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # The host test of the CIA driver gate.
+      - tools/cia/test/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
       - tools/keys/**
 
@@ -124,6 +126,8 @@ pr:
       - tools/romstore/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
+      # The host test of the CIA driver gate.
+      - tools/cia/test/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
       - tools/keys/**
 
@@ -262,6 +266,12 @@ stages:
               # Frequencies table of the main board README (#156, #227).
               python3 tools/clock/si5351_check.py --quiet --check
             displayName: Check the generated clock synthesizer header
+
+          - bash: |
+              set -euo pipefail
+              # The CIA controllers' driver gate (#276), plain C on the host.
+              make -C tools/cia/test gate
+            displayName: Test the CIA driver gate
 
           - bash: |
               set -euo pipefail
