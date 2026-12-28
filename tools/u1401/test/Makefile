@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Compact 64 contributors
 #
 # Host tests of U1401's board build (#258): the driver gate, the ROM image
-# script, the check of the ROM images for the supervisor (#52), its request to
+# script, the choice and check of the ROM images (#52), its request to
 # clear the RAM (#88), and the fault handler of all three controllers (#132).
 # `make -C tools/u1401/test` builds and runs them.
 
@@ -25,9 +25,9 @@ $(OUT)/test_gate: test_gate.c $(FW)/gate.c $(FW)/gate.h
 	@mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -o $@ test_gate.c $(FW)/gate.c
 
-$(OUT)/test_roms: test_roms.c $(FW)/roms.c $(FW)/roms.h $(LIBS)/Compact64Link/src/c64link.h
+$(OUT)/test_roms: test_roms.c $(FW)/roms.c $(FW)/roms.h $(LIBS)/Compact64Link/src/c64link.h $(LIBS)/Compact64RomStore/src/c64romstore.h
 	@mkdir -p $(OUT)
-	$(CC) $(CFLAGS) -o $@ test_roms.c $(FW)/roms.c
+	$(CC) $(CFLAGS) -I$(LIBS)/Compact64RomStore/src -I../../clock/test/stub -o $@ test_roms.c $(FW)/roms.c
 
 $(OUT)/test_clear: test_clear.c $(FW)/clear.c $(FW)/clear.h $(LIBS)/Compact64Link/src/c64link.h
 	@mkdir -p $(OUT)

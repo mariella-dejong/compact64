@@ -184,6 +184,7 @@ static void configure(int standard) {
     cfg.skip_phi2 = (settings.bringup_skip & 2) != 0;
     cfg.run_mask = settings.bringup_run & SV_RUN_ALL;
     cfg.hold = settings.bringup_hold != 0;
+    cfg.stubs = settings.bringup_stubs != 0;
     hw_set_standard(standard);
     sv_init(&sv, &cfg);
 }
@@ -209,9 +210,9 @@ static void print_bringup() {
     if (c->repeat_on_ms) {
         snprintf(repeat, sizeof(repeat), "%lu/%lu", (unsigned long)c->repeat_on_ms, (unsigned long)c->repeat_off_ms);
     }
-    hw_printf("bringup phi0=%s phi2=%s run=%s hold=%s repeat=%s repeats=%lu\n", c->skip_phi0 ? "skip" : "check",
-              c->skip_phi2 ? "skip" : "check", run[0] == ',' ? run + 1 : run, c->hold ? "on" : "off", repeat,
-              (unsigned long)sv.repeats);
+    hw_printf("bringup phi0=%s phi2=%s run=%s stubs=%s hold=%s repeat=%s repeats=%lu\n", c->skip_phi0 ? "skip" : "check",
+              c->skip_phi2 ? "skip" : "check", run[0] == ',' ? run + 1 : run, c->stubs ? "on" : "off",
+              c->hold ? "on" : "off", repeat, (unsigned long)sv.repeats);
 }
 
 // The options other than the repeat mode, into the stored settings.
@@ -219,6 +220,7 @@ static void bringup_to_settings() {
     settings.bringup_skip = (uint8_t)((sv.cfg.skip_phi0 ? 1 : 0) | (sv.cfg.skip_phi2 ? 2 : 0));
     settings.bringup_run = sv.cfg.run_mask;
     settings.bringup_hold = sv.cfg.hold ? 1 : 0;
+    settings.bringup_stubs = sv.cfg.stubs ? 1 : 0;
 }
 
 static bool parse_run(const char *arg, uint8_t *mask) {
@@ -266,7 +268,7 @@ static void handle_controllers(const char *arg) {
         hw_printf("error usage: controllers [u1401,cia1,cia2|clear]\n");
         return;
     }
-    hw_ask_controllers(run);
+    hw_ask_controllers(run, sv.cfg.stubs);
 }
 
 // `bringup` and its options (#256). The state machine reads them as it
@@ -299,13 +301,15 @@ static void handle_bringup(const char *arg) {
         return;
     }
     if (!strcmp(arg, "off")) {
-        c->skip_phi0 = c->skip_phi2 = c->hold = false;
+        c->skip_phi0 = c->skip_phi2 = c->hold = c->stubs = false;
         c->run_mask = SV_RUN_ALL;
         c->repeat_on_ms = 0;
     } else if (!strcmp(arg, "phi0 skip") || !strcmp(arg, "phi0 check")) {
         c->skip_phi0 = arg[5] == 's';
     } else if (!strcmp(arg, "phi2 skip") || !strcmp(arg, "phi2 check")) {
         c->skip_phi2 = arg[5] == 's';
+    } else if (!strcmp(arg, "stubs on") || !strcmp(arg, "stubs off")) {
+        c->stubs = arg[7] == 'n';
     } else if (!strcmp(arg, "hold on") || !strcmp(arg, "hold off")) {
         c->hold = arg[6] == 'n';
     } else if (!strncmp(arg, "run ", 4)) {
@@ -316,7 +320,7 @@ static void handle_bringup(const char *arg) {
         }
         c->run_mask = m;
     } else {
-        hw_printf("error bringup [off | phi0 skip|check | phi2 skip|check | run <lines> | hold on|off | "
+        hw_printf("error bringup [off | phi0 skip|check | phi2 skip|check | run <lines> | stubs on|off | hold on|off | "
                   "repeat <on_ms> <off_ms>|off]\n");
         return;
     }
@@ -457,6 +461,7 @@ void setup() {
     settings.bringup_skip &= 3;
     settings.bringup_run &= SV_RUN_ALL;
     settings.bringup_hold = settings.bringup_hold == 1;
+    settings.bringup_stubs = settings.bringup_stubs == 1;
     sd_hw_init(sd_service);  // before core 1 starts
 #if SV_DRIVE
     drive_setup();  // starts core 1, with the device number from the settings

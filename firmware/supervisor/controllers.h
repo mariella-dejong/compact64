@@ -69,10 +69,10 @@ sv_result_t ct_ready(const ct_link_t *l, uint8_t run, uint32_t now_ms, unsigned 
 sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which);
 
 // Asks U1401 for its ROM images (#52). SV_PASS if all three are there and
-// valid (a stub counts, and is logged); SV_FAIL with *which 1 BASIC, 2
+// valid (a stub counts only with `stubs`); SV_FAIL with *which 1 BASIC, 2
 // KERNAL, 3 character ROM for the first that is not, or 0 without a proper
 // answer.
-sv_result_t ct_roms(const ct_link_t *l, unsigned *which);
+sv_result_t ct_roms(const ct_link_t *l, bool stubs, unsigned *which);
 
 // Cold reset (#88): asks U1401 to clear RAM and colour RAM (`start` true),
 // then polls with `start` false. SV_PENDING until it is done, SV_PASS then.

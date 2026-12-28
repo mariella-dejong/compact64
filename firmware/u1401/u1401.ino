@@ -8,12 +8,12 @@
 // - u1401, the bench build for #159: it fills RAM, colour RAM and the ROM
 //   image array from the test pattern shared with the exerciser, and drives
 //   the bus from the start.
-// - u1401-board, the board build (#258, U1401_BOARD=1): the ROM images are
-//   embedded at build time (rom_image.py), RAM and colour RAM start at zero,
+// - u1401-board, the board build (#258, U1401_BOARD=1): the ROM images
+//   come from the EEPROM U1403 (#52) or, where it has none, from the build
+//   (rom_image.py), RAM and colour RAM start at zero,
 //   D0 to D7 and COLORD0 to COLORD3 stay inputs until ~CAS shows that the
 //   rails are up (gate.h), and the drive strength can be changed over SWD
-//   (u1401_board below). Loading the ROM images from the EEPROM (U1403)
-//   comes later (#52).
+//   (u1401_board below).
 //
 // Both keep the USB serial commands: on the board U1401 has no USB, on the
 // bench they are the way in.
@@ -82,8 +82,10 @@ typedef struct {
     uint32_t gate_closes;      // +0x28
     uint32_t cas_per_ms;       // +0x2C falling ~CAS edges in the last window
     uint32_t uptime_ms;        // +0x30
-    uint32_t rom_stub_mask;    // +0x34 U1401_ROM_STUB_MASK (bench build: 0)
+    uint32_t rom_stub_mask;    // +0x34 the parts served that are stubs (bench build: 0)
     uint32_t board_build;      // +0x38 U1401_BOARD
+    uint32_t rom_from_eeprom;  // +0x3C the parts that came from the EEPROM
+    uint32_t rom_eeprom;       // +0x40 LINK_ROMS_EE_...: what was found there
 } u1401_board_t;
 
 #define U1401_BOARD_MAGIC 0x31343155u  // "U141"
@@ -91,7 +93,7 @@ typedef struct {
 volatile u1401_board_t u1401_board = {
     U1401_BOARD_MAGIC, 1, U1401_DRIVE_MA, U1401_DRIVE_FAST, 0xFFFu, 0, 0,
     U1401_BOARD ? 0u : 1u,  // the bench build drives from the start
-    0, 0, 0, 0, 0, 0, U1401_BOARD,
+    0, 0, 0, 0, 0, 0, U1401_BOARD, 0, 0,
 };
 
 static u1401_gate_t gate;
@@ -197,11 +199,31 @@ static void print_stats() {
 #endif
 }
 
+// What the supervisor reads from LINK_REG_ROMS (#52). The bench build has no
+// ROM images: all zeros, so the supervisor refuses to start with it.
+static u1401_roms_t roms;
+#if U1401_BOARD
+static c64rs_error_t rom_error;
+static uint32_t rom_load_us;
+#endif
+
 // The board build's ROM images (bench build: the test pattern of `fill`).
 static void load_images(void) {
 #if U1401_BOARD
-    memcpy(bus_rom, u1401_rom_image, C64_ROM_SIZE);
-    u1401_board.rom_stub_mask = U1401_ROM_STUB_MASK;
+    // From the EEPROM, about 0.5 s; without one 27 ms. What it does not have
+    // comes from the firmware (roms.h). Core 1 does not run yet.
+    static const u1401_builtin_t builtin = {u1401_rom_image, {U1401_ROM_CRC32}, U1401_ROM_STUB_MASK};
+    c64rs_info_t info = {};
+    c64rs_report_t report;
+    const uint32_t t0 = time_us_32();
+    c64rs_bus_init(i2c1, C64RS_BAUD);
+    c64rs_load(i2c1, bus_rom, &info, &report);
+    u1401_roms_choose(&roms, bus_rom, &builtin, &info, &report);
+    rom_load_us = time_us_32() - t0;
+    rom_error = report.error;
+    u1401_board.rom_stub_mask = roms.flags >> 4;
+    u1401_board.rom_from_eeprom = roms.from_eeprom;
+    u1401_board.rom_eeprom = roms.eeprom;
 #endif
 }
 
@@ -219,9 +241,6 @@ static void power_on_ram(void) {
 }
 
 #if U1401_LINK
-// What the supervisor reads from LINK_REG_ROMS (#52). The bench build has no
-// ROM images: all zeros, so the supervisor refuses to start with it.
-static u1401_roms_t roms;
 // The supervisor's request for a cold reset (#88).
 static u1401_clear_t clear_request;
 
@@ -278,7 +297,14 @@ static void print_info() {
                   (unsigned)vreg_get_voltage(), (unsigned long)pattern_seed, (unsigned long)bus_aec_settle,
                   BUS_TRACE_PINS, bank_source[BUS_BANK_SOURCE]);
 #if U1401_BOARD
-    Serial.printf("info rom=%s stubs=%u %s\n", U1401_ROM_ID, (unsigned)U1401_ROM_STUB_MASK, U1401_ROM_ORIGIN);
+    // The parts served, then what is built in.
+    Serial.printf("info rom=");
+    for (uint8_t b : roms.id) {
+        Serial.printf("%02x", b);
+    }
+    Serial.printf(" valid=%u stubs=%u from_eeprom=%u eeprom=%s load_us=%lu\n", roms.flags & 7u, roms.flags >> 4,
+                  roms.from_eeprom, c64rs_error_name(rom_error), (unsigned long)rom_load_us);
+    Serial.printf("info builtin=%s stubs=%u %s\n", U1401_ROM_ID, (unsigned)U1401_ROM_STUB_MASK, U1401_ROM_ORIGIN);
 #endif
 }
 
@@ -387,10 +413,6 @@ void setup() {
     bus_ready = true;
     Serial.begin(115200);
 #if U1401_LINK
-#if U1401_BOARD
-    static const uint32_t crc[3] = {U1401_ROM_CRC32};
-    u1401_roms_check(&roms, bus_rom, crc, U1401_ROM_STUB_MASK, U1401_ROM_ID);
-#endif
     // Core 0 has interrupts on: the target runs from I2C0's interrupt. Core
     // 1's bus loop does not see it (#229).
     link_config_t lc = {};
@@ -456,8 +478,10 @@ void setup1() {
     }
     // Bench: the EEPROM's I2C pins (GPIO42, GPIO43; also the link's, GPIO40
     // and GPIO41, without it) are unused; inputs without pulls, so that a
-    // straight cable to the exerciser does not load them.
-    for (uint gpio = U1401_LINK ? C64_GPIO_EE_SDA : C64_GPIO_SDA; gpio <= C64_GPIO_EE_SCL; gpio++) {
+    // straight cable to the exerciser does not load them. The board build has
+    // the EEPROM on them (load_images()).
+    const uint last = U1401_BOARD ? C64_GPIO_SCL : C64_GPIO_EE_SCL;
+    for (uint gpio = U1401_LINK ? C64_GPIO_EE_SDA : C64_GPIO_SDA; gpio <= last; gpio++) {
         gpio_init(gpio);
         gpio_disable_pulls(gpio);
     }

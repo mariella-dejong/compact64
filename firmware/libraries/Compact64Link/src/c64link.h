@@ -52,8 +52,10 @@
 //   0x20 to 0x2F       block registers of U1401 (link_config_t.bulk):
 //                      0x20 to 0x27 are for the bulk load (#97)
 //   0x28 ROMS      r   block, U1401 only: its ROM images (#52), LINK_ROMS_LEN
-//                      bytes: LINK_ROMS_... flags, the flags inverted, and
-//                      the first 8 bytes of the SHA-256 of all three images
+//                      bytes: LINK_ROMS_... flags, the flags inverted, the
+//                      first 8 bytes of the SHA-256 of all three images, which
+//                      images came from the EEPROM (bits as in the flags), and
+//                      what U1401 found there (LINK_ROMS_EE_...)
 //   0x29 CLEAR     rw  block, U1401 only: RAM and colour RAM back to their
 //                      contents after U1401's power-on, for a cold reset
 //                      (#88), while ~RESET is low. Write LINK_CLEAR_REQUEST,
@@ -129,7 +131,7 @@ extern "C" {
 #define LINK_STATUS_READY 0x01u
 #define LINK_STATUS_PHI2 0x02u
 #define LINK_STATUS_TAKEN 0x04u
-#define LINK_ROMS_LEN 10u
+#define LINK_ROMS_LEN 12u
 #define LINK_ROMS_BASIC 0x01u  // the image is there and its checksum is right
 #define LINK_ROMS_KERNAL 0x02u
 #define LINK_ROMS_CHAR 0x04u
@@ -137,6 +139,11 @@ extern "C" {
 #define LINK_ROMS_STUB_BASIC 0x10u  // it is a stub of rom_image.py
 #define LINK_ROMS_STUB_KERNAL 0x20u
 #define LINK_ROMS_STUB_CHAR 0x40u
+#define LINK_ROMS_EE_OK 0u         // a whole set
+#define LINK_ROMS_EE_EMPTY 1u      // no set
+#define LINK_ROMS_EE_DAMAGED 2u    // the header or an image is damaged
+#define LINK_ROMS_EE_NO_ANSWER 3u  // the EEPROM does not answer, or its bus is stuck
+#define LINK_ROMS_EE_PARTIAL 4u    // a set without some of the images
 #define LINK_CLEAR_LEN 3u
 #define LINK_CLEAR_REQUEST 0xC1u
 #define LINK_CLEAR_IDLE 0u  // no request since power-on

@@ -38,6 +38,9 @@ U1401_KERNAL=build/bringup/bringup-kernal.bin U1401_CHAR=build/bringup/bringup-c
 ```
 
 Any BASIC image may be there or not: the ROM only reports its checksum.
+Without one, the supervisor refuses to start (code 51) until `bringup stubs on`
+allows the stub in its place. Images in U1401's EEPROM go before the built-in
+ones, so use an empty EEPROM for the bring-up ROM.
 
 ## What it needs
 

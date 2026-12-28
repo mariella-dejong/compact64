@@ -56,7 +56,7 @@ uint32_t hw_usb_dropped(void);
 
 // Asks the controllers in `run` (SV_RUN_...) over the I2C link as the
 // start-up does and prints the result; the details are event lines.
-void hw_ask_controllers(uint8_t run);
+void hw_ask_controllers(uint8_t run, bool stubs);
 
 // For other users of the link on I2C0 (launch_hw.cpp). After a failed
 // transfer with the SDK's result n: frees the bus if it is stuck, and counts

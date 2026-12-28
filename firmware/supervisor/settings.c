@@ -20,7 +20,7 @@
 
 // The payload is the struct itself: bytes only, so no padding and no byte
 // order to care about.
-_Static_assert(sizeof(sv_settings_t) == 5, "sv_settings_t: bytes only, new fields at the end");
+_Static_assert(sizeof(sv_settings_t) == 6, "sv_settings_t: bytes only, new fields at the end");
 
 void sv_settings_default(sv_settings_t *s) {
     s->standard = 0;
@@ -28,6 +28,7 @@ void sv_settings_default(sv_settings_t *s) {
     s->bringup_skip = 0;
     s->bringup_run = 7;
     s->bringup_hold = 0;
+    s->bringup_stubs = 0;
 }
 
 uint32_t sv_crc32(const void *data, size_t len) {

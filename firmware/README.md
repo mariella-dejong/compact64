@@ -261,13 +261,14 @@ replaced:
   for this project and differ a little from the original.
   `u1401/default_charset.py` prints it, or writes the 4 KB image.
 
-RAM and colour RAM start at zero. `info` reports the ROM ID (the first 16
-hex digits of the SHA-256) and which parts are stubs. Loading the images
-from the EEPROM U1403 comes later (#52); the library for it is there, see
-[ROM images in the EEPROM](#rom-images-in-the-eeprom). At start, U1401
-checks the three parts in RAM against the CRC-32 of the build, and the
-supervisor reads the result over the I2C link before it lets the C64 start
-(#52).
+At start, U1401 loads the images from the EEPROM U1403
+([ROM images in the EEPROM](#rom-images-in-the-eeprom), #52), and serves
+each built-in one only where the EEPROM has no good image, or only a stub.
+It then checks all three in RAM once more, and the supervisor reads the
+result over the I2C link before it lets the C64 start. The supervisor
+refuses a stub, unless `bringup stubs on` allows it. RAM and colour RAM start at zero. `info` reports the ID of
+the ROMs served (the first 16 hex digits of the SHA-256), which are stubs,
+which came from the EEPROM, and what is built in.
 
 ```sh
 U1401_KERNAL=~/roms/bringup.bin FREQ=300 firmware/build.sh u1401-board
@@ -298,6 +299,8 @@ the next section):
 | `0x30` | `uptime_ms` | |
 | `0x34` | `rom_stub_mask` | bit 0 BASIC, 1 KERNAL, 2 character ROM: stubs |
 | `0x38` | `board_build` | 1 in the board build |
+| `0x3C` | `rom_from_eeprom` | the ROM images that came from the EEPROM, bits as in `rom_stub_mask` |
+| `0x40` | `rom_eeprom` | what U1401 found there: 0 a whole set, 1 none, 2 damaged, 3 no answer, 4 a set without some images |
 
 The access counters are in `bus_stats` (`u1401/bus.h`). The serial commands
 of the bench build stay in the board build: on the board they are unused,
@@ -307,8 +310,8 @@ on the bench they are the way in. `drive` goes through `u1401_board` as well.
 
 `libraries/Compact64RomStore` keeps one set of ROM images (BASIC, KERNAL and
 character ROM, 20 KB) in the EEPROM U1403, an AT24C256C at 0x57 on U1401's
-I2C1 (#52). U1401's firmware does not use it yet: it still serves the images
-that are built into it.
+I2C1 (#52). U1401's board build loads them at its start; writing them there
+from the SD card comes later.
 
 - `c64rs_load()` reads the set into the array that U1401 serves, and checks
   the CRC-32 of each part. It names the parts that are missing or damaged;
