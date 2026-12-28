@@ -240,7 +240,7 @@ static void test_layout(void) {
     fresh();
     memset(m.mem + 0x40, 0xA5, 0xFC0);
     memset(m.mem + 0x6000, 0xA5, 0x2000);
-    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_CHAR, &r) == C64RS_OK);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, C64RS_CHAR, &r) == C64RS_OK);
     CHECK(!r.unchanged && r.retries == 0 && m.page_writes == 322);
     // The header as the issue describes it, byte by byte.
     uint8_t h[64] = {'C', '6', '4', 'R', 1, 7, 4, 0, 1, 2, 3, 4, 5, 6, 7, 8};
@@ -261,13 +261,13 @@ static void test_layout(void) {
 
 static void test_store_again(void) {
     fresh();
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, &r) == C64RS_OK);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, &r) == C64RS_OK);
     m.page_writes = 0;
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, &r) == C64RS_OK && r.unchanged && m.page_writes == 0);
-    CHECK(c64rs_store(I2C, set_a, id_a, 1, &r) == C64RS_OK && !r.unchanged);  // other stubs
-    CHECK(c64rs_store(I2C, set_b, id_b, 0, &r) == C64RS_OK && !r.unchanged && holds(set_b, id_b));
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, &r) == C64RS_OK && r.unchanged && m.page_writes == 0);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 1, &r) == C64RS_OK && !r.unchanged);  // other stubs
+    CHECK(c64rs_store(I2C, set_b, id_b, C64RS_ALL, 0, &r) == C64RS_OK && !r.unchanged && holds(set_b, id_b));
     m.mem[0x3456] ^= 1;  // the same header, but a damaged image
-    CHECK(c64rs_store(I2C, set_b, id_b, 0, &r) == C64RS_OK && !r.unchanged && r.error == C64RS_OK);
+    CHECK(c64rs_store(I2C, set_b, id_b, C64RS_ALL, 0, &r) == C64RS_OK && !r.unchanged && r.error == C64RS_OK);
     CHECK(holds(set_b, id_b));
     CHECK(c64rs_erase(I2C, &r) == C64RS_OK && c64rs_info(I2C, &info, &r) == C64RS_EMPTY);
     CHECK(c64rs_load(I2C, got, NULL, NULL) == C64RS_EMPTY);
@@ -277,8 +277,8 @@ static void test_damage(void) {
     static const uint16_t at[3] = {0x1000, 0x4FFF, 0x5800};
     static const uint8_t bit[3] = {C64RS_BASIC, C64RS_KERNAL, C64RS_CHAR};
     fresh();
-    CHECK(c64rs_load(I2C, got, &info, &r) == C64RS_EMPTY);
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, NULL) == C64RS_OK);
+    CHECK(c64rs_load(I2C, got, &info, &r) == C64RS_EMPTY && r.bad == C64RS_ALL);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
     for (unsigned mask = 1; mask < 8; mask++) {
         for (int i = 0; i < 3; i++) {
             m.mem[at[i]] ^= mask >> i & 1;
@@ -288,6 +288,9 @@ static void test_damage(void) {
             bad |= mask >> i & 1 ? bit[i] : 0;
         }
         CHECK(c64rs_load(I2C, got, &info, &r) == C64RS_BAD_IMAGE && r.bad == bad);
+        for (unsigned i = 0; i < 3; i++) {  // the others are good
+            CHECK((bad & bit[i]) || !memcmp(got + i * 0x2000, set_a + i * 0x2000, i < 2 ? 0x2000 : 0x1000));
+        }
         for (int i = 0; i < 3; i++) {
             m.mem[at[i]] ^= mask >> i & 1;
         }
@@ -313,7 +316,7 @@ static void test_power_cut(void) {
     static uint8_t before[0x8000];
     volatile unsigned old = 0, none = 0, complete = 0;
     fresh();
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, NULL) == C64RS_OK);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
     memcpy(before, m.mem, sizeof(before));
     for (volatile long page = 0; page < 322; page++) {
         for (volatile unsigned b = 0; b < sizeof(bytes) / sizeof(bytes[0]); b++) {
@@ -324,7 +327,7 @@ static void test_power_cut(void) {
                 m.cut_bytes = bytes[b];
                 m.cut_garbage = garbage;
                 if (!setjmp(power_cut)) {
-                    c64rs_store(I2C, set_b, id_b, 0, NULL);
+                    c64rs_store(I2C, set_b, id_b, C64RS_ALL, 0, NULL);
                     CHECK(!"the power cut did not come");
                 }
                 heal();
@@ -342,7 +345,7 @@ static void test_power_cut(void) {
                     none = none + 1;
                 }
                 if (page % 40 == 0 || page == 321) {
-                    CHECK(c64rs_store(I2C, set_b, id_b, 0, NULL) == C64RS_OK && holds(set_b, id_b));
+                    CHECK(c64rs_store(I2C, set_b, id_b, C64RS_ALL, 0, NULL) == C64RS_OK && holds(set_b, id_b));
                 }
             }
         }
@@ -354,7 +357,7 @@ static void test_power_cut(void) {
 // of a store.
 static void test_transfer_errors(void) {
     fresh();
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, NULL) == C64RS_OK);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
     for (int how = 0; how < 3; how++) {
         for (long at = 0; at < 160; at++) {
             for (unsigned n = 1; n <= 2; n++) {
@@ -370,6 +373,10 @@ static void test_transfer_errors(void) {
             m.fail_how = how;
             const c64rs_error_t e = c64rs_load(I2C, got, &info, &r);
             CHECK(e == (how == 1 ? C64RS_BUS_TIMEOUT : C64RS_NO_ANSWER));
+            // What was read before the failure counts, the rest is bad.
+            CHECK(r.bad == 7 || r.bad == 6 || r.bad == 4);
+            CHECK((r.bad & 1) || !memcmp(got, set_a, 0x2000));
+            CHECK((r.bad & 2) || !memcmp(got + 0x2000, set_a + 0x2000, 0x2000));
             heal();
         }
         for (long at = 0; at < 1500; at += 7) {
@@ -379,7 +386,7 @@ static void test_transfer_errors(void) {
             m.fail_in = at;
             m.fail_n = 1 + at % 2;
             m.fail_how = how;
-            CHECK(c64rs_store(I2C, set_a, id_a, 0, &r) == C64RS_OK && r.error == C64RS_OK);
+            CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, &r) == C64RS_OK && r.error == C64RS_OK);
             heal();
             CHECK(holds(set_a, id_a));
         }
@@ -394,7 +401,7 @@ static void test_transfer_errors(void) {
 
 static void test_bus(void) {
     fresh();
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, NULL) == C64RS_OK);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
     // U1401 was reset while the EEPROM held SDA low.
     for (unsigned clocks = 1; clocks <= 9; clocks++) {
         m.stuck = clocks;
@@ -416,22 +423,22 @@ static void test_bus(void) {
     CHECK(c64rs_load(I2C, got, &info, &r) == C64RS_NO_ANSWER);
     printf("no EEPROM: %u us\n", (unsigned)(m.now - t0));
     CHECK(m.now - t0 < 20000);
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, &r) == C64RS_NO_ANSWER);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, &r) == C64RS_NO_ANSWER);
     heal();
     CHECK(holds(set_a, id_a));  // works again without a new bus_init
 }
 
 static void test_wrong_parts(void) {
     fresh();
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, NULL) == C64RS_OK);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
     m.protect = true;  // the old set must survive
-    CHECK(c64rs_store(I2C, set_b, id_b, 0, &r) == C64RS_VERIFY && r.addr == 0 && m.page_writes == 323);
+    CHECK(c64rs_store(I2C, set_b, id_b, C64RS_ALL, 0, &r) == C64RS_VERIFY && r.addr == 0 && m.page_writes == 323);
     m.protect = false;
     CHECK(holds(set_a, id_a));
     for (uint32_t size = 0x1000; size < 0x8000; size *= 2) {
         fresh();
         m.size = size;
-        CHECK(c64rs_store(I2C, set_a, id_a, 0, &r) == C64RS_VERIFY);
+        CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, &r) == C64RS_VERIFY);
         CHECK(c64rs_load(I2C, got, &info, &r) != C64RS_OK);
     }
 }
@@ -444,7 +451,7 @@ static void test_worn_cell(void) {
         fresh();
         m.worn = at;
         const bool differs = set_a[at - 0x1000] & 1;
-        const c64rs_error_t e = c64rs_store(I2C, set_a, id_a, 0, &r);
+        const c64rs_error_t e = c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, &r);
         CHECK(differs ? e == C64RS_VERIFY && r.addr == at : e == C64RS_OK);
         CHECK(c64rs_load(I2C, got, &info, &r) == (differs ? C64RS_EMPTY : C64RS_OK));
         found += differs;
@@ -452,16 +459,43 @@ static void test_worn_cell(void) {
     CHECK(found > 3);
     fresh();
     m.worn = 8;
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, &r) == C64RS_VERIFY && r.addr == 8);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, &r) == C64RS_VERIFY && r.addr == 8);
+}
+
+// Sets with only some of the parts, over a complete one.
+static void test_partial_sets(void) {
+    static const uint16_t offset[3] = {0, 0x2000, 0x4000}, size[3] = {0x2000, 0x2000, 0x1000};
+    for (uint8_t present = 1; present < 8; present++) {
+        fresh();
+        CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
+        m.page_writes = 0;
+        CHECK(c64rs_store(I2C, set_b, id_b, present, present & 4, &r) == C64RS_OK && !r.unchanged);
+        unsigned pages = 2;
+        for (int i = 0; i < 3; i++) {
+            pages += present >> i & 1 ? size[i] / 64u : 0;
+        }
+        CHECK(m.page_writes == pages);
+        const c64rs_error_t e = c64rs_load(I2C, got, &info, &r);
+        CHECK(e == (present == 7 ? C64RS_OK : C64RS_BAD_IMAGE) && r.bad == (7 & ~present));
+        CHECK(info.present == present && info.stubs == (present & 4) && r.retries == 0);
+        for (int i = 0; i < 3; i++) {
+            CHECK((r.bad >> i & 1) || !memcmp(got + offset[i], set_b + offset[i], size[i]));
+            CHECK((present >> i & 1) || info.crc[i] == 0);
+        }
+        CHECK(c64rs_store(I2C, set_b, id_b, present, present & 4, &r) == C64RS_OK && r.unchanged);
+    }
 }
 
 static void test_arguments(void) {
     fresh();
     CHECK(c64rs_info(I2C, NULL, &r) == C64RS_BAD_ARGUMENT && r.error == C64RS_BAD_ARGUMENT);
     CHECK(c64rs_load(I2C, NULL, &info, NULL) == C64RS_BAD_ARGUMENT);
-    CHECK(c64rs_store(I2C, NULL, id_a, 0, NULL) == C64RS_BAD_ARGUMENT);
-    CHECK(c64rs_store(I2C, set_a, NULL, 0, NULL) == C64RS_BAD_ARGUMENT);
-    CHECK(c64rs_store(I2C, set_a, id_a, 8, NULL) == C64RS_BAD_ARGUMENT);
+    CHECK(c64rs_store(I2C, NULL, id_a, C64RS_ALL, 0, NULL) == C64RS_BAD_ARGUMENT);
+    CHECK(c64rs_store(I2C, set_a, NULL, C64RS_ALL, 0, NULL) == C64RS_BAD_ARGUMENT);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 8, NULL) == C64RS_BAD_ARGUMENT);
+    CHECK(c64rs_store(I2C, set_a, id_a, 0, 0, NULL) == C64RS_BAD_ARGUMENT);
+    CHECK(c64rs_store(I2C, set_a, id_a, 8, 0, NULL) == C64RS_BAD_ARGUMENT);
+    CHECK(c64rs_store(I2C, set_a, id_a, 3, 4, NULL) == C64RS_BAD_ARGUMENT);
     CHECK(m.page_writes == 0);
     for (int e = C64RS_OK; e <= C64RS_BAD_ARGUMENT; e++) {
         CHECK(strcmp(c64rs_error_name((c64rs_error_t)e), "?"));
@@ -472,7 +506,7 @@ static void test_arguments(void) {
 static void test_time(void) {
     fresh();
     uint64_t t0 = m.now;
-    CHECK(c64rs_store(I2C, set_a, id_a, 0, NULL) == C64RS_OK);
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
     const unsigned store = (unsigned)(m.now - t0);
     t0 = m.now;
     CHECK(holds(set_a, id_a));
@@ -495,6 +529,7 @@ int main(void) {
     test_bus();
     test_wrong_parts();
     test_worn_cell();
+    test_partial_sets();
     test_arguments();
     test_time();
     printf("romstore_test: %u checks, %u failures\n", checks, failures);

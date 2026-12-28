@@ -242,9 +242,12 @@ I2C1 (#52). U1401's firmware does not use it yet: it still serves the images
 that are built into it.
 
 - `c64rs_load()` reads the set into the array that U1401 serves, and checks
-  the CRC-32 of each part. `c64rs_info()` reads only the header, with the ROM
+  the CRC-32 of each part. It names the parts that are missing or damaged;
+  the others are good, so U1401 can use a default for a missing one or refuse
+  to start. `c64rs_info()` reads only the header, with the ROM
   ID and which parts are stubs.
-- `c64rs_store()` writes a complete set and reads all of it back. It erases
+- `c64rs_store()` writes a set, with all three parts or only some, and reads
+  it back. It erases
   the header first and writes it last, so a loss of power leaves the EEPROM
   empty, never with a mixed set. If the EEPROM already has the same set, it
   writes nothing.

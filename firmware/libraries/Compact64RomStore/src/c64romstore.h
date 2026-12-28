@@ -18,8 +18,9 @@
 //   5   1   parts present: bit 0 BASIC, bit 1 KERNAL, bit 2 character ROM
 //   6   1   parts that are stubs, the same bits
 //   7   1   0
-//   8   8   ROM ID: the start of the SHA-256 of the 20 KB (rom_image.py)
-//   16  12  CRC-32 of each part, in the order above
+//   8   8   ROM ID: the start of the SHA-256 of the 20 KB (rom_image.py), with
+//           zeros for a part that is not present
+//   16  12  CRC-32 of each part, in the order above; 0 if not present
 //   28  32  0
 //   60  4   CRC-32 of bytes 0 to 59
 //
@@ -71,7 +72,7 @@ typedef enum {
     C64RS_EMPTY,        // no header: never written, erased, or a store was cut off
     C64RS_BAD_HEADER,   // the header's CRC is wrong: a store was cut off, or damage
     C64RS_BAD_LAYOUT,   // a header of another layout version
-    C64RS_BAD_IMAGE,    // a part is missing or its CRC is wrong (`bad` in the report)
+    C64RS_BAD_IMAGE,    // a part is missing or its CRC is wrong; the others are good
     C64RS_VERIFY,       // the EEPROM did not keep what was written (`addr` in the report)
     C64RS_BAD_ARGUMENT,
 } c64rs_error_t;
@@ -87,7 +88,7 @@ typedef struct {
 typedef struct {
     c64rs_error_t error;
     uint16_t addr;     // where the first failing transfer or comparison was
-    uint8_t bad;       // C64RS_BAD_IMAGE: the parts that are missing or wrong
+    uint8_t bad;       // c64rs_load(): the parts that were not loaded, after any error
     uint8_t retries;   // transfers and parts that were tried again (at most 255)
     bool unchanged;    // c64rs_store(): the EEPROM had this set, nothing written
 } c64rs_report_t;
@@ -101,15 +102,19 @@ void c64rs_bus_init(i2c_inst_t *i2c, uint32_t baud);
 c64rs_error_t c64rs_info(i2c_inst_t *i2c, c64rs_info_t *info, c64rs_report_t *report);
 
 // Reads the set into `rom` (C64RS_SIZE bytes) and checks the CRC of every
-// part. It needs all three parts. After any error the content of `rom` is
-// undefined: load a complete set from elsewhere, do not mix the two.
+// part. Each part stands on its own: `bad` in the report names those that are
+// missing, damaged or could not be read, whatever the error, and the others
+// are good. The content of `rom` for a bad part is undefined; the caller puts
+// a default there or refuses to start.
 c64rs_error_t c64rs_load(i2c_inst_t *i2c, uint8_t *rom, c64rs_info_t *info, c64rs_report_t *report);
 
-// Writes a complete set and reads all of it back. `stubs` has the parts that
-// are stubs, `id` is the ROM ID, which the caller has to work out. If the
-// EEPROM already holds the same set, undamaged, nothing is written. The caller
-// makes sure that the C64 does not run (~RESET low).
-c64rs_error_t c64rs_store(i2c_inst_t *i2c, const uint8_t *rom, const uint8_t id[8], uint8_t stubs,
+// Writes the parts in `present` (at least one) and reads them back. They
+// replace the whole old set: a part that is not in `present` is missing
+// afterwards. `stubs` has the parts that are stubs, `id` is the ROM ID, which
+// the caller has to work out. If the EEPROM already holds the same set,
+// undamaged, nothing is written. The caller makes sure that the C64 does not
+// run (~RESET low).
+c64rs_error_t c64rs_store(i2c_inst_t *i2c, const uint8_t *rom, const uint8_t id[8], uint8_t present, uint8_t stubs,
                           c64rs_report_t *report);
 
 // Erases the header, so that the EEPROM counts as empty.

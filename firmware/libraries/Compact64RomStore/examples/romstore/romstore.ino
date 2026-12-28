@@ -58,7 +58,7 @@ static void handle_command(char *line) {
         for (int i = 0; i < 4; i++) {
             id[4 + i] = (uint8_t)(seed >> (8 * i));
         }
-        c64rs_store(i2c1, rom, id, C64RS_ALL, &r);
+        c64rs_store(i2c1, rom, id, C64RS_ALL, C64RS_ALL, &r);
         print_report(cmd, r, micros() - t0);
     } else if (!strcmp(cmd, "erase")) {
         c64rs_erase(i2c1, &r);

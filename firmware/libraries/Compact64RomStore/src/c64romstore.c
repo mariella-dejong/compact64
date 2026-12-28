@@ -255,7 +255,7 @@ static c64rs_error_t parse_header(const uint8_t *h, c64rs_info_t *info) {
     if (get32(h + HEADER_CRC_AT) != c64rs_crc32(h, HEADER_CRC_AT)) {
         return C64RS_BAD_HEADER;
     }
-    info->present = h[5];
+    info->present = h[5] & C64RS_ALL;
     info->stubs = h[6];
     memcpy(info->id, h + 8, sizeof(info->id));
     for (unsigned i = 0; i < C64RS_PARTS; i++) {
@@ -310,6 +310,7 @@ c64rs_error_t c64rs_load(i2c_inst_t *i2c, uint8_t *rom, c64rs_info_t *info, c64r
     c64rs_report_t local;
     c64rs_info_t local_info;
     report = start_report(report, &local);
+    report->bad = C64RS_ALL;  // cleared part by part
     info = info ? info : &local_info;
     if (!rom) {
         return fail(report, C64RS_BAD_ARGUMENT, 0);
@@ -321,45 +322,58 @@ c64rs_error_t c64rs_load(i2c_inst_t *i2c, uint8_t *rom, c64rs_info_t *info, c64r
     if (e != C64RS_OK) {
         return e;
     }
-    report->bad = (uint8_t)(C64RS_ALL & ~info->present);
-    if (report->bad) {
-        return fail(report, C64RS_BAD_IMAGE, C64RS_HEADER_AT);
-    }
-    // Every part is read, also after a bad one, so that `bad` names them all.
     for (unsigned i = 0; i < C64RS_PARTS; i++) {
+        if (!(info->present & (1u << i))) {
+            continue;
+        }
         const uint32_t addr = C64RS_IMAGES_AT + parts[i].offset;
         for (unsigned attempt = 1;; attempt++) {
             e = read_at(i2c, addr, rom + parts[i].offset, parts[i].size, report);
             if (e != C64RS_OK) {
-                return e;
+                return e;  // the bus or the EEPROM is gone: the other parts stay bad
             }
             if (c64rs_crc32(rom + parts[i].offset, parts[i].size) == info->crc[i]) {
+                report->bad &= (uint8_t)~(1u << i);
                 break;
             }
             if (attempt == TRIES) {
-                if (!report->bad) {
-                    fail(report, C64RS_BAD_IMAGE, addr);
-                }
-                report->bad |= (uint8_t)(1u << i);
                 break;
             }
             count_retry(report);
         }
     }
-    return report->error;
+    for (unsigned i = 0; i < C64RS_PARTS; i++) {
+        if (report->bad & (1u << i)) {
+            return fail(report, C64RS_BAD_IMAGE, C64RS_IMAGES_AT + parts[i].offset);
+        }
+    }
+    return C64RS_OK;
 }
 
-c64rs_error_t c64rs_store(i2c_inst_t *i2c, const uint8_t *rom, const uint8_t id[8], uint8_t stubs,
+// Compares the parts in `present` with `rom`.
+static c64rs_error_t compare_parts(i2c_inst_t *i2c, const uint8_t *rom, uint8_t present, c64rs_report_t *report) {
+    c64rs_error_t e = C64RS_OK;
+    for (unsigned i = 0; e == C64RS_OK && i < C64RS_PARTS; i++) {
+        if (present & (1u << i)) {
+            e = compare(i2c, C64RS_IMAGES_AT + parts[i].offset, rom + parts[i].offset, parts[i].size, report);
+        }
+    }
+    return e;
+}
+
+c64rs_error_t c64rs_store(i2c_inst_t *i2c, const uint8_t *rom, const uint8_t id[8], uint8_t present, uint8_t stubs,
                           c64rs_report_t *report) {
     c64rs_report_t local;
     report = start_report(report, &local);
-    if (!rom || !id || (stubs & ~C64RS_ALL)) {
+    if (!rom || !id || !present || (present & ~C64RS_ALL) || (stubs & ~present)) {
         return fail(report, C64RS_BAD_ARGUMENT, 0);
     }
-    c64rs_info_t info = {.present = C64RS_ALL, .stubs = stubs};
+    c64rs_info_t info = {.present = present, .stubs = stubs};
     memcpy(info.id, id, sizeof(info.id));
     for (unsigned i = 0; i < C64RS_PARTS; i++) {
-        info.crc[i] = c64rs_crc32(rom + parts[i].offset, parts[i].size);
+        if (present & (1u << i)) {
+            info.crc[i] = c64rs_crc32(rom + parts[i].offset, parts[i].size);
+        }
     }
     uint8_t header[C64RS_PAGE];
     make_header(header, &info);
@@ -375,7 +389,7 @@ c64rs_error_t c64rs_store(i2c_inst_t *i2c, const uint8_t *rom, const uint8_t id[
         return e;
     }
     if (!memcmp(old, header, sizeof(header))) {
-        e = compare(i2c, C64RS_IMAGES_AT, rom, C64RS_SIZE, report);
+        e = compare_parts(i2c, rom, present, report);
         if (e == C64RS_OK) {
             report->unchanged = true;
             return C64RS_OK;
@@ -388,13 +402,19 @@ c64rs_error_t c64rs_store(i2c_inst_t *i2c, const uint8_t *rom, const uint8_t id[
     }
 
     e = erase_header(i2c, report);
-    for (uint32_t at = 0; e == C64RS_OK && at < C64RS_SIZE; at += C64RS_PAGE) {
-        e = write_page(i2c, C64RS_IMAGES_AT + at, rom + at, report);
+    for (unsigned i = 0; i < C64RS_PARTS; i++) {
+        if (!(present & (1u << i))) {
+            continue;
+        }
+        for (uint32_t at = parts[i].offset; e == C64RS_OK && at < (uint32_t)parts[i].offset + parts[i].size;
+             at += C64RS_PAGE) {
+            e = write_page(i2c, C64RS_IMAGES_AT + at, rom + at, report);
+        }
     }
     // Read back only when everything is written: this also finds a smaller
     // part, where high addresses overwrite low ones.
     if (e == C64RS_OK) {
-        e = compare(i2c, C64RS_IMAGES_AT, rom, C64RS_SIZE, report);
+        e = compare_parts(i2c, rom, present, report);
     }
     if (e == C64RS_OK) {
         e = compare(i2c, C64RS_HEADER_AT, NULL, C64RS_PAGE, report);
