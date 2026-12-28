@@ -80,7 +80,7 @@ void sv_default_config(sv_config_t *cfg) {
 }
 
 bool sv_bringup_active(const sv_config_t *cfg) {
-    return cfg->skip_phi0 || cfg->skip_phi2 || cfg->run_mask != SV_RUN_ALL || cfg->hold || cfg->repeat_on_ms;
+    return cfg->skip_phi0 || cfg->skip_phi2 || cfg->run_mask != SV_RUN_ALL || cfg->hold || cfg->stubs || cfg->repeat_on_ms;
 }
 
 #if defined(__GNUC__)
@@ -579,7 +579,7 @@ static void step_state(sv_t *sv, uint32_t now) {
             fault(sv, (sv_error_t)(SV_ERR_U1401_VERSION + (which ? which - 1 : 0)), now);
             break;
         }
-        if ((c->run_mask & SV_RUN_U1401) && sv_hw_rom_check(&which) == SV_FAIL) {
+        if ((c->run_mask & SV_RUN_U1401) && sv_hw_rom_check(c->stubs, &which) == SV_FAIL) {
             fault(sv, which ? (sv_error_t)(SV_ERR_ROM_BASIC + which - 1) : SV_ERR_U1401_READY, now);
             break;
         }

@@ -120,12 +120,14 @@ static sv_settings_t make(unsigned i) {
     s.bringup_skip = (uint8_t)(i % 4);
     s.bringup_run = (uint8_t)(7 - i % 8);
     s.bringup_hold = (uint8_t)(i / 2 % 2);
+    s.bringup_stubs = (uint8_t)(i / 3 % 2);
     return s;
 }
 
 static bool same(const sv_settings_t *a, const sv_settings_t *b) {
     return a->standard == b->standard && a->drive_device == b->drive_device && a->bringup_skip == b->bringup_skip &&
-           a->bringup_run == b->bringup_run && a->bringup_hold == b->bringup_hold;
+           a->bringup_run == b->bringup_run && a->bringup_hold == b->bringup_hold &&
+           a->bringup_stubs == b->bringup_stubs;
 }
 
 // ---- Tests ----
@@ -286,7 +288,8 @@ static void t_short_record(void) {
     CHECK(sv_store_load(&st, &flash) == 1, "the short record is found");
     CHECK(st.cur.standard == 1 && st.cur.drive_device == 8, "NTSC from it, device 8 by default: %u %u",
           st.cur.standard, st.cur.drive_device);
-    CHECK(st.cur.bringup_skip == 0 && st.cur.bringup_run == 7 && st.cur.bringup_hold == 0,
+    CHECK(st.cur.bringup_skip == 0 && st.cur.bringup_run == 7 && st.cur.bringup_hold == 0 &&
+              st.cur.bringup_stubs == 0,
           "no bring-up options from a record without them: %u %u %u", st.cur.bringup_skip, st.cur.bringup_run,
           st.cur.bringup_hold);
     // The record of #111's firmware: standard and device only.

@@ -484,12 +484,13 @@ static const char *check_result(sv_result_t r) {
     return r == SV_PASS ? "ok" : "failed";
 }
 
-void hw_ask_controllers(uint8_t run) {
+void hw_ask_controllers(uint8_t run, bool stubs) {
     unsigned which;
     sleep_ms(CT_POLL_MS);  // ct_ready() would give an older answer
     const sv_result_t ready = ct_ready(&controllers_link, run, millis(), &which);
     const sv_result_t versions = ct_versions(&controllers_link, run, &which);
-    const char *const roms = run & SV_RUN_U1401 ? check_result(ct_roms(&controllers_link, &which)) : "not-asked";
+    const char *const roms =
+        run & SV_RUN_U1401 ? check_result(ct_roms(&controllers_link, stubs, &which)) : "not-asked";
     hw_printf("controllers ready=%s versions=%s roms=%s bus_recoveries=%lu\n", check_result(ready),
               check_result(versions), roms, (unsigned long)link_recoveries);
 }
@@ -626,8 +627,8 @@ sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
 }
 
 // U1401's ROM images (#52, controllers.c).
-sv_result_t sv_hw_rom_check(unsigned *which) {
-    return ct_roms(&controllers_link, which);
+sv_result_t sv_hw_rom_check(bool stubs, unsigned *which) {
+    return ct_roms(&controllers_link, stubs, which);
 }
 
 // The controllers' firmware against c64versions.h (#53, controllers.c).

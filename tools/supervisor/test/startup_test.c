@@ -50,6 +50,7 @@ typedef struct {
     uint32_t t_ready_first;  // first readiness poll
     sv_result_t rom_result, version_result;
     unsigned rom_which;
+    bool rom_stubs;          // what the last ROM check was told
     bool button;
     bool ext_reset;          // another device holds ~RESET low
     bool q1301_open;         // Q1301 does not pull ~RESET low
@@ -265,7 +266,8 @@ sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
     return b.ready_result;
 }
 
-sv_result_t sv_hw_rom_check(unsigned *which) {
+sv_result_t sv_hw_rom_check(bool stubs, unsigned *which) {
+    b.rom_stubs = stubs;
     b.rom_calls++;
     *which = b.rom_which;
     return b.rom_result;
@@ -722,6 +724,9 @@ static void test_bringup_defaults(void) {
     CHECK(!sv_bringup_active(&c), "no bring-up option on by default");
     CHECK(c.run_mask == SV_RUN_ALL && !c.skip_phi0 && !c.skip_phi2 && !c.hold && c.repeat_on_ms == 0,
           "defaults: all RUN lines, both checks, no hold, no repeat");
+    c.stubs = true;
+    CHECK(sv_bringup_active(&c), "stubs count as an option");
+    c.stubs = false;
     c.hold = true;
     CHECK(sv_bringup_active(&c), "hold counts as an option");
     // The normal start with the defaults asks the hooks for all three.
@@ -801,6 +806,16 @@ static void test_bringup_run_mask(void) {
     sv_request_restart(&sv);
     run(1);
     safe_off("restart with no controller");
+}
+
+static void test_bringup_stubs(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000) && !b.rom_stubs, "stubs are refused by default");
+    board_reset();
+    start();
+    sv.cfg.stubs = true;
+    CHECK(run_until(SV_RUNNING, 3000) && b.rom_stubs, "the option reaches the ROM check");
 }
 
 static void test_bringup_hold(void) {
@@ -1295,6 +1310,7 @@ int main(int argc, char **argv) {
         {"bring-up defaults", test_bringup_defaults},
         {"bring-up: skip the PHI0 and PHI2 checks", test_bringup_skip_checks},
         {"bring-up: RUN lines", test_bringup_run_mask},
+        {"bring-up: stub ROM images", test_bringup_stubs},
         {"bring-up: held on request", test_bringup_hold},
         {"bring-up: repeat mode", test_bringup_repeat},
         {"reset button held", test_reset_button_held},

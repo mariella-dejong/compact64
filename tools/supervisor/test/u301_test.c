@@ -204,7 +204,8 @@ sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
     *which = 0;
     return SV_SKIP;
 }
-sv_result_t sv_hw_rom_check(unsigned *which) {
+sv_result_t sv_hw_rom_check(bool stubs, unsigned *which) {
+    (void)stubs;
     *which = 0;
     return SV_SKIP;
 }

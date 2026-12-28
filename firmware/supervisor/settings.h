@@ -30,6 +30,7 @@ typedef struct {
     uint8_t bringup_skip;  // bit 0: no PHI0 check, bit 1: no PHI2 check
     uint8_t bringup_run;   // the RUN lines raised (SV_RUN_... of startup.h), 7: all
     uint8_t bringup_hold;  // 1: stop in `held`
+    uint8_t bringup_stubs; // 1: start with stub ROM images (#52)
 } sv_settings_t;
 
 void sv_settings_default(sv_settings_t *s);

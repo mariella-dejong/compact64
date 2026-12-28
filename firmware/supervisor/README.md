@@ -88,7 +88,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Setting | Value | Why |
 | ------- | ----- | --- |
 | Rails off at boot | within 1 s, then 100 ms more | the input switch turns off with a 4.8 ms time constant, and the rails' output capacitors then discharge into their loads |
-| Controllers ready | 2 s | generous, until #229 gives a figure; U1401 loads 20 KB of ROM images from its EEPROM |
+| Controllers ready | 2 s | generous, until #229 gives a figure; U1401 loads 20 KB of ROM images from its EEPROM, about 0.5 s |
 | Rails up | within 100 ms, then 10 ms stable | the input switch turns on with a 2.4 ms time constant, and the LM61440s soft-start in a few ms |
 | Clocks to counting | 10 ms | the VIC-II's first cycles |
 | Count window | 10 ms per clock | about 9850 edges at PAL, enough for 0.5 % |
@@ -139,7 +139,7 @@ Code 21 is two flashes, a pause, one flash.
 | 31 | U301 not configured (`CDONE` low after loading) | U301, its SPI lines |
 | 41, 42, 43 | U1401, U1501 or U1601 did not report ready within 2 s | that controller's firmware, the I2C bus; `log` shows what it answered |
 | 44, 45, 46 | U1401, U1501 or U1601 runs outdated or unknown firmware (#53) | `log` shows its version and the one needed; flash it, see [Controllers](#controllers-over-i2c-229-52-53) |
-| 51, 52, 53 | BASIC, KERNAL or character ROM image missing or invalid (#52) | the images U1401 was built with; `log` names them |
+| 51, 52, 53 | BASIC, KERNAL or character ROM image missing, a stub, or invalid (#52) | the images in U1403, or those U1401 was built with; `log` names them |
 | 61 | `~RESET` reads high while Q1301 should hold it low | Q1301, R1313, R1315 |
 | 62 | `~RESET` stays low after the release | J1309 (hold C64 reset) fitted? A device on the user port, serial bus or expansion port |
 
@@ -169,14 +169,18 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   file. So images of one commit always match. A change that the supervisor
   or the system needs raises the minor version there; a change that an
   older supervisor cannot work with raises the major version.
-- **ROM images:** U1401 checks its BASIC, KERNAL and character ROM images
-  against the CRC-32 that `u1401/rom_image.py` stored at build time, and
-  reports the result, with the ROM ID, in the link register `ROMS`. An
-  image that is missing or wrong is code 51, 52 or 53, and the rails go
-  off. The bench build of U1401 has no images, so it is refused with 51.
-  - **Stubs start:** a stub of `rom_image.py` counts as valid, because the
-    first bring-up runs with stubs or with the bring-up ROM. The log names
-    each stub.
+- **ROM images:** U1401 takes each of BASIC, KERNAL and character ROM from
+  its EEPROM or, if the EEPROM has no good one, from its firmware, and
+  checks them. It reports the result, with the ROM ID and what it found in
+  the EEPROM, in the link register `ROMS`. An image that is missing or wrong
+  is code 51, 52 or 53, and the rails go off. The bench build of U1401 has
+  no images, so it is refused with 51.
+  - **Defaults:** a missing character ROM does not stop the start, as U1401's
+    firmware has one of our own. The log says which images did not come from
+    the EEPROM.
+  - **Stubs are refused** like a missing image: a C64 that starts with one
+    does not show what is wrong. `bringup stubs on` allows them, for the
+    first bring-up and for the bring-up ROM, which has a stub for BASIC.
   - **No proper answer** is code 41.
 - **Another controller:** a line in `ct_units` (`controllers.c`), its
   version in `c64versions.h`, and in `startup.h` its `RUN` line and codes.
@@ -375,6 +379,7 @@ mode, with a short on time, the state machine never reaches `running`,
 | `bringup phi0 skip` (`check`) | no `PHI0` check in `clock-check`: no code 22 or 24. The counts are still taken and logged | the VIC-II not fitted (skip `phi2` too, as there is no `PHI2` without `PHI0`) |
 | `bringup phi2 skip` (`check`) | no `PHI2` check: no code 23. With `PHI0` skipped but `PHI2` checked, `PHI2` is checked against the standard's frequency instead of the `PHI0` count | the 6510 not fitted |
 | `bringup run <lines>` | the `RUN` lines that go high: `all` (the default), `none`, or a list of `u1401`, `cia1`, `cia2` such as `u1401,cia1`. Only those controllers are asked for readiness (#229) and versions (#53), and the ROM check (#52) needs U1401 | stages with only some of the controllers flashed |
+| `bringup stubs on` (`off`) | start with stubs in place of the BASIC and KERNAL images: no code 51 or 52 for them. The log still names each stub | a first board without ROM images, or with the bring-up ROM |
 | `bringup hold on` (`off`) | stop in `held` instead of releasing `~RESET`: rails and clocks on, `PLA_ENABLE` as usual | measuring with the 6510 held in reset |
 | `bringup repeat <on_ms> <off_ms>` | the repeat mode: each start-up is cut `on_ms` (20 to 60000) after `POWER_ON` rose, whatever state it has reached; everything goes off as in a fault, and `boot` follows `off_ms` (100 to 60000) later. GPIO32 (D1301) is then the scope trigger: it rises just before `POWER_ON` and falls with it. A fault ends the repeat mode, so that the start-up after it (reset button, `restart`) is a normal one; so does the reset button during the off time. Not kept in flash; `bringup repeat off` ends it | the analog scope, which cannot store a single power-up |
 | `bringup off` | all options back to their defaults, the repeat mode off | |

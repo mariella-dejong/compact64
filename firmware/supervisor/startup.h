@@ -157,6 +157,7 @@ typedef struct {
     bool skip_phi0;                   // no PHI0 check (VIC-II not fitted): no code 22 or 24
     bool skip_phi2;                   // no PHI2 check (6510 not fitted): no code 23
     uint8_t run_mask;                 // the RUN lines raised: SV_RUN_..., SV_RUN_ALL by default
+    bool stubs;                       // start with stub ROM images too (#52)
     bool hold;                        // stop in `held`, also with U301 loaded
     uint32_t repeat_on_ms;            // repeat mode: switch off this long after POWER_ON; 0 off
     uint32_t repeat_off_ms;           // ... stay off this long, then start again
