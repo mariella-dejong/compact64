@@ -100,7 +100,9 @@ usable yet:
 9. **VIC-II banks:**
    - **Set-up:** each bank b has a screen at +$0800 with one solid character
      in row 0, column 10 b, and a solid sprite. Banks 1 and 3 have no
-     character ROM, so they get a character set in RAM.
+     character ROM, so they get a character set in RAM. Their character is
+     solid there and blank in the character ROM: if the ROM answers in
+     these banks (`~VA14` stuck high at U301), the test fails.
    - **Check:** sprite 0 is put over each of the four columns in each bank.
      The sprite-to-background collision register shows where the VIC-II saw
      the character, which tests the bank lines through CIA 2 (`~VA14`,
@@ -187,7 +189,7 @@ right tests as failed:
 - a VIC-II register bit, and colour register bits stuck at 1;
 - `~IRQ` held low;
 - a dead raster counter;
-- swapped bank lines;
+- swapped bank lines, and the character ROM in all four banks;
 - no CIA 1, no CIA 2, no TOD clock;
 - no SID;
 - a stuck port line;

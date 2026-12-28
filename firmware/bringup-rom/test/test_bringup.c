@@ -54,6 +54,7 @@ typedef struct {
     unsigned nmi_at, nmi_every; // an NMI pulse at this cycle, and again every nmi_every (0: none)
     bool raster_dead;
     bool bank_swap;            // VA14 and VA15 swapped
+    bool char_all_banks;       // ~VA14 stuck high at U301: character ROM in banks 1 and 3 too
     bool cia1_missing, cia2_missing;
     bool tod_dead;
     bool sid_missing;
@@ -105,7 +106,7 @@ static unsigned vic_bank(void) {
 // banks 0 and 2.
 static uint8_t vic_mem(unsigned bank, unsigned a) {
     a &= 0x3FFF;
-    if (!(bank & 1u) && (a & 0x3000) == 0x1000) return charrom[a & 0x0FFF];
+    if ((!(bank & 1u) || F.char_all_banks) && (a & 0x3000) == 0x1000) return charrom[a & 0x0FFF];
     return ram[bank * 0x4000u + a];
 }
 
@@ -474,6 +475,7 @@ static void test_faults(void) {
         {"~IRQ held low", {.irq_stuck = true}, BIT(IRQ), 0},
         {"raster counter dead", {.raster_dead = true}, BIT(RASTER), 0},
         {"VA14 and VA15 swapped", {.bank_swap = true}, BIT(BANK), 0},
+        {"~VA14 stuck high at U301", {.char_all_banks = true}, BIT(BANK), 0},
         // The floating bus reads $FF: the port lines look idle.
         {"no CIA 1", {.cia1_missing = true}, BIT(CIA1) | BIT(IRQ) | BIT(TOD1), 0},
         {"no CIA 2", {.cia2_missing = true}, BIT(CIA2) | BIT(NMI) | BIT(TOD2), BIT(BANK)},
