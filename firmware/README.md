@@ -20,6 +20,7 @@ contains the Pico SDK.
 | `libraries/Compact64Ice40/` | Loads an iCE40's configuration over slave SPI: the supervisor's loader for U301 (#86), see [Loading U301](#loading-u301) |
 | `bench/ice40-loader/` | Bench sketch that loads `u301.bin` into the iCE40 test board (#225) with that library, see [bench/README.md](bench/README.md#ice40-loader) |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
+| `libraries/Compact64RomStore/` | Keeps U1401's ROM images in the EEPROM U1403 (#52), see [ROM images in the EEPROM](#rom-images-in-the-eeprom); host tests in `tools/romstore/test` |
 | `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
 | `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
@@ -48,6 +49,7 @@ BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
 FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
 FREQ=300 BOARD=weact firmware/build.sh cia1-usbhost  # CIA 1 with the USB keyboard host (#228)
 firmware/build.sh clocksynth                # the clock synthesizer example
+firmware/build.sh romstore                  # the example of the ROM image store
 FREQ=300 firmware/build.sh u1401-board     # U1401's board build, stub ROM images
 BOARD=weact firmware/build.sh ice40-loader # needs u301.bin, see below
 firmware/build.sh supervisor                # the supervisor U1301; needs u301.bin
@@ -90,7 +92,8 @@ at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 In the Arduino IDE, link or copy `libraries/Compact64Bus`,
 `libraries/Compact64Cia`, `libraries/Compact64Clock`,
 `libraries/Compact64Keys`, `libraries/Compact64Ice40`,
-`libraries/Compact64Link` and `libraries/Compact64Sd` into the
+`libraries/Compact64Link`, `libraries/Compact64RomStore` and
+`libraries/Compact64Sd` into the
 `libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch. `supervisor` and
@@ -197,7 +200,8 @@ loop (`INC $D020`) and the stub character ROM draws a box for every
 character, so that a first board shows signs of life without any ROM image.
 RAM and colour RAM start at zero. `info` reports the ROM ID (the first 16
 hex digits of the SHA-256) and which parts are stubs. Loading the images
-from the EEPROM U1403 comes later (#52, #229).
+from the EEPROM U1403 comes later (#52); the library for it is there, see
+[ROM images in the EEPROM](#rom-images-in-the-eeprom).
 
 ```sh
 U1401_KERNAL=~/roms/bringup.bin FREQ=300 firmware/build.sh u1401-board
@@ -229,6 +233,35 @@ structure at a fixed symbol (see the next section):
 The access counters are in `bus_stats` (`u1401/bus.h`). The serial commands
 of the bench build stay in the board build: on the board they are unused,
 on the bench they are the way in. `drive` goes through `u1401_board` as well.
+
+## ROM images in the EEPROM
+
+`libraries/Compact64RomStore` keeps one set of ROM images (BASIC, KERNAL and
+character ROM, 20 KB) in the EEPROM U1403, an AT24C256C at 0x57 on U1401's
+I2C1 (#52). U1401's firmware does not use it yet: it still serves the images
+that are built into it.
+
+- `c64rs_load()` reads the set into the array that U1401 serves, and checks
+  the CRC-32 of each part. `c64rs_info()` reads only the header, with the ROM
+  ID and which parts are stubs.
+- `c64rs_store()` writes a complete set and reads all of it back. It erases
+  the header first and writes it last, so a loss of power leaves the EEPROM
+  empty, never with a mixed set. If the EEPROM already has the same set, it
+  writes nothing.
+- A failed transfer is tried three times, and every wait has a time limit. A
+  missing EEPROM or a stuck bus gives an error, not a hang.
+
+The layout and the header are described in `src/c64romstore.h`. No ROM images
+are part of this project (NOTICE.md). The example sketch `examples/romstore`
+(`build.sh romstore`) writes and reads a test pattern over USB serial
+commands (`info`, `load`, `store [seed]`, `erase`). It has not run on
+hardware.
+
+`make -C tools/romstore/test` runs host tests against a model of the EEPROM:
+the layout, damaged headers and images, transfer errors, a stuck bus, write
+protect, a worn cell, parts that are too small, and a power cut in every page write of a
+store. In the model a load takes 0.47 s and a store 2.6 s, at 400 kHz and
+with write cycles of 5 ms, the longest that the part may take.
 
 ## Debug probe and OpenOCD
 
@@ -392,6 +425,7 @@ the header stale, the next firmware build fails instead. It:
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
 - runs the host test of the supervisor's link (`make -C tools/link/test`);
+- runs the host tests of the ROM image store (`make -C tools/romstore/test`);
 - runs the host tests of the clock synthesizer library
   (`make -C tools/clock/test`);
 - runs the host tests of the supervisor's start-up and virtual drive
@@ -404,7 +438,8 @@ the header stale, the next firmware build fails instead. It:
   `cia1-usbhost`, CIA 1 with the USB host) at 300 MHz, the exerciser at 250 and 300 MHz, the iCE40 loader and the
   supervisor (without and with the virtual drive) at 150 MHz, and at 150 MHz
   the examples of the clock synthesizer (`clocksynth`), `Compact64Keys`
-  (`keymap`) and the SD card (`sdcard`), which are not published, each for the
+  (`keymap`), the SD card (`sdcard`) and the ROM image store (`romstore`),
+  which are not published, each for the
   RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
   compiler warning that is not in the sketch's list in `warnings/` (only
   `cia1-usbhost` has one, for the core's Adafruit TinyUSB library);
