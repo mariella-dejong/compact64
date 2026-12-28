@@ -22,37 +22,38 @@
 #define cia_read_wrap 21
 #define cia_read_pio_version 1
 
-#define cia_read_offset_pre 0u
-#define cia_read_offset_pre2 1u
-#define cia_read_offset_post1 7u
-#define cia_read_offset_post2 9u
+#define cia_read_offset_pre 2u
+#define cia_read_offset_pre2 3u
+#define cia_read_offset_post1 9u
+#define cia_read_offset_post2 11u
+#define cia_read_offset_read 14u
 
 static __pio_const uint16_t cia_read_program_instructions[] = {
             //     .wrap_target
-    0x3f98, //  0: wait   1 gpio, 24             [31]
-    0xa742, //  1: nop                           [7]
-    0xa0e0, //  2: mov    osr, pins
-    0x60c2, //  3: out    isr, 2
-    0x6042, //  4: out    y, 2
-    0x606d, //  5: out    null, 13
-    0x6021, //  6: out    x, 1
-    0x0b33, //  7: jmp    !x, 19                 [11]
-    0x6021, //  8: out    x, 1
-    0x0c53, //  9: jmp    x--, 19                [12]
-    0xa025, // 10: mov    x, status
-    0x0036, // 11: jmp    !x, 22
-    0x8090, // 12: mov    osr, rxfifo[y]
-    0xa046, // 13: mov    y, isr
-    0x0071, // 14: jmp    !y, 17
-    0x6068, // 15: out    null, 8
-    0x008e, // 16: jmp    y--, 14
-    0x6008, // 17: out    pins, 8
+    0xe023, //  0: set    x, 3
+    0x4023, //  1: in     x, 3
+    0x3f98, //  2: wait   1 gpio, 24             [31]
+    0x4768, //  3: in     null, 8                [7]
+    0xa0e0, //  4: mov    osr, pins
+    0xa02f, //  5: mov    x, ~osr
+    0x4022, //  6: in     x, 2
+    0x4063, //  7: in     null, 3
+    0x602e, //  8: out    x, 14
+    0x0a53, //  9: jmp    x--, 19                [10]
+    0x6021, // 10: out    x, 1
+    0x0b33, // 11: jmp    !x, 19                 [11]
+    0x606d, // 12: out    null, 13
+    0x6042, // 13: out    y, 2
+    0xa025, // 14: mov    x, status
+    0x0036, // 15: jmp    !x, 22
+    0x8090, // 16: mov    osr, rxfifo[y]
+    0xa086, // 17: mov    exec, isr
     0xa06b, // 18: mov    pindirs, ~null
     0x2018, // 19: wait   0 gpio, 24
     0xa063, // 20: mov    pindirs, null
     0xc040, // 21: irq    clear 0
             //     .wrap
-    0x00ca, // 22: jmp    pin, 10
+    0x00ce, // 22: jmp    pin, 14
     0xc001, // 23: irq    nowait 1
     0x0013, // 24: jmp    19
 };
