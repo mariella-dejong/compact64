@@ -24,6 +24,16 @@
 // The bench's timing test (`loadstress 3`) is not in the simulation.
 bool c64load_bench_step(c64load_bench_t *, c64load_t *, uint32_t) { rp::die("c64load_bench_step() is not here"); }
 #endif
+// No EEPROM on the board: c64romstore.c has its own test with a model of it
+// (tools/romstore/test). U1401 serves the images it was built with.
+void c64rs_bus_init(i2c_inst_t *, uint32_t) {}
+c64rs_error_t c64rs_load(i2c_inst_t *, uint8_t *, c64rs_info_t *, c64rs_report_t *report) {
+    *report = {};
+    report->error = C64RS_NO_ANSWER;
+    report->bad = C64RS_ALL;
+    return C64RS_NO_ANSWER;
+}
+const char *c64rs_error_name(c64rs_error_t) { return "no-answer"; }
 #include "u1401.ino"
 
 #include "firmware.h"

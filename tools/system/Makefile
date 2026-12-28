@@ -87,7 +87,7 @@ $(B)/rom-%/u1401_rom_image.h: $(B)/%-kernal.bin $(B)/bringup.h $(B)/basic.bin $(
 # ---- The controllers' firmware, one object each ------------------------------------
 # Only its Firmware struct stays visible, as two of them have the same names.
 FWDEPS := Makefile rp2350/rp2350.h rp2350/sdk.h rp2350/firmware.h $(STUBS)
-FWINC := -Irp2350 -I$(B)/sdk -I$(BUS) -I$(LIB)/Compact64Link/src
+FWINC := -Irp2350 -I$(B)/sdk -I$(BUS) -I$(LIB)/Compact64Link/src -I$(LIB)/Compact64RomStore/src
 define seal
 	ld -r --force-group-allocation -o $@.all.o $@.tmp.o
 	objcopy --keep-global-symbol=$(1) $@.all.o $@
