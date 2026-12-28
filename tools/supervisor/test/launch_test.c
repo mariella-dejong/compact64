@@ -1132,10 +1132,19 @@ static void test_usb_hotkey(void) {
     keys_reset();
     service_reset();
     run_ms(500);
-    CHECK(l.keys_errors >= 9 && l.state == LAUNCH_IDLE && m.resets == 0,
+    CHECK(l.keys_errors == 3 && l.state == LAUNCH_IDLE && m.resets == 0,
           "no U1501 at 0x41: only errors counted (%u)", (unsigned)l.keys_errors);
+    // After three in a row it is asked once a second.
+    run_ms(10000);
+    CHECK(l.keys_errors >= 12 && l.keys_errors <= 14, "10 s later: %u errors", (unsigned)l.keys_errors);
 
+    // One good poll, and it is every 50 ms again.
     k.present = true;
+    for (unsigned i = 0; i < 1100 && !k.reads; i++) {
+        run_ms(1);
+    }
+    CHECK(k.reads == 1, "asked again within a second");
+    k.reads = 0;
     run_ms(500);
     CHECK(k.reads >= 9 && k.reads <= 11, "polled every 50 ms: %u reads in 500 ms", k.reads);
     CHECK(k.min_gap >= 50, "never more often than every 50 ms: %u", (unsigned)k.min_gap);
@@ -1204,7 +1213,7 @@ static void test_usb_hotkey(void) {
     CHECK(l.usb_hotkeys == 8 && k.events, "the clears keep failing, still one press");
     k.events = 0;  // U1501 restarted
     k.fail_writes = 0;
-    run_ms(60);
+    run_ms(1010);  // the failed clears slowed the polls down
     k.events = LAUNCH_KEYS_EVENT_HOTKEY;
     run_ms(60);
     CHECK(l.usb_hotkeys == 9 && k.events == 0, "after EVENTS read 0, a new press counts: %u", (unsigned)l.usb_hotkeys);

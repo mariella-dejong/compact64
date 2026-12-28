@@ -464,6 +464,9 @@ address 0x41, #229), which stays set until the supervisor clears it.
   U1501 that does not answer at all (a build with `LINK=0`, no chip, or no
   firmware) counts in `keys_errors` of the `launch` status line, next to
   `usb_hotkeys`.
+- **Errors in a row:** after three failed polls the supervisor asks once a
+  second until a poll succeeds. A transfer on a stuck bus takes 25 ms until
+  it is given up, which at every 50 ms would take half of the main loop.
 
 **Launcher service.** While the launcher runs, the supervisor reads U1401's
 status every 20 ms. A new request (`REQ_SEQ`) is read with `PEEK` and

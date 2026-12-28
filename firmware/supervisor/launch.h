@@ -118,7 +118,10 @@ typedef struct {
     uint32_t start_ms;       // longest wait for the launcher's magic after it was started (3000)
     uint32_t lock_ms;        // longest wait for the card's lock (200, below the watchdog's 500 ms)
     uint32_t keys_poll_ms;   // polls of U1501's EVENTS for the USB keyboard's hotkey (50; 0: none)
+    uint32_t keys_retry_ms;  // the same after LAUNCH_KEYS_FAILS failed polls in a row (1000)
 } launch_config_t;
+
+#define LAUNCH_KEYS_FAILS 3u  // failed polls of U1501 in a row before they slow down
 
 typedef struct {
     launch_config_t cfg;
@@ -165,6 +168,7 @@ typedef struct {
     bool keys_clearing;      // the bit read last belongs to a press already taken
     uint32_t usb_hotkeys;    // presses taken
     uint32_t keys_errors;    // polls or clears that failed on the link
+    uint8_t keys_fails;      // the same in a row, up to LAUNCH_KEYS_FAILS
 } launch_t;
 
 void launch_default_config(launch_config_t *cfg);
@@ -195,7 +199,8 @@ void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms);
 // the bit is cleared without a second start. A firmware without the register
 // reads 0xFF and is left alone; a build without the USB host always reads 0.
 // A U1501 that does not answer (a build with LINK=0, no chip, or in reset)
-// only counts in keys_errors.
+// only counts in keys_errors. After LAUNCH_KEYS_FAILS failures in a row the
+// polls are keys_retry_ms apart, until one succeeds.
 
 // The C64 has left `running`. For a state machine that also runs while the
 // card is waited for (sd_service()): a reset can begin and end within one
