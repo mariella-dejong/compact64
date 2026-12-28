@@ -20,7 +20,8 @@
 SV := ../../../firmware/supervisor
 ICE40 := ../../../firmware/libraries/Compact64Ice40/src
 CFLAGS ?= -O2 -g -Wall -Wextra -Werror -std=c11
-CPPFLAGS += -I$(SV)
+CPPFLAGS += -I$(SV) -I../../../firmware/libraries/Compact64Bus/src
+HEARTBEAT := ../../../firmware/libraries/Compact64Bus/src/c64heartbeat.h
 LINK := ../../../firmware/libraries/Compact64Link/src
 U1401 := ../../../firmware/u1401
 
@@ -38,7 +39,7 @@ all: build/startup_test build/u301_test build/drive_test build/drive_sd_test bui
 	./build/settings_test
 	./build/controllers_test
 
-build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h | build
+build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h $(HEARTBEAT) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
 
 # Loading U301 (#257): u301.c and the real loader against an iCE40 model,
