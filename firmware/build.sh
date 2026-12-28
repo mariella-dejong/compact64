@@ -29,7 +29,8 @@
 # supervisor and ice40-loader (the bench sketch that loads U301's
 # configuration into an iCE40, #86) embed u301.bin, which u301_image.py
 # takes from U301_BIN or builds with the OSS CAD Suite (OSS_CAD_SUITE), see
-# README.md.
+# README.md. supervisor also embeds the C64-side launcher (#97), from
+# LAUNCHER_H or built with cc65 (CC65), see launcher/README.md.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -42,6 +43,8 @@
 #
 # LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
 # (#229), for comparisons.
+# LOAD=0 builds u1401 with the link but without the direct RAM load
+# (Compact64Load, #97).
 #
 # TRACE_PINS=1 builds U1401 with the trace pins (BUS_TRACE_PINS in
 # u1401/bus.h): GPIO44 and GPIO45 show where the bus loop is.
@@ -78,7 +81,9 @@ case ${1:-} in
         sketch=$here/u1401
         fqbn=$board,freq=${FREQ:-150}
         if [ "${LINK:-1}" != 1 ]; then
-            flags="-DU1401_LINK=0"
+            flags="-DU1401_LINK=0 -DU1401_LOAD=0"
+        elif [ "${LOAD:-1}" != 1 ]; then
+            flags="-DU1401_LOAD=0"  # the link without the direct RAM load (#97)
         fi
         ;;
     u1401-board)
@@ -106,15 +111,18 @@ case ${1:-} in
         unit=${1#cia}
         ;;
     supervisor)
-        # The supervisor U1301 (#46, #48), with u301.bin embedded (#86).
+        # The supervisor U1301 (#46, #48), with u301.bin (#86) and the
+        # launcher (#97) embedded.
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
+        launcher=1
         u301=1
         ;;
     supervisor-drive)
         # The supervisor with the virtual drive on the serial bus (#99).
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
+        launcher=1
         flags="-DSV_DRIVE=1"
         u301=1
         ;;
@@ -161,6 +169,8 @@ esac
 out=$here/build/${BOARD:-rp2354b}/$1
 if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
     out=$out-nolink
+elif [ "$1" = u1401 ] && [ "${LOAD:-1}" != 1 ]; then
+    out=$out-noload
 fi
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
     out=$out-${FREQ}mhz
@@ -193,6 +203,18 @@ fi
 if [ -n "${u301:-}" ]; then
     python3 "$here/u301_image.py" "$out/u301"
     flags="$flags -I$out/u301"
+fi
+# launcher.h (the C64-side launcher as a C array, #97) goes into the output
+# folder, not into the repository: from LAUNCHER_H (the launcher.h of the
+# pipeline's launcher artifact) or built with ca65 and ld65 (CC65 or PATH).
+if [ -n "${launcher:-}" ]; then
+    mkdir -p "$out/launcher"
+    if [ -n "${LAUNCHER_H:-}" ]; then
+        cp "$LAUNCHER_H" "$out/launcher/launcher.h"
+    else
+        python3 "$here/launcher/build.py" "$out/launcher"
+    fi
+    flags="$flags -I$out/launcher"
 fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.
@@ -233,6 +255,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Link" \
+    --library "$here/libraries/Compact64Load" \
     --library "$here/libraries/Compact64Ice40" \
     --library "$here/libraries/Compact64Sd" \
     --library "$here/libraries/Compact64RomStore" \

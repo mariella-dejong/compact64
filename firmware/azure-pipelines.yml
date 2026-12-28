@@ -13,9 +13,10 @@
 #   ice40-loader-firmware  the bench loader for U301's iCE40 (#86), with
 #                        u301.bin embedded, RP2354B and WeAct
 #   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct,
-#                        with u301.bin embedded (#86), without and with the
-#                        virtual drive (#99, supervisor-drive); its start-up
-#                        and the drive are tested on the host first
+#                        with u301.bin (#86) and the launcher (#97) embedded,
+#                        without and with the virtual drive (#99,
+#                        supervisor-drive); its start-up, the drive and the
+#                        launcher service are tested on the host first
 #                        (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
 #                        Compact64Clock (#156), built so that the library
@@ -34,7 +35,7 @@
 #                        built, tested and checked against the committed
 #                        timing report by the cpld job
 #   launcher             the C64-side launcher (#97): launcher.prg and the
-#                        launcher.h that the supervisor firmware will embed,
+#                        launcher.h that the supervisor firmware embeds,
 #                        built with a pinned cc65 and tested on the host by
 #                        the launcher job
 #   bringup-rom          the bring-up ROM (#259): the 8 KB image for the KERNAL
@@ -42,9 +43,10 @@
 #                        build; built and tested by the launcher job with the
 #                        same cc65
 #
-# The build job waits for the cpld job and embeds the u301.bin of its
-# artifact in the sketches that load U301 (u301_image.py), so firmware is
-# only built with a tested configuration file.
+# The build job waits for the cpld job and the launcher job. It embeds the
+# u301.bin of the first in the sketches that load U301 (u301_image.py) and
+# the launcher.h of the second in the supervisor, so firmware is only built
+# with a tested configuration file and a tested launcher.
 #
 # The system job runs the simulation of the whole computer (#306): the real
 # firmware of U1401 and the CIA controllers, U301's Verilog and the supervisor's
@@ -96,6 +98,8 @@ trigger:
       - tools/sd/**
       # Host tests of the ROM image store (Compact64RomStore).
       - tools/romstore/**
+      # Host tests of U1401's side of the direct RAM load (Compact64Load).
+      - tools/load/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
       # The host test of the CIA driver gate.
@@ -131,6 +135,8 @@ pr:
       - tools/sd/**
       # Host tests of the ROM image store (Compact64RomStore).
       - tools/romstore/**
+      # Host tests of U1401's side of the direct RAM load (Compact64Load).
+      - tools/load/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
       # The host test of the CIA driver gate.
@@ -179,8 +185,9 @@ stages:
     jobs:
       - job: build
         displayName: Compile and publish firmware images
-        # Embeds the u301.bin that the cpld job built and tested.
-        dependsOn: cpld
+        # Embeds the u301.bin that the cpld job built and tested, and the
+        # launcher.h of the launcher job.
+        dependsOn: [cpld, launcher]
         steps:
           - checkout: self
             displayName: Checkout repository
@@ -239,6 +246,23 @@ stages:
               set -euo pipefail
               tools/sd/test/run.sh
             displayName: Host tests of the SD card library
+
+          - task: DownloadPipelineArtifact@2
+            displayName: Download launcher
+            inputs:
+              buildType: current
+              artifactName: launcher
+              targetPath: '$(Agent.TempDirectory)/launcher'
+
+          - bash: |
+              set -euo pipefail
+              cd "$(Agent.TempDirectory)/launcher"
+              sha256sum -c SHA256SUMS
+              H=$(ls "$(pwd)"/launcher-*.h)
+              test "$(echo "${H}" | wc -l)" = 1
+              echo "launcher.h for the supervisor: ${H}"
+              echo "##vso[task.setvariable variable=LAUNCHER_H]${H}"
+            displayName: Check launcher.h
 
           - bash: |
               set -euo pipefail
@@ -316,6 +340,9 @@ stages:
               # the firmware embeds (#257), and the virtual drive against a
               # model of the C64 (#99); some seconds.
               make -C tools/supervisor/test U301_BIN="${U301_BIN}"
+              # U1401's side of the direct RAM load (#97) against the
+              # supervisor's client over a fake link.
+              make -C tools/load/test
             displayName: Run the host tests
 
           - bash: |
@@ -370,6 +397,8 @@ stages:
             env:
               # build.sh ice40-loader embeds this file (u301_image.py).
               U301_BIN: $(U301_BIN)
+              # The tested launcher.h of the launcher job, for the supervisor.
+              LAUNCHER_H: $(LAUNCHER_H)
 
           - bash: |
               set -euo pipefail
