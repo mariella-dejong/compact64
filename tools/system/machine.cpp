@@ -304,21 +304,16 @@ sv_result_t sv_hw_u301_load(void) { return board->sv_u301_load(); }
 #if HAVE_LINK
 // As in hw.cpp: controllers.c over the link.
 static int link_read(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) { return board->i2c(addr, &reg, 1, buf, len); }
-static int link_write(uint8_t addr, uint8_t reg, const uint8_t *buf, size_t len) {
-    uint8_t b[1 + CT_WRITE_MAX];
-    b[0] = reg;
-    memcpy(b + 1, buf, len);
-    return board->i2c(addr, b, 1 + len, nullptr, 0);
-}
-static const ct_link_t controllers_link = {link_read, link_write, sv_hw_log};
+static const ct_link_t controllers_link = {link_read, sv_hw_log};
 sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
     return ct_ready(&controllers_link, run, board->now_ms(), which);
 }
-sv_result_t sv_hw_rom_check(unsigned *which) { return ct_roms(&controllers_link, which); }
-sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) { return ct_versions(&controllers_link, run, which); }
-sv_result_t sv_hw_clear_ram(bool start, uint32_t left_ms) {
-    return ct_clear_ram(&controllers_link, start, board->now_ms(), left_ms);
+sv_result_t sv_hw_rom_check(unsigned *which) {  // not over the link yet (#52)
+    *which = 0;
+    return SV_SKIP;
 }
+sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) { return ct_versions(&controllers_link, run, which); }
+sv_result_t sv_hw_clear_ram(bool) { return SV_SKIP; }  // not over the link yet (#88)
 #else
 sv_result_t sv_hw_controllers_ready(uint8_t, unsigned *which) {
     *which = 0;
