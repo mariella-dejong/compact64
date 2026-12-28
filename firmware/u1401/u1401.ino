@@ -33,6 +33,15 @@
 #if U1401_LINK
 #include <c64link.h>
 #endif
+#ifndef U1401_LOAD
+#define U1401_LOAD U1401_LINK  // the direct RAM load on the link (#97)
+#endif
+#if U1401_LOAD
+#include <c64load.h>
+#include <c64load_bench.h>
+#include "hardware/sync.h"
+#include "hardware/timer.h"
+#endif
 // The firmware version in the link's VERSION and MINOR registers.
 #include <c64versions.h>
 #include "clear.h"
@@ -183,6 +192,110 @@ static void fill_memory(uint32_t seed) {
     bus_bank_reset();
     pattern_seed = seed;
 }
+
+#if U1401_LOAD
+// The direct RAM load (#97, Compact64Load): the link's block registers 0x20
+// to 0x23. The handlers run in I2C0's interrupt on core 0 and only check
+// and stage; load_poll() in loop() does the commit into bus_ram and the
+// VIC-II's table (bus_poke). Core 1's bus loop is not touched.
+static uint8_t load_stage[C64LOAD_STAGE_SIZE];
+static c64load_t load;
+
+static uint8_t load_peek(void *, uint16_t a) {
+    return bus_ram[a];
+}
+
+static void load_poke(void *, uint16_t a, uint8_t v) {
+    bus_poke(a, v);
+}
+
+static void load_poke_block(void *, uint16_t a, const uint8_t *src, uint32_t n) {
+    bus_poke_block(a, src, n);
+}
+
+static uint32_t load_micros(void *) {
+    return time_us_32();
+}
+
+static uint32_t load_lock(void *) {
+    return save_and_disable_interrupts();
+}
+
+static void load_unlock(void *, uint32_t saved) {
+    restore_interrupts(saved);
+}
+
+static void load_block(uint8_t reg, const uint8_t *data, size_t len, uint8_t) {
+    c64load_block(&load, reg, data, len, millis());
+}
+
+static uint8_t load_read(uint8_t reg, uint32_t index) {
+    return c64load_read(&load, reg, index);
+}
+
+static void load_start() {
+    c64load_config_t cfg;
+    c64load_default_config(&cfg);
+    cfg.peek = load_peek;
+    cfg.poke = load_poke;
+    cfg.poke_block = load_poke_block;
+    cfg.micros = load_micros;
+    cfg.lock = load_lock;
+    cfg.unlock = load_unlock;
+    cfg.stage = load_stage;
+    c64load_init(&load, &cfg);
+}
+
+// loadstress (#268): 0 off, 1 RAM, 2 the staging buffer only, 3 whole commits.
+static uint32_t stress_mode, stress_left, stress_done, stress_worst_us;
+static c64load_bench_t load_bench;
+
+static void print_stress() {
+    static const char *const modes[] = {"off", "ram", "scratch", "commit"};
+    Serial.printf("loadstress mode=%s passes=%lu left=%lu worst_pass_us=%lu\n", modes[stress_mode],
+                  (unsigned long)stress_done, (unsigned long)stress_left, (unsigned long)stress_worst_us);
+}
+
+static void stress_pass() {
+    if (!stress_mode) {
+        return;
+    }
+    const uint32_t t1 = time_us_32();
+    if (stress_mode == 3) {
+        // Its time is commit_us in `load`; a pass here is one step of it.
+        if (!c64load_bench_step(&load_bench, &load, millis())) {
+            return;
+        }
+    } else if (stress_mode == 1) {
+        bus_poke_block(0, (const uint8_t *)bus_ram, C64_RAM_SIZE);
+    } else {
+        volatile uint8_t *const st = load_stage;
+        for (uint32_t a = 0; a < C64LOAD_STAGE_SIZE; a++) {
+            const uint8_t v = st[a];
+            st[a] = v;
+            st[a ^ 0x8000u] = st[a ^ 0x8000u];
+        }
+    }
+    const uint32_t dt = time_us_32() - t1;
+    stress_worst_us = dt > stress_worst_us ? dt : stress_worst_us;
+    stress_done++;
+    if (stress_left && !--stress_left) {
+        stress_mode = 0;
+    }
+}
+
+static void print_load() {
+    const c64load_stats_t &s = load.stats;
+    Serial.printf("load state=%u session=%u next=%u error=%u ready=%d begins=%lu chunks=%lu chunk_errors=%lu "
+                  "commits=%lu raw_commits=%lu errors=%lu status_reads=%lu peeks=%lu refused=%lu commit_us=%lu "
+                  "commit_us_max=%lu copy_us=%lu copy_us_max=%lu\n",
+                  load.state, load.session, load.next, load.error, load.ready, (unsigned long)s.begins,
+                  (unsigned long)s.chunks, (unsigned long)s.chunk_errors, (unsigned long)s.commits,
+                  (unsigned long)s.raw_commits, (unsigned long)s.errors, (unsigned long)s.status_reads,
+                  (unsigned long)s.peeks, (unsigned long)s.refused, (unsigned long)s.commit_us,
+                  (unsigned long)s.commit_us_max, (unsigned long)s.copy_us, (unsigned long)s.copy_us_max);
+}
+#endif
 
 static void print_stats() {
 #if BUS_BANK_SOURCE
@@ -396,10 +509,49 @@ static void handle_command(char *line) {
                       (unsigned long)ls.stops, (unsigned long)ls.aborts, (unsigned long)ls.rejected,
                       (unsigned long)ls.blocks);
 #endif
+#if U1401_LOAD
+    } else if (!strcmp(cmd, "load")) {
+        // load: the direct RAM load's state and counters (#97).
+        print_load();
+    } else if (!strcmp(cmd, "loadstress")) {
+        // loadstress ram|scratch|commit [passes] | off: core 0 runs passes
+        // of 64 KB, one pass per turn of loop(), so that the console stays
+        // free for the bench (#268).
+        // `ram` writes each byte of RAM back with bus_poke(); a 6510 write
+        // that lands between the read and the write is lost, so a few
+        // errors are expected there. `scratch` makes the same traffic on
+        // the staging buffer only and leaves RAM alone. `commit` runs whole
+        // commits at READY to time them (c64load_bench.h; `load` prints
+        // commit_us and copy_us): with the bus idle only, and `fill`
+        // afterwards. Passes 0: until `loadstress off`. Without arguments:
+        // the state.
+        const char *n = strtok(nullptr, " \t");
+        if (arg && (!strcmp(arg, "ram") || !strcmp(arg, "scratch") || !strcmp(arg, "commit"))) {
+            stress_mode = !strcmp(arg, "ram") ? 1 : !strcmp(arg, "scratch") ? 2 : 3;
+            load_bench = {};
+            stress_left = n ? strtoul(n, nullptr, 0) : 100;
+            stress_done = 0;
+            stress_worst_us = 0;
+            Serial.println("ok");
+        } else if (arg && !strcmp(arg, "off")) {
+            stress_mode = 0;
+            Serial.println("ok");
+        } else {
+            print_stress();
+        }
+    } else if (!strcmp(cmd, "vicdiff")) {
+        // vicdiff [repair]: bytes where the VIC-II's copy differs from RAM.
+        const bool repair = arg && !strcmp(arg, "repair");
+        Serial.printf("vicdiff mismatches=%lu%s\n", (unsigned long)bus_vic_mismatches(repair),
+                      repair ? " repaired" : "");
+#endif
     } else {
         Serial.println("error commands: info stats clear fill [seed] sync bypass|normal aecsettle n drive mA fast|slow [mask] gate [auto|open|closed] peek addr regs fault"
 #if U1401_LINK
                        " link [clear]"
+#endif
+#if U1401_LOAD
+                       " load loadstress [ram|scratch|commit [passes]|off] vicdiff [repair]"
 #endif
         );
     }
@@ -423,6 +575,10 @@ void setup() {
     lc.bulk = link_block_write;
     lc.bulk_read = link_block_read;
     lc.irq = true;
+#if U1401_LOAD
+    load_start();  // 0x20 to 0x23, which the block handlers above pass on
+    lc.caps |= LINK_CAPS_BULK_LOAD;
+#endif
     link_start(&lc);  // ready once core 1 has its pins (loop())
 #endif
 }
@@ -444,6 +600,10 @@ void loop() {
             line[len++] = (char)c;
         }
     }
+#if U1401_LOAD
+    c64load_poll(&load, millis());
+    stress_pass();
+#endif
     static bool counting = false;
     if (bus_pins_ready) {
         if (!counting) {
