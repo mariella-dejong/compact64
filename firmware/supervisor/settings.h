@@ -25,6 +25,11 @@ extern "C" {
 typedef struct {
     uint8_t standard;      // 0 PAL, 1 NTSC (#156)
     uint8_t drive_device;  // virtual drive (#99): 4 to 30, 0 off
+    // Bring-up options (#256). The repeat mode is not stored: it would
+    // cycle the board at every power-up until someone noticed.
+    uint8_t bringup_skip;  // bit 0: no PHI0 check, bit 1: no PHI2 check
+    uint8_t bringup_run;   // the RUN lines raised (SV_RUN_... of startup.h), 7: all
+    uint8_t bringup_hold;  // 1: stop in `held`
 } sv_settings_t;
 
 void sv_settings_default(sv_settings_t *s);
