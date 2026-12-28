@@ -48,7 +48,7 @@ extern "C" {
 #endif
 #define LAUNCH_NAME_MAX 96u      // bytes of a file name that is kept (UTF-8); longer ones are left out
 #define LAUNCH_PATH_MAX 256u
-#define LAUNCH_HOTKEY_MS 2000u   // reset button held this long starts the launcher
+#define LAUNCH_HOTKEY_MS 2000u   // a press of the reset button at least this long starts the launcher
 
 // The launcher's mailbox (firmware/launcher/mailbox.inc). launch.c checks
 // these against the generated launcher.h where it is included.
@@ -147,7 +147,7 @@ typedef struct {
     char error_text[LAUNCH_TEXT_LEN + 1];  // ASCII, the last error, "" if none
     uint32_t runs, failures, requests;
     // The hotkey
-    bool held, fired;
+    bool held, cancelled, pending;
     uint32_t t_held;
 } launch_t;
 
@@ -164,10 +164,13 @@ bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load
 // Runs a program from memory (load address first), as the launcher does.
 bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_only, uint32_t now_ms);
 
-// The reset button's debounced state, from the main loop: held for
-// LAUNCH_HOTKEY_MS starts the launcher (#97). The press itself already
-// gave a soft reset (#88), which the launcher's own reset follows.
-void launch_button(launch_t *l, bool held, uint32_t now_ms);
+// The reset button's debounced state, from the main loop: a press of at
+// least LAUNCH_HOTKEY_MS starts the launcher when it is released (#97).
+// `cancel` is true once the press means something else: it became a cold
+// reset (held for 5 s, #88), or the C64 went off. The press itself already
+// gave a soft reset; the launcher's own reset follows once the C64 is back
+// in `running`.
+void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms);
 
 // Splits `<image> <file>` (the arguments of run and load) after the first
 // .d64 or .t64 that a space follows: line then ends after the image, and
