@@ -223,6 +223,13 @@ static void __attribute__((noinline, section(".scratch_y.watch_hook"))) watch_ho
 }
 #endif
 
+#if CIA_UNIT == 1
+// Keys that change while PHI2 runs (#290, `rekey`): every rekey_us, core 0
+// sets up the matrix again and hands it to core 1, as for a key pressed or
+// released. The keys stay the same, so that the exerciser's model holds.
+static uint32_t rekey_us, rekey_last, rekey_count;
+#endif
+
 static void print_info() {
     CONSOLE.printf("info firmware=%s-%s sys_hz=%lu vreg=%u qmi_m0=0x%08lx model=%s tod=%s%s irq=%s serial=%s sample=%u usb=%s\n", board_name,
                   BENCH ? "bench" : "board",
@@ -400,6 +407,15 @@ static void handle_command(char *line) {
             }
         }
         CONSOLE.printf("keys %016llx\n", (unsigned long long)board_keys());
+    } else if (!strcmp(cmd, "rekey")) {
+        // rekey US: the matrix again every US microseconds while PHI2 runs;
+        // 0 stops it. Core 0 is away from the port pins each time, for as
+        // long as it takes to work out the matrix. rekey: how often so far.
+        if (arg) {
+            rekey_us = strtoul(arg, nullptr, 0);
+            rekey_count = 0;
+        }
+        CONSOLE.printf("rekey us=%lu changes=%lu\n", (unsigned long)rekey_us, (unsigned long)rekey_count);
     } else if (!strcmp(cmd, "restore")) {
         CONSOLE.println(board_restore() ? "ok" : "error ~NMI low");
 #endif
@@ -412,7 +428,7 @@ static void handle_command(char *line) {
                        " link [clear|off|on]"
 #endif
 #if CIA_UNIT == 1
-                       " keys [hex] restore"
+                       " keys [hex] rekey [us] restore"
 #endif
         );
     }
@@ -463,6 +479,15 @@ void loop() {
         // mode. The bench build with a forced gate: as before.
         const bool gate_auto = cia_board.gate_mode == 0;
         uint32_t run_us = watch_run_us;
+#if CIA_UNIT == 1
+        if (rekey_us) {
+            run_us = rekey_us;
+            if (time_us_32() - rekey_last >= rekey_us && board_set_keys(board_keys())) {
+                rekey_last = time_us_32();
+                rekey_count++;
+            }
+        }
+#endif
         if (gate_auto || !BENCH) {
             const uint32_t most = !gate_auto || cia_board.gate_open ? GATE_CHECK_US : CIA_GATE_WINDOW_US;
             run_us = run_us && run_us < most ? run_us : most;

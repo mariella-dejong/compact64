@@ -12,6 +12,7 @@ make -C tools/cia/test core     # the bus loop's model against the reference
 make -C tools/cia/test busrules # the bus rules of the bench's 6510 traffic
 make -C tools/cia/test matrix   # CIA 1's keyboard matrix
 make -C tools/cia/test usbhost  # the hook of CIA 1's USB host
+make -C tools/cia/test handover # how core 1 takes up CIA 1's keys
 ```
 
 | Test | What it checks |
@@ -22,6 +23,7 @@ make -C tools/cia/test usbhost  # the hook of CIA 1's USB host
 | `test/busrules.c` | The rules the controllers' bus loop may rely on, measured on the bench exerciser's 6510 traffic (`firmware/bench/exerciser/cia_cpu.c`): a CIA read comes at least 4 cycles after a CIA write, no write falls in a cycle in which the VIC-II has the bus, and every non-JAM opcode, interrupts and RDY stalls occur. |
 | `test/matrix.c` | CIA 1's keyboard matrix (#183): the controller's tables (`cia_matrix.h`) against cases worked out by hand (the KERNAL's scan, a reversed scan, ghosting, joysticks through keys) and against the exerciser's own model (`firmware/bench/exerciser/matrix_ref.h`) on random keys and lines. |
 | `test/usbhost.cpp` | The hook that serves CIA 1's USB host while `PHI2` runs (`firmware/cia/usb_host.cpp`, #228), against a small model of TinyUSB's enumeration (`usbhost_stubs/`): the enumeration ends whenever `PHI2` starts during it, and the hook stops asking the stack when nothing goes on. |
+| `test/handover.c` | How CIA 1's keys go from core 0 to core 1 (#290): random keys and port levels, with port writes and timer changes of PB6 and PB7 while core 0 works out the lines and while core 1 has yet to take them, a second change before the first is taken, and both cores as two threads. After every step the lines must match the exerciser's model. It includes `cia_bus.c` with stand-ins for the SDK (`test/bus_stubs`); it does not measure time. |
 
 `lorenz` takes options before the program files: `-v` prints each test's
 screen output, `-k` answers the test's "press a key" after an error so that
