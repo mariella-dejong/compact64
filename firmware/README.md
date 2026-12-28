@@ -191,10 +191,18 @@ all other pins as inputs. Host tests of the gate are in
 build time from files named by `U1401_BASIC` (8 KB), `U1401_KERNAL` (8 KB) and
 `U1401_CHAR` (4 KB). `u1401/rom_image.py` checks their sizes and writes
 them as a header into the build folder, never into the repository: the
-Commodore images are not part of this project (NOTICE.md). Each one that is
-not set is replaced by a stub. The stub KERNAL changes the border colour in a
-loop (`INC $D020`) and the stub character ROM draws a box for every
-character, so that a first board shows signs of life without any ROM image.
+Commodore images are not part of this project (NOTICE.md). Those not set are
+replaced:
+
+- **BASIC and KERNAL** by a stub. The stub KERNAL changes the border colour
+  in a loop (`INC $D020`), so that a first board shows signs of life without
+  any ROM image.
+- **The character ROM** by the project's own character set
+  (`u1401/default_charset.py`). It has the C64's order of characters, with
+  both sets, so text and boxes on the screen look right. Its shapes are drawn
+  for this project and differ a little from the original.
+  `u1401/default_charset.py` prints it, or writes the 4 KB image.
+
 RAM and colour RAM start at zero. `info` reports the ROM ID (the first 16
 hex digits of the SHA-256) and which parts are stubs. Loading the images
 from the EEPROM U1403 comes later (#52, #229).
