@@ -216,6 +216,9 @@ static struct {
     unsigned transfers;
     int corrupt_seq;   // flip a bit in that chunk once (-1 none)
     bool poll_between; // run U1401's main loop between transfers
+    unsigned cut_at;   // write number n hangs (0: none) ...
+    size_t cut_len;    // ... after so many bytes: the supervisor frees the bus, whose STOP ends the block
+    unsigned writes;
 } f;
 
 static void u1401_reset(void) {
@@ -245,6 +248,13 @@ static int link_write(void *ctx, uint8_t addr, const uint8_t *buf, size_t len) {
     if (addr != 0x40 || len < 1) {
         return -1;
     }
+    const bool cut = f.cut_at && ++f.writes == f.cut_at;
+    if (cut && f.cut_len < len) {
+        len = f.cut_len;
+    }
+    if (len < 2) {
+        return cut ? -1 : 0;  // no byte for the block: no handler is called
+    }
     // Compact64Link: a block register takes the whole write (at most 320
     // bytes) and gives it to the handler at the STOP.
     if (buf[0] >= 0x20 && buf[0] <= 0x2F && len - 1 <= 320) {
@@ -259,7 +269,7 @@ static int link_write(void *ctx, uint8_t addr, const uint8_t *buf, size_t len) {
     if (f.poll_between) {
         c64load_poll(&t, now);
     }
-    return 0;
+    return cut ? -1 : 0;
 }
 
 static int link_write_read(void *ctx, uint8_t addr, const uint8_t *w, size_t wlen, uint8_t *r, size_t rlen) {
@@ -861,6 +871,110 @@ static void test_launch(void) {
     CHECK(now - t0 < 2500, "within the boot: %u ms", now - t0);
 }
 
+static void cut_next(size_t len) {
+    f.writes = 0;
+    f.cut_at = 1;
+    f.cut_len = len;
+}
+
+// A transfer that hangs is given up, and the STOP that frees the bus gives
+// U1401 the part of the block that it has: nothing of that may count.
+static void test_cut_off(void) {
+    c64_power_on();
+    u1401_reset();
+    uint8_t data[600];
+    fill(data, sizeof(data), 77);
+    static uint8_t before[65536];
+    memcpy(before, ram, sizeof(ram));
+    const uint32_t crc = c64load_crc32(0, data, sizeof(data));
+
+    // BEGIN: 8 bytes with the register number.
+    unsigned bad = 0;
+    for (size_t n = 0; n < 8; n++) {
+        CHECK(ul_begin(&link, 1, 0x3000, 600) == UL_OK && ul_chunk(&link, 0, data, 256) == UL_OK, "a session");
+        cut_next(n);
+        bad += ul_begin(&link, 2, 0x5000, 100) != UL_ERR_LINK;
+        const ul_status_t s = status();
+        bad += s.session != 1 || s.state != UL_STATE_RECEIVING || s.next_seq != 1;
+    }
+    CHECK(bad == 0, "a BEGIN cut off anywhere leaves the session as it was: %u", bad);
+
+    // A chunk of 256 bytes and the last one, cut off after every byte.
+    CHECK(ul_begin(&link, 3, 0x3000, 600) == UL_OK, "BEGIN");
+    for (uint16_t seq = 0; seq < 3; seq++) {
+        const unsigned len = seq < 2 ? 256 : 88;
+        bad = 0;
+        for (size_t n = 0; n < 6u + len; n++) {
+            cut_next(n);
+            bad += ul_chunk(&link, seq, data + seq * 256u, len) != UL_ERR_LINK;
+            const ul_status_t s = status();
+            bad += s.state != UL_STATE_RECEIVING || s.next_seq != seq;
+        }
+        CHECK(bad == 0, "chunk %u cut off anywhere is not taken: %u", seq, bad);
+        CHECK(ul_chunk(&link, seq, data + seq * 256u, len) == UL_OK && status().next_seq == seq + 1u,
+              "the whole one is, right after it");
+    }
+    CHECK(status().state == UL_STATE_COMPLETE, "complete");
+
+    // COMMIT: 10 bytes with the register number.
+    bad = 0;
+    for (size_t n = 0; n < 10; n++) {
+        cut_next(n);
+        bad += ul_commit(&link, 3, UL_MODE_RAW, 0, crc) != UL_ERR_LINK;
+        run_ms(2);
+        bad += status().state != UL_STATE_COMPLETE;
+    }
+    CHECK(bad == 0 && !memcmp(&ram[0x3000], &before[0x3000], 0x1000), "a COMMIT cut off anywhere copies nothing: %u",
+          bad);
+    CHECK(ul_commit(&link, 3, UL_MODE_RAW, 0, crc) == UL_OK, "the whole one");
+    run_ms(2);
+    CHECK(status().state == UL_STATE_COMMITTED && !memcmp(&ram[0x3000], data, sizeof(data)), "copies the file");
+
+    // The run flow: a hang in the BEGIN, in a chunk, after the last byte of
+    // one, and in the COMMIT. It ends with an error, no byte of the file is
+    // in RAM, and the next run works.
+    static const struct {
+        const char *what;
+        unsigned at;
+        size_t len;
+    } cuts[] = {{"BEGIN", 1, 5}, {"a chunk", 4, 100}, {"a chunk, all of it there", 4, 262}, {"COMMIT", 0, 7},
+                {"COMMIT, all of it there", 0, 10}};
+    static uint8_t prg[8002];
+    prg[0] = 0x01;
+    prg[1] = 0x08;
+    const uint32_t n = basic_program(prg + 2, 200);
+    for (size_t i = 0; i < sizeof(cuts) / sizeof(cuts[0]); i++) {
+        c64_power_on();
+        u1401_reset();
+        launch_config_t cfg;
+        launch_default_config(&cfg);
+        cfg.link = &link;
+        cfg.reset_c64 = c64_reset;
+        cfg.c64_running = c64_running;
+        cfg.log = slog;
+        launch_init(&l, &cfg);
+        f.cut_at = cuts[i].at ? cuts[i].at : 2u + (n + 255u) / 256u;
+        f.cut_len = cuts[i].len;
+        (void)launch_run_mem(&l, prg, n + 2, false, now);
+        for (unsigned k = 0; k < 6000 && l.state != LAUNCH_IDLE; k++) {
+            run_ms(1);
+            launch_step(&l, now);
+        }
+        CHECK(l.state == LAUNCH_IDLE && l.failures == 1 && !strcmp(l.error_text, "LINK ERROR"), "%s: %s",
+              cuts[i].what, l.error_text);
+        run_ms(8000);
+        CHECK(t.stats.commits == 0 && ram[0x0801] == 0 && ram[0x0802] == 0 && t.state == C64LOAD_IDLE,
+              "%s: nothing in RAM, no session left (state %u)", cuts[i].what, t.state);
+        CHECK(launch_run_mem(&l, prg, n + 2, false, now), "%s: the next run", cuts[i].what);
+        for (unsigned k = 0; k < 6000 && l.state != LAUNCH_IDLE; k++) {
+            run_ms(1);
+            launch_step(&l, now);
+        }
+        CHECK(!l.error_text[0] && l.failures == 1 && basic_in_ram(prg + 2, n) && t.stats.commits == 1,
+              "%s: which works: %s", cuts[i].what, l.error_text);
+    }
+}
+
 int main(void) {
     const struct {
         const char *name;
@@ -875,6 +989,7 @@ int main(void) {
         {"protocol", test_protocol},
         {"READY signature", test_ready_signature},
         {"supervisor run flow", test_launch},
+        {"transfers cut off", test_cut_off},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;
