@@ -54,6 +54,9 @@ static struct {
     bool absent, protect;
     unsigned stuck;         // SCL clocks until SDA is released; 1000: never
     bool sda_low, scl_low;  // driven by the pins as GPIOs
+    bool reading;           // in the middle of a read: it shifts out rd[] ...
+    uint8_t rd[3];
+    unsigned rd_slot;       // ... bit by bit, with the acknowledge in every ninth slot
     long fail_in;           // the transfer after this many fails (-1: never)
     unsigned fail_n;        // that many in a row
     int fail_how;           // 0 no acknowledge, 1 timeout, 2 half of the data
@@ -81,17 +84,31 @@ void gpio_set_function(unsigned gpio, int fn) {
 }
 void gpio_pull_up(unsigned gpio) { CHECK(gpio == 42 || gpio == 43); }
 void gpio_put(unsigned gpio, bool value) { CHECK((gpio == 42 || gpio == 43) && !value); }
+static bool slave_low(void) {
+    const unsigned bit = m.rd_slot % 9;
+    return m.stuck || (m.reading && bit < 8 && !(m.rd[m.rd_slot / 9 % 3] >> (7 - bit) & 1));
+}
+static bool sda(void) { return !m.sda_low && !slave_low(); }
 void gpio_set_dir(unsigned gpio, bool out) {
     if (gpio == 43) {
         if (m.scl_low && !out && m.stuck && m.stuck < 1000) {
             m.stuck--;
         }
+        if (!m.scl_low && out) {
+            m.rd_slot++;  // the next bit comes with SCL's falling edge
+        } else if (m.scl_low && !out && m.rd_slot % 9 == 8 && sda()) {
+            m.reading = false;  // not acknowledged: the read ends
+        }
         m.scl_low = out;
     } else {
+        const bool before = sda();
         m.sda_low = out;
+        if (!m.scl_low && sda() != before) {
+            m.reading = false;  // a start or stop condition
+        }
     }
 }
-bool gpio_get(unsigned gpio) { return gpio == 42 ? !m.sda_low && !m.stuck : !m.scl_low; }
+bool gpio_get(unsigned gpio) { return gpio == 42 ? sda() : !m.scl_low; }
 
 unsigned i2c_init(i2c_inst_t *i2c, unsigned baud) {
     CHECK(i2c == I2C && !m.sda_low && !m.scl_low);
@@ -108,7 +125,7 @@ static int common(i2c_inst_t *i2c, uint8_t addr, size_t len, unsigned timeout_us
     CHECK(i2c == I2C && m.started && len > 0);
     CHECK((uint64_t)(len + 1) * 9 * 1000000 / m.baud < timeout_us);
     *half = false;
-    if (m.stuck) {
+    if (slave_low()) {
         m.now += timeout_us;
         return PICO_ERROR_TIMEOUT;
     }
@@ -202,7 +219,7 @@ int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len,
 // Everything back to a good part; its content stays.
 static void heal(void) {
     m.size = 0x8000;
-    m.absent = m.protect = m.sda_low = m.scl_low = false;
+    m.absent = m.protect = m.sda_low = m.scl_low = m.reading = false;
     m.stuck = 0;
     m.fail_in = m.flip_in = m.cut_at = m.worn = -1;
     m.fail_n = m.flip_n = 0;
@@ -407,6 +424,17 @@ static void test_bus(void) {
         m.stuck = clocks;
         c64rs_bus_init(I2C, 400000);
         CHECK(m.stuck == 0 && holds(set_a, id_a) && r.retries == 0);
+    }
+    // ... or in the middle of a read, at any bit of any two bytes.
+    for (unsigned v = 0; v < 0x10000; v++) {
+        for (unsigned slot = 0; slot < 9; slot++) {
+            m.rd[0] = (uint8_t)(v >> 8);
+            m.rd[1] = m.rd[2] = (uint8_t)v;
+            m.rd_slot = slot;
+            m.reading = true;
+            c64rs_bus_init(I2C, 400000);
+            CHECK(!m.reading);
+        }
     }
     // ... or during a write cycle.
     m.busy_until = m.now + 5000;

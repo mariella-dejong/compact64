@@ -67,8 +67,21 @@ static c64rs_error_t fail(c64rs_report_t *report, c64rs_error_t error, uint32_t 
     return error;
 }
 
-// The standard bus clear: with the pins as open-drain GPIOs, up to 9 clocks
-// on SCL until a slave that holds SDA low lets go, then a stop condition.
+// One clock on SCL.
+static void clock_scl(void) {
+    gpio_set_dir(C64RS_SCL_PIN, GPIO_OUT);  // low
+    sleep_us(CLEAR_HALF_US);
+    gpio_set_dir(C64RS_SCL_PIN, GPIO_IN);
+    sleep_us(CLEAR_HALF_US);
+}
+
+// Frees the bus and resets the EEPROM's interface, with the pins as
+// open-drain GPIOs. U1401 may have been reset in the middle of a transfer,
+// and the EEPROM keeps its power and its place in it. First up to 9 clocks
+// until SDA is high. It may only be a 1 of the data then, with a 0 after it,
+// so a stop condition is not sure to work: it needs a clock before it. A
+// start condition works at once. Then the rest of the reset that the
+// AT24C256C's datasheet gives: nine clocks with SDA high, a start and a stop.
 static void bus_clear(void) {
     const unsigned scl = C64RS_SCL_PIN, sda = C64RS_SDA_PIN;
     gpio_init(scl);
@@ -81,16 +94,25 @@ static void bus_clear(void) {
     gpio_set_dir(scl, GPIO_IN);
     sleep_us(CLEAR_HALF_US);
     for (unsigned i = 0; i < 9 && !gpio_get(sda); i++) {
-        gpio_set_dir(scl, GPIO_OUT);  // low
-        sleep_us(CLEAR_HALF_US);
-        gpio_set_dir(scl, GPIO_IN);
-        sleep_us(CLEAR_HALF_US);
+        clock_scl();
     }
-    // Stop: SDA low while SCL is high, then SDA released.
-    gpio_set_dir(scl, GPIO_OUT);
-    sleep_us(CLEAR_HALF_US);
-    gpio_set_dir(sda, GPIO_OUT);
-    sleep_us(CLEAR_HALF_US);
+    for (unsigned n = 0; n < 2; n++) {
+        // Start: SDA low while SCL is high.
+        gpio_set_dir(sda, GPIO_OUT);
+        sleep_us(CLEAR_HALF_US);
+        gpio_set_dir(scl, GPIO_OUT);
+        sleep_us(CLEAR_HALF_US);
+        if (n == 0) {
+            gpio_set_dir(sda, GPIO_IN);
+            sleep_us(CLEAR_HALF_US);
+            gpio_set_dir(scl, GPIO_IN);  // the first of the nine clocks
+            sleep_us(CLEAR_HALF_US);
+            for (unsigned i = 0; i < 8; i++) {
+                clock_scl();
+            }
+        }
+    }
+    // Stop: SDA high while SCL is high.
     gpio_set_dir(scl, GPIO_IN);
     sleep_us(CLEAR_HALF_US);
     gpio_set_dir(sda, GPIO_IN);
