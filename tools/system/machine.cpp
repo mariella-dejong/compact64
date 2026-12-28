@@ -319,10 +319,8 @@ sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) { return ct_versio
 sv_result_t sv_hw_clear_ram(bool start, uint32_t left_ms) {
     return ct_clear_ram(&controllers_link, start, board->now_ms(), left_ms);
 }
-uint32_t sv_hw_activity(void) { return 0; }
-sv_boot_reason_t sv_hw_boot_reason(void) { return SV_BOOT_POWER_ON; }
 #else
-sv_result_t sv_hw_controllers_ready(unsigned *which) {
+sv_result_t sv_hw_controllers_ready(uint8_t, unsigned *which) {
     *which = 0;
     return SV_SKIP;
 }
@@ -330,11 +328,14 @@ sv_result_t sv_hw_rom_check(unsigned *which) {
     *which = 0;
     return SV_SKIP;
 }
-sv_result_t sv_hw_version_check(unsigned *which) {
+sv_result_t sv_hw_version_check(uint8_t, unsigned *which) {
     *which = 0;
     return SV_SKIP;
 }
+sv_result_t sv_hw_clear_ram(bool) { return SV_SKIP; }
 #endif
+uint32_t sv_hw_activity(void) { return 0; }
+sv_boot_reason_t sv_hw_boot_reason(void) { return SV_BOOT_POWER_ON; }
 void sv_hw_log(const char *line) {
     if (board->print_log) {
         printf("  supervisor: %s\n", line);
