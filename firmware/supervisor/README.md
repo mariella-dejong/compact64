@@ -21,6 +21,7 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `u1401_load.c`, `u1401_load.h` | Client of U1401's load registers: the direct RAM load of #97, in plain C |
 | `launch.c`, `launch.h` | The run flow and the launcher service of #97, in plain C |
 | `launch_card.c`, `launch_card.h` | The SD card for them: start, mount, removal, and the watchdog meanwhile, in plain C |
+| `rom_write.c`, `rom_write.h` | `roms write`: the ROM images from the SD card into U1401's EEPROM (#52), in plain C |
 | `launch_hw.cpp`, `launch_hw.h` | The I2C transport and the card's bus on the board |
 | `iec.c`, `iec.h` | Virtual drive: the device side of the serial bus, in plain C |
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
@@ -403,6 +404,40 @@ full start-up, so the scope sees the real sequence. An `on_ms` of about 20
 cuts it before `PLA_ENABLE` and the release of `~RESET`, for the rail ramps
 alone.
 
+## ROM images from the SD card (#52)
+
+`roms write [folder]` puts the C64's ROM images into U1401's EEPROM, from
+which U1401 loads them at every start. Nothing else writes them: a card with
+images in it changes nothing by itself. No ROM images are part of this project.
+
+Put these files into the folder `/roms` of the card (or name another folder):
+
+| File | Size |
+| ---- | ---- |
+| `basic.bin` | 8192 bytes |
+| `kernal.bin` | 8192 bytes |
+| `char.bin` | 4096 bytes |
+
+The files are the whole new set. An image without a file is not in the EEPROM
+afterwards, even if it was before; U1401 then uses the one in its firmware, if
+that has one (see ROM images above).
+
+1. The files are read and checked: the size, not one byte throughout (an
+   empty chip), and a KERNAL whose reset vector points into the KERNAL. If one
+   is wrong, the command says so and the C64 goes on running.
+2. **The C64 is switched off** and starts for service: the rails, U301 and
+   U1401 only, no check of the ROM images, `~RESET` low. So it also works on
+   a board that stops with code 51 because it has no images yet.
+3. The images go to U1401 over the I2C link, with the registers of the direct
+   RAM load, and U1401 writes them into the EEPROM and reads them back.
+4. The C64 starts normally, with the new images.
+
+It takes about 5 s. `roms` and `log` say how it went. If the power goes during
+step 3, the EEPROM counts as empty, never as half written: write again.
+
+`make -C tools/supervisor/test` runs it against U1401's side of the
+registers, with every single transfer failing once. Not run on a board yet.
+
 ## Launcher and direct RAM load (#97)
 
 The supervisor loads programs from the SD card straight into the C64's RAM
@@ -528,6 +563,8 @@ has run on a board.
 | `restart` | everything off, then a new start-up |
 | `pal`, `ntsc` | the standard for the next start-up, kept in flash |
 | `cold` | cold reset while running: the soft reset, and U1401 clears the RAM |
+| `roms` | how the last `roms write` went |
+| `roms write [folder]` | writes the ROM images from the SD card (`/roms` without a folder) into U1401's EEPROM; **switches the C64 off and on again**. See [ROM images from the SD card](#rom-images-from-the-sd-card-52) |
 | `launch` | start the launcher (as the reset button released after 2 to 5 s) |
 | `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error |
 | `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |

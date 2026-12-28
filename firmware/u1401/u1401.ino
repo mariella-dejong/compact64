@@ -45,6 +45,7 @@
 // The firmware version in the link's VERSION and MINOR registers.
 #include <c64versions.h>
 #include "clear.h"
+#include "store.h"
 #include "gate.h"
 #include "roms.h"
 #include "hardware/gpio.h"
@@ -357,6 +358,27 @@ static void power_on_ram(void) {
 // The supervisor's request for a cold reset (#88).
 static u1401_clear_t clear_request;
 
+// The board build has the EEPROM, and the load's staging buffer brings the
+// images (#52).
+#define U1401_STORE (U1401_BOARD && U1401_LOAD)
+#if U1401_STORE
+static u1401_store_t store_request;
+
+static uint8_t store_roms(uint8_t present, uint32_t crc32, bool *unchanged) {
+    const uint8_t *const images = c64load_take(&load, C64_ROM_SIZE, crc32);
+    if (!images) {
+        return LINK_STORE_E_STAGE;
+    }
+    uint8_t id[8];
+    u1401_rom_id(images, id);
+    c64rs_report_t report;
+    c64rs_store(i2c1, images, id, present, 0, &report);
+    *unchanged = report.unchanged;
+    c64load_release(&load);
+    return (uint8_t)report.error;
+}
+#endif
+
 // The block registers (0x20 to 0x2F), from the link's interrupt on core 0.
 // U1401_LOAD comes with the direct RAM load (#97, #268), which has 0x20 to
 // 0x23.
@@ -371,6 +393,10 @@ static uint8_t link_block_read(uint8_t reg, uint32_t index) {
         return u1401_roms_read(&roms, index);
     case LINK_REG_CLEAR:
         return u1401_clear_read(&clear_request, index);
+#if U1401_STORE
+    case LINK_REG_STORE:
+        return u1401_store_read(&store_request, index);
+#endif
     default:
         return 0xFF;
     }
@@ -385,8 +411,19 @@ static void link_block_write(uint8_t reg, const uint8_t *data, size_t len, uint8
     }
 #endif
     (void)sum;
-    const uint8_t error =
-        reg == LINK_REG_CLEAR ? u1401_clear_write(&clear_request, data, len) : u1401_block_error(reg);
+    uint8_t error;
+    switch (reg) {
+    case LINK_REG_CLEAR:
+        error = u1401_clear_write(&clear_request, data, len);
+        break;
+#if U1401_STORE
+    case LINK_REG_STORE:
+        error = u1401_store_write(&store_request, data, len);
+        break;
+#endif
+    default:
+        error = u1401_block_error(reg);
+    }
     if (error) {
         link_reject(error);
     }
@@ -619,6 +656,12 @@ void loop() {
             link_set_status(LINK_STATUS_READY, false);  // the bus loop has stopped
         }
         u1401_clear_poll(&clear_request, millis(), clear_ram);
+#if U1401_STORE
+        // Up to 3 s, in which the rest of this loop stands still. The
+        // supervisor asks for it only in a service start: ~RESET is low, there
+        // is no ~CAS, and the driver gate stays closed.
+        u1401_store_poll(&store_request, store_roms);
+#endif
 #endif
     }
 #if BUS_BANK_SOURCE

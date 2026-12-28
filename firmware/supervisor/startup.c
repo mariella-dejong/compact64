@@ -224,6 +224,7 @@ void sv_watch_tick(sv_t *sv) {
 
 static void fault(sv_t *sv, sv_error_t error, uint32_t now) {
     shut_down(sv);
+    sv->service = false;
     sv->error = error;
     logf_("fault code=%d in=%s t_ms=%lu", (int)error, sv_state_name(sv->state), (unsigned long)now);
     if (sv->cfg.repeat_on_ms) {
@@ -259,6 +260,12 @@ void sv_request_reset(sv_t *sv) {
 }
 
 void sv_request_restart(sv_t *sv) {
+    sv->service_request = false;
+    sv->restart_request = true;
+}
+
+void sv_request_service(sv_t *sv) {
+    sv->service_request = true;
     sv->restart_request = true;
 }
 
@@ -447,6 +454,7 @@ static void step_clear(sv_t *sv, uint32_t now) {
 
 static void step_state(sv_t *sv, uint32_t now) {
     const sv_config_t *c = &sv->cfg;
+    const uint8_t run = sv->service ? SV_RUN_U1401 : c->run_mask;  // the controllers of this start-up
     const uint32_t t = now - sv->t_state;
     sv_result_t r;
     unsigned which = 0;
@@ -555,12 +563,12 @@ static void step_state(sv_t *sv, uint32_t now) {
         // COLORD0 to COLORD3 into the VIC-II, the CIA controllers through
         // their level shifters). ~RESET stays low, so the 6510 waits.
         // Bring-up (#256): only the controllers in run_mask.
-        set(sv, SV_OUT_RUN_U1401, (c->run_mask & SV_RUN_U1401) != 0);
-        set(sv, SV_OUT_RUN_CIA1, (c->run_mask & SV_RUN_CIA1) != 0);
-        set(sv, SV_OUT_RUN_CIA2, (c->run_mask & SV_RUN_CIA2) != 0);
-        if (c->run_mask != SV_RUN_ALL) {
-            logf_("bring-up: RUN only for%s%s%s", c->run_mask & SV_RUN_U1401 ? " u1401" : "",
-                  c->run_mask & SV_RUN_CIA1 ? " cia1" : "", c->run_mask & SV_RUN_CIA2 ? " cia2" : "");
+        set(sv, SV_OUT_RUN_U1401, (run & SV_RUN_U1401) != 0);
+        set(sv, SV_OUT_RUN_CIA1, (run & SV_RUN_CIA1) != 0);
+        set(sv, SV_OUT_RUN_CIA2, (run & SV_RUN_CIA2) != 0);
+        if (run != SV_RUN_ALL) {
+            logf_("RUN only for%s%s%s", run & SV_RUN_U1401 ? " u1401" : "",
+                  run & SV_RUN_CIA1 ? " cia1" : "", run & SV_RUN_CIA2 ? " cia2" : "");
         }
         enter(sv, SV_CONTROLLERS, now);
         break;
@@ -570,7 +578,7 @@ static void step_state(sv_t *sv, uint32_t now) {
         // U1401 loads its ROM images from the EEPROM, then all three report
         // ready (#229), all while ~RESET is held low.
         set(sv, SV_OUT_LED_ACT, true);
-        r = sv_hw_controllers_ready(c->run_mask, &which);
+        r = sv_hw_controllers_ready(run, &which);
         if (r == SV_PENDING && t < c->controllers_timeout_ms) {
             break;
         }
@@ -580,11 +588,15 @@ static void step_state(sv_t *sv, uint32_t now) {
             break;
         }
         // The version first: an older U1401 cannot answer the ROM check.
-        if (sv_hw_version_check(c->run_mask, &which) == SV_FAIL) {
+        if (sv_hw_version_check(run, &which) == SV_FAIL) {
             fault(sv, (sv_error_t)(SV_ERR_U1401_VERSION + (which ? which - 1 : 0)), now);
             break;
         }
-        if ((c->run_mask & SV_RUN_U1401) && sv_hw_rom_check(c->stubs, &which) == SV_FAIL) {
+        if (sv->service) {
+            enter(sv, SV_HELD, now);
+            break;
+        }
+        if ((run & SV_RUN_U1401) && sv_hw_rom_check(c->stubs, &which) == SV_FAIL) {
             fault(sv, which ? (sv_error_t)(SV_ERR_ROM_BASIC + which - 1) : SV_ERR_U1401_READY, now);
             break;
         }
@@ -757,8 +769,10 @@ void sv_step(sv_t *sv) {
         sv->restart_request = false;
         sv->restart_pending = false;
         sv->dip_restarts = 0;
+        sv->service = sv->service_request;
+        sv->service_request = false;
         shut_down(sv);
-        logf_("restart");
+        logf_("restart%s", sv->service ? " for service" : "");
         enter(sv, SV_BOOT, now);
     }
     // #48, #111: once the rails are up, a rail that drops switches
