@@ -215,17 +215,28 @@ bool launch_start_launcher(launch_t *l, uint32_t now_ms) {
     return begin_run(l, now_ms);
 }
 
-void launch_button(launch_t *l, bool held, uint32_t now_ms) {
-    if (!held) {
-        l->held = l->fired = false;
+void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms) {
+    if (held) {
+        if (!l->held) {
+            l->held = true;
+            l->cancelled = l->pending = false;
+            l->t_held = now_ms;
+        }
+        l->cancelled = l->cancelled || cancel;
         return;
     }
-    if (!l->held) {
-        l->held = true;
-        l->t_held = now_ms;
+    if (l->held) {
+        l->held = false;
+        l->pending = !l->cancelled && now_ms - l->t_held >= LAUNCH_HOTKEY_MS;
     }
-    if (!l->fired && now_ms - l->t_held >= LAUNCH_HOTKEY_MS) {
-        l->fired = true;
+    if (cancel) {
+        l->pending = false;
+    }
+    // The press held ~RESET low, and its release still has to pass the
+    // start-up's release check: a reset asked for before `running` could be
+    // dropped.
+    if (l->pending && l->cfg.c64_running(l->cfg.ctx)) {
+        l->pending = false;
         logf_(l, "launch hotkey");
         (void)launch_start_launcher(l, now_ms);
     }

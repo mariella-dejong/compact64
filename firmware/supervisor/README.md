@@ -110,7 +110,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Button debounce | 20 ms | the level must be stable this long |
 | Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
 | Watchdog | 500 ms | more than the longest step of the main loop, one attempt at programming the clock synthesizer (about 210 ms) |
-| Cold reset | button held 5 s | long enough not to happen by accident; a release after 2 to 5 s is kept free for the launcher (#97) |
+| Cold reset | button held 5 s | long enough not to happen by accident; a release after 2 to 5 s starts the launcher (#97) |
 | RAM clearing | at most 500 ms | U1401 clears 64 KB in well under a frame; after that the reset goes on as a soft reset |
 | Restart after a power dip | 1 s after the fault, only after 10 s of running, at most 3 times | see [Power loss](#power-loss-111) |
 | ACT after activity | 100 ms | a single byte stays visible |
@@ -431,10 +431,12 @@ READY, and is logged and kept as the last error (`status`). The launcher
 is started with the program padded with zeros up to `$CF0F`, which clears
 an old answer and an old `LNCH` that an earlier run left in RAM.
 
-**Hotkey.** The reset button held for 2 s starts the launcher. The press
-itself already gave the soft reset of #88; the launcher's own reset
-follows it, 2 s after the press. A key on the USB keyboard (#12) would need a status bit of
-U1501 on the link (#229); not done yet.
+**Hotkey.** The reset button released after 2 to 5 s starts the launcher.
+The press itself already gave the soft reset of #88; the launcher's own
+reset follows once the C64 is back in `running`. Held for 5 s, the press is
+a cold reset instead and the launcher does not start. U1501 reports the
+hotkey of the USB keyboard (Alt + F12, #12) in the link's `EVENTS`
+register; the supervisor does not read it yet.
 
 **Launcher service.** While the launcher runs, the supervisor reads U1401's
 status every 20 ms. A new request (`REQ_SEQ`) is read with `PEEK` and
@@ -509,7 +511,7 @@ of this has run on a board.
 | `restart` | everything off, then a new start-up |
 | `pal`, `ntsc` | the standard for the next start-up, kept in flash |
 | `cold` | cold reset while running: the soft reset, and U1401 clears the RAM |
-| `launch` | start the launcher (as the reset button held for 2 s) |
+| `launch` | start the launcher (as the reset button released after 2 to 5 s) |
 | `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error |
 | `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |
 | `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
