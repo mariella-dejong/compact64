@@ -52,6 +52,10 @@ static volatile bool mount_ok;
 static volatile bool mount_posted;  // core 1: asked, no answer yet
 static drive_mounter_t mounter;
 
+// Flash writes (#111): core 0 asks with flash_hold; core 1 answers with
+// flash_held once it runs only code in RAM, with its interrupts off.
+static volatile bool flash_hold, flash_held;
+
 // Core 1 to core 0.
 static volatile uint32_t loops, resets;
 
@@ -132,7 +136,7 @@ const vd_image_t *drive_demo_image(void) { return &demo_image; }
 
 // ---- Core 0 side ----
 
-void drive_init(void) {
+void drive_init(uint8_t device) {
     // Inputs without pulls: the bus has its own 1k pull-ups. GPIO11 and
     // GPIO12 are outputs, low, since hw_init() (erratum E9).
     const uint pins[] = {SV_PIN_SER_ATN, SV_PIN_SER_CLK, SV_PIN_SER_DATA};
@@ -140,11 +144,11 @@ void drive_init(void) {
         gpio_init(pin);
         gpio_disable_pulls(pin);
     }
-    dos_reset(&dos, drive_demo_image(), SV_DRIVE_DEVICE);
+    dos_reset(&dos, drive_demo_image(), device);
     dos.can_mount = mounter != nullptr;
     iec_init(&iec, &dos, nullptr);
     char line[64];
-    snprintf(line, sizeof(line), "drive on, device %u, demo disk", (unsigned)SV_DRIVE_DEVICE);
+    snprintf(line, sizeof(line), "drive on, device %u, demo disk", (unsigned)device);
     sv_hw_log(line);
     ready = true;
 }
@@ -195,6 +199,25 @@ void drive_poll(void) {
 }
 
 void drive_set_device(uint8_t device) { device_request = device; }
+
+uint32_t drive_activity(void) { return iec.stats.rx + iec.stats.tx; }
+
+bool drive_flash_hold(bool on, uint32_t timeout_ms) {
+    flash_hold = on;
+    if (!on) {
+        return true;
+    }
+    const uint32_t t0 = time_us_32();
+    while (!flash_held) {
+        if (!ready || time_us_32() - t0 >= timeout_ms * 1000u) {
+            flash_hold = false;
+            return false;
+        }
+        tight_loop_contents();
+    }
+    __dmb();
+    return true;
+}
 
 void drive_print_status(void) {
     const iec_stats_t s = iec.stats;  // a copy; counters may be a step apart
@@ -276,26 +299,54 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
     }
 }
 
+// While core 0 writes the flash (flash_hold), this loop goes on from RAM
+// and keeps answering the bus: iec_step() with hold_dos calls nothing of
+// the DOS, which is in flash, and only holds the line it holds; the C64
+// waits for that without a timeout. The handshakes and a bus reset wait
+// for the end of the write.
 void __not_in_flash_func(loop1)() {
     const uint32_t out_mask = (1u << SV_PIN_SER_CLK_IN) | (1u << SV_PIN_SER_DATA_IN);
-    bool in_reset = false;
+    bool in_reset = false, reset_due = false;
     bool mount_stale = false;
+    uint32_t irq = 0;
     for (;;) {
         const uint32_t in = sio_hw->gpio_in;
-        handshakes(&mount_stale);
-        // ~RESET (GPIO1) resets the drive, as on a 1541.
-        if (!(in & (1u << SV_PIN_RESET_LINE))) {
-            if (!in_reset) {
-                in_reset = true;
-                resets = resets + 1;
-                sio_hw->gpio_clr = out_mask;
-                const iec_stats_t keep = iec.stats;
-                dos_reset(&dos, dos.img, dos.device);
-                dos.can_mount = mounter != nullptr;
-                mount_stale = mount_posted;
-                iec_init(&iec, &dos, nullptr);
-                iec.stats = keep;
+        const bool hold = flash_hold;
+        if (hold != iec.hold_dos) {
+            if (hold) {
+                irq = save_and_disable_interrupts();  // their handlers are in flash
             }
+            iec.hold_dos = hold;
+            __dmb();
+            flash_held = hold;
+            if (!hold) {
+                restore_interrupts(irq);
+            }
+        }
+        if (!hold) {
+            handshakes(&mount_stale);
+        }
+        // ~RESET (GPIO1) resets the drive, as on a 1541.
+        const bool reset_low = !(in & (1u << SV_PIN_RESET_LINE));
+        if (reset_low && !in_reset) {
+            in_reset = true;
+            reset_due = true;
+            sio_hw->gpio_clr = out_mask;
+        }
+        if (reset_due) {
+            if (hold) {
+                continue;  // lines released; the reset after the write
+            }
+            reset_due = false;
+            resets = resets + 1;
+            const iec_stats_t keep = iec.stats;
+            dos_reset(&dos, dos.img, dos.device);
+            dos.can_mount = mounter != nullptr;
+            mount_stale = mount_posted;
+            iec_init(&iec, &dos, nullptr);
+            iec.stats = keep;
+        }
+        if (reset_low) {
             continue;
         }
         in_reset = false;

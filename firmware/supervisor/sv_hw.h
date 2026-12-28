@@ -40,6 +40,22 @@ sv_result_t sv_hw_rom_check(unsigned *which);
 // Firmware of the controllers up to date (#53); *which as for readiness.
 sv_result_t sv_hw_version_check(unsigned *which);
 
+// Cold reset (#88): U1401 sets its RAM and colour RAM to the contents it
+// has after its own power-on, while ~RESET is held low, so that nothing
+// survives (programs that hook the reset through "CBM80" at $8004, for
+// example). Over the I2C link (#229). The first call has start true, then
+// it is polled with start false: SV_PENDING while U1401 works, SV_PASS once
+// done, SV_FAIL on an error, SV_SKIP while there is no link. U1401 must keep
+// serving the VIC-II while it clears, and needs well under clear_ram_timeout_ms.
+sv_result_t sv_hw_clear_ram(bool start);
+
+// A counter that changes on every bit of activity worth showing on ACT:
+// bytes of the virtual drive (#99), later SD card access (#96).
+uint32_t sv_hw_activity(void);
+
+// Why the supervisor started (only called once, by sv_init()).
+sv_boot_reason_t sv_hw_boot_reason(void);
+
 // One line of the event log (USB serial on the board), without newline.
 void sv_hw_log(const char *line);
 

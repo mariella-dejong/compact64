@@ -211,6 +211,17 @@ sv_result_t sv_hw_version_check(unsigned *which) {
     *which = 0;
     return SV_SKIP;
 }
+// The hooks of #111 (cold reset, activity, boot reason); not used here.
+sv_result_t sv_hw_clear_ram(bool start) {
+    (void)start;
+    return SV_PASS;
+}
+uint32_t sv_hw_activity(void) {
+    return 0;
+}
+sv_boot_reason_t sv_hw_boot_reason(void) {
+    return SV_BOOT_POWER_ON;
+}
 static bool verbose;
 void sv_hw_log(const char *line) {
     if (verbose) {
