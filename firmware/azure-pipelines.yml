@@ -23,6 +23,9 @@
 #                        generated register header matches the README
 #   (not published)      the example of the SD card library Compact64Sd
 #                        (#96), built so that the library compiles
+#   (not published)      the example of the ROM image store Compact64RomStore
+#                        (#52), built so that the library compiles; the store
+#                        has host tests (tools/romstore/test)
 #   (not published)      the example of the USB keyboard mapping library
 #                        Compact64Keys (#12), built so that the library
 #                        compiles; the mapping has host tests
@@ -86,6 +89,8 @@ trigger:
       - tools/ice40/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # Host tests of the ROM image store (Compact64RomStore).
+      - tools/romstore/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
@@ -115,6 +120,8 @@ pr:
       - tools/ice40/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
+      # Host tests of the ROM image store (Compact64RomStore).
+      - tools/romstore/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
       # Host tests of the USB keyboard mapping (Compact64Keys).
@@ -222,6 +229,14 @@ stages:
 
           - bash: |
               set -euo pipefail
+              # The ROM images in the EEPROM, against a model of the EEPROM
+              # with power cuts at every page (#52); some seconds.
+              make -C tools/romstore/test
+              make -C tools/romstore/test clean
+            displayName: Host tests of the ROM image store
+
+          - bash: |
+              set -euo pipefail
               # The Arduino tools don't run pioasm, so the generated headers are
               # in the repository. Check that they match their .pio sources.
               DATA_DIR=$(arduino-cli config get directories.data 2>/dev/null || echo "${HOME}/.arduino15")
@@ -317,6 +332,7 @@ stages:
                       clocksynth:rp2354b: clocksynth:weact:
                       ice40-loader:rp2354b: ice40-loader:weact:
                       sdcard:rp2354b: sdcard:weact:
+                      romstore:rp2354b: romstore:weact:
                       supervisor:rp2354b: supervisor:weact:
                       supervisor-drive:rp2354b: supervisor-drive:weact:
                       keymap:rp2354b: keymap:weact:)

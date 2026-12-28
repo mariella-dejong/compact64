@@ -10,7 +10,7 @@
 #                                       /dev/ttyACM0
 #
 # <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost,
-# clocksynth, keymap, ice40-loader, sdcard, supervisor or supervisor-drive
+# clocksynth, keymap, ice40-loader, sdcard, romstore, supervisor or supervisor-drive
 # (the supervisor with the virtual drive, #99).
 # u1401 is U1401's bench build (#159), u1401-board its board build (#258),
 # which embeds the ROM images named by U1401_BASIC, U1401_KERNAL and
@@ -24,6 +24,8 @@
 # library Compact64Keys (#12).
 # sdcard builds the example of the Compact64Sd library, the supervisor's SD
 # card (#96).
+# romstore builds the example of the Compact64RomStore library, the ROM images
+# in U1401's EEPROM (#52).
 # supervisor and ice40-loader (the bench sketch that loads U301's
 # configuration into an iCE40, #86) embed u301.bin, which u301_image.py
 # takes from U301_BIN or builds with the OSS CAD Suite (OSS_CAD_SUITE), see
@@ -140,13 +142,18 @@ case ${1:-} in
         sketch=$here/libraries/Compact64Sd/examples/sdcard
         fqbn=$board,freq=${FREQ:-150}
         ;;
+    romstore)
+        # Example of the ROM image store in the EEPROM (#52).
+        sketch=$here/libraries/Compact64RomStore/examples/romstore
+        fqbn=$board,freq=${FREQ:-150}
+        ;;
     keymap)
         # The example of Compact64Keys (#12): keyboard reports over serial.
         sketch=$here/libraries/Compact64Keys/examples/keymap
         fqbn=$board,freq=${FREQ:-150}
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|supervisor|supervisor-drive [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|romstore|supervisor|supervisor-drive [port]" >&2
         exit 2
         ;;
 esac
@@ -228,6 +235,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Link" \
     --library "$here/libraries/Compact64Ice40" \
     --library "$here/libraries/Compact64Sd" \
+    --library "$here/libraries/Compact64RomStore" \
     --library "$here/libraries/Compact64Keys" \
     --output-dir "$out" "$sketch"
 
