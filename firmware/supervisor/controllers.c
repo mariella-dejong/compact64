@@ -120,7 +120,8 @@ sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which) {
     return *which ? SV_FAIL : SV_PASS;
 }
 
-sv_result_t ct_roms(const ct_link_t *l, unsigned *which) {
+sv_result_t ct_roms(const ct_link_t *l, bool stubs, unsigned *which) {
+    static const char *const eeprom[] = {"ok", "empty", "damaged", "no-answer", "partial"};  // LINK_ROMS_EE_...
     static const char *const names[] = {"BASIC", "KERNAL", "character ROM"};
     char line[112];
     uint8_t r[LINK_ROMS_LEN];
@@ -133,16 +134,24 @@ sv_result_t ct_roms(const ct_link_t *l, unsigned *which) {
         l->log("roms: u1401 does not answer the ROM check");
         return SV_FAIL;
     }
-    snprintf(line, sizeof(line), "roms: id=%02x%02x%02x%02x%02x%02x%02x%02x", r[2], r[3], r[4], r[5], r[6], r[7], r[8],
-             r[9]);
+    snprintf(line, sizeof(line), "roms: id=%02x%02x%02x%02x%02x%02x%02x%02x eeprom=%s", r[2], r[3], r[4], r[5], r[6],
+             r[7], r[8], r[9], r[11] < sizeof(eeprom) / sizeof(eeprom[0]) ? eeprom[r[11]] : "?");
     l->log(line);
     for (unsigned i = 0; i < 3; i++) {
-        const bool valid = r[0] & (LINK_ROMS_BASIC << i);
-        if (!valid && *which == 0) {
+        const bool valid = r[0] & (LINK_ROMS_BASIC << i), stub = r[0] & (LINK_ROMS_STUB_BASIC << i);
+        if ((!valid || (stub && !stubs)) && *which == 0) {
             *which = i + 1;
         }
-        if (!valid || (r[0] & (LINK_ROMS_STUB_BASIC << i))) {
-            snprintf(line, sizeof(line), "roms: %s %s", names[i], valid ? "is a stub" : "missing or invalid");
+        const char *text = NULL;
+        if (!valid) {
+            text = "missing or invalid";
+        } else if (stub) {
+            text = stubs ? "missing, a stub is in its place" : "missing, its stub is refused (bringup stubs)";
+        } else if (!(r[10] & (LINK_ROMS_BASIC << i))) {
+            text = "not usable from the EEPROM, using the one in U1401's firmware";
+        }
+        if (text) {
+            snprintf(line, sizeof(line), "roms: %s %s", names[i], text);
             l->log(line);
         }
     }

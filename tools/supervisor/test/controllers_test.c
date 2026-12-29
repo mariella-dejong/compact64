@@ -111,7 +111,8 @@ static int write_reg(uint8_t addr, uint8_t reg, const uint8_t *buf, size_t len) 
 static const ct_link_t link = {read_regs, write_reg, log_line};
 
 static void set_roms(uint8_t flags) {
-    const uint8_t r[LINK_ROMS_LEN] = {flags, (uint8_t)~flags, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF};
+    const uint8_t r[LINK_ROMS_LEN] = {flags, (uint8_t)~flags, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF,
+                                      LINK_ROMS_ALL, LINK_ROMS_EE_OK};
     memcpy(target[0].roms, r, sizeof(r));
 }
 
@@ -297,34 +298,47 @@ static void test_versions(void) {
 static void test_roms(void) {
     unsigned which = 9;
     all_good();
-    CHECK(ct_roms(&link, &which) == SV_PASS && which == 0, "all valid: which=%u", which);
-    CHECK(!strcmp(log_text, "roms: id=0123456789abcdef\n"), "log: %s", log_text);
+    CHECK(ct_roms(&link, false, &which) == SV_PASS && which == 0, "all valid: which=%u", which);
+    CHECK(!strcmp(log_text, "roms: id=0123456789abcdef eeprom=ok\n"), "log: %s", log_text);
 
     for (unsigned i = 0; i < 3; i++) {
         all_good();
         set_roms((uint8_t)(LINK_ROMS_ALL & ~(1u << i)));
-        CHECK(ct_roms(&link, &which) == SV_FAIL && which == i + 1, "%u missing: which=%u", i, which);
+        CHECK(ct_roms(&link, false, &which) == SV_FAIL && which == i + 1, "%u missing: which=%u", i, which);
         CHECK(strstr(log_text, "missing or invalid"), "log: %s", log_text);
-        // A stub starts, and the log says so.
+        // From the firmware: it starts, and the log says so.
+        all_good();
+        target[0].roms[10] = (uint8_t)(LINK_ROMS_ALL & ~(1u << i));
+        target[0].roms[11] = LINK_ROMS_EE_PARTIAL;
+        CHECK(ct_roms(&link, false, &which) == SV_PASS && which == 0, "%u built in: which=%u", i, which);
+        CHECK(strstr(log_text, "eeprom=partial") && strstr(log_text, "not usable from the EEPROM"), "log: %s", log_text);
+        // A stub is refused, unless the bring-up option allows it.
         all_good();
         set_roms((uint8_t)(LINK_ROMS_ALL | LINK_ROMS_STUB_BASIC << i));
-        CHECK(ct_roms(&link, &which) == SV_PASS && which == 0, "%u a stub: which=%u", i, which);
-        CHECK(strstr(log_text, "is a stub"), "log: %s", log_text);
+        CHECK(ct_roms(&link, false, &which) == SV_FAIL && which == i + 1, "%u a stub: which=%u", i, which);
+        CHECK(strstr(log_text, "stub is refused"), "log: %s", log_text);
+        log_text[0] = 0;
+        CHECK(ct_roms(&link, true, &which) == SV_PASS && which == 0, "%u a stub, allowed: which=%u", i, which);
+        CHECK(strstr(log_text, "a stub is in its place"), "log: %s", log_text);
     }
     all_good();
-    set_roms(0);  // the bench build
-    CHECK(ct_roms(&link, &which) == SV_FAIL && which == 1, "none: which=%u", which);
+    target[0].roms[11] = 99;  // a state this supervisor does not know
+    CHECK(ct_roms(&link, false, &which) == SV_PASS && strstr(log_text, "eeprom=?"), "log: %s", log_text);
+    all_good();
+    set_roms(0);  // the bench build: also refused with stubs allowed
+    CHECK(ct_roms(&link, true, &which) == SV_FAIL && which == 1, "none, stubs allowed: which=%u", which);
+    CHECK(ct_roms(&link, false, &which) == SV_FAIL && which == 1, "none: which=%u", which);
 
     all_good();
     target[0].lose = CT_TRIES - 1;
-    CHECK(ct_roms(&link, &which) == SV_PASS, "lost transfers");
+    CHECK(ct_roms(&link, false, &which) == SV_PASS, "lost transfers");
     all_good();
     target[0].present = false;
-    CHECK(ct_roms(&link, &which) == SV_FAIL && which == 0, "no answer: which=%u", which);
+    CHECK(ct_roms(&link, false, &which) == SV_FAIL && which == 0, "no answer: which=%u", which);
     CHECK(target[0].reads == CT_TRIES, "%u tries", target[0].reads);
     all_good();
     memset(target[0].roms, 0xFF, sizeof(target[0].roms));  // no such register
-    CHECK(ct_roms(&link, &which) == SV_FAIL && which == 0, "all 0xFF: which=%u", which);
+    CHECK(ct_roms(&link, false, &which) == SV_FAIL && which == 0, "all 0xFF: which=%u", which);
 }
 
 static uint32_t left = 1000;  // ms until ~RESET may go high
