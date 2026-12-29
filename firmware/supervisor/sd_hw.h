@@ -20,6 +20,10 @@
 // (100 ms).
 void sd_hw_init(void (*service)(void));
 
+// `unmounting` is called before the card is unmounted, with its lock held:
+// it closes the files that stay open (the Datasette's image, #100).
+void sd_hw_on_unmount(void (*unmounting)(void));
+
 // The hooks of drive_card.h, with the card's lock held.
 FRESULT sd_hw_mount(void *ctx);
 void sd_hw_card_failed(void *ctx);

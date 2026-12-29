@@ -57,6 +57,9 @@ void launch_card_init(launch_card_t *c, const c64sd_bus_t *bus, bool (*card_in)(
 }
 
 void launch_card_drop(launch_card_t *c) {
+    if (c->unmounting) {
+        c->unmounting();
+    }
     if (c->mounted) {
         f_unmount("");
         c->mounted = false;

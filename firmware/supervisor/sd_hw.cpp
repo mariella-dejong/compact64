@@ -26,6 +26,8 @@ void sd_hw_init(void (*service)(void)) {
     launch_card_init(&card, &bus, c64sd_rp2350_card_in, keepalive);
 }
 
+void sd_hw_on_unmount(void (*unmounting)(void)) { card.unmounting = unmounting; }
+
 FRESULT sd_hw_mount(void *ctx) {
     (void)ctx;
     return launch_card_mount(&card);
