@@ -14,6 +14,8 @@ static const char *status_text(unsigned code) {
     switch (code) {
     case DOS_OK:
         return " OK";
+    case DOS_READ_ERROR:
+        return "READ ERROR";
     case DOS_WRITE_PROTECT:
         return "WRITE PROTECT ON";
     case DOS_SYNTAX:
@@ -21,6 +23,10 @@ static const char *status_text(unsigned code) {
         return "SYNTAX ERROR";
     case DOS_NOT_FOUND:
         return "FILE NOT FOUND";
+    case DOS_TYPE_MISMATCH:
+        return "FILE TYPE MISMATCH";
+    case DOS_DIR_ERROR:
+        return "DIR ERROR";
     case DOS_VERSION:
         return DOS_VERSION_TEXT;
     case DOS_NOT_READY:
@@ -67,7 +73,7 @@ void dos_set_image(dos_t *dos, const vd_image_t *img) {
 
 static void open_file(dos_t *dos, uint8_t sa, char *name);
 
-void dos_mount_done(dos_t *dos, const vd_image_t *img, bool ok) {
+void dos_mount_done(dos_t *dos, const vd_image_t *img, unsigned status) {
     const bool was_pending = dos->mount_pending;
     dos->mount_pending = false;
     dos->img = img;
@@ -76,7 +82,7 @@ void dos_mount_done(dos_t *dos, const vd_image_t *img, bool ok) {
         close_all(dos);
         return;
     }
-    dos_set_status(dos, ok ? DOS_OK : DOS_NOT_FOUND);
+    dos_set_status(dos, status);
     for (unsigned sa = 0; sa < 15; sa++) {
         if (dos->ch[sa].kind == DOS_CH_WAIT) {
             char name[DOS_NAME_MAX];

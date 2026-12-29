@@ -22,6 +22,9 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
 | `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
+| `drive_card.c`, `drive_card.h` | Virtual drive: `CD:name`, `.d64` images from the SD card, in plain C |
+| `launch_card.c`, `launch_card.h` | Starts, mounts and unmounts the SD card, in plain C (shared with #97) |
+| `sd_hw.cpp`, `sd_hw.h` | The one SD card on the board, for its users |
 
 Build it with `firmware/build.sh supervisor` (150 MHz; see
 [../README.md](../README.md)). The build embeds `u301.bin`, so it needs
@@ -452,8 +455,9 @@ against a model of the C64.
   `73,COMPACT 64 DOS V0.1,00,00`. `62,FILE NOT FOUND,00,00`,
   `31,SYNTAX ERROR,00,00`, `74,DRIVE NOT READY,00,00` (no image) and
   `26,WRITE PROTECT ON,00,00`. Commands: `I`, `UI` or `UJ` (reset),
-  `U0>` + `CHR$(n)` (device number 4 to 30), `CD:name` (another image,
-  when the image source offers it, #96; see Image source).
+  `U0>` + `CHR$(n)` (device number 4 to 30), `CD:name` (another
+  image or folder on the SD card, see
+  [Images from the SD card](#images-from-the-sd-card)).
 - **Read-only for now:** SAVE and writing to a file give `26,WRITE
   PROTECT ON`; the data is taken and dropped, so the C64 does not hang.
   Writing is a later step.
@@ -534,10 +538,10 @@ running as well.
 ### Image source
 
 `d64.h` defines the image as a `vd_image_t` with a `read_sector` function
-(and, for later, `write_sector`). Until the drive mounts images from the SD
-card (with `libraries/Compact64Sd`, #96, which it does not use yet), the
-drive starts with a demo disk made on the fly: `COMPACT 64 DEMO` with one
-program, `HELLO` (`10 PRINT"HELLO FROM COMPACT 64"`).
+(and, for later, `write_sector`). The drive starts with a demo disk made on
+the fly: `COMPACT 64 DEMO` with one program, `HELLO`
+(`10 PRINT"HELLO FROM COMPACT 64"`). It stays until the first `CD:` that
+puts in an image from the SD card.
 
 The rules between the cores are in `drive.h`:
 
@@ -549,8 +553,8 @@ The rules between the cores are in `drive.h`:
   Only when it returns true may core 0 free or overwrite the old one.
 - **`CD:name`:** the DOS lets go of the image at once, so that nothing on
   core 1 reads it any more, and asks core 0 with a sequence number.
-  `drive_poll()` in core 0's main loop calls the mounter that the SD card
-  code registers with `drive_set_mounter()`, again and again while it
+  `drive_poll()` in core 0's main loop calls the mounter (`drive_card.c`),
+  registered with `drive_set_mounter()`, again and again while it
   returns "busy", so that a copy of 171 KB from the card can be split into
   steps of a few milliseconds (the watchdog, the rail watch and USB need
   the loop). The mounter answers with the image to go on with: the new one,
@@ -558,8 +562,61 @@ The rules between the cores are in `drive.h`:
   goes on (ATN is answered), and the command channel and any file opened
   in the meantime, such as LOAD"*" straight after `CD:`, hold CLK until the
   answer is there; the C64 waits for that without a timeout. The status is
-  then `00, OK` or `62,FILE NOT FOUND`. A second `CD:` while one is pending
-  is ignored. Without a mounter, `CD:` is a syntax error.
+  then `00, OK` or the reason of the failure. A second `CD:` while one is
+  pending is ignored. Without a mounter, `CD:` is a syntax error.
+
+### Images from the SD card
+
+`drive_card.c` is the mounter: it reads `.d64` images through Compact64Sd
+(#96) into RAM, and core 1 only reads the copy.
+
+| Command | What it does |
+| ------- | ------------ |
+| `CD:NAME.D64` | puts this image into the drive |
+| `CD:GAMES` | changes the folder; the disk stays in the drive |
+| `CD:GAMES/NAME.D64` | an image in a folder; the current folder stays |
+| `CD:/`, `CD:/GAMES` | from the root |
+| `CD:..`, `CD:` and the left arrow | up one folder |
+| `CD:G*` | the first folder or `.d64` file that matches; `*` and `?` as on a 1541, in the last part only |
+
+`CD/` works as `CD:` does. Upper and lower case are the same. A command has
+room for 37 characters of name; a longer name needs a pattern.
+
+From BASIC: `OPEN 15,8,15,"CD:GAMES/NAME.D64":CLOSE 15`, then `LOAD"$",8`.
+There is no listing of the folders on the card yet.
+
+The status on the command channel:
+
+| Status | When | Disk in the drive afterwards |
+| ------ | ---- | ---------------------------- |
+| `00, OK` | new image, or folder changed | the new one, or as before |
+| `62,FILE NOT FOUND` | no such file or folder | as before |
+| `64,FILE TYPE MISMATCH` | not a `.d64` file | as before |
+| `71,DIR ERROR` | a `.d64` file with a wrong size or without a valid BAM | as before |
+| `74,DRIVE NOT READY` | no card, or a card or file system that cannot be read | as before |
+| `74,DRIVE NOT READY` | card taken out while the image was copied | none |
+| `20,READ ERROR` | the card is in but gives errors | none if it was during the copy, else as before |
+
+- **One image in RAM:** images have 35, 40 or 42 tracks, with or without an
+  error table (which is ignored), so the buffer has 205,312 bytes. Two do
+  not fit next to the launcher (#97) and the rest. A new image is opened
+  and checked while the old one is still there; the copy then overwrites
+  the old one. If the copy fails, the drive has no disk until the next
+  `CD:`.
+- **Card taken out later:** the image in RAM stays usable. Another card
+  starts at its root folder.
+- **In steps:** each pass of the main loop does one step: start the card,
+  look at 8 folder entries, open and check the image, or copy 4 KB. In the
+  host test a step takes at most about 4 ms of card time, and a 35-track
+  image is there after about 0.1 s. Only the start of a card, once after it
+  is put in, takes longer, up to 1 s by the specification. The main loop
+  waits for it, but the waits call `sd_service()`, which feeds the watchdog
+  and runs the state machine while the C64 runs. The rail watch is an
+  interrupt and goes on anyway.
+- **Stacks:** with the drive, each core has 8 KB (`core1_separate_stack` in
+  `drive.cpp`), as FatFs needs about 2.9 KB on core 0.
+
+`drive` also prints the disk, the folder and whether the card is mounted.
 
 ### Host test
 
@@ -593,8 +650,18 @@ memory. It checks:
 - that the model catches a talker with bits that are too short;
 - how far apart the calls of `iec_step()` can be (20 us).
 
-Fast loaders, writing and a real image changer for `CD:` (#96) are not
-there yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
+`drive_sd_test.c` runs the same drive and C64 with images from the SD card,
+down to a model of the card behind SPI (`tools/sd/test/card_model.h`), with
+FatFs on two generated cards. It loads files from several images and
+checks the folders, the patterns and every status above, cards pulled out
+in the middle of a copy and swapped, a CRC error, a card that takes 0.9 s to
+start and one that never does, and bad lines meanwhile. It does not cover
+the handshake between the cores in `drive.cpp`.
+
+Images from the SD card have not run on a board yet.
+
+Fast loaders, writing and a listing of the card's folders are not there
+yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
 
 ## WeAct board
 

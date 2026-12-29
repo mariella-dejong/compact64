@@ -22,7 +22,8 @@
 // (standard for the next start-up).
 //
 // With SV_DRIVE=1 (`build.sh supervisor-drive`) the supervisor is also a
-// disk drive on the serial bus (#99, drive.cpp, on core 1), with the
+// disk drive on the serial bus (#99, drive.cpp, on core 1), with .d64
+// images from the SD card (drive_card.c, `CD:name` from the C64) and the
 // commands `drive` (its counters), `drive <4-30>` (device number),
 // `drive off` and `drive bench` (timing of its code).
 //
@@ -34,9 +35,12 @@
 // for an analog scope. All but the repeat mode are kept in flash.
 
 #include <Compact64Clock.h>
+#include <Compact64Sd.h>
 
 #include "drive.h"
+#include "drive_card.h"
 #include "hw.h"
+#include "sd_hw.h"
 #include "sv_hw.h"
 #include "startup.h"
 
@@ -45,6 +49,47 @@ static sv_settings_t settings;
 
 #if SV_DRIVE
 #define SV_DRIVE_HELP " drive"
+
+// The drive's disks, from the SD card.
+static drive_card_t drive_card;
+
+static_assert(DRIVE_CARD_BUSY == DRIVE_MOUNT_BUSY, "drive_card.h and drive.h agree");
+
+static int drive_card_step(const char *name, bool first, const vd_image_t **img) {
+    return drive_card_mount(&drive_card, name, first, img);
+}
+
+static uint32_t drive_card_now(void *) {
+    return millis();
+}
+
+// While the SD card is waited for, up to 1 s when it starts: the watchdog,
+// and the state machine while the C64 runs, so that the reset button and
+// the checks go on. (Start-up steps may take longer than the card's
+// timeouts, so they wait.) sv_step() itself never uses the card.
+static void sd_service() {
+    hw_watchdog_feed();
+    if (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET) {
+        sv_step(&sv);
+    }
+}
+
+static void drive_setup() {
+    static const drive_card_hooks_t hooks = {nullptr,       sd_hw_mount,    sd_hw_card_failed,
+                                             sd_hw_card_generation, sd_hw_card_in, drive_card_now};
+    sd_hw_init(sd_service);
+    drive_card_init(&drive_card, &hooks, drive_demo_image());
+    drive_set_mounter(drive_card_step);
+    drive_init(settings.drive_device);  // starts core 1
+}
+
+static void print_drive_card() {
+    hw_printf("drive disk=%s folder=%s/ card=%s\n",
+              drive_card.current == nullptr                ? "none"
+              : drive_card.current == &drive_card.loaded ? drive_card.image
+                                                           : "demo",
+              drive_card.folder, sd_hw_mounted() ? "mounted" : "-");
+}
 #else
 #define SV_DRIVE_HELP ""
 #endif
@@ -286,6 +331,7 @@ static void handle_command(const char *line) {
 #if SV_DRIVE
     } else if (!strcmp(line, "drive")) {
         drive_print_status();
+        print_drive_card();
     } else if (!strcmp(line, "drive bench")) {
         drive_bench();
     } else if (!strcmp(line, "drive off")) {
@@ -322,7 +368,7 @@ void setup() {
     settings.bringup_run &= SV_RUN_ALL;
     settings.bringup_hold = settings.bringup_hold == 1;
 #if SV_DRIVE
-    drive_init(settings.drive_device);  // starts core 1
+    drive_setup();  // starts core 1, with the device number from the settings
 #endif
     Serial.begin(115200);
     // TODO(#96, #156): a standard set on the SD card comes first.
@@ -336,7 +382,8 @@ void loop() {
     sv_step(&sv);
     save_settings_pending();
 #if SV_DRIVE
-    drive_poll();  // CD: from the C64, on this core (no mounter yet: #96)
+    sd_hw_poll(millis());
+    drive_poll();  // CD: from the C64, on this core
     static bool core1_logged;
     if (!core1_logged && hw_core1_faulted()) {
         core1_logged = true;

@@ -49,7 +49,7 @@ static bool mount_pending(void);
 
 static int img_read(void *ctx, unsigned t, unsigned s, uint8_t *buf) {
     long o = d64_offset(t, s);
-    if (o < 0) {
+    if (o < 0 || o >= (long)D64_SIZE) {
         return -1;
     }
     memcpy(buf, (uint8_t *)ctx + o, 256);
@@ -253,6 +253,8 @@ static bool mount_pending(void) { return dos.mount_pending; }
 // A flash write on core 0 (#111): the DOS is held for hold_us of every
 // hold_every_us (0: never).
 static unsigned hold_every_us, hold_us;
+// What drive_sd_test.c does once per microsecond (core 0 with the SD card).
+static void (*tick_hook)(void);
 
 static void tick(void) {
     now++;
@@ -273,7 +275,10 @@ static void tick(void) {
         mount_wait = 0;
         mount_calls++;
         memcpy(mount_seen, dos.mount_name, sizeof(mount_seen));
-        dos_mount_done(&dos, mount_answer, mount_answer_ok);
+        dos_mount_done(&dos, mount_answer, mount_answer_ok ? DOS_OK : DOS_NOT_FOUND);
+    }
+    if (tick_hook) {
+        tick_hook();
     }
     const uint8_t l = bus();
     if ((l & IEC_CLK) && !(prev_bus & IEC_CLK)) {  // CLK pulled
@@ -1202,6 +1207,7 @@ static void t_call_gap(void) {
     CHECK(limit >= 10, "calls %u us apart are the limit; 10 us expected", limit);
 }
 
+#ifndef DRIVE_TEST_NO_MAIN  // drive_sd_test.c includes this file for its C64
 int main(int argc, char **argv) {
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     static const struct {
@@ -1237,3 +1243,4 @@ int main(int argc, char **argv) {
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }
+#endif

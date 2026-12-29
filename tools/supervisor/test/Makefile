@@ -7,6 +7,8 @@
 # - u301_test: loading U301 in it (u301.c with Compact64Ice40);
 # - drive_test: the virtual drive (iec.c, dos.c, d64.c) against a model of
 #   the C64's KERNAL on the serial bus;
+# - drive_sd_test: the same drive and C64 with .d64 images from the SD card
+#   (drive_card.c, launch_card.c, Compact64Sd), on a model of the card;
 # - settings_test: the settings in flash (settings.c), with the power cut
 #   at every point of a write;
 # - controllers_test: the readiness and version checks of the controllers
@@ -23,11 +25,16 @@ LINK := ../../../firmware/libraries/Compact64Link/src
 U1401 := ../../../firmware/u1401
 
 DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c
+SD := ../../../firmware/libraries/Compact64Sd/src
+SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $(SD)/c64sd_card.c \
+         $(SD)/c64sd_detect.c \
+         $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
-all: build/startup_test build/u301_test build/drive_test build/settings_test build/controllers_test
+all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/settings_test build/controllers_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
+	./build/drive_sd_test
 	./build/settings_test
 	./build/controllers_test
 
@@ -48,6 +55,12 @@ build/controllers_test: controllers_test.c $(SV)/controllers.c $(SV)/controllers
 
 build/drive_test: drive_test.c $(DRIVE) $(DRIVE:.c=.h) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)
+
+# drive_test.c is included for its model of the C64; not all of it is used.
+build/drive_sd_test: drive_sd_test.c drive_test.c $(DRIVE) $(DRIVE:.c=.h) $(SV)/drive_card.c $(SV)/drive_card.h \
+		$(SV)/launch_card.c $(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -Wno-unused-function -pthread \
+		-o $@ drive_sd_test.c $(DRIVE) $(SV)/drive_card.c $(SV)/launch_card.c $(SDSRC)
 
 build:
 	mkdir -p build

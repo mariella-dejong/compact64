@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2026 Compact 64 contributors
+//
+// The image source of the virtual drive (#99): .d64 images from the SD card
+// (Compact64Sd, #96), for the mounter of drive.h. Plain C on FatFs, so that
+// the host test (tools/supervisor/test/drive_sd_test.c) runs it against a
+// model of the card. All of it runs on core 0.
+//
+// CD:name goes on in steps, one per drive_card_mount() call, so that the
+// main loop goes on in between: start the card, look the name up, open and
+// check the image, then copy it into RAM, DRIVE_CARD_CHUNK bytes per step.
+// Core 1 reads only the copy, never the card.
+//
+// There is room for one image. A new one is checked (type, size, BAM)
+// before the copy starts, so a wrong name, a missing card or a damaged file
+// leaves the old disk in the drive. Only when the copy itself fails (the
+// card pulled out, a read error) is the old disk gone too, and the drive
+// goes on without a disk.
+//
+// Names: CD:NAME.D64 puts in the image, CD:FOLDER changes the folder and
+// keeps the disk. A path may have several parts (CD:GAMES/ONE.D64). A
+// leading "/" starts at the root, ".." and the C64's left arrow go up one
+// folder. In the last part, "*" and "?" match as on a 1541, for folders and
+// .d64 files, which is also how to reach a name longer than the 37
+// characters that fit into the command. Upper and lower case are the same.
+
+#ifndef DRIVE_CARD_H
+#define DRIVE_CARD_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "c64media.h"
+#include "d64.h"
+#include "dos.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define DRIVE_CARD_CHUNK 4096u    // bytes copied in one step
+#define DRIVE_CARD_PATH_MAX 256u  // folder and name, in bytes of UTF-8
+#define DRIVE_CARD_SCAN 8u        // folder entries looked at in one step
+#define DRIVE_CARD_LOCK_MS 2000u  // how long a step may find the card busy
+
+#define DRIVE_CARD_BUSY (-1)  // DRIVE_MOUNT_BUSY of drive.h
+
+typedef struct {
+    void *ctx;
+    // The card, as the hooks of launch_card.h: called with its lock held.
+    FRESULT (*mount)(void *ctx);           // starts and mounts it if needed
+    void (*card_failed)(void *ctx);        // after a disk error: unmounts it
+    uint32_t (*card_generation)(void *ctx);  // changes when the card does
+    bool (*card_in)(void *ctx);            // the card detect switch
+    uint32_t (*now_ms)(void *ctx);
+} drive_card_hooks_t;
+
+typedef enum {
+    DRIVE_CARD_IDLE,
+    DRIVE_CARD_START,
+    DRIVE_CARD_SCAN_DIR,
+    DRIVE_CARD_OPEN,
+    DRIVE_CARD_COPY,
+} drive_card_state_t;
+
+typedef struct {
+    drive_card_hooks_t hooks;
+    const vd_image_t *current;  // what the drive has now (NULL: no disk)
+    vd_image_t loaded;          // the image in data[]
+    drive_card_state_t state;
+    uint32_t generation;        // of the card that folder[] and the open file are on
+    uint32_t since_ms;          // the card's lock is busy since then
+    bool waiting;
+    char folder[DRIVE_CARD_PATH_MAX];  // "" for the root, else "/GAMES"
+    char path[DRIVE_CARD_PATH_MAX];    // what is being looked up
+    char pattern[DOS_NAME_MAX];        // the last part, when it is a pattern
+    char image[DRIVE_CARD_PATH_MAX];   // path of the image in data[], "" for none
+    c64media_dir_t dir;
+    c64media_image_t file;
+    uint32_t size, copied;      // bytes of sectors: without the error table
+    uint8_t data[D64_MAX_SECTORS * 256u];
+} drive_card_t;
+
+// `start` is the disk in the drive until the first CD: (the demo disk).
+void drive_card_init(drive_card_t *c, const drive_card_hooks_t *hooks, const vd_image_t *start);
+
+// One step of CD:name, as drive_mounter_t of drive.h: `first` on the first
+// call for a name. Returns DRIVE_CARD_BUSY until it is done, then the DOS
+// status, with the disk to go on with in *img:
+//   00  the new image, or the folder was changed;
+//   20  the card gave a read error;
+//   62  no such file or folder;
+//   64  not a .d64 file;
+//   71  a .d64 file with a wrong size or without a valid BAM;
+//   74  no card, not one that can be read, or it was taken out.
+int drive_card_mount(drive_card_t *c, const char *name, bool first, const vd_image_t **img);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
