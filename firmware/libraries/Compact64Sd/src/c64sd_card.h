@@ -13,8 +13,9 @@
 //     addressing, SDHC and SDXC); CMD16 (512-byte blocks, SDSC only); CMD9
 //     (CSD: the size);
 //   - then up to 25 MHz (default speed);
-//   - reads with CMD17 and CMD18 (CMD12 to stop), writes with CMD24, data
-//     blocks with a CRC16 that is checked on reads and sent on writes.
+//   - reads with CMD17 and CMD18 (CMD12 to stop), writes with CMD24 and
+//     CMD25 (start token 0xFC per block, stop token 0xFD), data blocks with
+//     a CRC16 that is checked on reads and sent on writes.
 //
 // MMC cards and cards that need 1.8 V are not supported (C64SD_ERR_UNSUPPORTED).
 //
@@ -88,8 +89,10 @@ typedef struct {
 // Initialises the card; fast_hz is the clock afterwards (C64SD_FAST_HZ or lower).
 c64sd_status_t c64sd_init(c64sd_card_t *card, const c64sd_bus_t *bus, uint32_t fast_hz);
 
-// Reads or writes count 512-byte blocks from block lba on. A block that
-// fails its CRC is read again once.
+// Reads or writes count 512-byte blocks from block lba on, one block with
+// CMD17 or CMD24, more with CMD18 or CMD25. A block that fails its CRC (on a
+// read, or the card rejects ours on a write) is read or written again once,
+// on its own, and the transfer goes on after it.
 c64sd_status_t c64sd_read(c64sd_card_t *card, uint32_t lba, uint8_t *buf, uint32_t count);
 c64sd_status_t c64sd_write(c64sd_card_t *card, uint32_t lba, const uint8_t *buf, uint32_t count);
 

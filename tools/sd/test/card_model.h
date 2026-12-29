@@ -41,6 +41,7 @@ typedef struct {
     uint32_t multi_lba;
     // Write: waiting for the token, then collecting the block
     int write_state;  // 0 none, 1 waiting for the token, 2 collecting
+    bool wmulti;      // a CMD25: blocks until the stop token
     uint32_t write_lba;
     uint8_t wbuf[514];
     unsigned wlen;
@@ -50,6 +51,10 @@ typedef struct {
     bool never_ready;
     bool stuck_busy;         // always answer 0x00 after a write
     bool read_ahead;         // after a CMD18 past the end: data bytes, then OUT_OF_RANGE on CMD12
+    unsigned corrupt_writes; // reject this many next written blocks as if their CRC were wrong
+    bool write_error;        // answer every written block with a write error (0x0D)
+    // Statistics
+    unsigned cmd24, cmd25, blocks_written, cmd17, cmd18;
     // Bus
     uint32_t hz;
     uint64_t ns;             // simulated time, from the clocks
@@ -217,8 +222,10 @@ static void model_command(card_model_t *m) {
         }
         model_put(m, idle);
         if (cmd == 17) {
+            m->cmd17++;
             model_put_block(m, m->mem + 512u * lba, 512);
         } else {
+            m->cmd18++;
             m->multi = true;
             m->multi_lba = lba;
         }
@@ -240,6 +247,7 @@ static void model_command(card_model_t *m) {
         model_put(m, 0x00);  // busy
         break;
     case 24:
+    case 25:
         if (!model_addr(m, arg, &lba)) {
             model_put(m, (uint8_t)(idle | 0x40));
             break;
@@ -247,6 +255,12 @@ static void model_command(card_model_t *m) {
         model_put(m, idle);
         m->write_state = 1;
         m->write_lba = lba;
+        m->wmulti = cmd == 25;
+        if (cmd == 24) {
+            m->cmd24++;
+        } else {
+            m->cmd25++;
+        }
         break;
     default:
         model_put(m, (uint8_t)(idle | 0x04));  // illegal command
@@ -256,9 +270,22 @@ static void model_command(card_model_t *m) {
 
 static void model_write_byte(card_model_t *m, uint8_t in) {
     if (m->write_state == 1) {
-        if (in == 0xfe) {
+        if (!m->wmulti && in == 0xfe) {
             m->write_state = 2;
             m->wlen = 0;
+        } else if (m->wmulti && in == 0xfc) {
+            m->write_state = 2;
+            m->wlen = 0;
+        } else if (m->wmulti && in == 0xfd) {
+            // Stop token: one byte, then busy while it finishes.
+            m->wmulti = false;
+            m->write_state = 0;
+            model_put(m, 0xff);
+            for (unsigned i = 0; i < 3; i++) {
+                model_put(m, 0x00);
+            }
+        } else if (in == 0xfe || in == 0xfc || in == 0xfd) {
+            model_violation(m, "wrong data token for the write command");
         }
         return;
     }
@@ -266,13 +293,26 @@ static void model_write_byte(card_model_t *m, uint8_t in) {
     if (m->wlen < 514) {
         return;
     }
-    m->write_state = 0;
+    // A CMD25 waits for the next token; a CMD24 is done.
+    m->write_state = m->wmulti ? 1 : 0;
     const uint16_t crc = (uint16_t)((m->wbuf[512] << 8) | m->wbuf[513]);
     if (m->crc_on && crc != c64sd_crc16(m->wbuf, 512)) {
+        model_violation(m, "a written block with a wrong CRC");
         model_put(m, 0x0b);
         return;
     }
+    if (m->corrupt_writes) {
+        m->corrupt_writes--;
+        model_put(m, 0x0b);
+        return;
+    }
+    if (m->write_error || m->write_lba >= m->blocks) {
+        model_put(m, 0x0d);
+        return;
+    }
     memcpy(m->mem + 512u * m->write_lba, m->wbuf, 512);
+    m->write_lba++;
+    m->blocks_written++;
     model_put(m, 0x05);
     for (unsigned i = 0; i < 4; i++) {
         model_put(m, 0x00);  // busy while it programs
@@ -333,6 +373,7 @@ static void mb_select(void *ctx, bool on) {
         m->frame_len = 0;
         m->multi = false;
         m->write_state = 0;
+        m->wmulti = false;
     }
     m->selected = on;
 }

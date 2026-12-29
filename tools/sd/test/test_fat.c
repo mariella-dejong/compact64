@@ -121,6 +121,40 @@ static void test_init(model_kind_t kind, uint32_t blocks, c64sd_type_t want) {
     m.error_token = true;
     CHECK_EQ(c64sd_read(&card, 101, in, 1), C64SD_ERR_DATA);
     m.error_token = false;
+    // Multi-block writes: one CMD25 for 9 blocks; one block alone is a CMD24.
+    const unsigned c24 = m.cmd24, c25 = m.cmd25;
+    fill(out, sizeof(out), kind + 7);
+    CHECK_EQ(c64sd_write(&card, 200, out, 9), C64SD_OK);
+    CHECK_EQ(m.cmd25, c25 + 1);
+    CHECK_EQ(m.cmd24, c24);
+    CHECK(!memcmp(m.mem + 512 * 200, out, sizeof(out)));
+    CHECK_EQ(c64sd_write(&card, 300, out, 1), C64SD_OK);
+    CHECK_EQ(m.cmd24, c24 + 1);
+    // A block the card rejects (CRC) is written again on its own, and the
+    // rest goes on with a new CMD25.
+    fill(out, sizeof(out), kind + 9);
+    m.corrupt_writes = 1;
+    m.blocks_written = 0;
+    CHECK_EQ(c64sd_write(&card, 400, out, 9), C64SD_OK);
+    CHECK(!memcmp(m.mem + 512 * 400, out, sizeof(out)));
+    CHECK_EQ(m.blocks_written, 9);
+    CHECK_EQ(m.cmd25, c25 + 3);  // before and after the rejected block
+    // Rejected twice: an error. A write error: an error.
+    m.corrupt_writes = 2;
+    CHECK_EQ(c64sd_write(&card, 400, out, 3), C64SD_ERR_CRC);
+    m.corrupt_writes = 0;
+    m.write_error = true;
+    CHECK_EQ(c64sd_write(&card, 400, out, 3), C64SD_ERR_DATA);
+    CHECK_EQ(c64sd_write(&card, 400, out, 1), C64SD_ERR_DATA);
+    m.write_error = false;
+    // The end of the card.
+    CHECK_EQ(c64sd_write(&card, blocks - 2, out, 2), C64SD_OK);
+    CHECK_EQ(c64sd_write(&card, blocks - 2, out, 3), C64SD_ERR_RANGE);
+    CHECK(!memcmp(m.mem + 512 * (blocks - 2), out, 1024));
+    // Everything still reads back after the errors.
+    CHECK_EQ(c64sd_read(&card, 200, in, 9), C64SD_OK);
+    fill(out, sizeof(out), kind + 7);
+    CHECK(!memcmp(in, out, sizeof(in)));
     // A card that stays busy after a write.
     m.stuck_busy = true;
     CHECK_EQ(c64sd_write(&card, 5, out, 1), C64SD_ERR_TIMEOUT);
