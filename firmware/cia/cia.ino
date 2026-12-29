@@ -8,8 +8,8 @@
 // This first version is the bench build for #182: it starts at once and
 // reports over USB serial (or, built with CIA_USB_HOST for CIA 1, #228,
 // over a UART through the exerciser, as the USB port is a host). CIA 1 takes the keys of its matrix from there
-// too (`keys`), until the USB keyboard has the matrix (#12), and RESTORE
-// presses (`restore`), which the USB keyboard also gives (#92). On the board the controller has no USB serial
+// too (`keys`), and RESTORE presses (`restore`), besides the USB keyboard
+// (#12, #92). On the board the controller has no USB serial
 // (U1501's USB port is the keyboard host); the link to the supervisor (I2C)
 // comes later (#48). Every pin stays released until the rails are up: see
 // the driver gate below (#276).
@@ -76,11 +76,7 @@ static cia_model_t model = CIA_MODEL_6526;
 // the bench, so that it still answers if PHI2 never stops; 0, no limit, on
 // the board. DUT command `watch` sets it, to measure what leaving costs.
 static uint32_t watch_run_us = BENCH ? 1000000 : 0;
-// For the gate (below), core 0 does leave this often in the board build, and
-// in auto mode on both: to check PHI2's rate, as noise on a floating PHI2 or
-// a clock at a wrong rate would otherwise keep it in the watcher, and the
-// gate open, for good; and to see a gate_mode that a debug probe wrote.
-#define GATE_CHECK_US 1000000u
+// The driver gate (below) makes it shorter: watch_limits() in board_watch.h.
 
 // The driver gate (#276), at a fixed symbol for a debug probe, as
 // u1401_board (#262): `arm-none-eabi-nm cia.ino.elf | grep cia_board` gives
@@ -218,6 +214,7 @@ static bool __attribute__((noinline, section(".scratch_y.watch_hook"))) link_tur
 #if CIA_USB_HOST
 #include "watch_hook.h"  // here, so that its place in SCRATCH_Y stays
 #endif
+#include "board_watch.h"
 
 #if CIA_UNIT == 1
 // Keys that change while PHI2 runs (#290, `rekey`): every rekey_us, core 0
@@ -344,7 +341,10 @@ static void handle_command(char *line) {
     } else if (!strcmp(cmd, "usb")) {
         // usb: what the host stack did; usb on: start it; usb poll US: how
         // often the watcher serves it; usb load CLOCKS [EVERY]: a stand-in
-        // for a keyboard's work; usb clear: the counters.
+        // for a keyboard's work; usb rekey US: sets the matrix up again
+        // with the same keys (0: stops); usb report INSTANCE HEX: a boot
+        // report as from a keyboard (plugged in with the first one), without
+        // the host stack; usb unplug INSTANCE; usb clear: the counters.
         const char *v1 = strtok(nullptr, " \t");
         if (arg && !strcmp(arg, "on")) {
             usb_host_start();
@@ -353,6 +353,30 @@ static void handle_command(char *line) {
         } else if (arg && !strcmp(arg, "load") && v1) {
             const char *v2 = strtok(nullptr, " \t");
             usb_host_load(strtoul(v1, nullptr, 0), v2 ? strtoul(v2, nullptr, 0) : 1);
+        } else if (arg && !strcmp(arg, "rekey") && v1) {
+            usb_keys_rekey(strtoul(v1, nullptr, 0));
+        } else if (arg && !strcmp(arg, "report") && v1) {
+            const char *hex = strtok(nullptr, " \t");
+            const unsigned instance = strtoul(v1, nullptr, 0);
+            if (!hex || strlen(hex) != 16 || instance >= USB_KEYS_INSTANCES) {
+                CONSOLE.println("error usb report INSTANCE and 16 hex digits");
+                return;
+            }
+            if (!usb_keys_plugged(instance)) {
+                usb_keys_plug(instance);
+            }
+            const uint64_t v = strtoull(hex, nullptr, 16);
+            uint8_t report[8];
+            for (unsigned i = 0; i < 8; i++) {
+                report[i] = (uint8_t)(v >> (56 - 8 * i));
+            }
+            usb_keys_report(instance, report);
+            CONSOLE.println("ok");
+            return;
+        } else if (arg && !strcmp(arg, "unplug") && v1) {
+            usb_keys_unplug(strtoul(v1, nullptr, 0));
+            CONSOLE.println("ok");
+            return;
         } else if (arg && !strcmp(arg, "clear")) {
             usb_host_clear();
         } else if (arg && !strcmp(arg, "time")) {
@@ -365,7 +389,7 @@ static void handle_command(char *line) {
                            (unsigned long)t[2], (unsigned long)t[3], (unsigned long)t[4], (unsigned long)t[5]);
             return;
         } else if (arg) {
-            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|clear]");
+            CONSOLE.println("error usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time]");
             return;
         }
         usb_host_report(CONSOLE);
@@ -393,9 +417,9 @@ static void handle_command(char *line) {
         CONSOLE.println("ok");
 #if CIA_UNIT == 1
     } else if (!strcmp(cmd, "keys")) {
-        // The test source of the keyboard matrix until the USB keyboard
-        // (#12): 16 hex digits, bit 8 * column + row; without one, the keys
-        // as they are.
+        // A test source of the keyboard matrix: 16 hex digits, bit 8 *
+        // column + row; without one, the keys as they are. The next change
+        // on a USB keyboard replaces them.
         if (arg) {
             if (!board_set_keys(strtoull(arg, nullptr, 16))) {
                 CONSOLE.println("error the last keys wait for PHI2");
@@ -424,7 +448,7 @@ static void handle_command(char *line) {
     } else {
         CONSOLE.println("error commands: info stats clear regs tod 50|60|pin irq od|pp serial od|pp watch run_us [poll_us] gate [auto|open|closed] sync bypass|normal bootsel"
 #if CIA_USB_HOST
-                       " usb [on|poll US|load CLOCKS [EVERY]|clear] restore key"
+                       " usb [on|poll US|load CLOCKS [EVERY]|rekey US|report INSTANCE HEX|unplug INSTANCE|clear|time] restore key"
 #endif
 #if CIA_LINK
                        " link [clear|off|on]"
@@ -452,7 +476,7 @@ void setup() {
     lc.version = CIA_VERSION_MAJOR;
     lc.minor = CIA_VERSION_MINOR;
 #if CIA_USB_HOST
-    lc.caps = LINK_CAPS_HOTKEY;  // the launcher hotkey in EVENTS (launch_hotkey.h)
+    lc.caps = LINK_CAPS_USB_KEYBOARD | LINK_CAPS_HOTKEY;  // the hotkey in EVENTS (launch_hotkey.h)
 #endif
     lc.settings = LINK_SETTINGS_NTSC;
     lc.cycles = cia_bus_passes;  // in SCRATCH_Y, as the watcher
@@ -477,27 +501,24 @@ void loop() {
             told = true;
         }
 #endif
-        // With the gate open in auto mode, the watcher returns soon after
-        // PHI2 stops, so that the gate closes in about 2 ms; while the gate
-        // is closed, every millisecond, to count PHI2. While PHI2 seems to
-        // run, at least every GATE_CHECK_US, in the board build in every
-        // mode. The bench build with a forced gate: as before.
-        const bool gate_auto = cia_board.gate_mode == 0;
-        uint32_t run_us = watch_run_us;
+        uint32_t want_us = watch_run_us;
 #if CIA_UNIT == 1
         if (rekey_us) {
-            run_us = rekey_us;
+            want_us = rekey_us;
             if (time_us_32() - rekey_last >= rekey_us && board_set_keys(board_keys())) {
                 rekey_last = time_us_32();
                 rekey_count++;
             }
         }
 #endif
-        if (gate_auto || !BENCH) {
-            const uint32_t most = !gate_auto || cia_board.gate_open ? GATE_CHECK_US : CIA_GATE_WINDOW_US;
-            run_us = run_us && run_us < most ? run_us : most;
-        }
-        cia_bus_watch_ports(&board, gate_auto ? CIA_GATE_WINDOW_US : 100000, run_us);
+        uint32_t idle_us, run_us;
+        watch_limits(cia_board.gate_mode, cia_board.gate_open, want_us, &idle_us, &run_us);
+#if CIA_USB_HOST && !BENCH
+        board_watch(&board, idle_us, run_us);  // also starts the USB host
+#else
+        // On the bench `usb on` starts the host: the port is on the PC there.
+        cia_bus_watch_ports(&board, idle_us, run_us);
+#endif
         gate_poll();
     }
 #if CIA_USB_HOST

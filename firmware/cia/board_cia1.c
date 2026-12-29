@@ -18,8 +18,8 @@
 // that, and would hold the line low for good. They do read as on the
 // original board.
 //
-// The keys come from board_set_keys(): the bench's serial link for now, the
-// USB keyboard later (#12). Its RESTORE key works already (#92).
+// The keys come from the USB keyboard (#12, usb_keys.c), in steps, or from the
+// bench's serial link, at once (board_set_keys()).
 
 #include "board.h"
 
@@ -79,6 +79,11 @@ static keys_t *volatile keys_now = &keys[0];   // core 1's
 static keys_t *volatile keys_next = &keys[0];  // core 0's: the last one handed over
 
 static keys_t *keys_other(void) { return keys_next == &keys[0] ? &keys[1] : &keys[0]; }
+
+// Core 0's work on the other one, for board_keys_step(): the matrix in its
+// steps, and then the lines.
+static cia_matrix_build_t matrix_build;
+static enum { BUILD_NONE, BUILD_MATRIX, BUILD_LINES } building;
 
 // The line of port bit `bit` (PA0 to PA7, PB0 to PB7), or -1 without a pin.
 static int line_of(unsigned bit) {
@@ -232,17 +237,43 @@ static void work_out_lines(keys_t *next) {
     }
 }
 
-bool board_set_keys(uint64_t pressed) {
+bool board_keys_begin(uint64_t pressed) {
     // Only once core 1 has taken up the last change may the other matrix be
     // set up: it may be in use until then.
     if (cia_bus_board_pending()) {
         return false;
     }
+    cia_matrix_begin(&keys_other()->matrix, &matrix_build, pressed);
+    building = BUILD_MATRIX;
+    return true;
+}
+
+// The lines have a step of their own, the last one: they are for the port
+// levels of that moment, and core 1 gets them right after. Ports written
+// during the steps before it do not matter.
+bool board_keys_step(void) {
     keys_t *const next = keys_other();
-    cia_matrix_set(&next->matrix, pressed);
-    work_out_lines(next);
-    keys_next = next;
-    cia_bus_board_changed();  // core 1 takes all of it at once
+    if (building == BUILD_MATRIX) {
+        if (cia_matrix_step(&next->matrix, &matrix_build)) {
+            building = BUILD_LINES;
+        }
+    } else if (building == BUILD_LINES) {
+        work_out_lines(next);
+        building = BUILD_NONE;
+        keys_next = next;
+        cia_bus_board_changed();  // core 1 takes all of it at once
+    }
+    return building == BUILD_NONE;
+}
+
+bool board_keys_ready(void) { return !cia_bus_board_pending(); }
+
+bool board_set_keys(uint64_t pressed) {
+    if (!board_keys_begin(pressed)) {
+        return false;
+    }
+    while (!board_keys_step()) {
+    }
     return true;
 }
 

@@ -179,6 +179,73 @@ static void test_steps(void) {
     write_after = 0;
 }
 
+// The same in short steps, as for the USB keyboard (usb_keys.c, #12): core 1
+// runs between them, writes to ports, and must keep the old keys until the
+// last step. Some changes are given up on the way for others.
+static void in_between(uint64_t before) {
+    const uint64_t r = rnd();
+    if (r % 4 == 0) {
+        port_write((uint32_t)(r >> 8) & 0xFFFFu);
+    } else if (r % 4 == 1) {
+        port_write(L.levels ^ (uint32_t)((r >> 8) & 0xC000u));
+    }
+    CHECK(!L.any && !take());  // nothing to take up yet
+    CHECK(board_keys() == before && board_keys_ready());
+    if (L.levels_in_pins) {
+        port_write(L.levels ^ 0x0001u);
+        CHECK(lines_are(before));
+    }
+}
+static void test_short_steps(void) {
+    for (unsigned n = 0; n < 5000; n++) {
+        const uint64_t before = core1_keys, pressed = random_keys(&seed);
+        reads = 0;
+        write_after = 0;
+        if (n % 3 == 0) {
+            // Given up after some of its steps, at most all but the last.
+            CHECK(board_keys_begin(random_keys(&seed)));
+            for (unsigned left = (unsigned)(rnd() % (CIA_MATRIX_STEPS + 1u)); left; left--) {
+                CHECK(!board_keys_step());
+                in_between(before);
+            }
+        }
+        if (n % 5 == 4) {
+            // All at once instead, as from the console.
+            CHECK(board_set_keys(pressed));
+        } else {
+            CHECK(board_keys_begin(pressed));
+            in_between(before);
+            for (unsigned i = 0; i < CIA_MATRIX_STEPS; i++) {
+                CHECK(!board_keys_step());
+                in_between(before);
+            }
+            CHECK(reads == 0);  // the levels only count in the last step
+            static const unsigned after[] = {0, 1, 2, 3, ~0u};
+            write_after = after[rnd() % 5];
+            const uint32_t levels = L.levels;
+            CHECK(board_keys_step());
+            // The lines are for the levels as they are, so that core 1 need
+            // not work them out.
+            CHECK(write_after || (reads == 2 && L.levels == levels));
+            write_after = 0;
+        }
+        CHECK(L.board_changed && !board_keys_ready());
+        CHECK(board_keys_step());  // nothing left to do
+        CHECK(!board_keys_begin(random_keys(&seed)));  // not before core 1 has these
+        CHECK(board_keys() == pressed);
+        if (rnd() % 2) {
+            port_write((uint32_t)rnd() & 0xFFFFu);
+        }
+        CHECK(take());
+        CHECK(!take() && board_keys_ready());
+        CHECK(core1_keys == pressed && lines_are(pressed));
+        for (unsigned i = 0; i < 4; i++) {
+            port_write(L.levels ^ ((rnd() & 1u) ? 0x4000u : 0x8000u));
+            CHECK(lines_are(pressed));
+        }
+    }
+}
+
 // A request of the other kind at the same time: each gets its own pass.
 static void test_other_request(void) {
     CHECK(board_set_keys(cia_matrix_key(1, 2)));
@@ -240,6 +307,7 @@ int main(void) {
     L.levels = 0xFFFFu;
     CHECK(lines_are(0));  // all released
     test_steps();
+    test_short_steps();
     test_other_request();
     test_threads();
     printf("handover: %u checks, %u failures\n", checks, failures);

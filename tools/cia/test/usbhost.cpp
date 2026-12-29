@@ -22,6 +22,8 @@
 #include "cia_bus.h"
 #include "board.h"
 #include "watch_hook.h"
+#define BENCH 0  // the board build
+#include "board_watch.h"
 
 // ---- The model --------------------------------------------------------------
 
@@ -78,7 +80,12 @@ uint32_t save_and_disable_interrupts(void) {
     return was;
 }
 void restore_interrupts(uint32_t status) { irqs_off = status; }
-void gpio_put(unsigned, bool) {}
+static bool usb_en;
+void gpio_put(unsigned gpio, bool on) {
+    if (gpio == CIA1_GPIO_USB_EN) {
+        usb_en = on;
+    }
+}
 void Print::printf(const char *, ...) {}
 void Print::println(const char *) {}
 bool tuh_hid_receive_report(uint8_t, uint8_t) { return true; }
@@ -155,6 +162,16 @@ void tuh_task_ext(uint32_t, bool) {
         start_step();
     }
 }
+
+// The matrix, always ready: keyboard.cpp tests it.
+static uint64_t matrix_keys;
+bool board_keys_ready(void) { return true; }
+bool board_keys_begin(uint64_t keys) {
+    matrix_keys = keys;
+    return true;
+}
+bool board_keys_step(void) { return true; }
+uint64_t board_keys(void) { return matrix_keys; }
 
 // ---- RESTORE ------------------------------------------------------------------
 
@@ -385,9 +402,10 @@ static void test_restore(void) {
     nmi_check(1, "the next keyboard's press");
 
     // Two keyboards: a report of one does not end the press on the other.
+    tuh_hid_mount_cb(1, 1, nullptr, 0);
     report(0, PAGE_UP, 0, 5000);
     report(1, KEY_A, 0, 5000);
-    report(0, PAGE_UP, 0, 5000);
+    report(0, PAGE_UP, 0, 50000);  // A reaches the matrix, and may go again
     nmi_check(1, "two keyboards");
     report(1, PAGE_UP, 0, 5000);
     nmi_check(1, "the key on the other keyboard");
@@ -405,6 +423,91 @@ static void test_restore(void) {
     nmi_check(0, "not a boot keyboard");
 }
 
+// ---- The start on the board -----------------------------------------------------
+
+// The watcher returns after idle_us without PHI2, and after run_us with it.
+const cia_board_t board = {};
+static uint32_t phi2_rate, passes;  // cycles per ms
+uint32_t cia_bus_passes(void) { return passes; }
+void cia_bus_watch_ports(const cia_board_t *, uint32_t idle_us, uint32_t run_us) {
+    const uint32_t us = phi2_rate ? (run_us ? run_us : 1000000) : idle_us;
+    passes += (uint32_t)((uint64_t)us * phi2_rate / 1000);
+    now_us += us + 3;
+}
+
+// loop() of the board build in cia.ino: the watcher with the gate's limits,
+// then gate_poll(). The gate's state goes from one call to the next. gate_mode
+// is cia_board's: 0 automatic, 1 open.
+static cia_gate_t gate;
+static const cia_gate_config_t gate_config = cia_gate_default_config();
+static uint32_t gate_passes, gate_start;
+static void board_loop(uint32_t gate_mode) {
+    uint32_t idle_us, run_us;
+    watch_limits(gate_mode, gate_mode == 1 || gate.open, 0, &idle_us, &run_us);
+    board_watch(&board, idle_us, run_us);
+    const uint32_t us = now_us - gate_start;
+    if (us < CIA_GATE_WINDOW_US) {
+        return;
+    }
+    cia_gate_step(&gate, &gate_config, passes - gate_passes, us);
+    gate_passes = passes;
+    gate_start = now_us;
+}
+
+// Runs loop() with PHI2 at `rate` until the gate is `open`; the time, at most 1 s.
+static uint32_t gate_time(uint32_t rate, bool open) {
+    phi2_rate = rate;
+    const uint32_t t0 = now_us;
+    while (now_us - t0 < 1000000 && gate.open != open) {
+        board_loop(0);
+    }
+    return now_us - t0;
+}
+
+// The gate (#276) and the start of the host share the watcher: the gate opens
+// only on windows of at most CIA_GATE_WINDOW_MAX_US, the start looks at PHI2
+// for PHI2_LOOK_US.
+static void test_start(void) {
+    gate_passes = passes;
+    gate_start = now_us;
+    // Without PHI2 the 5 V rails may be off: no USB_EN. Nor with noise on it.
+    // Neither with the gate forced open.
+    static const uint32_t NOT_PHI2[] = {0, 3, 300, 5000, 100000};
+    for (uint32_t mode = 0; mode < 2; mode++) {
+        for (const uint32_t rate : NOT_PHI2) {
+            phi2_rate = rate;
+            for (const uint32_t t0 = now_us; now_us - t0 < 1000000;) {
+                board_loop(mode);
+                check(!usb_en && !usb_host_running() && !usb.initialised, "the host waits for PHI2", rate);
+                check(!gate.open, "and so does the gate", rate);
+            }
+        }
+    }
+    const uint32_t opened = gate_time(985, true);
+    check(gate.open && opened >= CIA_GATE_ON_MS * 1000 && opened < CIA_GATE_ON_MS * 1000 + 10000,
+          "the gate opens after its time with PHI2", opened);
+    const uint32_t t0 = now_us;
+    while (now_us - t0 < 1000000 && !usb_host_running()) {
+        board_loop(0);
+    }
+    // The window in which it looks at the rate may have begun without PHI2.
+    check(opened + (now_us - t0) < 2 * PHI2_LOOK_US + 10000, "the host starts with PHI2", now_us - t0);
+    check(usb_en && usb_host_running() && usb.initialised, "the port is on", 0);
+    const uint32_t t1 = now_us;
+    board_loop(0);
+    check(now_us - t1 >= GATE_CHECK_US, "and the watcher returns only for the gate's check", now_us - t1);
+    for (unsigned i = 0; i < 10; i++) {
+        board_loop(0);
+    }
+    check(gate.open && gate.opens == 1 && !gate.closes, "the gate stays open", gate.closes);
+    // The rails go down and come up again, with the host on.
+    const uint32_t closed = gate_time(0, false);
+    check(!gate.open && closed < 5000, "the gate closes when PHI2 stops", closed);
+    const uint32_t again = gate_time(985, true);
+    check(gate.open && again < CIA_GATE_ON_MS * 1000 + 10000, "and opens again", again);
+    phi2_rate = 0;
+}
+
 int main(void) {
     // The cycle counter's registers (DEMCR, DWT), at their own addresses.
     void *const ppb = mmap((void *)0xE0000000u, 0x10000, PROT_READ | PROT_WRITE,
@@ -415,8 +518,7 @@ int main(void) {
     }
 
     cia_bus_watch_hook = watch_hook;
-    usb_host_start();
-    check(usb.initialised && cia_bus_watch_hook, "the host starts", 0);
+    test_start();
     bus_idle(3000000, true);
 
     // Attached while PHI2 runs: every step comes through the hook.

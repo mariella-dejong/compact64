@@ -552,6 +552,45 @@ static void test_staging(void) {
     CHECK(bad == 0 && transitions > 1000, "%u of %u changes mixed keys and Shift", bad, transitions);
 }
 
+// The words that come out after reports in a row without a step in between, up
+// to `most`; each differs from the one before.
+static unsigned words(uint64_t *w, unsigned most) {
+    unsigned n = 0;
+    uint64_t last = 0;
+    for (unsigned i = 0; i < 1000; i++) {
+        const uint64_t now = step(1000);
+        if (now != last && n < most) {
+            w[n++] = now;
+        }
+        last = now;
+    }
+    CHECK(!c64keys_busy(&k), "all words are out");
+    return n;
+}
+
+// The limit of the queue: 16 changes (README, Short taps) all come out in their
+// order; of more, the first ones and the last one do. Taps of A, B, C ... in a
+// row: each key comes in the step in which the one before is released.
+static void test_queue(void) {
+    const uint64_t tapped[8] = {B(A), B(B), B(C), B(D), B(E), B(F), B(G), B(H)};
+    uint64_t w[64];
+    c64keys_init(&k, C64KEYS_SYMBOLIC);
+    t_us = 1000;
+    for (unsigned i = 0; i < 16; i++) {
+        keys1(0, i % 2 ? 0 : (uint8_t)(0x04 + i / 2));
+    }
+    unsigned n = words(w, 64);
+    CHECK(n == 9 && !memcmp(w, tapped, sizeof(tapped)) && w[8] == 0, "16 changes: %u words, not all 8 keys", n);
+    // Seven more, the last one a key that stays down.
+    for (unsigned i = 0; i < 22; i++) {
+        keys1(0, i % 2 ? 0 : (uint8_t)(0x04 + i / 2));
+    }
+    keys1(0, 0x1D);
+    n = words(w, 64);
+    CHECK(n == 9 && !memcmp(w, tapped, sizeof(tapped)), "23 changes: %u words, not the first keys", n);
+    CHECK(n && w[n - 1] == B(Z) && c64keys_matrix(&k) == B(Z), "23 changes: the last keys count");
+}
+
 // The key word through CIA 1's matrix model, scanned as the KERNAL does: one
 // column (port A line) low at a time, the rows read on port B.
 static uint8_t scan(uint64_t keys, unsigned col) {
@@ -743,6 +782,7 @@ int main(void) {
         {"unplug", test_unplug},
         {"RESTORE", test_restore},
         {"staged changes", test_staging},
+        {"full queue", test_queue},
         {"mapping switch", test_mode_switch},
         {"through the matrix", test_through_matrix},
         {"short taps", test_scan},

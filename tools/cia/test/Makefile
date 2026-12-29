@@ -12,6 +12,8 @@
 #   make gate     only the board builds' driver gate (gate.c, #276)
 #   make usbhost  only the hook of CIA 1's USB host, and RESTORE from the
 #                 keyboard to the pin (usbhost.cpp)
+#   make keyboard only the USB keyboard, from its reports to CIA 1's port
+#                 lines (keyboard.cpp)
 #   make handover only how core 1 takes up CIA 1's keys (handover.c, #290)
 #   make restore  only RESTORE's pulse (restore.c)
 
@@ -29,7 +31,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive gate usbhost restore handover
+all: unit lorenz core busrules matrix drive gate usbhost keyboard restore handover
 
 unit: build/unit
 	./build/unit
@@ -76,10 +78,25 @@ build/gate: gate.c $(CIA)/cia_gate.c $(CIA)/cia_gate.h | build
 usbhost: build/usbhost
 	./build/usbhost
 
-build/usbhost: usbhost.cpp usbhost_stubs/sim.h $(FW)/usb_host.cpp $(FW)/usb_host.h $(FW)/launch_hotkey.c $(FW)/launch_hotkey.h $(FW)/board.h $(FW)/restore.h $(FW)/watch_hook.h $(FW)/board_restore.c $(CIA)/cia_bus.h $(KEYS)/c64keys.c $(KEYS)/c64keys.h | build
+# The firmware's C files that use the SDK are built as C++: the stubs' SIO
+# registers are objects.
+USB_CPPFLAGS := $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -I$(KEYS) -DCIA_UNIT=1 -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas
+USB_DEPS := $(wildcard usbhost_stubs/*.h usbhost_stubs/*/*.h usbhost_stubs/*/*/*.h $(FW)/*.h $(CIA)/*.h $(KEYS)/*.h)
+
+build/usbhost: usbhost.cpp $(FW)/usb_host.cpp $(FW)/usb_keys.c $(FW)/board_restore.c $(FW)/launch_hotkey.c $(KEYS)/c64keys.c $(CIA)/cia_gate.c $(USB_DEPS) | build
+	$(CC) -c $(CPPFLAGS) $(CFLAGS) -o build/cia_gate.o $(CIA)/cia_gate.c
 	$(CC) -c $(CFLAGS) -o build/launch_hotkey.o $(FW)/launch_hotkey.c
 	$(CC) -c $(CFLAGS) -o build/c64keys.o $(KEYS)/c64keys.c
-	$(CXX) $(CPPFLAGS) -Iusbhost_stubs -I$(FW) -I$(KEYS) -DCIA_UNIT=1 -DCIA_USB_HOST=1 -DCIA_WATCH_HOOK=1 -D_Alignas=alignas $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c -x none build/launch_hotkey.o build/c64keys.o
+	$(CXX) $(USB_CPPFLAGS) $(CXXFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c -x none build/launch_hotkey.o build/c64keys.o build/cia_gate.o
+
+keyboard: build/keyboard
+	./build/keyboard
+
+build/keyboard: keyboard.cpp $(FW)/usb_host.cpp $(FW)/usb_keys.c $(FW)/board_restore.c $(FW)/board_cia1.c $(FW)/launch_hotkey.c $(KEYS)/c64keys.c $(CIA)/cia_matrix.c $(EX)/matrix_ref.h $(USB_DEPS) | build
+	$(CC) -c $(CFLAGS) -o build/kb_launch_hotkey.o $(FW)/launch_hotkey.c
+	$(CC) -c $(CFLAGS) -o build/kb_c64keys.o $(KEYS)/c64keys.c
+	$(CC) -c $(CPPFLAGS) $(CFLAGS) -o build/kb_cia_matrix.o $(CIA)/cia_matrix.c
+	$(CXX) $(USB_CPPFLAGS) -I$(EX) $(CXXFLAGS) -Wno-missing-field-initializers -o $@ keyboard.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c $(FW)/board_cia1.c -x none build/kb_launch_hotkey.o build/kb_c64keys.o build/kb_cia_matrix.o
 
 restore: build/restore
 	./build/restore
@@ -104,4 +121,4 @@ build:
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive gate usbhost restore handover clean
+.PHONY: all unit lorenz core busrules matrix drive gate usbhost keyboard restore handover clean
