@@ -125,13 +125,21 @@ static bool parse_run(const char *arg, uint8_t *mask) {
     return m != 0;
 }
 
-// `controllers [<list>]`: the checks of the start-up over the I2C link, at
+// `controllers [<list>|clear]`: the checks of the start-up over the I2C link, at
 // any time and whatever the RUN lines are, for the bench: there, the
 // start-up does not get this far without the clock synthesizer and rails.
 static void handle_controllers(const char *arg) {
     uint8_t run;
+    if (!strcmp(arg, "clear")) {
+        if (sv.state == SV_HELD || sv.state == SV_FAULT) {
+            hw_clear_ram_now(sv.cfg.clear_ram_timeout_ms);
+        } else {
+            hw_printf("error only in held or fault; use cold\n");
+        }
+        return;
+    }
     if (!parse_run(arg, &run) || run == 0) {
-        hw_printf("error usage: controllers [u1401,cia1,cia2]\n");
+        hw_printf("error usage: controllers [u1401,cia1,cia2|clear]\n");
         return;
     }
     hw_ask_controllers(run);

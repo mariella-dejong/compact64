@@ -47,9 +47,11 @@ sv_result_t sv_hw_version_check(uint8_t run, unsigned *which);
 // survives (programs that hook the reset through "CBM80" at $8004, for
 // example). Over the I2C link (#229). The first call has start true, then
 // it is polled with start false: SV_PENDING while U1401 works, SV_PASS once
-// done, SV_FAIL on an error, SV_SKIP while there is no link. U1401 must keep
+// done, SV_FAIL on an error, SV_SKIP while U1401 does not run. U1401 must keep
 // serving the VIC-II while it clears, and needs well under clear_ram_timeout_ms.
-sv_result_t sv_hw_clear_ram(bool start);
+// left_ms: ~RESET stays low for at least so long from now on; no request may
+// go out so late that U1401 could still clear after that.
+sv_result_t sv_hw_clear_ram(bool start, uint32_t left_ms);
 
 // A counter that changes on every bit of activity worth showing on ACT:
 // bytes of the virtual drive (#99), later SD card access (#96).
