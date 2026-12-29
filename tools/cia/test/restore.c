@@ -39,6 +39,7 @@ static void on_time(void) {
         check(restore_turn(&r, t, true) == RESTORE_US && r.low, "the first turn pulls ~NMI low", t);
         // ~NMI reads low now: our own low must not matter.
         for (uint32_t us = 1; us < RESTORE_US; us++) {
+            check(!restore_over(&r, t + us), "not over before 20 us", us);
             check(restore_turn(&r, t + us, false) == RESTORE_US - us && r.low, "low until 20 us are over", us);
         }
         check(restore_turn(&r, t + RESTORE_US, false) == 0 && !r.low, "released after 20 us", t);
@@ -101,7 +102,9 @@ static void random_runs(void) {
                 restore_press(&r);
             }
             const bool was_low = r.low, other_low = rnd() % 6 == 0;
+            const bool over = restore_over(&r, t);  // when the pin is released
             const uint32_t wait = restore_turn(&r, t, !was_low && !other_low);
+            check(over == (was_low && !r.low), "over in the turn that ends the pulse, and only then", i);
             if (was_low) {
                 check(r.low == (t - low_since < RESTORE_US), "released at the first turn from 20 us on", t - low_since);
             } else {

@@ -85,8 +85,8 @@ static uint32_t core = 0, exception = 0;
 static enum { FAIL_NOTHING, FAIL_TASK_PANIC, FAIL_TASK_ASSERT, FAIL_IRQ_PANIC, FAIL_INIT, FAIL_DEINIT } fail;
 
 static bool nmi_low;
-// A loop that waits with interrupts off sees the clock go on. The release
-// of ~NMI follows soon after the pull, so its code is in the cache by then.
+// A loop that waits with interrupts off sees the clock go on. The clock does
+// not see the code between it and the release: sim_oe() has that.
 uint32_t time_us_32(void) {
     const uint32_t t = now_us;
     now_us += irqs_off ? 1 : nmi_low ? 0 : flash_us;
@@ -308,7 +308,21 @@ static uint32_t nmi_shortest, nmi_longest;
 
 uint32_t sim_in(void) { return nmi_low || nmi_other ? ~(1u << CIA1_GPIO_NMI) : ~0u; }
 
+// The code that releases ~NMI comes from flash, and takes flash_us, unless it
+// ran a moment ago and is still in the cache (#329). A turn that releases no
+// pin runs it too.
+#define CACHED_US 100u
+static uint32_t release_ran;
+
 void sim_oe(uint32_t pins, bool on) {
+    if (!on) {
+        const bool cached = now_us - release_ran < CACHED_US;
+        now_us += cached ? 0 : flash_us;
+        release_ran = now_us;
+        if (!pins) {
+            return;
+        }
+    }
     if (pins != 1u << CIA1_GPIO_NMI || on == nmi_low) {
         wrong_writes++;
         return;
@@ -427,7 +441,7 @@ static void nmi_check(unsigned pulses, const char *what) {
     check(!wrong_writes, "nothing else is written to the pins", wrong_writes);
     if (nmi_pulses) {
         check(nmi_shortest >= 20, "at least 20 us", nmi_shortest);
-        check(nmi_longest <= 22 + 2 * flash_us, what, nmi_longest);
+        check(nmi_longest <= 22, what, nmi_longest);
     }
     nmi_clear();
 }
@@ -476,13 +490,17 @@ static void test_restore(void) {
     report(0, 0, 0, 5000);
     nmi_check(6, "a bouncing key");
 
-    // Code that comes slowly from flash does not shorten the pulse.
+    // Code that comes slowly from flash makes the pulse neither shorter nor
+    // longer.
     flash_us = 4;
     for (unsigned i = 0; i < 10; i++) {
         report(0, PAGE_UP, 0, 2003);
         report(0, 0, 0, 2003);
     }
     nmi_check(10, "slow code");
+    now_us += 1000;
+    check(board_restore(), "restore", 0);
+    nmi_check(1, "slow code, restore on the console");
     flash_us = 0;
 
     // The watcher returns in the middle of a pulse, after `us` of it: loop()
