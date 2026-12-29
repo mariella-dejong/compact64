@@ -323,6 +323,16 @@ static void test_tap(void) {
     CHECK_EQ(c64img_tap_next(&s), 0xff * 8);
     CHECK_EQ(c64img_tap_next(&s), 0);
     CHECK_EQ(s.status, C64IMG_OK);
+    // Tell and seek (rewind and wind of the virtual Datasette, #101).
+    CHECK_EQ(c64img_tap_tell(&s), sizeof(v1));
+    c64img_tap_seek(&s, 2);
+    CHECK_EQ(c64img_tap_tell(&s), 2);
+    CHECK_EQ(c64img_tap_next(&s), 10000);
+    CHECK_EQ(c64img_tap_tell(&s), 6);
+    CHECK_EQ(c64img_tap_next(&s), 0x56 * 8);
+    c64img_tap_seek(&s, 1000);  // past the end: at the end
+    CHECK_EQ(c64img_tap_tell(&s), sizeof(v1));
+    CHECK_EQ(c64img_tap_next(&s), 0);
     free(p);
 
     // Version 0: a zero is a pulse of unknown length.

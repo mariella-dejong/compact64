@@ -26,6 +26,9 @@
 #   (not published)      the example of the ROM image store Compact64RomStore
 #                        (#52), built so that the library compiles; the store
 #                        has host tests (tools/romstore/test)
+#   (not published)      the example of the virtual Datasette library
+#                        Compact64Tape (#101), built so that the library
+#                        compiles; host tests in tools/tape
 #   (not published)      the example of the USB keyboard mapping library
 #                        Compact64Keys (#12), built so that the library
 #                        compiles; the mapping has host tests
@@ -92,6 +95,8 @@ trigger:
       - tools/u1401/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
+      # Host tests of the virtual Datasette (Compact64Tape).
+      - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
       # Host tests of the ROM image store (Compact64RomStore).
@@ -127,6 +132,8 @@ pr:
       - tools/u1401/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
+      # Host tests of the virtual Datasette (Compact64Tape).
+      - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
       - tools/sd/**
       # Host tests of the ROM image store (Compact64RomStore).
@@ -250,6 +257,11 @@ stages:
 
           - bash: |
               set -euo pipefail
+              tools/tape/test/run.sh
+            displayName: Host tests of the virtual Datasette
+
+          - bash: |
+              set -euo pipefail
               # The Arduino tools don't run pioasm, so the generated headers are
               # in the repository. Check that they match their .pio sources.
               DATA_DIR=$(arduino-cli config get directories.data 2>/dev/null || echo "${HOME}/.arduino15")
@@ -259,7 +271,8 @@ stages:
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
                          firmware/bench/exerciser/u301.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
-                         firmware/supervisor/edge_count.pio; do
+                         firmware/supervisor/edge_count.pio \
+                         firmware/libraries/Compact64Tape/src/c64tape.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
                   echo "${pio}.h is out of date: regenerate it (firmware/README.md)" >&2
@@ -360,7 +373,8 @@ stages:
                       romstore:rp2354b: romstore:weact:
                       supervisor:rp2354b: supervisor:weact:
                       supervisor-drive:rp2354b: supervisor-drive:weact:
-                      keymap:rp2354b: keymap:weact:)
+                      keymap:rp2354b: keymap:weact:
+                      datasette:rp2354b: datasette:weact:)
               for b in "${BUILDS[@]}"; do
                 IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
                 echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
