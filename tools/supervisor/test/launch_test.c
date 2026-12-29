@@ -345,7 +345,14 @@ typedef struct {
     uint32_t blocks;
 } ramdisk_t;
 
+// The state machine while the card starts, or is read (sd_service()).
+static void (*during_mount)(void), (*during_read)(void);
+
 static bool rd_read(void *ctx, uint32_t lba, uint8_t *buf, uint32_t count) {
+    if (during_read) {
+        during_read();
+        during_read = NULL;
+    }
     ramdisk_t *d = ctx;
     if (lba + count > d->blocks) {
         return false;
@@ -375,6 +382,9 @@ static unsigned mounts;
 static FRESULT mount(void *ctx) {
     (void)ctx;
     mounts++;
+    if (during_mount) {
+        during_mount();
+    }
     if (m.no_card) {
         return FR_NOT_READY;
     }
@@ -775,6 +785,56 @@ static void start_launcher(void) {
     // The launcher starts: its first sequence number follows RSP_SEQ.
     lseq = m.ram[LAUNCH_MB_RSP];
     launcher_magic(true);
+}
+
+// A whole reset within one wait for the card: by the end the C64 runs
+// again, and its RAM still holds the launcher's magic.
+static void short_reset(void) {
+    c64_reset(NULL);
+    launch_c64_stopped(&l);
+    m.running = true;
+    m.ready = true;
+}
+
+// What the launcher asks for while the reset button is pressed gets no
+// answer, and the service ends.
+static void reset_during(uint8_t cmd, uint16_t arg, bool in_read) {
+    static uint8_t before[LAUNCH_RSP_SIZE];
+    start_launcher();
+    CHECK(ask(1, 0xFFFF), "running");
+    const unsigned resets = m.resets, runs = l.runs;
+    memcpy(before, &m.ram[LAUNCH_MB_RSP], sizeof(before));
+    if (in_read) {
+        during_read = short_reset;
+    } else {
+        during_mount = short_reset;
+        l.listed = false;  // as after a card change: the card is mounted again
+    }
+    CHECK(!ask(cmd, arg), "cmd %u: no answer after the reset", cmd);
+    CHECK(!during_read, "cmd %u: the card was read", cmd);
+    during_mount = during_read = NULL;
+    CHECK(l.state == LAUNCH_IDLE, "cmd %u: the service has ended: %s", cmd, launch_state_name(l.state));
+    CHECK(!memcmp(before, &m.ram[LAUNCH_MB_RSP], sizeof(before)), "cmd %u: RAM is untouched", cmd);
+    CHECK(m.resets == resets + 1 && l.runs == runs, "cmd %u: no run, no second reset", cmd);
+}
+
+static void test_reset_in_card_wait(void) {
+    model_reset();
+    service_reset();
+    fill(fake_launcher, sizeof(fake_launcher), 77);
+    reset_during(1, 0xFFFF, false);  // LIST
+    reset_during(4, 3, false);       // RUN of an old page
+    reset_during(4, 3, true);        // RUN, reading the file
+    model_reset();
+    service_reset();
+    start_launcher();
+    CHECK(ask(1, 0xFFFF), "it starts again afterwards");
+    // The run's own reset, hidden in a wait for the card by the drive.
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now), "a run");
+    m.running = m.ready = true;
+    launch_c64_stopped(&l);
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !l.error_text[0], "a run whose reset was hidden: %s \"%s\"",
+          launch_state_name(l.state), l.error_text);
 }
 
 static void test_launcher(void) {
@@ -1219,7 +1279,7 @@ int main(int argc, char **argv) {
         void (*fn)(void);
     } tests[] = {
         {"CRC", test_crc},           {"load client", test_client}, {"run flow", test_run},
-        {"launcher service", test_launcher}, {"hotkey", test_hotkey},  {"card", test_card},
+        {"launcher service", test_launcher}, {"reset during card work", test_reset_in_card_wait}, {"hotkey", test_hotkey},  {"card", test_card},
          {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

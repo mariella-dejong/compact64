@@ -88,6 +88,15 @@ void launch_init(launch_t *l, const launch_config_t *cfg) {
 static void enter(launch_t *l, launch_state_t s, uint32_t now) {
     l->state = s;
     l->t_state = now;
+    l->gone = false;
+}
+
+void launch_c64_stopped(launch_t *l) {
+    if (l->state == LAUNCH_SERVE) {
+        l->gone = true;
+    } else if (l->state == LAUNCH_RESET || l->state == LAUNCH_SENT) {
+        l->seen_reset = true;
+    }
 }
 
 // The text of an error, kept in ASCII upper case; the launcher shows the
@@ -613,6 +622,9 @@ static void page(launch_t *l, uint32_t first) {
 
 // Writes rsp to the C64 (from offset `from` to `to`), then RSP_SEQ = seq.
 static bool answer(launch_t *l, uint8_t seq, unsigned from, unsigned to) {
+    if (l->gone) {
+        return false;  // that RAM belongs to whatever runs since the reset
+    }
     ul_status_t st;
     ul_result_t r = ul_write_raw(l->cfg.link, next_session(l), (uint16_t)(LAUNCH_MB_RSP + from), l->rsp + from,
                                  to - from, &st);
@@ -784,6 +796,9 @@ static void request(launch_t *l, const uint8_t *req, uint32_t now) {
             break;
         }
         err = read_entry(l, arg);
+        if (l->gone) {
+            break;  // a reset meanwhile: the user does not want it any more
+        }
         if (err) {
             answer_error(l, seq, err);
             break;
@@ -816,7 +831,7 @@ static void serve(launch_t *l, uint32_t now) {
         return;
     }
     l->t_poll = now;
-    if (!l->cfg.c64_running(l->cfg.ctx)) {
+    if (l->gone || !l->cfg.c64_running(l->cfg.ctx)) {
         // A reset: the launcher is gone, whatever RAM still says.
         logf_(l, "launch reset while the launcher runs");
         enter(l, LAUNCH_IDLE, now);

@@ -122,6 +122,7 @@ typedef struct {
     uint16_t sys;
     bool is_launcher;        // the file is the launcher: serve it afterwards
     bool seen_reset;         // the start-up left `running` after the request
+    bool gone;               // a reset ended the launcher during card work
     ul_send_t send;
     ul_status_t status;
     // The folder or image the launcher shows
@@ -171,6 +172,12 @@ bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_onl
 // gave a soft reset; the launcher's own reset follows once the C64 is back
 // in `running`.
 void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms);
+
+// The C64 has left `running`. For a state machine that also runs while the
+// card is waited for (sd_service()): a reset can begin and end within one
+// such wait, so that launch_step() never sees it. No answer is written any
+// more to a launcher that the reset has ended. It only sets flags.
+void launch_c64_stopped(launch_t *l);
 
 // Splits `<image> <file>` (the arguments of run and load) after the first
 // .d64 or .t64 that a space follows: line then ends after the image, and

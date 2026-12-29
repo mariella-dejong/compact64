@@ -70,6 +70,21 @@ static sv_t sv;
 static sv_settings_t settings;
 static launch_t lnch;
 
+// While the SD card is waited for, up to 1 s when it starts: the watchdog,
+// and the state machine while the C64 runs, so that the reset button and
+// the checks go on. (Start-up steps may take longer than the card's
+// timeouts, so they wait.) sv_step() itself never uses the card. A reset
+// can begin and end in here, so the launcher service is told.
+static void sd_service() {
+    hw_watchdog_feed();
+    if (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET) {
+        sv_step(&sv);
+        if (sv.state != SV_RUNNING) {
+            launch_c64_stopped(&lnch);
+        }
+    }
+}
+
 static void lnch_reset(void *) {
     sv_request_reset(&sv);
 }
@@ -92,15 +107,14 @@ static void launch_setup() {
     cfg.link = &launch_hw_link;
     cfg.reset_c64 = lnch_reset;
     cfg.c64_running = lnch_running;
-    cfg.mount = launch_hw_mount;
-    cfg.card_failed = launch_hw_card_failed;
-    cfg.card_generation = launch_hw_card_generation;
+    cfg.mount = sd_hw_mount;
+    cfg.card_failed = sd_hw_card_failed;
+    cfg.card_generation = sd_hw_card_generation;
     cfg.log = lnch_log;
     cfg.keepalive = lnch_keepalive;
     cfg.launcher = launcher_code;
     cfg.launcher_len = LAUNCHER_SIZE;
     cfg.launcher_load = LAUNCHER_LOAD;
-    launch_hw_init();
     launch_init(&lnch, &cfg);
 }
 
@@ -108,7 +122,7 @@ static void print_launch() {
     hw_printf("launch state=%s path=%s image=%s select=%u runs=%lu failures=%lu requests=%lu card=%s error=\"%s\"\n",
               launch_state_name(lnch.state), lnch.path, lnch.image[0] ? lnch.image : "-", lnch.select,
               (unsigned long)lnch.runs, (unsigned long)lnch.failures, (unsigned long)lnch.requests,
-              launch_hw_mounted() ? "mounted" : "-", lnch.error_text);
+              sd_hw_mounted() ? "mounted" : "-", lnch.error_text);
 }
 
 // `run <path>` or `run <image> <file>` (also `load`): the file straight
@@ -140,21 +154,9 @@ static uint32_t drive_card_now(void *) {
     return millis();
 }
 
-// While the SD card is waited for, up to 1 s when it starts: the watchdog,
-// and the state machine while the C64 runs, so that the reset button and
-// the checks go on. (Start-up steps may take longer than the card's
-// timeouts, so they wait.) sv_step() itself never uses the card.
-static void sd_service() {
-    hw_watchdog_feed();
-    if (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET) {
-        sv_step(&sv);
-    }
-}
-
 static void drive_setup() {
     static const drive_card_hooks_t hooks = {nullptr,       sd_hw_mount,    sd_hw_card_failed,
                                              sd_hw_card_generation, sd_hw_card_in, drive_card_now};
-    sd_hw_init(sd_service);
     drive_card_init(&drive_card, &hooks, drive_demo_image());
     drive_set_mounter(drive_card_step);
     drive_init(settings.drive_device);  // starts core 1
@@ -455,6 +457,7 @@ void setup() {
     settings.bringup_skip &= 3;
     settings.bringup_run &= SV_RUN_ALL;
     settings.bringup_hold = settings.bringup_hold == 1;
+    sd_hw_init(sd_service);  // before core 1 starts
 #if SV_DRIVE
     drive_setup();  // starts core 1, with the device number from the settings
 #endif
@@ -477,9 +480,8 @@ void loop() {
     const bool on = sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET || sv.state == SV_RELEASE_CHECK;
     launch_button(&lnch, sv_button_held(&sv), sv.cold || !on, now);
     launch_step(&lnch, now);
-    launch_hw_poll(now);
+    sd_hw_poll(now);
 #if SV_DRIVE
-    sd_hw_poll(millis());
     drive_poll();  // CD: from the C64, on this core
     static bool core1_logged;
     if (!core1_logged && hw_core1_faulted()) {

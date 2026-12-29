@@ -21,15 +21,14 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `edge_count.pio` | PIO edge counter for `PHI0` and `PHI2` (#50) |
 | `u1401_load.c`, `u1401_load.h` | Client of U1401's load registers: the direct RAM load of #97, in plain C |
 | `launch.c`, `launch.h` | The run flow and the launcher service of #97, in plain C |
-| `launch_card.c`, `launch_card.h` | The SD card for them: start, mount, removal, and the watchdog meanwhile, in plain C |
-| `launch_hw.cpp`, `launch_hw.h` | The I2C transport and the card's bus on the board |
+| `launch_hw.cpp`, `launch_hw.h` | The I2C transport to U1401 on the board |
 | `iec.c`, `iec.h` | Virtual drive: the device side of the serial bus, in plain C |
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
 | `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
 | `drive_card.c`, `drive_card.h` | Virtual drive: `CD:name`, `.d64` images from the SD card, in plain C |
-| `launch_card.c`, `launch_card.h` | Starts, mounts and unmounts the SD card, in plain C (shared with #97) |
-| `sd_hw.cpp`, `sd_hw.h` | The one SD card on the board, for its users |
+| `launch_card.c`, `launch_card.h` | Starts, mounts and unmounts the SD card, in plain C |
+| `sd_hw.cpp`, `sd_hw.h` | The one SD card on the board, for its users: the launcher service and the virtual drive |
 
 Build it with `firmware/build.sh supervisor` (150 MHz; see
 [../README.md](../README.md)). The build embeds `u301.bin`, so it needs
@@ -731,7 +730,9 @@ The status on the command channel:
   is put in, takes longer, up to 1 s by the specification. The main loop
   waits for it, but the waits call `sd_service()`, which feeds the watchdog
   and runs the state machine while the C64 runs. The rail watch is an
-  interrupt and goes on anyway.
+  interrupt and goes on anyway. A reset can begin and end within such a
+  wait; the launcher service is told, and then writes no answer into the
+  RAM of the C64 that has started again.
 - **Stacks:** with the drive, each core has 8 KB (`core1_separate_stack` in
   `drive.cpp`), as FatFs needs about 2.9 KB on core 0.
 
