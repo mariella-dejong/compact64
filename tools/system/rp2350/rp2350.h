@@ -130,6 +130,8 @@ struct Sm {
     bool enabled;
     uint16_t bit;      // in Chip::awake
     uint8_t pc, delay;
+    uint16_t exec_ins;  // from MOV EXEC, for the next clock
+    bool exec_due;
     uint32_t x, y, isr, osr;
     uint8_t isr_count, osr_count;
     Fifo tx, rx;

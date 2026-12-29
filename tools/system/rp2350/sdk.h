@@ -438,6 +438,7 @@ static inline void pio_sm_init(PIO p, uint sm, uint pc, const pio_sm_config *c) 
     s.isr = s.osr = 0;
     s.isr_count = 0;
     s.osr_count = 32;
+    s.exec_due = false;
     s.tx.clear();
     s.rx.clear();
     s.tx.depth = c->join == rp::JOIN_TX ? 8 : c->join == rp::JOIN_RX ? 0 : 4;
