@@ -2258,7 +2258,8 @@ These timing requirements are for the firmware:
   - Before U1401 runs, its pins are inputs with pull-downs, so the VIC-II
     reads colour 0. That is harmless, because the C64 is still in reset.
 - Turn off the internal pull-downs of the bus pins (RP2350 erratum E9), and
-  set the data lines to 12 mA drive strength.
+  start the data lines at 4 mA drive strength with slow edges. 8 mA is the
+  next step if the prototype's data bus is too slow (#323).
 - The RP2350 is rated for 150 MHz. Overclock it only if measurements show
   that this is not fast enough.
 

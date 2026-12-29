@@ -69,17 +69,19 @@ extern volatile uint32_t bus_aec_settle;
 // build uses 2 mA with slow edges: faster ones glitched the address lines
 // that the watchers sample over the bench's ribbon cable (0.03 to 4 % wrong
 // VIC-II bytes), and the light load there makes these cost no measurable
-// time. The board build (U1401_BOARD) uses the README's 12 mA with fast
-// edges, for the C64 data bus and the VIC-II; set it from the prototype
-// (#158), at build time or over SWD (u1401_board.drive_* in u1401.ino).
+// time. The board build (U1401_BOARD) uses 4 mA with slow edges: 12 mA with
+// fast edges had read errors on the bench, and 4 mA reaches the levels in
+// time up to about 100 pF (#323). If the prototype's data bus is too slow
+// (#158), try 8 mA next, at build time or over SWD (u1401_board.drive_* in
+// u1401.ino).
 #ifndef U1401_BOARD
 #define U1401_BOARD 0
 #endif
 #ifndef U1401_DRIVE_MA
-#define U1401_DRIVE_MA (U1401_BOARD ? 12u : 2u)
+#define U1401_DRIVE_MA (U1401_BOARD ? 4u : 2u)
 #endif
 #ifndef U1401_DRIVE_FAST
-#define U1401_DRIVE_FAST (U1401_BOARD ? 1 : 0)
+#define U1401_DRIVE_FAST 0
 #endif
 
 // Rebuilds the tables derived from bus_ram and bus_rom (the VIC-II's view
