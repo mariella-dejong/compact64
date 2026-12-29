@@ -10,6 +10,7 @@
 
 #include <stdarg.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define __scratch_y(group)
@@ -28,12 +29,13 @@ public:
 
 #define USBCTRL_IRQ 14
 #define USB_SIE_STATUS_SPEED_BITS 0x00000300u
+#define USB_INTF_ERROR_DATA_SEQ_BITS 0x00000020u
 
 struct nvic_hw_t {
     uint32_t ispr[2], icpr[2];
 };
 struct usb_hw_t {
-    uint32_t ints, sie_status;
+    uint32_t ints, sie_status, intf;
 };
 extern nvic_hw_t sim_nvic;
 extern usb_hw_t sim_usb;
@@ -46,9 +48,20 @@ void gpio_put(unsigned gpio, bool value);
 inline void gpio_init(unsigned) {}
 inline void gpio_set_dir(unsigned, bool) {}
 inline void gpio_disable_pulls(unsigned) {}
-void panic(const char *text) __attribute__((noreturn));
+// In panic.c, so that the linker's --wrap sees the calls, as in the firmware.
+extern "C" void panic(const char *format, ...) __attribute__((noreturn));
+extern "C" void __assert_func(const char *file, int line, const char *func, const char *expr) __attribute__((noreturn));
+uint32_t get_core_num(void);
+uint32_t __get_current_exception(void);
+void irq_set_enabled(unsigned num, bool enabled);
 uint32_t save_and_disable_interrupts(void);
 void restore_interrupts(uint32_t status);
+#define NUM_SPIN_LOCKS 32
+typedef volatile uint8_t spin_lock_t;
+spin_lock_t *spin_lock_instance(unsigned num);
+void spin_unlock_unsafe(spin_lock_t *lock);
+bool spin_lock_is_claimed(unsigned num);
+void spin_lock_unclaim(unsigned num);
 
 // SIO, as far as board_restore.c uses it: a write to an output enable
 // register takes effect at once, in the model.
@@ -84,10 +97,10 @@ struct tusb_rhport_init_t {
     int role, speed;
 };
 bool tusb_init(uint8_t rhport, const tusb_rhport_init_t *init);
+bool tusb_deinit(uint8_t rhport);
 void hcd_int_handler(uint8_t rhport, bool in_isr);
 bool tuh_task_event_ready(void);
 void tuh_task_ext(uint32_t timeout_ms, bool in_isr);
-void tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr);
 bool tuh_hid_receive_report(uint8_t dev_addr, uint8_t instance);
 #define CFG_TUH_HID 12
 #define HID_ITF_PROTOCOL_KEYBOARD 1

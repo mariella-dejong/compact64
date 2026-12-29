@@ -47,10 +47,14 @@ uint32_t time_us_32(void) { return now_us; }
 uint32_t save_and_disable_interrupts(void) { return 0; }
 void restore_interrupts(uint32_t) {}
 void gpio_put(unsigned, bool) {}
-void panic(const char *text) {
-    printf("panic: %s\n", text);
-    exit(1);
-}
+uint32_t get_core_num(void) { return 0; }
+uint32_t __get_current_exception(void) { return 0; }
+void irq_set_enabled(unsigned, bool) {}
+static spin_lock_t lock;
+spin_lock_t *spin_lock_instance(unsigned) { return &lock; }
+void spin_unlock_unsafe(spin_lock_t *) {}
+bool spin_lock_is_claimed(unsigned) { return false; }
+void spin_lock_unclaim(unsigned) {}
 void Print::printf(const char *, ...) {}
 void Print::println(const char *) {}
 
@@ -62,6 +66,7 @@ struct event_t {
 static std::deque<event_t> events;
 
 bool tusb_init(uint8_t, const tusb_rhport_init_t *) { return true; }
+bool tusb_deinit(uint8_t) { return true; }
 bool tuh_hid_receive_report(uint8_t, uint8_t) { return true; }
 uint8_t tuh_hid_interface_protocol(uint8_t, uint8_t) { return HID_ITF_PROTOCOL_KEYBOARD; }
 uint8_t tuh_hid_get_protocol(uint8_t, uint8_t) { return HID_PROTOCOL_BOOT; }

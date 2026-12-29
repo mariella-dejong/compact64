@@ -135,6 +135,8 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
         unit=1
         flags="-DCIA_USB_HOST=1"
+        # TinyUSB's panics must not stop the controller (cia/usb_host.cpp).
+        ldflags="-Wl,--wrap=panic -Wl,--wrap=__assert_func"
         ;;
     ice40-loader)
         # Bench loader for U301's iCE40 (#86), with u301.bin embedded.
@@ -239,6 +241,9 @@ fi
 if [ "${TRACE_PINS:-0}" = 1 ]; then
     out=$out-trace
     flags="$flags -DBUS_TRACE_PINS=1"
+fi
+if [ -n "${ldflags:-}" ]; then
+    extra+=(--build-property "compiler.c.elf.extra_flags=$ldflags")
 fi
 if [ -n "$flags" ]; then
     extra+=(--build-property "compiler.c.extra_flags=$flags"
