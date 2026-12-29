@@ -636,7 +636,10 @@ PLAY is pressed only after `LOAD` because the KERNAL's interrupt runs the
 motor whenever PLAY is down and no tape routine is active: a tape that
 plays at READY would run past its first header before `LOAD` is typed. If
 the C64 does not take the keys within 3 s ("LOAD NOT TYPED") or is reset
-first, PLAY is not pressed and the tape stays in the deck.
+first ("RESET BEFORE LOAD", "RESET BEFORE PLAY"), PLAY is not pressed and
+the tape stays in the deck. This also holds for a reset that begins and
+ends while the supervisor waits for the card, which `sd_service()` reports
+to the launcher service and the Datasette.
 
 `tape <path>` puts a tape in and presses PLAY at once, for a C64 that
 already shows "PRESS PLAY ON TAPE" (type `LOAD` first, as with a real

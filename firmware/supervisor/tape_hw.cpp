@@ -69,6 +69,12 @@ void tape_hw_poll(void) {
     }
 }
 
+void tape_hw_c64_stopped(void) {
+    if (ok) {
+        sv_tape_c64_stopped(&tape);
+    }
+}
+
 void tape_hw_card_gone(void) {
     if (ok) {
         sv_tape_card_gone(&tape);

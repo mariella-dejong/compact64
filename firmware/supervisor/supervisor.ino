@@ -90,13 +90,15 @@ static launch_t lnch;
 // and the state machine while the C64 runs, so that the reset button and
 // the checks go on. (Start-up steps may take longer than the card's
 // timeouts, so they wait.) sv_step() itself never uses the card. A reset
-// can begin and end in here, so the launcher service is told.
+// can begin and end in here, so the launcher service and the Datasette are
+// told.
 static void sd_service() {
     hw_watchdog_feed();
     if (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET) {
         sv_step(&sv);
         if (sv.state != SV_RUNNING) {
             launch_c64_stopped(&lnch);
+            tape_hw_c64_stopped();
         }
     }
 }
@@ -277,10 +279,7 @@ static void tape_command(const char *arg) {
     } else if (!strcmp(arg, "play")) {
         err = sv_tape_play(t);
     } else {
-        err = sv_tape_insert(t, arg);
-        if (!err) {
-            err = sv_tape_play(t);
-        }
+        err = sv_tape_insert_play(t, arg);
     }
     if (err) {
         hw_printf("error %s\n", err);

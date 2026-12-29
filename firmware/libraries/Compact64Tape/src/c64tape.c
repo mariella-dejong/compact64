@@ -187,6 +187,8 @@ const char *c64tape_status_name(c64tape_status_t s) {
         return "read error";
     case C64TAPE_ERR_ARGS:
         return "bad arguments";
+    case C64TAPE_ERR_CANCELLED:
+        return "cancelled";
     }
     return "?";
 }
@@ -267,7 +269,9 @@ static void fill(c64tape_deck_t *d, uint32_t max) {
     }
 }
 
-c64tape_status_t c64tape_play(c64tape_deck_t *d) {
+c64tape_status_t c64tape_play(c64tape_deck_t *d) { return c64tape_play_unless(d, NULL, NULL); }
+
+c64tape_status_t c64tape_play_unless(c64tape_deck_t *d, bool (*cancelled)(void *ctx), void *ctx) {
     if (d->state == C64TAPE_EMPTY) {
         return C64TAPE_ERR_NO_TAPE;
     }
@@ -287,6 +291,10 @@ c64tape_status_t c64tape_play(c64tape_deck_t *d) {
     d->error = C64TAPE_OK;
     d->port->start(d->port->ctx);
     fill(d, 0);
+    if (cancelled && cancelled(ctx)) {
+        d->port->stop(d->port->ctx);
+        return C64TAPE_ERR_CANCELLED;
+    }
     d->port->sense_drive(d->port->ctx, true);
     d->state = C64TAPE_PLAYING;
     return C64TAPE_OK;

@@ -40,7 +40,13 @@ typedef struct {
 
 static bool swapped;  // another card in the slot, not started: every access fails
 
+// The state machine while the card starts or is read (sd_service()): a reset
+// of the C64 begins and ends in there.
+static bool reset_in_mount, reset_in_read;
+static void hidden_reset(bool *when);
+
 static bool rd_read(void *ctx, uint32_t lba, uint8_t *buf, uint32_t count) {
+    hidden_reset(&reset_in_read);
     ramdisk_t *d = ctx;
     if (swapped || lba + count > d->blocks) {
         return false;
@@ -71,6 +77,7 @@ static unsigned mounts;
 static FRESULT mount(void *ctx) {
     (void)ctx;
     mounts++;
+    hidden_reset(&reset_in_mount);
     return card_in ? FR_OK : FR_NOT_READY;
 }
 
@@ -151,6 +158,8 @@ static void make_card(void) {
     free(tap);
 }
 
+static uint32_t sim_now_ms(void *ctx);
+
 // ---- The rig: the deck on the PIO model (as in tools/tape/test) -------------------------
 
 #define PIO_HZ 150000000u  // the supervisor's clock
@@ -163,6 +172,7 @@ typedef struct {
     uint32_t ring[RING_WORDS];
     c64tape_mark_t marks[RING_WORDS / 2];
     bool sense_driven, sense_external;
+    unsigned presses;  // CASS_SENSE driven low
     bool running;
     uint32_t stopped_played;
     uint32_t written;
@@ -196,6 +206,7 @@ static void r_stop(void *ctx) {
         g->stopped_played = g->sim.pulled;
     }
     g->running = false;
+    g->sim.avail = g->sim.pulled;  // the DMA is aborted
     sim_set_pindir(&g->sim, false);
 }
 
@@ -229,6 +240,7 @@ static bool r_sense_low(void *ctx) {
 
 static void r_sense_drive(void *ctx, bool low) {
     ((rig_t *)ctx)->sense_driven = low;
+    ((rig_t *)ctx)->presses += low;
 }
 
 static bool r_motor_on(void *ctx) {
@@ -256,6 +268,13 @@ static void rig_init(void) {
 
 static sv_tape_t t;
 static char last_log[400];
+
+static void hidden_reset(bool *when) {
+    if (*when) {
+        *when = false;
+        sv_tape_c64_stopped(&t);
+    }
+}
 
 static void card_failed(void *ctx) {
     (void)ctx;
@@ -514,6 +533,36 @@ static void test_card_swapped(void) {
     printf("card swapped without the card detect: one error, then the new card is started\n");
 }
 
+// A reset that begins and ends while PLAY, or `tape <path>`, waits for the
+// card: PLAY is not pressed at a C64 that has started again.
+static void test_reset_in_card_wait(void) {
+    service_reset();
+    reset_in_mount = true;
+    CHECK(eq(sv_tape_insert_play(&t, "/Tapes/turbo.tap"), "RESET BEFORE PLAY") && !reset_in_mount);
+    CHECK(r.deck.state == C64TAPE_STOPPED && t.open);
+    reset_in_read = true;
+    CHECK(eq(sv_tape_play(&t), "RESET BEFORE PLAY") && !reset_in_read);
+    CHECK(r.deck.state == C64TAPE_STOPPED && t.open && !r.running && !r.sense_driven);
+    for (unsigned i = 0; i < 300; i++) {
+        pass();
+    }
+    CHECK_EQ(r.presses, 0);
+    CHECK_EQ(r.sim.nfalls, 0);
+    // Asked for again: from the start, complete.
+    dry = 0;
+    CHECK(sv_tape_play(&t) == NULL && r.presses == 1);
+    // A reset now keeps PLAY down, as on a real C64.
+    sv_tape_c64_stopped(&t);
+    while (r.deck.state == C64TAPE_PLAYING && sim_now_ms(NULL) < 10000) {
+        pass();
+    }
+    CHECK(r.deck.at_end && dry == 0 && r.deck.underruns == 0);
+    CHECK_EQ(r.sim.nfalls, 8000);
+    CHECK(sv_tape_insert_play(&t, "/Tapes/turbo.tap") == NULL && r.presses == 2);
+    (void)sv_tape_eject(&t);
+    printf("reset within a wait for the card: PLAY not pressed, and the next PLAY plays the whole tape\n");
+}
+
 static uint32_t sim_now_ms(void *ctx) {
     (void)ctx;
     return (uint32_t)(r.sim.cycle / (PIO_HZ / 1000u));
@@ -626,6 +675,7 @@ int main(int argc, char **argv) {
     test_kernal_tape();
     test_card_gone();
     test_card_swapped();
+    test_reset_in_card_wait();
     test_flash_kernal();
     test_flash_turbo();
     pthread_mutex_lock(&hm);

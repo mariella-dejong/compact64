@@ -33,6 +33,8 @@ sv_tape_t *tape_hw(void);
 void tape_hw_set_standard(int standard);
 // From the main loop, every pass.
 void tape_hw_poll(void);
+// The C64 has left `running` (sv_tape_c64_stopped()).
+void tape_hw_c64_stopped(void);
 // The card is going away: for sd_hw_on_unmount(), with the card's lock held.
 void tape_hw_card_gone(void);
 // The flash-write rule of #243, for flash_begin(): true once the deck plays

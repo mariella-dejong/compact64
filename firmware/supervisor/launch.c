@@ -101,7 +101,7 @@ static void enter(launch_t *l, launch_state_t s, uint32_t now) {
 }
 
 void launch_c64_stopped(launch_t *l) {
-    if (l->state == LAUNCH_SERVE) {
+    if (l->state == LAUNCH_SERVE || l->state == LAUNCH_COMMIT || l->state == LAUNCH_TAPE) {
         l->gone = true;
     } else if (l->state == LAUNCH_RESET || l->state == LAUNCH_SENT) {
         l->seen_reset = true;
@@ -920,6 +920,9 @@ static void request(launch_t *l, const uint8_t *req, uint32_t now) {
                 break;
             }
             err = insert_tape(l, full);
+            if (l->gone) {
+                break;  // a reset meanwhile, as for a program below
+            }
             if (err) {
                 set_error(l, "%s", err);
                 answer_error(l, seq, l->error_text);
@@ -1052,6 +1055,13 @@ void launch_step(launch_t *l, uint32_t now) {
         break;
 
     case LAUNCH_COMMIT:
+        // The keys of a .tap are typed in two steps. A reset in between, seen
+        // or hidden in a wait for the card, clears the keyboard buffer, so
+        // their number must not follow.
+        if (l->tape_keys && (l->gone || !l->cfg.c64_running(l->cfg.ctx))) {
+            fail(l, now, "RESET BEFORE LOAD");
+            break;
+        }
         if (t < l->cfg.poll_ms || now - l->t_poll < l->cfg.poll_ms) {
             break;
         }
@@ -1094,8 +1104,9 @@ void launch_step(launch_t *l, uint32_t now) {
 
     case LAUNCH_TAPE: {
         // PLAY once the editor has taken LOAD and Return: then BASIC's
-        // LOAD waits for it ("PRESS PLAY ON TAPE").
-        if (!l->cfg.c64_running(l->cfg.ctx)) {
+        // LOAD waits for it ("PRESS PLAY ON TAPE"). After a reset NDX is 0
+        // too, also after one that was hidden in a wait for the card.
+        if (l->gone || !l->cfg.c64_running(l->cfg.ctx)) {
             fail(l, now, "RESET BEFORE LOAD");
             break;
         }

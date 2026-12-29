@@ -605,8 +605,17 @@ static c64tape_mark_t tmarks[32];
 static uint32_t twritten;
 static sv_tape_t tape;
 
+// The state machine while PLAY fills the ring from the card. (The start of
+// this small image is still in FatFs's buffer, so rd_read() is not called;
+// tape_test has a reset in a real read.)
+static void (*during_play)(void);
+
 static void p_start(void *ctx) {
     (void)ctx;
+    if (during_play) {
+        during_play();
+        during_play = NULL;
+    }
     twritten = 0;
 }
 static void p_stop(void *ctx) {
@@ -968,10 +977,14 @@ static void start_launcher(void) {
 }
 
 // A whole reset within one wait for the card: by the end the C64 runs
-// again, and its RAM still holds the launcher's magic.
+// again, and its RAM still holds the launcher's magic. The KERNAL has
+// cleared the keyboard buffer.
 static void short_reset(void) {
     c64_reset(NULL);
     launch_c64_stopped(&l);
+    sv_tape_c64_stopped(&tape);
+    m.ram[0xC6] = 0;
+    memset(&m.ram[0x0277], 0, 10);
     m.running = true;
     m.ready = true;
 }
@@ -1649,6 +1662,68 @@ static void test_tape(void) {
     (void)sv_tape_eject(&tape);
 }
 
+// A .tap run up to `state`, then a whole reset that launch_step() never
+// sees. The C64 that has started again gets no keys and no PLAY.
+static void tape_reset_in(launch_state_t state, bool copied) {
+    char what[40];
+    snprintf(what, sizeof(what), "%s%s", launch_state_name(state), copied ? ", keys copied" : "");
+    model_reset();
+    tape_service();
+    m.editor = false;
+    CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now), "%s: run", what);
+    CHECK(run_until_state(state, 10000), "%s: reached", what);
+    for (unsigned i = 0; copied && m.state != UL_STATE_COMMITTED && i < 1000; i++) {
+        run_ms(1);
+    }
+    CHECK(l.state == state && (!copied || m.state == UL_STATE_COMMITTED), "%s: still there", what);
+    const unsigned raws = m.raw_commits;
+    short_reset();
+    m.editor = true;
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !strcmp(l.error_text, "RESET BEFORE LOAD"), "%s: %s", what,
+          l.error_text);
+    run_ms(1000);
+    CHECK(m.raw_commits == raws && m.ram[0xC6] == 0 && m.line_len == 0, "%s: nothing typed", what);
+    CHECK(m.plays == 0 && !m.sense && deck.state == C64TAPE_STOPPED, "%s: no PLAY, the tape stays in", what);
+}
+
+static void test_tape_reset_in_card_wait(void) {
+    tape_reset_in(LAUNCH_COMMIT, false);
+    tape_reset_in(LAUNCH_COMMIT, true);
+    tape_reset_in(LAUNCH_TAPE, false);
+
+    // While PLAY reads the card.
+    model_reset();
+    tape_service();
+    CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now), "run");
+    CHECK(run_until_state(LAUNCH_TAPE, 10000), "keys typed");
+    during_play = short_reset;
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !strcmp(l.error_text, "RESET BEFORE PLAY"), "%s", l.error_text);
+    CHECK(!during_play && m.plays == 1, "the reset was in PLAY's read");
+    CHECK(m.plays_early == 0 && !m.sense && deck.state == C64TAPE_STOPPED, "PLAY never went down");
+
+    // While the launcher's RUN puts the tape in: no run, as for a program.
+    model_reset();
+    tape_service();
+    m.editor = false;
+    start_launcher();
+    CHECK(ask(1, 0) && ask(2, (uint16_t)find("GAMES")), "into GAMES");
+    const int tap = find("A\xA4TAPE.TAP");
+    CHECK(tap >= 0, "the .tap is listed");
+    const unsigned resets = m.resets, runs = l.runs;
+    during_mount = short_reset;
+    CHECK(!ask(4, (uint16_t)tap), "no answer");
+    during_mount = NULL;
+    CHECK(l.state == LAUNCH_IDLE && m.resets == resets + 1 && l.runs == runs, "no run, no second reset");
+    CHECK(m.plays == 0 && !m.sense, "no PLAY");
+
+    // And the next run works.
+    model_reset();
+    tape_service();
+    CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now), "run");
+    check_tape_run("after the resets", 0, false);
+    (void)sv_tape_eject(&tape);
+}
+
 // ---- Tests of the card: slow cards, and another card in the slot ---------------------
 
 static card_model_t slot;       // the card in the slot
@@ -1907,7 +1982,8 @@ int main(int argc, char **argv) {
         {"CRC", test_crc},           {"load client", test_client}, {"run flow", test_run},
         {"launcher service", test_launcher}, {"reset during card work", test_reset_in_card_wait},
         {"hotkey", test_hotkey},     {"USB keyboard hotkey", test_usb_hotkey}, {"both hotkeys", test_both_hotkeys},
-        {"card", test_card},         {"tape entries", test_tape}, {"PETSCII names", test_petscii},
+        {"card", test_card},         {"tape entries", test_tape},
+        {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;

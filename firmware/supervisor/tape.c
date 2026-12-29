@@ -164,7 +164,12 @@ const char *sv_tape_insert(sv_tape_t *t, const char *path) {
     return NULL;
 }
 
-const char *sv_tape_play(sv_tape_t *t) {
+static bool c64_stopped(void *ctx) {
+    return ((const sv_tape_t *)ctx)->c64_stopped;
+}
+
+// PLAY, unless the C64 was reset since c64_stopped was cleared.
+static const char *play(sv_tape_t *t) {
     t->error[0] = '\0';
     c64tape_deck_t *d = t->cfg.deck;
     if (d->state == C64TAPE_EMPTY) {
@@ -180,7 +185,7 @@ const char *sv_tape_play(sv_tape_t *t) {
     if (!c64sd_lock_wait(t->cfg.lock_ms)) {
         return set_error(t, "CARD BUSY");
     }
-    const c64tape_status_t s = c64tape_play(d);
+    const c64tape_status_t s = c64tape_play_unless(d, c64_stopped, t);
     const bool failed = s != C64TAPE_OK && s != C64TAPE_ERR_BUSY && check_card(t, t->img.fres);
     c64sd_unlock();
     if (failed) {
@@ -189,6 +194,9 @@ const char *sv_tape_play(sv_tape_t *t) {
     if (s == C64TAPE_ERR_BUSY) {
         return set_error(t, "PLAY IS ALREADY PRESSED");
     }
+    if (s == C64TAPE_ERR_CANCELLED) {
+        return set_error(t, "RESET BEFORE PLAY");
+    }
     if (s != C64TAPE_OK) {
         return set_error(t, "TAPE ERROR");
     }
@@ -196,6 +204,21 @@ const char *sv_tape_play(sv_tape_t *t) {
     t->last_state = C64TAPE_PLAYING;
     logf_(t, "tape play %s at counter=%03u", t->path, c64tape_position_counter(d));
     return NULL;
+}
+
+const char *sv_tape_play(sv_tape_t *t) {
+    t->c64_stopped = false;
+    return play(t);
+}
+
+const char *sv_tape_insert_play(sv_tape_t *t, const char *path) {
+    t->c64_stopped = false;
+    const char *err = sv_tape_insert(t, path);
+    return err ? err : play(t);
+}
+
+void sv_tape_c64_stopped(sv_tape_t *t) {
+    t->c64_stopped = true;
 }
 
 void sv_tape_stop(sv_tape_t *t) {

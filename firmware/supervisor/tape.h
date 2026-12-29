@@ -72,6 +72,7 @@ typedef struct {
     bool open;
     char path[SV_TAPE_PATH_MAX];
     char error[SV_TAPE_TEXT_LEN + 1];  // the last error, upper case ASCII, "" if none
+    bool c64_stopped;  // since PLAY was asked for
     // What the last poll saw, to log the changes
     c64tape_state_t last_state;
     bool last_motor;
@@ -89,6 +90,14 @@ const char *sv_tape_insert(sv_tape_t *t, const char *path);
 // Presses PLAY: CASS_SENSE low, and the deck plays while the C64 runs the
 // motor. NULL, or the text of the error.
 const char *sv_tape_play(sv_tape_t *t);
+// Both, for a C64 that already waits at PRESS PLAY ON TAPE.
+const char *sv_tape_insert_play(sv_tape_t *t, const char *path);
+// The C64 has left `running`. The state machine also runs while the card is
+// waited for (sd_service()), so a reset can begin and end within
+// sv_tape_play() or sv_tape_insert_play(). They then do not press PLAY any
+// more ("RESET BEFORE PLAY"). It only sets a flag; a tape that already
+// plays goes on.
+void sv_tape_c64_stopped(sv_tape_t *t);
 // Presses STOP: the tape stays where it is.
 void sv_tape_stop(sv_tape_t *t);
 // Stops and takes the tape out; waits for the card's lock at most lock_ms
