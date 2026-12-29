@@ -27,6 +27,7 @@
 #include "fatfs/ff.h"
 #include "kernal.h"
 #include "pio_sim.h"
+#include "settings.h"
 #include "tape.h"
 
 static bool verbose;
@@ -666,6 +667,139 @@ static void test_flash_turbo(void) {
            "the erase is allowed\n");
 }
 
+// ---- The settings store (settings.c, #111) with the rule before the erase and
+// before the page, as flash_begin() in hw.cpp has it ----
+
+static uint8_t nor[SV_FLASH_SLOTS][SV_FLASH_SLOT_SIZE];
+static unsigned erases, programs;
+static uint32_t gate_most_ms;  // the longest wait in the rule itself
+
+static bool gate(uint32_t worst_us) {
+    const uint32_t t0 = sim_now_ms(NULL);
+    const bool go = sv_tape_flash_wait(&t, worst_us, 1200, sim_now_ms, sim_idle, NULL);  // TAPE_HW_FLASH_WAIT_MS
+    const uint32_t w = sim_now_ms(NULL) - t0;
+    gate_most_ms = w > gate_most_ms ? w : gate_most_ms;
+    if (go) {
+        blackout(10000);  // core 1 answers as late as it may
+        blackout(worst_us);
+    }
+    return go;
+}
+
+static int nor_read(void *ctx, unsigned slot, uint32_t off, void *buf, size_t len) {
+    (void)ctx;
+    memcpy(buf, &nor[slot][off], len);
+    return 0;
+}
+
+static int nor_erase(void *ctx, unsigned slot) {
+    (void)ctx;
+    if (!gate(SV_TAPE_ERASE_US)) {
+        return -1;
+    }
+    memset(nor[slot], 0xFF, sizeof(nor[slot]));
+    erases++;
+    return 0;
+}
+
+static int nor_program(void *ctx, unsigned slot, uint32_t off, const void *data, size_t len) {
+    (void)ctx;
+    if (!gate(SV_TAPE_PROGRAM_US)) {
+        return -1;
+    }
+    memcpy(&nor[slot][off], data, len);
+    programs++;
+    return 0;
+}
+
+static const sv_flash_t nor_if = {NULL, nor_read, nor_erase, nor_program};
+
+// save_settings_pending(): once per pass of the main loop, without waiting.
+static bool save_pending(sv_store_t *st, const sv_settings_t *s, bool *pending) {
+    if (!*pending || !sv_tape_flash_ok(&t, SV_TAPE_ERASE_US)) {
+        return false;
+    }
+    *pending = false;
+    CHECK_EQ(sv_store_save(st, s), 0);
+    return true;
+}
+
+static void test_settings(void) {
+    memset(nor, 0xFF, sizeof(nor));
+    sv_store_t st, again;
+    (void)sv_store_load(&st, &nor_if);
+    sv_settings_t s = st.cur;
+
+    // A change every 0.6 s while a KERNAL tape plays, with slow passes of the
+    // main loop (5 ms).
+    service_reset();
+    dry = gate_most_ms = 0;
+    CHECK(sv_tape_insert(&t, "/Tapes/kernal.tap") == NULL && sv_tape_play(&t) == NULL);
+    unsigned saves = 0;
+    uint32_t t_change = 0, late_most = 0;
+    bool pending = false;
+    while (r.deck.state == C64TAPE_PLAYING && sim_now_ms(NULL) < 20000) {
+        if (!pending && sim_now_ms(NULL) - t_change >= 600) {
+            t_change = sim_now_ms(NULL);
+            s.drive_device = (uint8_t)(s.drive_device == 8 ? 9 : 8);
+            pending = true;
+        }
+        const uint32_t late = sim_now_ms(NULL) - t_change;
+        if (save_pending(&st, &s, &pending)) {
+            saves++;
+            late_most = late > late_most ? late : late_most;
+            CHECK(sv_store_load(&again, &nor_if) >= 0 && again.cur.drive_device == s.drive_device);
+        }
+        for (unsigned i = 0; i < 5; i++) {
+            sim_idle(NULL);
+        }
+        sv_tape_poll(&t);
+    }
+    pass();
+    kdec_t k;
+    decode(&k);
+    CHECK(header_ok(&k));
+    CHECK_EQ(dry, 0);
+    CHECK_EQ(r.deck.underruns, 0);
+    CHECK(saves >= 4 && erases == saves && programs == saves);
+    CHECK_EQ(t.flash_refused, 0);
+    CHECK(gate_most_ms <= 20);  // the main loop is not held up
+    printf("settings.c while a KERNAL tape played: %u saves, each at most %lu ms after the change, the rule itself "
+           "waited %lu ms at most: header read, no gap\n",
+           saves, (unsigned long)late_most, (unsigned long)gate_most_ms);
+
+    // A turbo tape: a save that is forced is refused before the erase and the
+    // stored copy stays; a pending one is done when the tape has ended.
+    service_reset();
+    dry = 0;
+    CHECK(sv_tape_insert(&t, "/Tapes/turbo.tap") == NULL && sv_tape_play(&t) == NULL);
+    for (unsigned i = 0; i < 100; i++) {
+        pass();
+    }
+    const sv_settings_t old = st.cur;
+    const unsigned e0 = erases;
+    s.standard = !s.standard;
+    CHECK(sv_store_save(&st, &s) < 0 && erases == e0);
+    CHECK(sv_store_load(&again, &nor_if) >= 0 && !memcmp(&again.cur, &old, sizeof(old)));
+    CHECK_EQ(t.flash_refused, 1);
+    pending = true;
+    while (r.deck.state == C64TAPE_PLAYING && sim_now_ms(NULL) < 10000) {
+        if (save_pending(&st, &s, &pending)) {
+            // Only once the rest of the tape is with the DMA.
+            CHECK(r.deck.source_done);
+        }
+        pass();
+    }
+    pass();
+    (void)save_pending(&st, &s, &pending);
+    CHECK(!pending && erases == e0 + 1);
+    CHECK(sv_store_load(&again, &nor_if) >= 0 && again.cur.standard == s.standard);
+    CHECK_EQ(dry, 0);
+    CHECK_EQ(r.deck.underruns, 0);
+    CHECK_EQ(r.sim.nfalls, 8000);
+    printf("settings.c while a turbo tape played: refused before the erase, saved at the end of the tape, no gap\n");
+}
+
 int main(int argc, char **argv) {
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     make_card();
@@ -678,6 +812,7 @@ int main(int argc, char **argv) {
     test_reset_in_card_wait();
     test_flash_kernal();
     test_flash_turbo();
+    test_settings();
     pthread_mutex_lock(&hm);
     quit_holder = true;
     pthread_cond_broadcast(&hc);

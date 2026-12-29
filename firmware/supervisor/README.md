@@ -335,7 +335,10 @@ is built to lose power at any moment.
   within 1 s of a rail drop (`sv_flash_write_allowed()`). If a write is not
   allowed, the change applies at once and is written later, from the main
   loop, as soon as the same rules allow it (the log says `settings saved`);
-  the answer is then `ok later=state-or-power`. A flash error answers `ok
+  the answer is then `ok later=state-or-power`. While a tape plays in the
+  virtual Datasette, the write also waits for a moment that does not
+  disturb it, and the answer is `ok later=tape` (see [Virtual
+  Datasette](#virtual-datasette-100)). A flash error answers `ok
   not-saved=flash-error`.
 - **What a write stops:** while the flash erases or programs, nothing may
   run from it.
@@ -352,9 +355,12 @@ is built to lose power at any moment.
     timeout, and ATN is still answered within 1 ms. A bus reset during the
     write is done after it. If core 1 does not answer within 10 ms, nothing
     is written.
-  - The Datasette (#100) and USB mass storage (#96) are not linked in yet.
-    Their interrupts stop during a write too, so once they are, a write
-    must also wait until they are idle (a TODO in `save_settings()`).
+  - The Datasette's interrupt stops too. Its DMA plays on, and
+    `flash_begin()` waits until it has enough of the tape for the erase or
+    the page (#100).
+  - USB mass storage (#96) is not linked in yet. Its interrupts stop during
+    a write too, so once it is, a write must also wait until it is idle (a
+    TODO in `save_settings()`).
 - **Later writers:**
   - the SD card (#96): write to a temporary file and rename it;
   - firmware updates (#53) and U301's configuration (#86): keep the old
@@ -658,13 +664,16 @@ keeps the interrupts of core 0 off for up to 400 ms, and with them the
 DMA interrupt that hands the ring to the DMA. `tape_hw_flash_wait()` is
 the rule: it polls the deck until it plays on by itself for the write's
 worst case (`SV_TAPE_ERASE_US`, 400 ms, or `SV_TAPE_PROGRAM_US`, 3 ms,
-plus 5 ms), feeding the watchdog, and gives up after 1.2 s. A KERNAL tape
-gives such a window right after each handover of the ring; a turbo tape
-never does for an erase, so a settings save then waits until the tape is
-stopped. #243's settings code is not on this branch: once both are in,
-its `flash_begin()` calls `tape_hw_flash_wait()` with the operation's
-worst case and refuses the write when it returns false (the save then
-answers `ok not-saved=...`).
+plus 15 ms), feeding the watchdog, and gives up after 1.2 s.
+`flash_begin()` (`hw.cpp`) calls it before the erase and before each page,
+and does not write when it returns false.
+
+The main loop does not wait for this. A settings save asks
+`tape_hw_flash_ok()` first, and if the tape is in the way it is done later
+(`ok later=tape`), at the first pass of the main loop that finds enough
+time. A KERNAL tape gives such a moment right after each handover of the
+ring; a turbo tape never does for an erase, so the save then happens when
+the tape is stopped or has ended.
 
 ## USB serial commands
 

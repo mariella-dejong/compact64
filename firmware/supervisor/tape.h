@@ -23,7 +23,7 @@
 // itself; sv_tape_flash_wait() polls the deck until it does or a time runs
 // out. With the default ring a KERNAL tape gives a window right after each
 // handover; a turbo tape never does, so a save then waits until the tape
-// is stopped.
+// is stopped (save_settings_pending() in supervisor.ino).
 
 #ifndef SV_TAPE_H
 #define SV_TAPE_H
@@ -43,9 +43,9 @@ extern "C" {
 // maximum values): a 4 KB sector erase, and one 256-byte page.
 #define SV_TAPE_ERASE_US 400000u
 #define SV_TAPE_PROGRAM_US 3000u
-// Added to a worst case: the time from the check to the write, and the
-// write's own set-up (flash_begin() in #243).
-#define SV_TAPE_FLASH_MARGIN_US 5000u
+// Added to a worst case: the time from the check to the write, in which
+// flash_begin() (hw.cpp) waits up to 10 ms for core 1.
+#define SV_TAPE_FLASH_MARGIN_US 15000u
 
 #define SV_TAPE_PATH_MAX 256u
 #define SV_TAPE_TEXT_LEN 32u

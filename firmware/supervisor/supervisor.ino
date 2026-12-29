@@ -504,21 +504,26 @@ static void print_status() {
 }
 
 // Stores the settings (#111). Writes only when the state machine allows it
-// (no rail failing). The virtual drive goes on during the write; a bus
-// transfer at that moment pauses for up to the erase time (README, Power
-// loss). TODO(#100, #96): once the Datasette and USB mass storage are
-// linked in, also wait until they are idle, as their interrupts stop
-// during the write.
-// A change that could not be written in the state or power of the moment
-// (the repeat mode of #256 never reaches `running`, `held` or `fault` with
-// a short on time) is written later, from loop(), once the same rules allow
-// it.
+// (no rail failing) and the Datasette plays on by itself meanwhile (#100).
+// The virtual drive goes on during the write; a bus transfer at that moment
+// pauses for up to the erase time (README, Power loss). TODO(#96): once USB
+// mass storage is linked in, also wait until it is idle, as its interrupts
+// stop during the write.
+// A change that could not be written in the state, power or tape of the
+// moment (the repeat mode of #256 never reaches `running`, `held` or `fault`
+// with a short on time; a turbo tape never leaves enough time) is written
+// later, from loop(), once the same rules allow it.
 static bool settings_pending = false;
 
 static void save_settings() {
     if (!sv_flash_write_allowed(&sv)) {
         settings_pending = true;
         hw_printf("ok later=state-or-power\n");
+        return;
+    }
+    if (!tape_hw_flash_ok(SV_TAPE_ERASE_US)) {
+        settings_pending = true;
+        hw_printf("ok later=tape\n");
         return;
     }
     settings_pending = false;
@@ -530,7 +535,7 @@ static void save_settings() {
 }
 
 static void save_settings_pending() {
-    if (settings_pending && sv_flash_write_allowed(&sv)) {
+    if (settings_pending && sv_flash_write_allowed(&sv) && tape_hw_flash_ok(SV_TAPE_ERASE_US)) {
         settings_pending = false;
         sv_hw_log(hw_settings_save(&settings) < 0 ? "settings not saved: flash error" : "settings saved");
     }

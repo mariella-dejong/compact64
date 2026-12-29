@@ -29,6 +29,7 @@
 #include "pins.h"
 #include "settings.h"
 #include "sv_hw.h"
+#include "tape_hw.h"
 #include "u301.h"
 
 // u301.bin as a C array, made by firmware/build.sh (u301_image.py) in the
@@ -249,8 +250,13 @@ bool hw_core1_faulted(void) {
 // virtual drive) goes on from RAM and keeps answering the bus
 // (drive_flash_hold); after a fault on core 1 it is held in reset instead.
 // Then interrupts off on this core, which also stops the rail watch: a
-// sector erase takes about 45 ms, at most 400 ms. False: no write.
-static bool flash_begin(void) {
+// sector erase takes about 45 ms, at most 400 ms. The Datasette's DMA
+// interrupt stops too, so this first waits until the tape plays on by itself
+// for worst_us (tape_hw.h, #100). False: no write.
+static bool flash_begin(uint32_t worst_us) {
+    if (!tape_hw_flash_wait(worst_us)) {
+        return false;
+    }
     if (watch_sv && !sv_flash_write_allowed(watch_sv)) {
         return false;  // a rail dropped since the save began
     }
@@ -280,7 +286,7 @@ static void flash_end(void) {
 }
 
 static int f_erase(void *, unsigned slot) {
-    if (!flash_begin()) {
+    if (!flash_begin(SV_TAPE_ERASE_US)) {
         return -1;
     }
     flash_range_erase(slot_offset(slot), SV_FLASH_SLOT_SIZE);
@@ -295,7 +301,7 @@ static int f_program(void *, unsigned slot, uint32_t off, const void *data, size
     if (len != SV_FLASH_PAGE || off % SV_FLASH_PAGE) {
         return -1;
     }
-    if (!flash_begin()) {
+    if (!flash_begin(SV_TAPE_PROGRAM_US)) {
         return -1;
     }
     flash_range_program(slot_offset(slot) + off, (const uint8_t *)data, len);

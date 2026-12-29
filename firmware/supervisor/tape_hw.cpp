@@ -89,6 +89,10 @@ static void idle(void *) {
     hw_watchdog_feed();
 }
 
+bool tape_hw_flash_ok(uint32_t worst_us) {
+    return !ok || sv_tape_flash_ok(&tape, worst_us);
+}
+
 bool tape_hw_flash_wait(uint32_t worst_us) {
     return !ok || sv_tape_flash_wait(&tape, worst_us, TAPE_HW_FLASH_WAIT_MS, now_ms, idle, nullptr);
 }

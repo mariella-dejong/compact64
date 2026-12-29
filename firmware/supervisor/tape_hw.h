@@ -37,10 +37,13 @@ void tape_hw_poll(void);
 void tape_hw_c64_stopped(void);
 // The card is going away: for sd_hw_on_unmount(), with the card's lock held.
 void tape_hw_card_gone(void);
-// The flash-write rule of #243, for flash_begin(): true once the deck plays
+// The flash-write rule of #243. tape_hw_flash_ok() does not wait: a settings
+// save that has to wait for the tape is done later, from the main loop.
+// tape_hw_flash_wait() is for flash_begin() (hw.cpp): true once the deck plays
 // on by itself for worst_us (SV_TAPE_ERASE_US or SV_TAPE_PROGRAM_US),
 // waiting at most TAPE_HW_FLASH_WAIT_MS and feeding the watchdog; false:
 // do not write now (a turbo tape is playing). True without a deck.
+bool tape_hw_flash_ok(uint32_t worst_us);
 bool tape_hw_flash_wait(uint32_t worst_us);
 
 #ifdef __cplusplus
