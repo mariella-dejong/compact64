@@ -233,10 +233,13 @@ U1401_KERNAL=~/roms/bringup.bin FREQ=300 firmware/build.sh u1401-board
 ```
 
 **Drive strength without USB.** The board build starts D0 to D7 and
-`COLORD0` to `COLORD3` at 12 mA with fast edges (`U1401_DRIVE_MA`,
-`U1401_DRIVE_FAST`; the bench build keeps 2 mA and slow edges). On the board
-there is no USB, so the strength can be changed over SWD in `u1401_board`, a
-structure at a fixed symbol (see the next section):
+`COLORD0` to `COLORD3` at 4 mA with slow edges (`U1401_DRIVE_MA`,
+`U1401_DRIVE_FAST`; the bench build uses 2 mA and slow edges). On the bench,
+12 mA with fast edges had read errors, and by calculation 4 mA is fast enough
+up to about 100 pF on the data bus (#323). If the board's bus is slower than
+that, 8 mA is the next step. On the board there is no USB, so the strength
+can be changed over SWD in `u1401_board`, a structure at a fixed symbol (see
+the next section):
 
 | Offset | Field | |
 | ------ | ----- | - |
