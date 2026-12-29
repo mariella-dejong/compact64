@@ -288,6 +288,19 @@ Check them before using software or hardware that depends on them.
   cartridge modes set by `~GAME` and `~EXROM` (including Ultimax), the I/O
   map and DMA through `~DMA`, provided the logic matches the PLA (#93).
 
+### The VIC-II can see a write one cycle late
+
+- **Original C64:** if the 6510 writes a byte and the VIC-II reads the same
+  address in the next half cycle, the VIC-II gets the new value.
+- **Compact 64:** U1401 looks up the VIC-II's byte when A0 to A11 change. In
+  this case they do not, so the VIC-II gets the value from before the write.
+  Its next read is right, and so is the RAM (#313). This was seen in the
+  simulation (`tools/system`) and has not been measured on a board.
+- **Affected:** in practice only programs that open the top and bottom
+  border and change the pattern there (`$3FFF`, or the last byte of another
+  VIC-II bank): 8 pixels can show the old pattern after a write.
+- **Planned:** a fix in U1401's firmware. The board does not need to change.
+
 ## Bus timing
 
 [`bus-timing.md`](bus-timing.md) is the timing budget of the whole bus with
