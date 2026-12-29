@@ -58,6 +58,12 @@ uint32_t hw_usb_dropped(void);
 // start-up does and prints the result; the details are event lines.
 void hw_ask_controllers(uint8_t run);
 
+// For other users of the link on I2C0 (launch_hw.cpp). After a failed
+// transfer with the SDK's result n: frees the bus if it is stuck, and counts
+// and logs that (link_bus.h). After a good read: the address answers again.
+void hw_link_failed(uint8_t addr, int n);
+void hw_link_good(uint8_t addr);
+
 // Asks U1401 to clear its RAM (#88), waits at most timeout_ms and prints the
 // result. Only while the C64 does not run.
 void hw_clear_ram_now(uint32_t timeout_ms);

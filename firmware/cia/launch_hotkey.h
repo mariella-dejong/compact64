@@ -5,7 +5,7 @@
 // (U1501) watches the keyboard's reports for it and sets bit 0 of the
 // link's EVENTS register (c64link.h), which the supervisor polls and
 // clears; the supervisor then starts the launcher, as it does when the
-// reset button is held for 2 s.
+// reset button is released after 2 to 5 s.
 //
 // Why Alt + F12: neither key gives a C64 key in the key mapping of #12
 // (Compact64Keys, positional and symbolic, with and without Shift: see
