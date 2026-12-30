@@ -43,6 +43,7 @@
 #include "hardware/timer.h"
 #endif
 // The firmware version in the link's VERSION and MINOR registers.
+#include <c64fwtag.h>
 #include <c64versions.h>
 #include "clear.h"
 #include "store.h"
@@ -60,6 +61,9 @@
 #endif
 
 C64BUS_CORE_VOLTAGE()
+
+// Which controller this image is for (#343).
+C64FWTAG("u1401", U1401_VERSION_MAJOR, U1401_VERSION_MINOR);
 
 // A fault of either core: the heartbeat LED steady on (#132). The gate
 // stops with core 0; the bus loop on core 1 goes on, until the supervisor

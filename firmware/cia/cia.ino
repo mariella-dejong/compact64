@@ -48,6 +48,7 @@
 #endif
 #endif
 // The firmware version in the link's VERSION and MINOR registers (#229).
+#include <c64fwtag.h>
 #include <c64versions.h>
 #include "usb_host.h"
 
@@ -64,6 +65,13 @@
 #endif
 
 C64BUS_CORE_VOLTAGE()
+
+// Which controller this image is for (#343).
+#if CIA_UNIT == 2
+C64FWTAG("cia2", CIA_VERSION_MAJOR, CIA_VERSION_MINOR);
+#else
+C64FWTAG("cia1", CIA_VERSION_MAJOR, CIA_VERSION_MINOR);
+#endif
 
 // A fault of either core: the heartbeat LED steady on (#132). Core 0 alone
 // leaves the registers working, but the port pins stand still.

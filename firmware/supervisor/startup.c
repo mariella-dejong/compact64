@@ -226,6 +226,7 @@ void sv_watch_tick(sv_t *sv) {
 static void fault(sv_t *sv, sv_error_t error, uint32_t now) {
     shut_down(sv);
     sv->service = false;
+    sv->program = 0;
     sv->error = error;
     logf_("fault code=%d in=%s t_ms=%lu", (int)error, sv_state_name(sv->state), (unsigned long)now);
     if (sv->cfg.repeat_on_ms) {
@@ -265,12 +266,14 @@ void sv_request_reset(sv_t *sv) {
 
 void sv_request_restart(sv_t *sv) {
     sv->service_request = false;
+    sv->program_request = 0;
     sv->restart_request = true;
 }
 
 void sv_request_off(sv_t *sv) {
     sv->restart_request = false;
     sv->service_request = false;
+    sv->program_request = 0;
     sv->off_request = true;
 }
 
@@ -284,6 +287,13 @@ bool sv_start_waiting(const sv_t *sv) {
 
 void sv_request_service(sv_t *sv) {
     sv->service_request = true;
+    sv->program_request = 0;
+    sv->restart_request = true;
+}
+
+void sv_request_program(sv_t *sv, uint8_t run) {
+    sv->service_request = true;
+    sv->program_request = run;
     sv->restart_request = true;
 }
 
@@ -478,7 +488,7 @@ static void step_clear(sv_t *sv, uint32_t now) {
 
 static void step_state(sv_t *sv, uint32_t now) {
     const sv_config_t *c = &sv->cfg;
-    const uint8_t run = sv->service ? SV_RUN_U1401 : c->run_mask;  // the controllers of this start-up
+    const uint8_t run = sv->program ? sv->program : sv->service ? SV_RUN_U1401 : c->run_mask;  // the controllers of this start-up
     const uint32_t t = now - sv->t_state;
     sv_result_t r;
     unsigned which = 0;
@@ -595,7 +605,7 @@ static void step_state(sv_t *sv, uint32_t now) {
             logf_("RUN only for%s%s%s", run & SV_RUN_U1401 ? " u1401" : "",
                   run & SV_RUN_CIA1 ? " cia1" : "", run & SV_RUN_CIA2 ? " cia2" : "");
         }
-        enter(sv, SV_CONTROLLERS, now);
+        enter(sv, sv->program ? SV_HELD : SV_CONTROLLERS, now);
         break;
     }
 
@@ -805,6 +815,7 @@ void sv_step(sv_t *sv) {
         sv->off_request = false;
         sv->restart_pending = false;
         sv->service = false;
+        sv->program = 0;
         sv->run_valid = false;
         sv->cfg.repeat_on_ms = 0;  // it would switch on again
         if (sv->state != SV_OFF) {
@@ -820,8 +831,10 @@ void sv_step(sv_t *sv) {
         sv->dip_restarts = 0;
         sv->service = sv->service_request;
         sv->service_request = false;
+        sv->program = sv->program_request;
+        sv->program_request = 0;
         shut_down(sv);
-        logf_("restart%s", sv->service ? " for service" : "");
+        logf_("restart%s", sv->program ? " to write firmware" : sv->service ? " for service" : "");
         enter(sv, SV_BOOT, now);
     }
     // #48, #111: once the rails are up, a rail that drops switches

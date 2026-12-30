@@ -3,12 +3,14 @@
 //
 // Pins of the supervisor U1301 (RP2354B) used by this firmware, from the pin
 // table in hardware/main-board/README.md (Supervisor microcontroller, Pins).
-// The SD card (GPIO33 to GPIO39), VBUS_DET (GPIO13) and the SWD lines are
-// left in their reset state. U301's SPI lines (GPIO44 to GPIO47, #86) belong
-// to Compact64Ice40 (ICE40_CONFIG_U301). The cassette lines (GPIO24 to
-// GPIO27) belong to the virtual Datasette (Compact64Tape, tape_hw.cpp),
-// which checks its own pin numbers against these. The serial bus inputs
-// (GPIO8 to GPIO10) are only set up by the virtual drive (drive.cpp, #99).
+// VBUS_DET (GPIO13) is left in its reset state, and so are the SWD lines,
+// except while a controller's firmware is written (swd_hw.cpp, #343). The SD
+// card has GPIO33 to GPIO39 (sd_hw.cpp). U301's SPI lines (GPIO44 to GPIO47,
+// #86) belong to Compact64Ice40 (ICE40_CONFIG_U301). The cassette lines
+// (GPIO24 to GPIO27) belong to the virtual Datasette (Compact64Tape,
+// tape_hw.cpp), which checks its own pin numbers against these. The serial
+// bus inputs (GPIO8 to GPIO10) are only set up by the virtual drive
+// (drive.cpp, #99).
 
 #ifndef SV_PINS_H
 #define SV_PINS_H
@@ -30,6 +32,8 @@
 #define SV_PIN_RESET_REQ 15u   // case reset button, high while pressed; no pulls
 #define SV_PIN_RUN_CIA1 16u    // RUN of U1501
 #define SV_PIN_RUN_U1401 17u   // RUN of U1401
+#define SV_PIN_SWCLK_U1401 18u // SWD of U1401 through R1405 and R1406
+#define SV_PIN_SWDIO_U1401 19u
 #define SV_PIN_PLA_RESET 20u   // CRESET_B of U301: low holds it in reset
 #define SV_PIN_LED_RDY 21u     // white
 #define SV_PIN_LED_ERR 22u     // amber
@@ -38,8 +42,12 @@
 #define SV_PIN_CASS_SENSE 25u  // CASS_SENSE through R1339: open drain, low = PLAY pressed
 #define SV_PIN_CASS_MOTOR 26u  // CASS_MOTOR (6510 P5) through R1340; never driven, low = motor on
 #define SV_PIN_CASS_WRT 27u    // CASS_WRT (6510 P3) through R1341; never driven (recording: not yet)
+#define SV_PIN_SWCLK_CIA2 28u  // SWD of U1601 through R1605 and R1606
+#define SV_PIN_SWDIO_CIA2 29u
 #define SV_PIN_RUN_CIA2 30u    // RUN of U1601
 #define SV_PIN_PLA_CDONE 31u   // CDONE of U301, R306 pull-up
 #define SV_PIN_HEARTBEAT 32u   // D1301, bring-up boards only
+#define SV_PIN_SWCLK_CIA1 42u  // SWD of U1501 through R1505 and R1506
+#define SV_PIN_SWDIO_CIA1 43u
 
 #endif

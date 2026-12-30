@@ -22,7 +22,7 @@ contains the Pico SDK.
 | `libraries/Compact64Ice40/` | Loads an iCE40's configuration over slave SPI: the supervisor's loader for U301 (#86), see [Loading U301](#loading-u301) |
 | `bench/ice40-loader/` | Bench sketch that loads `u301.bin` into the iCE40 test board (#225) with that library, see [bench/README.md](bench/README.md#ice40-loader) |
 | `bench/swd-loader/` | Bench sketch that writes another RP2350 board's flash over SWD (#343), see [bench/README.md](bench/README.md#swd-loader) |
-| `libraries/Compact64Swd/` | An SWD host in plain C: memory, cores and flash of another RP2350, for writing the controllers' firmware from the supervisor (#343). Used by `bench/swd-loader/` only so far; host tests in `tools/swd/test` |
+| `libraries/Compact64Swd/` | An SWD host in plain C: memory, cores and flash of another RP2350, for writing the controllers' firmware from the supervisor (#343). Used by the supervisor's `firmware write` and by `bench/swd-loader/`; host tests in `tools/swd/test` |
 | `swd-flash/` | The program that `Compact64Swd` puts into the other chip's RAM to write its flash with the boot ROM's functions; `build.py` makes a C array of it with the Arm compiler of Arduino-Pico |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `libraries/Compact64RomStore/` | Keeps U1401's ROM images in the EEPROM U1403 (#52), see [ROM images in the EEPROM](#rom-images-in-the-eeprom); host tests in `tools/romstore/test` |

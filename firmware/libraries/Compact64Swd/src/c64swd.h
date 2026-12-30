@@ -33,6 +33,7 @@ typedef struct {
     uint32_t (*read)(void *ctx, unsigned n);              // SWDIO sampled before each rising edge
     void (*drive)(void *ctx, bool on);                    // SWDIO as an output or an input, without a clock
     uint32_t (*millis)(void *ctx);                        // may also feed a watchdog: called in every wait
+    void (*release)(void *ctx);                           // both pins as inputs again; may be NULL
 } c64swd_pins_t;
 
 typedef enum {

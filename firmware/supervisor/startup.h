@@ -212,6 +212,8 @@ typedef struct {
     bool keep_off;          // see sv_keep_off()
     bool service_request;   // the restart asked for is a service start
     bool service;           // this start-up is one: see sv_request_service()
+    uint8_t program_request; // ... to write this controller's firmware: SV_RUN_..., or 0
+    uint8_t program;        // see sv_request_program()
     uint8_t clear;          // RAM clearing: 0 not started, 1 busy, 2 done or given up
     uint32_t t_clear;
     sv_boot_reason_t boot_reason;
@@ -263,6 +265,10 @@ void sv_request_restart(sv_t *sv);
 // checked, the clocks stay off, and it ends in SV_HELD, with ~RESET low. One
 // time only: a fault or the next restart ends it.
 void sv_request_service(sv_t *sv);
+// A service start to write the firmware of one controller over SWD (#343,
+// firmware_write.h): only the RUN line `run` (one of SV_RUN_...) goes high,
+// and nothing is asked of that controller, as its flash may be empty.
+void sv_request_program(sv_t *sv, uint8_t run);
 
 // Switch everything off and stay in SV_OFF until the reset button or
 // sv_request_restart(). For the SD card as a USB drive (#96).

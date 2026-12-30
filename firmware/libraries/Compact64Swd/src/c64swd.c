@@ -239,6 +239,9 @@ c64swd_error_t c64swd_connect(c64swd_t *d) {
 void c64swd_release(c64swd_t *d) {
     out(d, 0, 8);
     drive(d, false);
+    if (d->pins.release) {
+        d->pins.release(d->pins.ctx);
+    }
 }
 
 static uint32_t core_ap(unsigned core) { return core ? AP_CORE1 : AP_CORE0; }
