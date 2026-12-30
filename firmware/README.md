@@ -732,6 +732,8 @@ and publishes nothing.
    `System.PullRequest.IsFork` is true. A maintainer builds a fork's change
    after review by pushing it to a branch of this repository.
 
+A push to a pull request cancels the build of the commit that it replaces.
+
 ## Licence
 
 Apache-2.0, see [LICENSE.md](../LICENSE.md).
