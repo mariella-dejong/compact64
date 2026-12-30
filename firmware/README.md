@@ -20,7 +20,8 @@ contains the Pico SDK.
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `libraries/Compact64Ice40/` | Loads an iCE40's configuration over slave SPI: the supervisor's loader for U301 (#86), see [Loading U301](#loading-u301) |
 | `bench/ice40-loader/` | Bench sketch that loads `u301.bin` into the iCE40 test board (#225) with that library, see [bench/README.md](bench/README.md#ice40-loader) |
-| `libraries/Compact64Swd/` | An SWD host in plain C: memory and cores of another RP2350, for writing the controllers' firmware from the supervisor (#343). Not used yet; host test in `tools/swd/test` |
+| `libraries/Compact64Swd/` | An SWD host in plain C: memory, cores and flash of another RP2350, for writing the controllers' firmware from the supervisor (#343). Not used yet; host tests in `tools/swd/test` |
+| `swd-flash/` | The program that `Compact64Swd` puts into the other chip's RAM to write its flash with the boot ROM's functions; `build.py` makes a C array of it with the Arm compiler of Arduino-Pico |
 | `libraries/Compact64Sd/` | The supervisor's SD card (#96): card detect, SPI mode, FatFs, `.prg`, `.d64`, `.t64` and `.tap`, the folder and image model and the settings file, see [SD card](#sd-card); host tests in [`tools/sd`](../tools/sd/README.md) |
 | `libraries/Compact64RomStore/` | Keeps U1401's ROM images in the EEPROM U1403 (#52), see [ROM images in the EEPROM](#rom-images-in-the-eeprom); host tests in `tools/romstore/test` |
 | `libraries/Compact64Keys/` | USB keyboard to C64 keyboard matrix for CIA 1 (#12): the key mapping, Shift Lock and RESTORE, documented in its [README](libraries/Compact64Keys/README.md); host tests in `tools/keys/test` |
