@@ -92,7 +92,8 @@ state machine does so. All other scenarios run as if the loader were there.
   checks its own bytes. Once with the CIA model, once with the CIA firmware.
 - `link_firmware`: the supervisor's place on the I2C bus asks all three
   controllers who they are, and writes and reads a register, while the 6510 and
-  the VIC-II use their buses.
+  the VIC-II use their buses. `link_ntsc` does the same on an NTSC machine.
+  Both check that the CIA controllers were told the video standard.
 - `fault_*`: one wiring fault each, such as crossed bank lines, a select with
   the wrong polarity or a missing CIA. The table in `main.cpp` names what has to
   notice each of them: tests of the ROM, the scoreboard, or both. The scenario

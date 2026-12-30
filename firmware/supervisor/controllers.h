@@ -4,7 +4,7 @@
 // The supervisor's questions to the controllers U1401, U1501 and U1601 over
 // the I2C link (#229, c64link.h): are they ready (#48), is their
 // firmware up to date (#53), does U1401 have its ROM images
-// (#52), and please clear the RAM (#88). Plain C without hardware access, so that the
+// (#52), here are your settings (#293), and please clear the RAM (#88). Plain C without hardware access, so that the
 // host tests can run it (tools/supervisor/test/controllers_test.c); hw.cpp
 // gives the transfers.
 
@@ -45,6 +45,7 @@ typedef struct {
     uint8_t run;  // its SV_RUN_... bit
     uint8_t addr, unit;
     uint8_t major, minor;  // expected (c64versions.h)
+    uint8_t settings;      // the LINK_SETTINGS_... bits it takes
 } ct_unit_t;
 
 extern const ct_unit_t ct_units[];
@@ -67,6 +68,12 @@ sv_result_t ct_ready(const ct_link_t *l, uint8_t run, uint32_t now_ms, unsigned 
 // Compares the firmware of the controllers in `run` with ct_units and logs
 // every version. SV_FAIL with *which the first that does not match.
 sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which);
+
+// Writes SETTINGS to the controllers in `run` that have any, and reads it back:
+// LINK_SETTINGS_NTSC for the CIA controllers' TOD clocks, 60 Hz instead of
+// 50 (#293). Logs what was set, or a controller that did not take it, which is
+// SV_FAIL.
+sv_result_t ct_settings(const ct_link_t *l, uint8_t run, bool ntsc);
 
 // Asks U1401 for its ROM images (#52). SV_PASS if all three are there and
 // valid (a stub counts only with `stubs`); SV_FAIL with *which 1 BASIC, 2

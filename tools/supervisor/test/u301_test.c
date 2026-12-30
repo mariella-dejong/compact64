@@ -214,6 +214,10 @@ sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) {
     *which = 0;
     return SV_SKIP;
 }
+void sv_hw_controller_settings(uint8_t run, int standard) {
+    (void)run;
+    (void)standard;
+}
 // The hooks of #111 (cold reset, activity, boot reason); not used here.
 sv_result_t sv_hw_clear_ram(bool start, uint32_t left_ms) {
     (void)left_ms;

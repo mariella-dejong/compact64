@@ -31,7 +31,9 @@ static int failures, checks;
 
 static struct {
     bool present;
-    uint8_t regs[8];
+    uint8_t regs[LINK_REG_SETTINGS + 1];
+    unsigned deaf;   // so many of the next writes to SETTINGS are dropped
+    unsigned writes; // to SETTINGS
     uint8_t roms[LINK_ROMS_LEN];
     unsigned lose;   // so many of the next transfers fail
     unsigned reads;  // transfers addressed to it
@@ -76,7 +78,7 @@ static int read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
         }
         return 0;
     }
-    CHECK(reg + len <= LINK_REG_ERROR, "reads up to register 0x%02x: ERROR is cleared by a read",
+    CHECK(reg > LINK_REG_ERROR || reg + len <= LINK_REG_ERROR, "reads up to register 0x%02x: ERROR is cleared by a read",
           (unsigned)(reg + len - 1));
     memcpy(buf, &target[i].regs[reg], len);
     return 0;
@@ -87,7 +89,30 @@ static void log_line(const char *line) {
     strcat(log_text, "\n");
 }
 
+static int write_settings(uint8_t addr, const uint8_t *buf, size_t len) {
+    const unsigned i = addr - LINK_ADDR_U1401;
+    CHECK((i == 1 || i == 2) && len == 1 && !(buf[0] & ~LINK_SETTINGS_NTSC), "SETTINGS of 0x%02x: %u bytes, 0x%02x", addr,
+          (unsigned)len, buf[0]);
+    target[i].writes++;
+    if (!target[i].present) {
+        return -1;
+    }
+    if (target[i].lose) {
+        target[i].lose--;
+        return -1;
+    }
+    if (target[i].deaf) {
+        target[i].deaf--;
+        return 0;
+    }
+    target[i].regs[LINK_REG_SETTINGS] = buf[0];
+    return 0;
+}
+
 static int write_reg(uint8_t addr, uint8_t reg, const uint8_t *buf, size_t len) {
+    if (reg == LINK_REG_SETTINGS) {
+        return write_settings(addr, buf, len);
+    }
     CHECK(addr == LINK_ADDR_U1401 && reg == LINK_REG_CLEAR, "write to 0x%02x register 0x%02x", addr, reg);
     CHECK(len == LINK_CLEAR_LEN && buf[0] == LINK_CLEAR_REQUEST && (uint8_t)(buf[0] + buf[1] + buf[2]) == 0,
           "bad request, %u bytes", (unsigned)len);
@@ -576,6 +601,46 @@ static void test_link_bus(void) {
     CHECK(link_bus_failed(&b, LINK_ADDR_U1501, true, true) == LINK_BUS_RECOVER_LOG, "after a good answer it is");
 }
 
+// The video standard for the CIA controllers' TOD clocks (#293).
+static void test_settings(void) {
+    all_good();
+    CHECK(ct_settings(&link, SV_RUN_ALL, true) == SV_PASS, "NTSC: %s", log_text);
+    CHECK(target[1].regs[LINK_REG_SETTINGS] == LINK_SETTINGS_NTSC && target[2].regs[LINK_REG_SETTINGS] == LINK_SETTINGS_NTSC,
+          "both CIAs have it");
+    CHECK(!strcmp(log_text, "controllers: cia1 set to NTSC\ncontrollers: cia2 set to NTSC\n"), "log: %s", log_text);
+    CHECK(target[0].reads == 0, "U1401 has no settings and is not asked");
+    // PAL is written too: a CIA that was not restarted may still have NTSC.
+    CHECK(ct_settings(&link, SV_RUN_ALL, false) == SV_PASS && !target[1].regs[LINK_REG_SETTINGS] &&
+              !target[2].regs[LINK_REG_SETTINGS], "back to PAL");
+
+    for (unsigned i = 1; i < 3; i++) {
+        const unsigned other = 3 - i;
+        // Lost transfers and a dropped write: again, up to CT_TRIES times.
+        all_good();
+        target[i].lose = CT_TRIES - 1;
+        CHECK(ct_settings(&link, SV_RUN_ALL, true) == SV_PASS && target[i].regs[LINK_REG_SETTINGS], "%u: lost transfers", i);
+        all_good();
+        target[i].deaf = CT_TRIES - 1;
+        CHECK(ct_settings(&link, SV_RUN_ALL, true) == SV_PASS && target[i].writes == CT_TRIES, "%u: dropped writes", i);
+        // One that never takes it, or does not answer: logged, and the
+        // other still gets it.
+        for (unsigned absent = 0; absent < 2; absent++) {
+            all_good();
+            target[i].deaf = absent ? 0 : 100;
+            target[i].present = !absent;
+            CHECK(ct_settings(&link, SV_RUN_ALL, true) == SV_FAIL && target[i].writes == CT_TRIES, "%u: fails", i);
+            char want[64];
+            snprintf(want, sizeof(want), "controllers: cia%u did not take the setting NTSC\n", i);
+            CHECK(strstr(log_text, want), "%u: log: %s", i, log_text);
+            CHECK(target[other].regs[LINK_REG_SETTINGS] == LINK_SETTINGS_NTSC, "%u: the other one has it", i);
+        }
+        // Not running (bring-up): left alone.
+        all_good();
+        CHECK(ct_settings(&link, (uint8_t)(SV_RUN_ALL & ~(1u << i)), true) == SV_PASS && target[i].writes == 0,
+              "%u: written although its RUN line is low", i);
+    }
+}
+
 int main(void) {
     test_absent_log();
     test_table();
@@ -584,6 +649,7 @@ int main(void) {
     test_ready_log();
     test_versions();
     test_roms();
+    test_settings();
     test_clear_ram();
     test_clear_never_late();
     test_link_bus();

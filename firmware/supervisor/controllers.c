@@ -11,9 +11,11 @@
 #include <string.h>
 
 const ct_unit_t ct_units[] = {
-    {"u1401", SV_RUN_U1401, LINK_ADDR_U1401, LINK_UNIT_U1401, U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
-    {"cia1", SV_RUN_CIA1, LINK_ADDR_U1501, LINK_UNIT_U1501, CIA_VERSION_MAJOR, CIA_VERSION_MINOR},
-    {"cia2", SV_RUN_CIA2, LINK_ADDR_U1601, LINK_UNIT_U1601, CIA_VERSION_MAJOR, CIA_VERSION_MINOR},
+    {"u1401", SV_RUN_U1401, LINK_ADDR_U1401, LINK_UNIT_U1401, U1401_VERSION_MAJOR, U1401_VERSION_MINOR, 0},
+    {"cia1", SV_RUN_CIA1, LINK_ADDR_U1501, LINK_UNIT_U1501, CIA_VERSION_MAJOR, CIA_VERSION_MINOR,
+     LINK_SETTINGS_NTSC},
+    {"cia2", SV_RUN_CIA2, LINK_ADDR_U1601, LINK_UNIT_U1601, CIA_VERSION_MAJOR, CIA_VERSION_MINOR,
+     LINK_SETTINGS_NTSC},
 };
 #define UNITS (sizeof(ct_units) / sizeof(ct_units[0]))
 const unsigned ct_unit_count = UNITS;
@@ -118,6 +120,31 @@ sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which) {
         }
     }
     return *which ? SV_FAIL : SV_PASS;
+}
+
+sv_result_t ct_settings(const ct_link_t *l, uint8_t run, bool ntsc) {
+    sv_result_t result = SV_PASS;
+    for (unsigned i = 0; i < UNITS; i++) {
+        const ct_unit_t *const u = &ct_units[i];
+        if (!(run & u->run) || !u->settings) {
+            continue;
+        }
+        const uint8_t want = u->settings & (ntsc ? LINK_SETTINGS_NTSC : 0);
+        bool taken = false;
+        for (unsigned n = 0; n < CT_TRIES && !taken; n++) {
+            uint8_t got;
+            taken = l->write(u->addr, LINK_REG_SETTINGS, &want, 1) >= 0 &&
+                    l->read(u->addr, LINK_REG_SETTINGS, &got, 1) >= 0 && got == want;
+        }
+        char line[80];
+        snprintf(line, sizeof(line), "controllers: %s %s %s", u->name, taken ? "set to" : "did not take the setting",
+                 ntsc ? "NTSC" : "PAL");
+        l->log(line);
+        if (!taken) {
+            result = SV_FAIL;
+        }
+    }
+    return result;
 }
 
 sv_result_t ct_roms(const ct_link_t *l, bool stubs, unsigned *which) {

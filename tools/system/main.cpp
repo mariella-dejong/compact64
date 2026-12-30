@@ -396,12 +396,19 @@ static void startup_soft_reset() {
 
 // The link of all three controllers (#229), while the 6510 and the VIC-II use
 // their buses: who they are, and a register written and read back.
-static void link_all(bool sda_open) {
+static void link_all(bool sda_open, bool ntsc) {
     Config c;
+    c.ntsc = ntsc;
     c.cias = CiaKind::FIRMWARE;
     Machine m(c);
     m.print_log = verbose;
     check(m.boot(), "start-up: state %s, error %d", sv_state_name(m.sv.state), m.sv.error);
+    // The supervisor told both CIA controllers the video standard (#293).
+    for (uint8_t addr = LINK_ADDR_U1501; addr <= LINK_ADDR_U1601; addr++) {
+        const uint8_t reg = LINK_REG_SETTINGS;
+        uint8_t v = 0xFF;
+        check(m.i2c(addr, &reg, 1, &v, 1) == 0 && v == (ntsc ? LINK_SETTINGS_NTSC : 0), "SETTINGS of 0x%02x: 0x%02x", addr, v);
+    }
     m.cfg.f.sda_open_u1401 = sda_open;
     unsigned good[3] = {}, tries = 60;
     const uint64_t before = m.cpu_cycles;
@@ -415,7 +422,7 @@ static void link_all(bool sda_open) {
                        m.i2c(addr, &scratch, 1, &back, 1) == 0 && back == set[1];
         }
     }
-    printf("  %u rounds in %.0f ms; right: U1401 %u, U1501 %u, U1601 %u\n", tries, (double)(m.cpu_cycles - before) / 985.249,
+    printf("  %u rounds in %.0f ms; right: U1401 %u, U1501 %u, U1601 %u\n", tries, (double)(m.cpu_cycles - before) / (ntsc ? 1022.727 : 985.249),
            good[0], good[1], good[2]);
     check(good[0] == (sda_open ? 0 : tries), "U1401 answered %u of %u", good[0], tries);
     check(good[1] == tries && good[2] == tries, "the CIA controllers answered %u and %u of %u", good[1], good[2], tries);
@@ -566,8 +573,9 @@ static std::vector<Scenario> scenarios() {
                      c.cias = CiaKind::FIRMWARE;
                      serial_load(c, true);
                  }});
-    s.push_back({"link_firmware", "the I2C link to all three controllers, while the C64 runs", [] { link_all(false); }});
-    s.push_back({"fault_link_sda", "SDA not connected at U1401", [] { link_all(true); }});
+    s.push_back({"link_firmware", "the I2C link to all three controllers, while the C64 runs", [] { link_all(false, false); }});
+    s.push_back({"link_ntsc", "the same on an NTSC machine: the CIA controllers know it", [] { link_all(false, true); }});
+    s.push_back({"fault_link_sda", "SDA not connected at U1401", [] { link_all(true, false); }});
     s.push_back({"fault_serial_swap", "CLK and DATA from the supervisor crossed", [] {
                      Config c;
                      c.f.serial_swap = true;

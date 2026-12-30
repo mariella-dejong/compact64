@@ -635,6 +635,11 @@ sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) {
     return ct_versions(&controllers_link, run, which);
 }
 
+// The CIA controllers' TOD clocks (#293, controllers.c).
+void sv_hw_controller_settings(uint8_t run, int standard) {
+    (void)ct_settings(&controllers_link, run, standard == C64CLOCK_NTSC);
+}
+
 void sv_hw_log(const char *line) {
     snprintf(log_ring[log_next], sizeof(log_ring[0]), "t=%lu %s", (unsigned long)millis(), line);
     log_next = (log_next + 1) % LOG_LINES;
