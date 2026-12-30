@@ -184,8 +184,10 @@ variables:
 stages:
   - stage: Firmware
     displayName: Build firmware
-    # Second line of defence against fork builds; see the header.
-    condition: ne(variables['System.PullRequest.IsFork'], 'True')
+    # Second line of defence against fork builds; see the header. succeeded()
+    # is the default that a condition replaces: without it, a build that Azure
+    # cancels because its commit was replaced runs on to its end (#338).
+    condition: and(succeeded(), ne(variables['System.PullRequest.IsFork'], 'True'))
     jobs:
       - job: build
         displayName: Compile and publish firmware images
