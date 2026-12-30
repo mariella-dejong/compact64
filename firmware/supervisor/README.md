@@ -496,9 +496,34 @@ an old answer and an old `LNCH` that an earlier run left in RAM.
 **Hotkey.** The reset button released after 2 to 5 s starts the launcher.
 The press itself already gave the soft reset of #88; the launcher's own
 reset follows once the C64 is back in `running`. Held for 5 s, the press is
-a cold reset instead and the launcher does not start. U1501 reports the
-hotkey of the USB keyboard (Alt + F12, #12) in the link's `EVENTS`
-register; the supervisor does not read it yet.
+a cold reset instead and the launcher does not start.
+
+On the USB keyboard (#12) the hotkey is **Alt + F12** (either Alt key). It
+starts the launcher at once. Neither key gives a C64 key in #12's key
+mapping, so no C64 program can see it. U1501 finds the hotkey in the
+keyboard's reports and sets bit 0 of its link register `EVENTS` (0x09 at
+address 0x41, #229), which stays set until the supervisor clears it.
+
+- **Polling:** while the start-up is in `running`, `launch_step()` reads
+  `EVENTS` every 50 ms. A set bit starts the launcher, and the supervisor
+  clears it by writing a 1. A failed poll loses nothing. If the clear fails,
+  the next poll clears the same press again without starting the launcher
+  twice.
+- **While `~RESET` is low** (start-up, reset button, cold reset) nothing is
+  read. A press from that time starts the launcher once the C64 runs, also
+  after a cold reset.
+- **With the reset button:** if the button's release starts the launcher
+  too, it starts only once.
+- **While the launcher runs,** the hotkey starts it again. During a run it
+  is logged, cleared and ignored.
+- **U1501 without the hotkey:** a firmware without the register reads 0xFF
+  and is left alone. A build without the USB host always reads 0. Only a
+  U1501 that does not answer at all (a build with `LINK=0`, no chip, or no
+  firmware) counts in `keys_errors` of the `launch` status line, next to
+  `usb_hotkeys`.
+- **Errors in a row:** after three failed polls the supervisor asks once a
+  second until a poll succeeds. A transfer on a stuck bus takes 25 ms until
+  it is given up, which at every 50 ms would take half of the main loop.
 
 **Launcher service.** While the launcher runs, the supervisor reads U1401's
 status every 20 ms. A new request (`REQ_SEQ`) is read with `PEEK` and

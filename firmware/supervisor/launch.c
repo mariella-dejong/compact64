@@ -77,6 +77,8 @@ void launch_default_config(launch_config_t *cfg) {
     cfg->commit_ms = 8000;
     cfg->start_ms = 3000;
     cfg->lock_ms = 200;
+    cfg->keys_poll_ms = 50;
+    cfg->keys_retry_ms = 1000;
 }
 
 void launch_init(launch_t *l, const launch_config_t *cfg) {
@@ -248,6 +250,67 @@ void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms) {
         l->pending = false;
         logf_(l, "launch hotkey");
         (void)launch_start_launcher(l, now_ms);
+    }
+}
+
+static void keys_failed(launch_t *l) {
+    l->keys_errors++;
+    if (l->keys_fails < LAUNCH_KEYS_FAILS) {
+        l->keys_fails++;
+    }
+}
+
+// One poll of U1501's EVENTS (#12). The bit stays set until it is cleared,
+// so a poll that fails, or a press while a run is under way, loses nothing
+// but that press: the bit is cleared once it is taken. If the clear fails,
+// the next poll sees the same press again and only clears it.
+static void keys_poll(launch_t *l, uint32_t now) {
+    if (!l->cfg.keys_poll_ms || !l->cfg.link) {
+        return;
+    }
+    // Not while ~RESET is low or the board is off. keys_clearing stays: a
+    // soft reset (#88), such as the launcher's own, does not restart
+    // U1501's firmware, so its EVENTS keeps a bit that was not cleared. After
+    // a real restart EVENTS is 0, and the first poll that reads 0 forgets it.
+    if (!l->cfg.c64_running(l->cfg.ctx)) {
+        return;
+    }
+    // A transfer on a stuck bus takes 25 ms until it is given up: at every
+    // 50 ms that would be half of the main loop's time.
+    const bool slow = l->keys_fails >= LAUNCH_KEYS_FAILS && l->cfg.keys_retry_ms > l->cfg.keys_poll_ms;
+    if (now - l->t_keys < (slow ? l->cfg.keys_retry_ms : l->cfg.keys_poll_ms)) {
+        return;
+    }
+    l->t_keys = now;
+    const ul_link_t *k = l->cfg.link;
+    const uint8_t reg = LAUNCH_KEYS_REG_EVENTS;
+    uint8_t v = 0;
+    if (k->write_read(k->ctx, LAUNCH_KEYS_ADDR, &reg, 1, &v, 1) != 0) {
+        keys_failed(l);
+        return;
+    }
+    if (v & (uint8_t)~LAUNCH_KEYS_EVENT_HOTKEY) {
+        l->keys_fails = 0;
+        return;  // 0xFF: a firmware without EVENTS; other bits are not defined
+    }
+    if (!(v & LAUNCH_KEYS_EVENT_HOTKEY)) {
+        l->keys_clearing = false;
+        l->keys_fails = 0;
+        return;
+    }
+    if (!l->keys_clearing) {
+        l->usb_hotkeys++;
+        logf_(l, "launch usb hotkey");
+        if (!launch_start_launcher(l, now)) {
+            logf_(l, "launch usb hotkey ignored state=%s", launch_state_name(l->state));
+        }
+    }
+    const uint8_t clear[2] = {LAUNCH_KEYS_REG_EVENTS, LAUNCH_KEYS_EVENT_HOTKEY};
+    l->keys_clearing = k->write(k->ctx, LAUNCH_KEYS_ADDR, clear, sizeof(clear)) != 0;
+    if (l->keys_clearing) {
+        keys_failed(l);
+    } else {
+        l->keys_fails = 0;
     }
 }
 
@@ -871,6 +934,7 @@ static void serve(launch_t *l, uint32_t now) {
 }
 
 void launch_step(launch_t *l, uint32_t now) {
+    keys_poll(l, now);
     const uint32_t t = now - l->t_state;
     switch (l->state) {
     case LAUNCH_IDLE:

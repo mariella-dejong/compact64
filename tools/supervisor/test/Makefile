@@ -75,8 +75,8 @@ build/drive_sd_test: drive_sd_test.c drive_test.c $(DRIVE) $(DRIVE:.c=.h) $(SV)/
 # The launcher's supervisor side (#97): launch.c and u1401_load.c against a
 # model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).
 build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/launch_card.c $(SV)/launch_card.h \
-		../../sd/test/card_model.h $(SV)/u1401_load.c $(SV)/u1401_load.h $(SDSRC) | build
-	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
+		../../sd/test/card_model.h $(SV)/u1401_load.c $(SV)/u1401_load.h $(LINK)/c64link.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(LINK) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
 		$(SV)/launch.c $(SV)/launch_card.c $(SV)/u1401_load.c $(SDSRC)
 
 # The video standard (#156): video_card.c with a model of the card.

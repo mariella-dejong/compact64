@@ -50,6 +50,15 @@ extern "C" {
 #define LAUNCH_PATH_MAX 256u
 #define LAUNCH_HOTKEY_MS 2000u   // a press of the reset button at least this long starts the launcher
 
+// The hotkey on the USB keyboard (#12): Alt + F12, which U1501 finds in the
+// keyboard's reports (firmware/cia/launch_hotkey.h) and keeps in bit 0 of
+// its link register EVENTS until it is cleared by writing a 1 (c64link.h,
+// #229). The same numbers as LINK_ADDR_U1501, LINK_REG_EVENTS and
+// LINK_EVENT_HOTKEY there.
+#define LAUNCH_KEYS_ADDR 0x41u
+#define LAUNCH_KEYS_REG_EVENTS 0x09u
+#define LAUNCH_KEYS_EVENT_HOTKEY 0x01u
+
 // The launcher's mailbox (firmware/launcher/mailbox.inc). launch.c checks
 // these against the generated launcher.h where it is included.
 #define LAUNCH_MB_REQ 0xCF00u
@@ -108,7 +117,11 @@ typedef struct {
     uint32_t commit_ms;      // longest wait for COMMITTED: U1401's 5 s for READY and more (8000)
     uint32_t start_ms;       // longest wait for the launcher's magic after it was started (3000)
     uint32_t lock_ms;        // longest wait for the card's lock (200, below the watchdog's 500 ms)
+    uint32_t keys_poll_ms;   // polls of U1501's EVENTS for the USB keyboard's hotkey (50; 0: none)
+    uint32_t keys_retry_ms;  // the same after LAUNCH_KEYS_FAILS failed polls in a row (1000)
 } launch_config_t;
+
+#define LAUNCH_KEYS_FAILS 3u  // failed polls of U1501 in a row before they slow down
 
 typedef struct {
     launch_config_t cfg;
@@ -150,6 +163,12 @@ typedef struct {
     // The hotkey
     bool held, cancelled, pending;
     uint32_t t_held;
+    // The USB keyboard's hotkey (U1501's EVENTS)
+    uint32_t t_keys;         // last poll
+    bool keys_clearing;      // the bit read last belongs to a press already taken
+    uint32_t usb_hotkeys;    // presses taken
+    uint32_t keys_errors;    // polls or clears that failed on the link
+    uint8_t keys_fails;      // the same in a row, up to LAUNCH_KEYS_FAILS
 } launch_t;
 
 void launch_default_config(launch_config_t *cfg);
@@ -172,6 +191,16 @@ bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_onl
 // gave a soft reset; the launcher's own reset follows once the C64 is back
 // in `running`.
 void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms);
+// The USB keyboard's hotkey is polled by launch_step(): every keys_poll_ms
+// while the start-up is in `running`, EVENTS of U1501 is read; a set
+// hotkey bit starts the launcher at once and is cleared. A press while
+// ~RESET is low waits in U1501 until the C64 runs. Call launch_button()
+// before launch_step(): if the button starts the launcher in the same pass,
+// the bit is cleared without a second start. A firmware without the register
+// reads 0xFF and is left alone; a build without the USB host always reads 0.
+// A U1501 that does not answer (a build with LINK=0, no chip, or in reset)
+// only counts in keys_errors. After LAUNCH_KEYS_FAILS failures in a row the
+// polls are keys_retry_ms apart, until one succeeds.
 
 // The C64 has left `running`. For a state machine that also runs while the
 // card is waited for (sd_service()): a reset can begin and end within one

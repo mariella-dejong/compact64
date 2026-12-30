@@ -18,8 +18,9 @@
 // (hw_printf).
 //
 // The launcher service of #97 (launch.c): the reset button released
-// after 2 to 5 s, or `launch`, loads the 6502 launcher straight into the
-// C64's RAM through U1401 and serves its mailbox from the SD card.
+// after 2 to 5 s, Alt + F12 on the USB keyboard (U1501's EVENTS on the
+// link, #12), or `launch`, loads the 6502 launcher straight into the C64's
+// RAM through U1401 and serves its mailbox from the SD card.
 //
 // USB serial commands: `status`, `log`, `reset` (soft reset), `restart`
 // (everything off and start again; also leaves a fault), `pal`, `ntsc`
@@ -198,10 +199,12 @@ static void handle_roms(const char *arg) {
 }
 
 static void print_launch() {
-    hw_printf("launch state=%s path=%s image=%s select=%u runs=%lu failures=%lu requests=%lu card=%s error=\"%s\"\n",
+    hw_printf("launch state=%s path=%s image=%s select=%u runs=%lu failures=%lu requests=%lu card=%s "
+              "usb_hotkeys=%lu keys_errors=%lu error=\"%s\"\n",
               launch_state_name(lnch.state), lnch.path, lnch.image[0] ? lnch.image : "-", lnch.select,
               (unsigned long)lnch.runs, (unsigned long)lnch.failures, (unsigned long)lnch.requests,
-              sd_hw_mounted() ? "mounted" : "-", lnch.error_text);
+              sd_hw_mounted() ? "mounted" : "-", (unsigned long)lnch.usb_hotkeys,
+              (unsigned long)lnch.keys_errors, lnch.error_text);
 }
 
 // `run <path>` or `run <image> <file>` (also `load`): the file straight
