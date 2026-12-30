@@ -9,7 +9,7 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost,
+# <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost, swd-loader,
 # clocksynth, keymap, ice40-loader, sdcard, romstore, supervisor,
 # supervisor-drive (the supervisor with the virtual drive, #99), datasette,
 # usbdisk, usbdisk-adafruit or instrument.
@@ -37,6 +37,9 @@
 # takes from U301_BIN or builds with the OSS CAD Suite (OSS_CAD_SUITE), see
 # README.md. supervisor also embeds the C64-side launcher (#97), from
 # LAUNCHER_H or built with cc65 (CC65), see launcher/README.md.
+#
+# swd-loader is the bench sketch that writes another board's flash over SWD
+# (#343); it embeds swd-flash, built with the core's own compiler.
 #
 # BOARD selects the target board:
 #   rp2354b  (default) an RP2354B board, as U1401 itself: the generic RP2350
@@ -66,6 +69,19 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 cli=${ARDUINO_CLI:-arduino-cli}
+
+# The Arm compiler that the core brings along, for swd-flash; SWD_GCC
+# overrides it.
+swd_gcc() {
+    if [ -n "${SWD_GCC:-}" ]; then
+        echo "$SWD_GCC"
+        return
+    fi
+    local dir
+    dir=$("$cli" compile --fqbn "$fqbn" --show-properties=expanded "$sketch" |
+        sed -n 's/^runtime\.tools\.pqt-gcc\.path=//p')
+    echo "$dir/bin/arm-none-eabi-gcc"
+}
 
 case ${BOARD:-rp2354b} in
     rp2354b)
@@ -158,6 +174,12 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         u301=1
         ;;
+    swd-loader)
+        # Bench sketch of the SWD host (#343), with swd-flash embedded.
+        sketch=$here/bench/swd-loader
+        fqbn=$board,freq=${FREQ:-150}
+        swd=1
+        ;;
     sdcard)
         # Example of the SD card library (#96).
         sketch=$here/libraries/Compact64Sd/examples/sdcard
@@ -188,7 +210,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|sdcard|romstore|supervisor|supervisor-drive|datasette|usbdisk|usbdisk-adafruit|instrument [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|swd-loader|sdcard|romstore|supervisor|supervisor-drive|datasette|usbdisk|usbdisk-adafruit|instrument [port]" >&2
         exit 2
         ;;
 esac
@@ -243,6 +265,12 @@ if [ -n "${launcher:-}" ]; then
     fi
     flags="$flags -I$out/launcher"
 fi
+# swd_flash.h (the program that writes the other chip's flash, #343) goes into
+# the output folder too.
+if [ -n "${swd:-}" ]; then
+    python3 "$here/swd-flash/build.py" "$(swd_gcc)" "$out/swd-flash"
+    flags="$flags -I$out/swd-flash"
+fi
 # Bench margin tests only: FREQ above the board menu's 300 MHz, and VREG
 # (a VREG_VOLTAGE_x_yy name, at most 1_30) for the core voltage.
 if [ "$1" != exerciser ] && [ "${FREQ:-150}" -gt 300 ]; then
@@ -285,6 +313,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Cia" \
     --library "$here/libraries/Compact64Clock" \
     --library "$here/libraries/Compact64Link" \
+    --library "$here/libraries/Compact64Swd" \
     --library "$here/libraries/Compact64Load" \
     --library "$here/libraries/Compact64Ice40" \
     --library "$here/libraries/Compact64Sd" \
