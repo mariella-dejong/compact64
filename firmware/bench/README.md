@@ -661,7 +661,7 @@ a time: `usb rekey`, see CIA 1's USB host below.)
 
 Without keys, both
 controllers stayed without errors at 100 % and 110 % (1,000 programs each, on
-two seed ranges; for the firmware since #184, see below). RESTORE: `~NMI` low for 20.2 to 21.4 us (the bench's
+two seed ranges; for the firmware since #184, see below). RESTORE: `~NMI` low for 20.1 to 21.6 us (the bench's
 pull-up adds the rise).
 
 **Port lines that change, measured (#184):** at 300 MHz and 1.20 V, with

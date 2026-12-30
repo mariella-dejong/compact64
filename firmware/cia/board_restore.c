@@ -24,14 +24,17 @@ void board_restore_press(void) { restore_press(&board_restore_data); }
 uint32_t board_restore_turn(void) {
     const uint32_t pin = 1u << CIA1_GPIO_NMI;
     const bool was_low = board_restore_data.low;
-    const uint32_t wait = restore_turn(&board_restore_data, time_us_32(), (sio_hw->gpio_in & pin) != 0);
+    // The release comes first, and every turn makes this write, mostly for no
+    // pin: so its code is in the flash cache since the turn that began the
+    // pulse, and ~NMI does not stay low while the rest comes from flash (#329).
+    const uint32_t now = time_us_32();
+    sio_hw->gpio_oe_clr = restore_over(&board_restore_data, now) ? pin : 0;
+    const uint32_t wait = restore_turn(&board_restore_data, now, (sio_hw->gpio_in & pin) != 0);
     if (board_restore_data.low && !was_low) {
         sio_hw->gpio_oe_set = pin;
         // The code up to here may have come from flash, which takes
         // microseconds: the 20 us count from now.
         restore_began(&board_restore_data, time_us_32());
-    } else if (!board_restore_data.low && was_low) {
-        sio_hw->gpio_oe_clr = pin;
     }
     return wait;
 }

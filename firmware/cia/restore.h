@@ -47,6 +47,14 @@ static inline void restore_began(restore_t *r, uint32_t now_us) {
     r->since = now_us;
 }
 
+// The pulse has had its time at now_us. The caller releases ~NMI first of all,
+// and then takes the turn with the same now_us, which ends the pulse. With &,
+// not &&: no branch, so that the same code runs whether it is over or not
+// (board_restore_turn()).
+static inline bool restore_over(const restore_t *r, uint32_t now_us) {
+    return r->low & (now_us - r->since >= RESTORE_US);
+}
+
 // One turn at now_us (a microsecond clock that may wrap), with the level of
 // ~NMI. The caller then pulls ~NMI low or releases it, as r->low says.
 // Returns in how many microseconds the next turn is due; 0: none is.

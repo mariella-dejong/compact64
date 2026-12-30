@@ -557,11 +557,14 @@ void loop() {
         // On the bench `usb on` starts the host: the port is on the PC there.
         cia_bus_watch_ports(&board, idle_us, run_us);
 #endif
+#if CIA_USB_HOST
+        board_restore_finish();  // the watcher may have returned during RESTORE's pulse
+#endif
         gate_poll();
         waiting_beat();
     }
 #if CIA_USB_HOST
-    usb_host_task();  // first: it also ends a pulse of RESTORE that is still on
+    usb_host_task();
 #if BENCH
     // Without a word on the console in the first two minutes (the UART or
     // the exerciser's relay does not work), off to the USB bootloader, so
