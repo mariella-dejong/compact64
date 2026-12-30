@@ -299,6 +299,7 @@ void sv_hw_set(sv_out_t o, bool level) { board->sv_set(o, level); }
 bool sv_hw_get(sv_in_t in) { return board->sv_get(in); }
 uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) { return board->sv_count(in, window_us); }
 sv_result_t sv_hw_clock_program(int) { return SV_PASS; }
+void sv_hw_standard(int *, uint32_t *) {}  // the scenario's, from the configuration
 sv_result_t sv_hw_clock_outputs(bool on) { return board->sv_clock_outputs(on); }
 sv_result_t sv_hw_u301_load(void) { return board->sv_u301_load(); }
 #if HAVE_LINK

@@ -26,6 +26,10 @@ uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us);
 // Clock synthesizer (Compact64Clock): program `standard` with the outputs
 // disabled, and verify; enable or disable the outputs.
 sv_result_t sv_hw_clock_program(int standard);
+// The video standard for this start-up and the PHI0 expected with it (#156),
+// asked before the clock synthesizer is programmed. It may read the SD card,
+// up to about 1.5 s with a slow one. Whatever it leaves alone stays as it was.
+void sv_hw_standard(int *standard, uint32_t *phi0_hz);
 sv_result_t sv_hw_clock_outputs(bool on);
 
 // Hooks. Those for pieces that come later return SV_SKIP until done.

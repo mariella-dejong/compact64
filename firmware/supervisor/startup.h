@@ -11,7 +11,8 @@
 //
 // Plain C without the Pico SDK: the hardware is behind sv_hw.h, so the same
 // code runs in the host tests (tools/supervisor/test). sv_step() is called
-// from the main loop. Its longest steps block: programming the clock
+// from the main loop. Its longest steps block: reading the video
+// standard from the SD card (up to about 1.5 s, #156), programming the clock
 // synthesizer (up to about 210 ms per attempt, two attempts, with the rails
 // off), counting PHI0 and PHI2 (20 ms) and loading U301 (about 15 ms). The
 // rails do not depend on the main loop: sv_watch_tick() runs from a timer
