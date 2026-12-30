@@ -489,6 +489,7 @@ static void step_state(sv_t *sv, uint32_t now) {
 
     case SV_CLOCK:
         set(sv, SV_OUT_LED_ACT, true);
+        sv_hw_standard(&sv->cfg.standard, &sv->cfg.phi0_hz);
         r = SV_FAIL;
         for (unsigned i = 0; i < c->clock_attempts && r != SV_PASS; i++) {
             r = sv_hw_clock_program(c->standard);

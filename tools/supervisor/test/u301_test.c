@@ -185,6 +185,10 @@ uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) {
     (void)in;
     return b.clocks_on && rails() ? (uint32_t)((uint64_t)sv.cfg.phi0_hz * window_us / 1000000u) : 0;
 }
+void sv_hw_standard(int *standard, uint32_t *phi0_hz) {
+    (void)standard;
+    (void)phi0_hz;
+}
 sv_result_t sv_hw_clock_program(int standard) {
     (void)standard;
     return SV_PASS;

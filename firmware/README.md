@@ -507,7 +507,8 @@ yet.
   address, for #97 and #99.
 - **Settings:** `/compact64.ini`, `key = value` lines; `video = PAL` or
   `video = NTSC` (#156). No card, no file, no line or a wrong value give
-  PAL (`c64set.h`). `c64set_video_t` has the values of the clock library's
+  PAL (`c64set.h`), in the supervisor its setting in flash.
+  `c64set_video_t` has the values of the clock library's
   `c64clock_standard_t` (PAL 0, NTSC 1).
 - **Both cores:** one lock guards the card, SPI0 and FatFs
   (`c64sd_lock.h`). Every FatFs call takes it by itself and gives up with

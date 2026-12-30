@@ -8,8 +8,8 @@
 // states, the timings and the LED patterns.
 //
 // U301 is loaded at every start-up with the embedded u301.bin (#86, #257,
-// u301.c). The PAL/NTSC setting from the SD card
-// (#96, #156) is not read yet: the standard is PAL, the default.
+// u301.c). The video standard comes from the SD card's settings file, or
+// else from flash; PAL is the default (#156, video_card.c).
 //
 // The rails are watched from a timer interrupt (sv_watch_tick), so that
 // nothing in the main loop can delay switching them off, and the hardware
@@ -23,7 +23,7 @@
 //
 // USB serial commands: `status`, `log`, `reset` (soft reset), `restart`
 // (everything off and start again; also leaves a fault), `pal`, `ntsc`
-// (standard for the next start-up), `launch` (start the launcher), `run
+// (standard for the next start-up, unless the SD card has one), `launch` (start the launcher), `run
 // <path>` and `load <path>` (a .prg straight into RAM, run or only
 // loaded; `run <image> <file>` for a file in a .d64 or .t64).
 //
@@ -51,6 +51,7 @@
 #include "sd_hw.h"
 #include "startup.h"
 #include "sv_hw.h"
+#include "video_card.h"
 
 // The 6502 launcher (#97) as a C array, made by firmware/build.sh
 // (firmware/launcher/build.py) in the build's output folder.
@@ -83,6 +84,27 @@ static void sd_service() {
             launch_c64_stopped(&lnch);
         }
     }
+}
+
+// The video standard of a start-up (#156): the SD card's settings file comes
+// first, then the setting in flash (`pal`, `ntsc`; PAL unless set).
+static_assert((int)C64SET_PAL == (int)C64CLOCK_PAL && (int)C64SET_NTSC == (int)C64CLOCK_NTSC,
+              "c64set.h and c64clock.h agree");
+static video_card_result_t video_source = VIDEO_CARD_NONE;
+
+void sv_hw_standard(int *standard, uint32_t *phi0_hz) {
+    static const video_card_t card = {nullptr, sd_hw_mount, sd_hw_card_failed, 200};
+    c64set_video_t v = (c64set_video_t)settings.standard;
+    hw_watchdog_feed();
+    video_source = video_card_read(&card, &v);
+    hw_watchdog_feed();
+    *standard = v;
+    *phi0_hz = hw_phi0_hz(v);
+    hw_set_standard(v);
+    char line[96];
+    snprintf(line, sizeof(line), "video standard=%s %s%s", c64clock_standard_name((c64clock_standard_t)v),
+             video_source == VIDEO_CARD_SET ? "" : "from flash: ", video_card_text(video_source));
+    sv_hw_log(line);
 }
 
 static void lnch_reset(void *) {
@@ -332,11 +354,13 @@ static void print_status() {
     int slot;
     uint32_t seq;
     hw_settings_info(&slot, &seq);
-    hw_printf("status firmware=supervisor state=%s error=%d standard=%s phi0=%lu phi2=%lu "
+    hw_printf("status firmware=supervisor state=%s error=%d standard=%s standard_from=%s standard_flash=%s phi0=%lu phi2=%lu "
               "soft_resets=%lu cold_resets=%lu ext_resets=%lu dip_restarts=%u u301=%s boot=%s "
               "settings_slot=%d settings_seq=%lu usb_dropped=%lu t_ms=%lu\n",
               sv_state_name(sv.state), (int)sv.error,
-              c64clock_standard_name((c64clock_standard_t)sv.cfg.standard), (unsigned long)sv.phi0_count,
+              c64clock_standard_name((c64clock_standard_t)sv.cfg.standard),
+              video_source == VIDEO_CARD_SET ? "card" : "flash",
+              c64clock_standard_name((c64clock_standard_t)settings.standard), (unsigned long)sv.phi0_count,
               (unsigned long)sv.phi2_count, (unsigned long)sv.soft_resets, (unsigned long)sv.cold_resets,
               (unsigned long)sv.ext_resets, sv.dip_restarts, sv.u301_loaded ? "loaded" : "not-loaded",
               sv_boot_reason_name(sv.boot_reason), slot, (unsigned long)seq, (unsigned long)hw_usb_dropped(),
@@ -416,10 +440,8 @@ static void handle_command(const char *line) {
     } else if (!strcmp(line, "bringup") || !strncmp(line, "bringup ", 8)) {
         handle_bringup(line[7] ? line + 8 : "");
     } else if (c64clock_parse_standard(line, &s)) {
-        // Takes effect at the next start-up (`restart`).
-        sv.cfg.standard = s;
-        sv.cfg.phi0_hz = hw_phi0_hz(s);
-        hw_set_standard(s);
+        // Takes effect at the next start-up (`restart`), if the SD card has
+        // no setting (sv_hw_standard()).
         settings.standard = (uint8_t)s;
         save_settings();
 #if SV_DRIVE
@@ -467,7 +489,7 @@ void setup() {
     drive_setup();  // starts core 1, with the device number from the settings
 #endif
     Serial.begin(115200);
-    // TODO(#96, #156): a standard set on the SD card comes first.
+    // Each start-up asks sv_hw_standard(): the SD card's setting comes first.
     configure(settings.standard);
     launch_setup();
     hw_watch_start(&sv);

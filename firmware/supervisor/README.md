@@ -26,6 +26,7 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
 | `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
+| `video_card.c`, `video_card.h` | The video standard from the SD card's settings file (#156), in plain C |
 | `drive_card.c`, `drive_card.h` | Virtual drive: `CD:name`, `.d64` images from the SD card, in plain C |
 | `launch_card.c`, `launch_card.h` | Starts, mounts and unmounts the SD card, in plain C |
 | `sd_hw.cpp`, `sd_hw.h` | The one SD card on the board, for its users: the launcher service and the virtual drive |
@@ -50,7 +51,7 @@ Nothing of this has run on a board yet.
 | ----- | ------------ | ----------- | ----- |
 | `boot` | Safe state: GPIO0 high (Q1301 holds `~RESET` low), `POWER_ON`, `PLA_ENABLE`, `PLA_RESET` and the three `RUN` lines low, LEDs off. The clock synthesizer's outputs are disabled, in case the supervisor was reset while they ran. GPIO11 and GPIO12 go low first of all (erratum E9) | at once | |
 | `rails-down` | Waits until `PGOOD`, `CAN5V_PROBE` and `9V_PROBE` all read low, and then 100 ms more. After a reset of the supervisor or a short dip, the rails may still be up (#111) | rails off for 100 ms | 11 if they are not off after 1 s |
-| `clock` | Programs the clock synthesizer for the standard (PAL by default) with its outputs disabled, waits for the PLL to lock and reads the registers back (Compact64Clock, #156). Two attempts | programmed | 21 |
+| `clock` | Reads the video standard from the SD card (see [Video standard](#video-standard-156)), programs the clock synthesizer for it (PAL by default) with its outputs disabled, waits for the PLL to lock and reads the registers back (Compact64Clock, #156). Two attempts | programmed | 21 |
 | `u301` | Loads the embedded `u301.bin` into U301 over SPI1 (Compact64Ice40, #86): up to three attempts of about 15 ms, each from the reset, then `CDONE` must read high. This comes before the controllers run, so that they never see U301's unconfigured outputs. After a failure `PLA_RESET` stays low, so U301 stays unconfigured | loaded | 31 |
 | `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
 | `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the version check (#53), tells the CIA controllers the video standard for their TOD clocks (50 Hz for PAL, 60 Hz for NTSC; #293, one that does not take it is only logged), and the ROM image check (#52) | all passed | 41 to 43 after 2 s; 44 to 46; 51 to 53 |
@@ -360,14 +361,30 @@ is built to lose power at any moment.
   They have to follow the same rules: start only when
   `sv_flash_write_allowed()` says so, and survive a cut anyway.
 
-## Not done yet
+## Video standard (#156)
 
-Each hook in `hw.cpp` returns "skipped", which does not stop the start-up
-(#48: the checks that are available):
+The board has an 8565 (PAL) by default; an 8562 (NTSC) fits the same socket.
+The supervisor has to know which one it is, for the clocks, the check of
+`PHI0` and the TOD clocks of the CIAs. At every start-up it takes the first of
+these that there is:
 
-| Hook | Issue | Until then |
-| ---- | ----- | ---------- |
-| PAL/NTSC setting | #96, #156 | PAL; `ntsc` over USB for the next `restart` |
+1. The SD card: `video = PAL` or `video = NTSC` in `/compact64.ini`.
+2. The setting in flash, from the USB commands `pal` and `ntsc`.
+3. PAL.
+
+No card, no file, no `video` line, another value, a file over 4 KB or a card
+that cannot be read all lead to the setting in flash. The log says which
+standard is used and why (`video standard=PAL from flash: no SD card`), and
+`status` shows `standard`, where it is from (`standard_from=card` or `flash`)
+and the setting in flash (`standard_flash`).
+
+A card that is changed counts from the next start-up on (`restart` or power),
+not after a soft reset. Without a card the start-up takes no longer. A card
+usually starts within a few 100 ms; one that does not answer costs about 1 s.
+
+If the setting does not match the VIC-II, the frequencies are wrong for it and
+the picture too. The check of `PHI0` cannot notice that, because `PHI0`
+follows the clock that the supervisor sets.
 
 ## Bring-up options (#256)
 
@@ -531,7 +548,7 @@ board.
 | `log` | the last 32 event lines (the start-up runs before a terminal is open), then `end` |
 | `reset` | soft reset while running |
 | `restart` | everything off, then a new start-up |
-| `pal`, `ntsc` | the standard for the next start-up, kept in flash |
+| `pal`, `ntsc` | the standard for the next start-up, kept in flash; a setting on the SD card comes first |
 | `cold` | cold reset while running: the soft reset, and U1401 clears the RAM |
 | `launch` | start the launcher (as the reset button released after 2 to 5 s) |
 | `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error |

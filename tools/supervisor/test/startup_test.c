@@ -75,6 +75,9 @@ typedef struct {
     // Bring-up options (#256).
     uint8_t ready_run, version_run;  // the RUN mask the hooks were asked with
     unsigned rom_calls;
+    unsigned standard_calls;
+    int card_standard;       // -1: sv_hw_standard() changes nothing
+    bool standard_late;      // it came after the clocks were programmed or with the rails on
     unsigned settings_calls;
     uint8_t settings_run;    // what the last sv_hw_controller_settings() was told
     int settings_standard;
@@ -106,6 +109,7 @@ static void board_reset(void) {
     b.rail_down_ms = 20;
     b.vic = b.cpu = true;
     b.programmed = -1;
+    b.card_standard = -1;
     b.clock_result = SV_PASS;
     b.u301_result = SV_PASS;
     b.ready_result = SV_PASS;
@@ -225,6 +229,17 @@ uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) {
     }
     const double hz = b.phi0_hz * (1.0 + b.phi0_ppm / 1e6);
     return (uint32_t)(hz * window_us / 1e6);
+}
+
+void sv_hw_standard(int *standard, uint32_t *phi0_hz) {
+    b.standard_calls++;
+    if (b.out[SV_OUT_POWER_ON] || !b.out[SV_OUT_RESET_HOLD] || b.clock_calls) {
+        b.standard_late = true;
+    }
+    if (b.card_standard >= 0) {
+        *standard = b.card_standard;
+        *phi0_hz = b.card_standard ? 1022727 : 985249;
+    }
 }
 
 sv_result_t sv_hw_clock_program(int standard) {
@@ -974,6 +989,34 @@ static void test_controllers(void) {
     CHECK(b.rom_calls == 0, "the ROM check came before the version check");
 }
 
+// Each start-up asks for the standard before it programs the clocks, and uses
+// it for them, the PHI0 check and the CIA controllers (#156).
+static void test_standard_from_card(void) {
+    board_reset();
+    b.card_standard = 1;
+    b.phi0_hz = 1022727;
+    start();  // the configuration says PAL
+    CHECK(run_until(SV_RUNNING, 3000), "NTSC card: %s, error %d", sv_state_name(sv.state), sv.error);
+    CHECK(b.standard_calls == 1 && !b.standard_late && b.programmed == 1 && b.settings_standard == 1,
+          "asked %u times, clocks %d, CIAs %d", b.standard_calls, b.programmed, b.settings_standard);
+    sv_request_reset(&sv);
+    run(2);
+    CHECK(run_until(SV_RUNNING, 1000) && b.standard_calls == 1, "a soft reset keeps the clocks");
+    // Another card, then `restart`.
+    b.card_standard = 0;
+    b.phi0_hz = 985249;
+    b.clock_calls = 0;
+    sv_request_restart(&sv);
+    run(2);
+    CHECK(run_until(SV_RUNNING, 4000) && b.standard_calls == 2 && !b.standard_late && b.programmed == 0 &&
+              b.settings_standard == 0, "PAL card: %s, clocks %d", sv_state_name(sv.state), b.programmed);
+    // PHI0 is checked against the card's standard.
+    board_reset();
+    b.card_standard = 1;
+    start();
+    CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_PHI0_FREQ, "PAL's PHI0 with an NTSC card: error %d", sv.error);
+}
+
 // The CIA controllers get the video standard in every start-up, also after a
 // restart, while ~RESET is low (#293). A soft reset leaves them alone.
 static void test_controller_settings(void) {
@@ -1367,6 +1410,7 @@ int main(int argc, char **argv) {
         {"rails stuck on", test_rails_stuck_on},
         {"rails still up at boot", test_rails_still_up_at_boot},
         {"controllers, ROM and versions", test_controllers},
+        {"video standard from the SD card", test_standard_from_card},
         {"video standard for the CIA controllers", test_controller_settings},
         {"controllers ready late", test_late_controllers},
         {"restart from a fault", test_restart_from_fault},
