@@ -215,6 +215,15 @@ void c64load_poll(c64load_t *t, uint32_t now_ms);
 // after the clearing, so that it also catches a COMMIT that came during it.
 void c64load_ram_cleared(c64load_t *t);
 
+// For another use of a file that is staged: the ROM images on their way to the
+// EEPROM (#52). Returns the staging buffer if a session of `len` bytes is
+// complete, without a COMMIT, and has this CRC-32; else NULL. Until
+// c64load_release(), the handlers then leave the buffer alone (`busy`).
+// c64load_release() ends the session. Both from the loop that calls
+// c64load_poll().
+const uint8_t *c64load_take(c64load_t *t, uint32_t len, uint32_t crc32);
+void c64load_release(c64load_t *t);
+
 // The READY signature in RAM now (see above).
 bool c64load_ready_now(const c64load_t *t);
 

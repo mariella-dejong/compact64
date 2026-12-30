@@ -207,6 +207,8 @@ typedef struct {
     uint32_t cold_resets;
     bool cold_request;      // cold reset asked for (USB)
     bool cold;              // this reset clears the RAM
+    bool service_request;   // the restart asked for is a service start
+    bool service;           // this start-up is one: see sv_request_service()
     uint8_t clear;          // RAM clearing: 0 not started, 1 busy, 2 done or given up
     uint32_t t_clear;
     sv_boot_reason_t boot_reason;
@@ -250,6 +252,11 @@ void sv_request_reset(sv_t *sv);
 void sv_request_cold_reset(sv_t *sv);
 // Switch everything off and start again (also leaves SV_FAULT and SV_HELD).
 void sv_request_restart(sv_t *sv);
+// The same, but a service start, to write the ROM images (#52,
+// rom_write.h): only U1401 comes out of reset, its ROM images are not
+// checked, the clocks stay off, and it ends in SV_HELD, with ~RESET low. One
+// time only: a fault or the next restart ends it.
+void sv_request_service(sv_t *sv);
 
 // Whether the supervisor may start a write to its flash now (#111): only
 // in `running`, `held` or `fault`, not while a rail that should be up reads

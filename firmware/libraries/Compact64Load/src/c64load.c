@@ -508,3 +508,27 @@ void c64load_poll(c64load_t *t, uint32_t now) {
     }
     unlock(t, saved);
 }
+
+const uint8_t *c64load_take(c64load_t *t, uint32_t len, uint32_t crc32) {
+    uint32_t saved = lock(t);
+    const bool ok = t->state == C64LOAD_COMPLETE && !t->commit_pending && !t->busy && t->len == len;
+    if (ok) {
+        t->busy = true;
+    }
+    unlock(t, saved);
+    if (!ok) {
+        return NULL;
+    }
+    if (c64load_crc32(0, t->cfg.stage, len) != crc32) {
+        c64load_release(t);
+        return NULL;
+    }
+    return t->cfg.stage;
+}
+
+void c64load_release(c64load_t *t) {
+    const uint32_t saved = lock(t);
+    t->busy = false;
+    t->state = C64LOAD_IDLE;
+    unlock(t, saved);
+}
