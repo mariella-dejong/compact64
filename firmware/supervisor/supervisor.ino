@@ -46,6 +46,10 @@
 // `roms write [folder]` writes the C64's ROM images from the SD card into
 // U1401's EEPROM (#52, rom_write.c), `roms` says how it went.
 //
+// `usb on` switches the C64 off and offers the SD card to the PC as a USB
+// drive (#96, usb_card.h); `usb off` starts the C64 again once the PC has
+// ejected it, `usb off force` at once; `usb` shows who has the card.
+//
 // `cold` makes a cold reset (#88). `pal`, `ntsc` and `drive <n>` are kept
 // in the settings in flash (#111, settings.c).
 //
@@ -55,6 +59,7 @@
 
 #include <Compact64Clock.h>
 #include <Compact64Sd.h>
+#include <Compact64SdUsb.h>
 
 #include "drive.h"
 #include "drive_card.h"
@@ -66,6 +71,7 @@
 #include "startup.h"
 #include "sv_hw.h"
 #include "tape_hw.h"
+#include "usb_card.h"
 #include "video_card.h"
 
 // The 6502 launcher (#97) as a C array, made by firmware/build.sh
@@ -125,6 +131,56 @@ void sv_hw_standard(int *standard, uint32_t *phi0_hz) {
     sv_hw_log(line);
 }
 
+static rw_t romw;  // `roms write` (#52), see romw_setup()
+
+// The SD card as a USB drive (#96).
+static usb_card_t usb_card;
+
+static void usb_setup() {  // after Serial.begin()
+    c64msc_hooks_t hooks = {};
+    c64msc_usb_hooks(&hooks);
+    usb_card_init(&usb_card, sd_hw_card(), &hooks, sv_hw_log);
+    c64msc_usb_config_t cfg;
+    c64msc_usb_default_config(&cfg);
+    if (!c64msc_usb_begin(&usb_card.msc, &cfg)) {
+        sv_hw_log("usb: no USB drive");
+    }
+}
+
+static void usb_step() {
+    usb_card_step(&usb_card, sv.state == SV_OFF && !sv_start_waiting(&sv), c64msc_usb_attached());
+    sv_keep_off(&sv, usb_card_keeps_off(&usb_card));
+}
+
+static void handle_usb(const char *arg) {
+    if (!*arg) {
+        const c64msc_t *m = &usb_card.msc;
+        hw_printf("usb state=%s card=%s attached=%d start_waits=%d eject_on_pc=%d read=%lu written=%lu errors=%lu "
+                  "lost=%lu\n",
+                  sv.state == SV_OFF ? "on" : "off", m->owner == C64MSC_USB ? "pc" : "firmware",
+                  c64msc_usb_attached() ? 1 : 0, sv_start_waiting(&sv) ? 1 : 0, usb_card_pc_holds(&usb_card) ? 1 : 0,
+                  (unsigned long)m->blocks_read, (unsigned long)m->blocks_written, (unsigned long)m->errors,
+                  (unsigned long)m->lost_writes);
+    } else if (!strcmp(arg, "on") && rw_busy(&romw)) {
+        hw_printf("error busy: roms write\n");  // the rails must stay on until the EEPROM is written
+    } else if (!strcmp(arg, "on")) {
+        sv_request_off(&sv);
+        hw_printf("ok\n");
+    } else if (!strcmp(arg, "off") || !strcmp(arg, "off force")) {
+        if (sv.state != SV_OFF) {
+            hw_printf("error not on\n");
+            return;
+        }
+        sv_request_restart(&sv);
+        if (arg[3]) {
+            usb_card_force(&usb_card);
+        }
+        hw_printf("ok\n");
+    } else {
+        hw_printf("error usage: usb [on | off [force]]\n");
+    }
+}
+
 static void lnch_reset(void *) {
     sv_request_reset(&sv);
 }
@@ -173,8 +229,6 @@ static void launch_setup() {
 }
 
 // `roms write` (#52, rom_write.h).
-static rw_t romw;
-
 static void romw_service(void *) {
     sv_request_service(&sv);
 }
@@ -506,9 +560,8 @@ static void print_status() {
 // Stores the settings (#111). Writes only when the state machine allows it
 // (no rail failing) and the Datasette plays on by itself meanwhile (#100).
 // The virtual drive goes on during the write; a bus transfer at that moment
-// pauses for up to the erase time (README, Power loss). TODO(#96): once USB
-// mass storage is linked in, also wait until it is idle, as its interrupts
-// stop during the write.
+// pauses for up to the erase time (README, Power loss), and so does the USB
+// drive (#96).
 // A change that could not be written in the state, power or tape of the
 // moment (the repeat mode of #256 never reaches `running`, `held` or `fault`
 // with a short on time; a turbo tape never leaves enough time) is written
@@ -577,6 +630,8 @@ static void handle_command(const char *line) {
         hw_printf("ok\n");
     } else if (!strcmp(line, "controllers") || !strncmp(line, "controllers ", 12)) {
         handle_controllers(line[11] ? line + 12 : "all");
+    } else if (!strcmp(line, "usb") || !strncmp(line, "usb ", 4)) {
+        handle_usb(line[3] ? line + 4 : "");
     } else if (!strcmp(line, "bringup") || !strncmp(line, "bringup ", 8)) {
         handle_bringup(line[7] ? line + 8 : "");
     } else if (c64clock_parse_standard(line, &s)) {
@@ -605,7 +660,7 @@ static void handle_command(const char *line) {
         }
 #endif
     } else {
-        hw_printf("error commands: status log reset cold restart pal ntsc launch run load tape roms controllers bringup" SV_DRIVE_HELP "\n");
+        hw_printf("error commands: status log reset cold restart pal ntsc launch run load tape roms usb controllers bringup" SV_DRIVE_HELP "\n");
     }
 }
 
@@ -629,6 +684,7 @@ void setup() {
     drive_setup();  // starts core 1, with the device number from the settings
 #endif
     Serial.begin(115200);
+    usb_setup();
     // Each start-up asks sv_hw_standard(): the SD card's setting comes first.
     configure(settings.standard);
     launch_setup();
@@ -647,6 +703,7 @@ void loop() {
     const uint32_t now = millis();
     launch_button(&lnch, sv_button_held(&sv), sv.cold || !sv_c64_on(&sv), now);
     launch_step(&lnch, now);
+    usb_step();
     sd_hw_poll(now);
     rw_step(&romw, now);
     // #100: the deck reads the card and fills its ring; PLAY comes up when

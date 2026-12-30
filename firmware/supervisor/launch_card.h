@@ -43,6 +43,7 @@ typedef struct {
     c64sd_detect_t detect;
     FATFS fs;
     bool mounted;
+    bool lent;                  // a PC has it (usb_card.h): no mount until launch_card_take()
     bool removed;               // taken out, not unmounted yet
     uint32_t generation;        // changes when the card is taken out, dropped or mounted
 } launch_card_t;
@@ -56,6 +57,16 @@ FRESULT launch_card_mount(launch_card_t *c);
 // debounce time gives. With the card's lock held; `unmounting` closes the
 // files that are open.
 void launch_card_drop(launch_card_t *c);
+// The same after a mount or a read that failed, but not while a PC has the
+// card: then the failure is only that, and the card must be left alone.
+void launch_card_failed(launch_card_t *c);
+// For a PC (#96): unmounts the card and starts it afresh, with or without a
+// file system on it. Until launch_card_take(), launch_card_mount() gives
+// FR_NOT_READY. NULL if there is no card or it does not start. With the
+// card's lock held and its files closed.
+const c64sd_blockdev_t *launch_card_lend(launch_card_t *c);
+// The PC has let go of it: the next mount starts it again. With the lock held.
+void launch_card_take(launch_card_t *c);
 // From the main loop: card detect. Does not wait for the card's lock; a
 // card that is taken out is unmounted at once or at a later call.
 void launch_card_poll(launch_card_t *c, uint32_t now_ms);

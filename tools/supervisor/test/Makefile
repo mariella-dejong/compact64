@@ -16,6 +16,7 @@
 # - launch_test: the launcher's supervisor side (launch.c, launch_card.c,
 #   u1401_load.c, #97) against a model of U1401 and a FAT RAM disk;
 # - video_card_test: the video standard from the SD card (video_card.c, #156);
+# - usb_card_test: the SD card as a USB drive (usb_card.c, #96);
 # - rom_write_test: writing the ROM images from the SD card (rom_write.c,
 #   #52) against U1401's real side of it;
 # - tape_test: the virtual Datasette (tape.c, #100) on the PIO model of
@@ -40,7 +41,8 @@ SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
 all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/settings_test \
-		build/controllers_test build/launch_test build/rom_write_test build/video_card_test build/tape_test
+		build/controllers_test build/launch_test build/rom_write_test build/video_card_test \
+		build/usb_card_test build/tape_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
@@ -49,6 +51,7 @@ all: build/startup_test build/u301_test build/drive_test build/drive_sd_test bui
 	./build/controllers_test
 	./build/launch_test $(if $(V),-v)
 	./build/video_card_test
+	./build/usb_card_test
 	./build/rom_write_test
 	./build/tape_test $(if $(V),-v)
 
@@ -104,6 +107,12 @@ build/rom_write_test: rom_write_test.c $(SV)/rom_write.c $(SV)/rom_write.h $(SV)
 		$(U1401)/store.c $(U1401)/store.h $(LOAD)/c64load.c $(LOAD)/c64load.h $(LINK)/c64link.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I$(LINK) -I$(LOAD) -I$(U1401) -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ rom_write_test.c \
 		$(SV)/rom_write.c $(SV)/u1401_load.c $(U1401)/store.c $(LOAD)/c64load.c $(SDSRC)
+
+# The SD card as a USB drive (#96): usb_card.c with a model of the card.
+build/usb_card_test: usb_card_test.c $(SV)/usb_card.c $(SV)/usb_card.h $(SV)/launch_card.c $(SV)/launch_card.h \
+		../../sd/test/card_model.h $(SD)/c64msc.c $(SD)/c64msc.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ usb_card_test.c \
+		$(SV)/usb_card.c $(SV)/launch_card.c $(SD)/c64msc.c $(SDSRC)
 
 build:
 	mkdir -p build
