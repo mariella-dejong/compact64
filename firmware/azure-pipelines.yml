@@ -98,6 +98,7 @@ trigger:
       - tools/u1401/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
+      - tools/swd/**
       # Host tests of the virtual Datasette (Compact64Tape).
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
@@ -137,6 +138,7 @@ pr:
       - tools/u1401/**
       # Host test of the iCE40 loader (Compact64Ice40).
       - tools/ice40/**
+      - tools/swd/**
       # Host tests of the virtual Datasette (Compact64Tape).
       - tools/tape/**
       # Host tests of the SD card library (Compact64Sd).
@@ -251,6 +253,14 @@ stages:
               make -C tools/ice40/test U301_BIN="${U301_BIN}"
               make -C tools/ice40/test clean
             displayName: Host test of the iCE40 loader
+
+          - bash: |
+              set -euo pipefail
+              # The SWD host for the controllers' firmware (#343) against a
+              # model of the RP2350's debug port.
+              make -C tools/swd/test
+              make -C tools/swd/test clean
+            displayName: Host test of the SWD host
 
           - bash: |
               set -euo pipefail
