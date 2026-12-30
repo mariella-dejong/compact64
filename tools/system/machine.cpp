@@ -316,6 +316,7 @@ sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which) {
 }
 sv_result_t sv_hw_rom_check(bool stubs, unsigned *which) { return ct_roms(&controllers_link, stubs, which); }
 sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) { return ct_versions(&controllers_link, run, which); }
+void sv_hw_controller_settings(uint8_t run, int standard) { (void)ct_settings(&controllers_link, run, standard == 1); }
 sv_result_t sv_hw_clear_ram(bool start, uint32_t left_ms) {
     return ct_clear_ram(&controllers_link, start, board->now_ms(), left_ms);
 }
@@ -332,6 +333,7 @@ sv_result_t sv_hw_version_check(uint8_t, unsigned *which) {
     *which = 0;
     return SV_SKIP;
 }
+void sv_hw_controller_settings(uint8_t, int) {}
 sv_result_t sv_hw_clear_ram(bool) { return SV_SKIP; }
 #endif
 uint32_t sv_hw_activity(void) { return 0; }

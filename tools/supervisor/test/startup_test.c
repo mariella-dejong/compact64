@@ -75,6 +75,10 @@ typedef struct {
     // Bring-up options (#256).
     uint8_t ready_run, version_run;  // the RUN mask the hooks were asked with
     unsigned rom_calls;
+    unsigned settings_calls;
+    uint8_t settings_run;    // what the last sv_hw_controller_settings() was told
+    int settings_standard;
+    bool settings_early;     // it came with ~RESET released or before a controller was ready
     unsigned seq_high[SV_OUT_COUNT];  // last time each output went high
     uint32_t t_high[SV_OUT_COUNT];
     unsigned power_ups;
@@ -277,6 +281,15 @@ sv_result_t sv_hw_version_check(uint8_t run, unsigned *which) {
     b.version_run = run;
     *which = 3;
     return b.version_result;
+}
+
+void sv_hw_controller_settings(uint8_t run, int standard) {
+    b.settings_calls++;
+    b.settings_run = run;
+    b.settings_standard = standard;
+    if (!b.out[SV_OUT_RESET_HOLD] || b.ready_pending) {
+        b.settings_early = true;
+    }
 }
 
 sv_result_t sv_hw_clear_ram(bool start, uint32_t left_ms) {
@@ -961,6 +974,38 @@ static void test_controllers(void) {
     CHECK(b.rom_calls == 0, "the ROM check came before the version check");
 }
 
+// The CIA controllers get the video standard in every start-up, also after a
+// restart, while ~RESET is low (#293). A soft reset leaves them alone.
+static void test_controller_settings(void) {
+    for (int standard = 0; standard < 2; standard++) {
+        board_reset();
+        b.ready_pending = 100;
+        b.phi0_hz = standard ? 1022727 : 985249;
+        start();
+        sv.cfg.standard = standard;
+        sv.cfg.phi0_hz = b.phi0_hz;
+        CHECK(run_until(SV_RUNNING, 3000), "standard %d: %s", standard, sv_state_name(sv.state));
+        CHECK(b.settings_calls == 1 && b.settings_standard == standard && b.settings_run == SV_RUN_ALL && !b.settings_early,
+              "standard %d: %u calls, told %d, RUN 0x%02x", standard, b.settings_calls, b.settings_standard, b.settings_run);
+        sv_request_reset(&sv);
+        run(2);
+        CHECK(run_until(SV_RUNNING, 1000) && b.settings_calls == 1, "a soft reset does not restart them");
+        // The other standard from the next start-up on.
+        sv.cfg.standard = !standard;
+        sv.cfg.phi0_hz = b.phi0_hz = standard ? 985249 : 1022727;
+        b.ready_pending = 100;
+        sv_request_restart(&sv);
+        run(2);
+        CHECK(run_until(SV_RUNNING, 4000) && b.settings_calls == 2 && b.settings_standard == !standard && !b.settings_early,
+              "restart: %u calls, told %d", b.settings_calls, b.settings_standard);
+    }
+    // Wrong firmware: it may not know the register.
+    board_reset();
+    b.version_result = SV_FAIL;
+    start();
+    CHECK(run_until(SV_FAULT, 3000) && b.settings_calls == 0, "told a controller with the wrong firmware");
+}
+
 // The clocks start only once the controllers are ready. However late that is,
 // ~RESET stays low long enough for them to see the clocks and drive the bus,
 // in every start-up. The soft reset leaves the clocks on.
@@ -1322,6 +1367,7 @@ int main(int argc, char **argv) {
         {"rails stuck on", test_rails_stuck_on},
         {"rails still up at boot", test_rails_still_up_at_boot},
         {"controllers, ROM and versions", test_controllers},
+        {"video standard for the CIA controllers", test_controller_settings},
         {"controllers ready late", test_late_controllers},
         {"restart from a fault", test_restart_from_fault},
         {"bring-up defaults", test_bringup_defaults},

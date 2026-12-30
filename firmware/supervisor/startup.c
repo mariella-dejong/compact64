@@ -584,6 +584,8 @@ static void step_state(sv_t *sv, uint32_t now) {
             fault(sv, (sv_error_t)(SV_ERR_U1401_VERSION + (which ? which - 1 : 0)), now);
             break;
         }
+        // They start with PAL's 50 Hz for TOD (#293).
+        sv_hw_controller_settings(c->run_mask, c->standard);
         if ((c->run_mask & SV_RUN_U1401) && sv_hw_rom_check(c->stubs, &which) == SV_FAIL) {
             fault(sv, which ? (sv_error_t)(SV_ERR_ROM_BASIC + which - 1) : SV_ERR_U1401_READY, now);
             break;

@@ -41,6 +41,10 @@ sv_result_t sv_hw_controllers_ready(uint8_t run, unsigned *which);
 sv_result_t sv_hw_rom_check(bool stubs, unsigned *which);
 // Firmware of the controllers in `run` up to date (#53); *which as for readiness.
 sv_result_t sv_hw_version_check(uint8_t run, unsigned *which);
+// Tells the CIA controllers in `run` the video standard (sv_config_t), for
+// their TOD clocks (#293). It logs a controller that does not take it; the
+// start-up goes on, as only the TOD clocks would be wrong.
+void sv_hw_controller_settings(uint8_t run, int standard);
 
 // Cold reset (#88): U1401 sets its RAM and colour RAM to the contents it
 // has after its own power-on, while ~RESET is held low, so that nothing
