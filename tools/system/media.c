@@ -11,6 +11,7 @@
 
 #include "c64sd_disk.h"
 #include "card_model.h"
+#include "drive_card.h"
 #include "fatfs/ff.h"
 #include "kernal.h"
 #include "launch.h"
@@ -19,6 +20,7 @@
 #define PICO_NO_HARDWARE 1  // the program words only
 #include "c64tape.pio.h"
 #include "pio_sim.h"
+#include "rom_write.h"
 #include "tape.h"
 
 #define CARD_BLOCKS 8192u  // 4 MB
@@ -271,8 +273,47 @@ static const char *tape_play(void *ctx) {
     return sv_tape_play(&tape);
 }
 
-#if __has_include("drive_card.h")
-#include "drive_card.h"
+// ---- `roms write` (supervisor.ino) ---------------------------------------------
+
+static rw_t romw;
+
+static void romw_service(void *ctx) {
+    (void)ctx;
+    sv_request_service(sv);
+}
+static void romw_restart(void *ctx) {
+    (void)ctx;
+    sv_request_restart(sv);
+}
+static rw_service_t romw_state(void *ctx) {
+    (void)ctx;
+    if (sv->restart_request) {
+        return RW_SERVICE_WAIT;
+    }
+    if (!sv->service) {
+        return RW_SERVICE_GONE;
+    }
+    return sv->state == SV_HELD ? RW_SERVICE_READY : RW_SERVICE_WAIT;
+}
+static void romw_keepalive(void *ctx) { (void)ctx; }
+
+static void romw_start(void) {
+    rw_config_t cfg = {0};
+    cfg.link = &u1401_link;
+    cfg.mount = mount;
+    cfg.card_failed = card_failed;
+    cfg.keepalive = romw_keepalive;
+    cfg.start_service = romw_service;
+    cfg.service = romw_state;
+    cfg.restart = romw_restart;
+    cfg.log = log_line;
+    cfg.lock_ms = 200;
+    rw_init(&romw, &cfg);
+}
+bool media_roms_write(void) { return rw_begin(&romw, "", (uint32_t)(media_hw_ns() / 1000000u)); }
+const char *media_roms_state(void) { return rw_state_name(&romw); }
+const char *media_roms_result(void) { return romw.result; }
+
 static drive_card_t drive_card;
 static bool drive_card_in(void *ctx) {
     (void)ctx;
@@ -289,15 +330,6 @@ static void drive_card_start(void) {
 int media_drive_mount(const char *name, bool first, const void **img) {
     return drive_card_mount(&drive_card, name, first, (const vd_image_t **)img);
 }
-#else
-static void drive_card_start(void) {}
-int media_drive_mount(const char *name, bool first, const void **img) {
-    (void)name;
-    (void)first;
-    *img = NULL;
-    return 74;
-}
-#endif
 
 void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg, uint32_t prg_len) {
     sv = s;
@@ -360,6 +392,7 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
     cfg.tape_insert = tape_insert;
     cfg.tape_play = tape_play;
     launch_init(&lnch, &cfg);
+    romw_start();
     drive_card_start();
 }
 
@@ -367,6 +400,7 @@ void media_loop(uint32_t now) {
     launch_button(&lnch, sv_button_held(sv), sv->cold || !sv_c64_on(sv), now);
     launch_step(&lnch, now);
     launch_card_poll(&card, now);
+    rw_step(&romw, now);
     sv_tape_poll(&tape);
     if (t.deck.state == C64TAPE_PLAYING && !sv_c64_on(sv)) {
         sv_tape_stop(&tape);

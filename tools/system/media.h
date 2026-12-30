@@ -29,8 +29,7 @@ int media_hw_i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t r
 bool media_hw_motor_on(void);
 void media_hw_log(const char *line);
 
-// The virtual drive's image changer for CD: (drive_card.c), with sources that
-// have it; else always 74, DRIVE NOT READY.
+// The virtual drive's image changer for CD: (drive_card.c).
 int media_drive_mount(const char *name, bool first, const void **img);
 
 typedef struct {
@@ -54,6 +53,10 @@ bool media_sense_low(void);
 bool media_run(const char *path, bool load_only);
 const char *media_state(void);
 const char *media_error(void);  // the last error's text, "" if none
+// `roms write`: false if a file is wrong. Its state ("idle" at the end) and result.
+bool media_roms_write(void);
+const char *media_roms_state(void);
+const char *media_roms_result(void);
 typedef struct {
     uint32_t requests, runs, failures;
     unsigned card_violations;   // mistakes of the driver against the SD protocol

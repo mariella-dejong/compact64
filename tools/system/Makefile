@@ -18,8 +18,6 @@ BUS := $(LIB)/Compact64Bus/src
 CHIPS := ../cia/third_party/chips
 CPLD := ../../hardware/main-board/cpld
 B := build
-# The supervisor's media side (media.c) is only built with sources that have it.
-MEDIA := $(wildcard $(FW)/supervisor/launch.c)
 JOBS ?= 2
 RUN ?=
 
@@ -45,7 +43,7 @@ all: $(B)/system
 	./$(B)/system -j $(JOBS) $(RUN)
 
 # ---- The headers of the SDK, one line each ------------------------------------
-SDK := Arduino.h pico.h pico/platform.h pico/time.h hardware/dma.h hardware/gpio.h hardware/pio.h \
+SDK := Arduino.h pico.h pico/error.h pico/platform.h pico/time.h hardware/dma.h hardware/gpio.h hardware/pio.h \
        hardware/pwm.h hardware/sync.h hardware/timer.h hardware/vreg.h hardware/structs/busctrl.h \
        hardware/address_mapped.h hardware/i2c.h hardware/irq.h hardware/structs/i2c.h hardware/structs/io_bank0.h \
        hardware/structs/pads_bank0.h hardware/structs/resets.h pico/bootrom.h \
@@ -92,15 +90,20 @@ $(B)/loaded-basic.prg $(B)/loaded-tape.prg: programs/loaded.s programs/loaded-ba
 	@mkdir -p $(B)
 	$(CA65) -o $(@:.prg=.o) -D BASIC $(if $(findstring tape,$@),-D SHORT) $<
 	$(LD65) -C programs/loaded-basic.cfg -o $@ $(@:.prg=.o)
-$(B)/media_images.h: $(B)/test.d64 $(B)/loaded-basic.prg $(B)/loaded-tape.prg $(B)/os-char.bin programs/c_arrays.py
+$(B)/media_images.h: $(B)/test.d64 $(B)/loaded-basic.prg $(B)/loaded-tape.prg $(B)/os-char.bin $(B)/os-kernal.bin \
+		$(B)/basic.bin programs/c_arrays.py
 	python3 -I programs/c_arrays.py $@ image_basic_prg=$(B)/loaded-basic.prg image_tape_prg=$(B)/loaded-tape.prg \
-	    image_os_font=$(B)/os-char.bin image_card_d64=$(B)/test.d64
+	    image_os_font=$(B)/os-char.bin image_card_d64=$(B)/test.d64 \
+	    image_rom_basic=$(B)/basic.bin image_rom_kernal=$(B)/os-kernal.bin image_rom_char=$(B)/os-char.bin
 $(B)/launcher/launcher.h: $(wildcard $(FW)/launcher/*.*)
 	@mkdir -p $(@D)
 	python3 -I $(FW)/launcher/build.py $(@D)
 $(B)/rom-os/u1401_rom_image.h: $(B)/os-kernal.bin $(B)/os-char.bin $(B)/basic.bin $(FW)/u1401/rom_image.py
 	U1401_BASIC=$(B)/basic.bin U1401_KERNAL=$< U1401_CHAR=$(B)/os-char.bin \
 	    python3 -I $(FW)/u1401/rom_image.py $(@D)
+# A build without ROM images.
+$(B)/rom-stubs/u1401_rom_image.h: $(FW)/u1401/rom_image.py
+	env -u U1401_BASIC -u U1401_KERNAL -u U1401_CHAR python3 -I $< $(@D)
 # As firmware/build.sh does for the board build.
 $(B)/rom/u1401_rom_image.h: $(B)/bringup.h $(B)/basic.bin $(FW)/u1401/rom_image.py
 	U1401_BASIC=$(B)/basic.bin U1401_KERNAL=$(B)/bringup-kernal.bin U1401_CHAR=$(B)/bringup-char.bin \
@@ -110,13 +113,14 @@ $(B)/rom-%/u1401_rom_image.h: $(B)/%-kernal.bin $(B)/bringup.h $(B)/basic.bin $(
 	    python3 -I $(FW)/u1401/rom_image.py $(@D)
 
 # ---- The controllers' firmware, one object each ------------------------------------
-# Only its Firmware struct stays visible, as two of them have the same names.
+# Only its Firmware struct stays visible, as two of them have the same names. Its
+# variables get sections of their own, for start_firmware() in machine.cpp.
 FWDEPS := Makefile rp2350/rp2350.h rp2350/sdk.h rp2350/firmware.h $(STUBS)
 FWINC := -Irp2350 -I$(B)/sdk -I$(BUS) -I$(LIB)/Compact64Link/src -I$(LIB)/Compact64RomStore/src \
          -I$(LIB)/Compact64Load/src
 define seal
 	ld -r --force-group-allocation -o $@.all.o $@.tmp.o
-	objcopy --keep-global-symbol=$(1) $@.all.o $@
+	objcopy --keep-global-symbol=$(1) --rename-section .data=fwdata_$(1) --rename-section .bss=fwbss_$(1) $@.all.o $@
 	rm $@.tmp.o $@.all.o
 endef
 U1401 := $(wildcard $(FW)/u1401/*.c $(FW)/u1401/*.h $(FW)/u1401/*.ino $(BUS)/*.h)
@@ -127,13 +131,15 @@ $(B)/fw_u1401_map.o: ROM := rom-map
 $(B)/fw_u1401_serial.o: ROM := rom-serial
 $(B)/fw_u1401_os.o: ROM := rom-os
 $(B)/fw_u1401_cd.o: ROM := rom-cd
+$(B)/fw_u1401_stubs.o: ROM := rom-stubs
+$(B)/fw_u1401_stubs.o: $(B)/rom-stubs/u1401_rom_image.h
 $(B)/fw_u1401_cd.o: $(B)/rom-cd/u1401_rom_image.h
 $(B)/fw_u1401_os.o: $(B)/rom-os/u1401_rom_image.h
 $(B)/fw_u1401.o $(B)/fw_u1401_writes.o: $(B)/rom/u1401_rom_image.h
 $(B)/fw_u1401_map.o: $(B)/rom-map/u1401_rom_image.h
 $(B)/fw_u1401_serial.o: $(B)/rom-serial/u1401_rom_image.h
-$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o: rp2350/fw_u1401.cpp $(U1401) $(FWDEPS)
-	$(CXX) $(FWFLAGS) $(FWINC) -I$(FW)/u1401 -I$(B)/$(ROM) -DU1401_BOARD=1 $(DEFS) -DFW_NAME=$(basename $(@F)) \
+$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
+	$(CXX) $(FWFLAGS) $(FWINC) -I. -I$(FW)/u1401 -I$(B)/$(ROM) -DU1401_BOARD=1 $(DEFS) -DFW_NAME=$(basename $(@F)) \
 	    -c -o $@.tmp.o $<
 	$(call seal,$(basename $(@F)))
 CIASRC := $(wildcard $(FW)/cia/* $(CIA)/*.c $(CIA)/*.h)
@@ -161,9 +167,8 @@ $(B)/libu301.a: $(B)/u301/Vu301.mk
 	ar rcs $@ $(B)/u301/*.o
 
 # ---- The rest -----------------------------------------------------------------------------
-INC := -I. -I$(B) -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src $(if $(MEDIA),-DHAVE_MEDIA=1) \
-       $(if $(shell grep -l CHAR_DELAY $(FW)/u1401/bus.pio),-DHAVE_CHAR_DELAY=1)
-HEADERS := machine.h vic.h u301.h rp2350/rp2350.h rp2350/firmware.h rp2350/drive_board.h $(wildcard $(FW)/supervisor/*.h) $(CIA)/cia6526.h
+INC := -I. -I$(B) -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src
+HEADERS := machine.h eeprom.h vic.h u301.h rp2350/rp2350.h rp2350/firmware.h rp2350/drive_board.h $(wildcard $(FW)/supervisor/*.h) $(CIA)/cia6526.h
 $(B)/main.o: $(B)/bringup.h $(B)/images.h
 $(B)/%.o: %.cpp $(HEADERS)
 	@mkdir -p $(B)
@@ -188,11 +193,12 @@ $(B)/cia6526.o: $(CIA)/cia6526.c $(CIA)/cia6526.h
 # The supervisor's media side.
 SD := $(LIB)/Compact64Sd/src
 TAPE := $(LIB)/Compact64Tape/src
-DRIVECARD := $(wildcard $(FW)/supervisor/drive_card.c)
-MEDIASRC := $(DRIVECARD) $(if $(DRIVECARD),$(FW)/supervisor/d64.c) $(addprefix $(FW)/supervisor/,launch.c launch_card.c u1401_load.c tape.c) $(TAPE)/c64tape.c \
+MEDIASRC := $(addprefix $(FW)/supervisor/,drive_card.c d64.c launch.c launch_card.c u1401_load.c tape.c rom_write.c) \
+            $(TAPE)/c64tape.c \
             $(addprefix $(SD)/,c64img.c c64media.c c64sd_lock.c c64sd_disk.c c64sd_card.c c64sd_detect.c fatfs/ff.c \
             fatfs/ffunicode.c)
-MEDIAOBJS := $(if $(MEDIA),$(addprefix $(B)/,media.o media_scenarios.o fw_u1401_os.o fw_u1401_cd.o $(addprefix media/,$(notdir $(MEDIASRC:.c=.o)))))
+MEDIAOBJS := $(addprefix $(B)/,media.o media_scenarios.o fw_u1401_os.o fw_u1401_cd.o fw_u1401_stubs.o \
+             $(addprefix media/,$(notdir $(MEDIASRC:.c=.o))))
 MEDIAINC := $(INC) -I$(B)/launcher -I$(SD) -I$(TAPE) -I../sd/test -I../tape/test -DC64SD_MKFS=1 -pthread
 $(B)/media.o: media.c media.h $(B)/launcher/launcher.h $(HEADERS) ../sd/test/card_model.h $(wildcard ../tape/test/*.h)
 	$(CC) $(CFLAGS) -Wno-unused-function $(MEDIAINC) -c -o $@ $<
@@ -203,7 +209,7 @@ $(B)/media/%.o: %.c $(HEADERS)
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(MEDIAINC) -c -o $@ $<
 
-OBJS := $(MEDIAOBJS) $(addprefix $(B)/,main.o machine.o vic.o u301.o rp2350.o cpu.o startup.o cia6526.o \
+OBJS := $(MEDIAOBJS) $(addprefix $(B)/,main.o machine.o eeprom.o vic.o u301.o rp2350.o cpu.o startup.o cia6526.o \
         fw_u1401.o fw_u1401_writes.o fw_u1401_map.o fw_u1401_serial.o fw_cia1.o \
         fw_cia2.o fw_drive.o $(if $(wildcard $(FW)/supervisor/controllers.c),controllers.o))
 $(B)/system: $(OBJS) $(B)/libu301.a

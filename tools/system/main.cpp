@@ -352,9 +352,10 @@ static void startup_order() {
         mark(t_clock, m.cycles > 0);
         mark(t_pla, m.sv.out[SV_OUT_PLA_ENABLE]);
         mark(t_reset, m.sv.state == SV_RELEASE_CHECK || m.sv.state == SV_RUNNING);
-        // U1401 does not drive D before ~CAS has run for 50 ms.
+        // U1401 does not drive D before ~CAS has run for 50 of its windows of
+        // 1 ms. The first of them may have begun before the clocks did.
         const uint64_t drivers = m.cfg.u1401->chip->f_mask[rp::F_PIO0] & 0xFF;
-        if (drivers && (!t_clock || m.now_ms() < t_clock + 50)) {
+        if (drivers && (!t_clock || m.now_ms() < t_clock + 49)) {
             driven_early = true;
         }
     }
@@ -571,7 +572,6 @@ static std::vector<Scenario> scenarios() {
                      c.cias = CiaKind::FIRMWARE;
                      serial_load(c, true);
                  }});
-#if HAVE_CHAR_DELAY
     // tools/timing/budget.toml leaves at most 7 clocks (cia-write-char and
     // ram-write-char, #314); U1401 answers after 10.
     s.push_back({"write_end", "7 PIO clocks between ~CHAROM and the last sample of a write", [] {
@@ -580,7 +580,6 @@ static std::vector<Scenario> scenarios() {
                      c.write_end_clocks = 7;
                      serial_load(c, true);
                  }});
-#endif
     s.push_back({"fault_write_end", "the same with 12 clocks", [] {
                      Config c;
                      c.cias = CiaKind::FIRMWARE;
@@ -595,9 +594,7 @@ static std::vector<Scenario> scenarios() {
                      c.f.serial_swap = true;
                      serial_load(c, false);
                  }});
-#if HAVE_MEDIA
     media_scenarios(s);
-#endif
     s.push_back({"fault_va14_high_u301", "~VA14 stuck high at U301, with the memory map program", fault_va14});
     for (const FaultCase &f : faults) {
         s.push_back({std::string("fault_") + f.name, f.what, [&f] { fault_case(f); }});

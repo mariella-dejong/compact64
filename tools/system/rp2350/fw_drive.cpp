@@ -52,23 +52,19 @@ static void start() {
     rp::cur = nullptr;
 }
 
+FW_VARIABLES(fw_drive);
 extern const DriveBoard fw_drive = {
-    {&chip, start, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+    {&chip, start, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, FW_SECTIONS(fw_drive)},
     [](const uint8_t *d64) {
         disk = d64;
         image_request = &image;  // as drive_set_image(), without waiting
         image_seq = image_seq + 1;
     },
     [] { return (unsigned)iec.stats.frame_errors + (unsigned)iec.stats.aborts; },
-#if __has_include("drive_card.h")
     [] {
         rp::cur = &chip;
         drive_poll();
         rp::cur = nullptr;
     },
     [](int (*fn)(const char *, bool, const void **)) { drive_set_mounter((drive_mounter_t)fn); },
-#else
-    nullptr,
-    nullptr,
-#endif
 };

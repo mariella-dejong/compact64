@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "eeprom.h"
 #include "media.h"
 #include "media_images.h"
 #include "scenarios.h"
@@ -33,13 +34,16 @@ namespace {
 struct Media {
     Machine m;
 
-    explicit Media(Config c) : m(with_os(c)) {
+    explicit Media(Config c, const std::vector<media_file_t> &more = {}) : m(with_os(c)) {
         m.print_log = verbose;
         static const uint8_t text[] = "NOT A PROGRAM";
-        const media_file_t files[] = {{"/GAMES/TEST.PRG", image_basic_prg, sizeof(image_basic_prg)},
-                                      {"/README.TXT", text, sizeof(text)},
-                                      {"/DISKS/TEST.D64", image_card_d64, sizeof(image_card_d64)}};
-        media_init(&m.sv, files, m.cfg.drive ? 3 : 2, image_tape_prg, sizeof(image_tape_prg));
+        std::vector<media_file_t> files = {{"/GAMES/TEST.PRG", image_basic_prg, sizeof(image_basic_prg)},
+                                           {"/README.TXT", text, sizeof(text)}};
+        if (m.cfg.drive) {
+            files.push_back({"/DISKS/TEST.D64", image_card_d64, sizeof(image_card_d64)});
+        }
+        files.insert(files.end(), more.begin(), more.end());
+        media_init(&m.sv, files.data(), files.size(), image_tape_prg, sizeof(image_tape_prg));
         m.supervisor_loop = [this] {
             media_loop(m.now_ms());
             if (m.cfg.drive) {
@@ -56,7 +60,9 @@ struct Media {
         if (c.drive) {
             fw_drive.set_mounter(media_drive_mount);
         }
-        c.u1401 = c.drive ? &fw_u1401_cd : &fw_u1401_os;
+        if (c.u1401 == &fw_u1401) {
+            c.u1401 = c.drive ? &fw_u1401_cd : &fw_u1401_os;
+        }
         return c;
     }
 
@@ -274,6 +280,88 @@ void cold_reset() {
     t.end("media_cold_reset");
 }
 
+// `roms write` on a board that has no ROM images yet: neither in U1401's
+// firmware nor in its EEPROM.
+const std::vector<media_file_t> rom_files = {{"/ROMS/BASIC.BIN", image_rom_basic, sizeof(image_rom_basic)},
+                                             {"/ROMS/KERNAL.BIN", image_rom_kernal, sizeof(image_rom_kernal)},
+                                             {"/ROMS/CHAR.BIN", image_rom_char, sizeof(image_rom_char)}};
+
+struct RomsBoard {
+    Eeprom eeprom;
+    Media t;
+
+    explicit RomsBoard(Config c) : t(with_eeprom(c, this), rom_files) {}
+    static Config with_eeprom(Config c, RomsBoard *b) {
+        board_eeprom = &b->eeprom;
+        c.u1401 = &fw_u1401_stubs;
+        return c;
+    }
+    void refused() {
+        t.until(4000, [&] { return t.m.sv.state == SV_FAULT; });
+        check(t.m.sv.state == SV_FAULT && t.m.sv.error == SV_ERR_ROM_BASIC, "without images: state %s, error %d",
+              sv_state_name(t.m.sv.state), t.m.sv.error);
+        check(!t.m.sv.out[SV_OUT_POWER_ON], "and the board is off");
+    }
+    // The command to its end: the time it took in ms, 0 without an end.
+    unsigned write() {
+        const uint64_t from = t.m.ns;
+        check(media_roms_write(), "roms write: %s", media_roms_result());
+        const bool done = t.until(20000, [] { return !strcmp(media_roms_state(), "idle"); });
+        const unsigned ms = (unsigned)((t.m.ns - from) / 1000000u);
+        printf("  roms write: '%s' after %u ms, %u pages\n", media_roms_result(), ms, eeprom.page_writes);
+        return done ? ms : 0;
+    }
+    void runs(const char *name) {
+        check(t.until(6000, [&] { return t.m.sv.state == SV_RUNNING && t.on_screen("READY."); }),
+              "READY. on the screen: state %s, error %d", sv_state_name(t.m.sv.state), t.m.sv.error);
+        const uint8_t *const rom = t.m.cfg.u1401->rom;
+        check(!memcmp(rom, image_rom_basic, 0x2000) && !memcmp(rom + 0x2000, image_rom_kernal, 0x2000) &&
+                  !memcmp(rom + 0x4000, image_rom_char, 0x1000), "U1401 serves the images of the card");
+        check(media_run("/GAMES/TEST.PRG", false), "run: %s", media_error());
+        check(t.until(6000, [&] { return t.started(); }), "a program starts (%s, '%s')", media_state(), media_error());
+        t.loaded(image_basic_prg, sizeof(image_basic_prg));
+        t.end(name);
+    }
+};
+
+void roms_write(const char *name, Config c) {
+    static RomsBoard b(c);
+    b.refused();
+    check(b.write() && !strcmp(media_roms_result(), "done, written and read back"), "%s", media_roms_result());
+    b.runs(name);
+    // The same images again: the EEPROM is spared.
+    const unsigned pages = b.eeprom.page_writes;
+    check(b.write() && !strcmp(media_roms_result(), "done, the EEPROM already had these images"), "%s", media_roms_result());
+    check(b.eeprom.page_writes == pages, "%u more pages written", b.eeprom.page_writes - pages);
+    check(b.t.until(6000, [&] { return b.t.m.sv.state == SV_RUNNING; }), "and it starts again");
+}
+
+// The board is switched off in the middle of the write.
+void roms_write_cut() {
+    static RomsBoard b((Config()));
+    b.refused();
+    check(media_roms_write(), "roms write: %s", media_roms_result());
+    check(b.t.until(10000, [&] { return b.eeprom.page_writes == 100; }), "100 pages: '%s'", media_roms_result());
+    sv_request_restart(&b.t.m.sv);
+    check(b.t.until(100, [] { return !strcmp(media_roms_state(), "idle"); }), "the command ends");
+    printf("  roms write: '%s'\n", media_roms_result());
+    check(!strncmp(media_roms_result(), "stopped", 7), "and says that it was stopped");
+    b.t.m.run_ms(100);
+    b.refused();
+    check(b.write() && !strcmp(media_roms_result(), "done, written and read back"), "%s", media_roms_result());
+    b.runs("roms_write_cut");
+}
+
+// No EEPROM on the board: reported, and the C64 stays off.
+void roms_write_no_eeprom() {
+    static RomsBoard b((Config()));
+    board_eeprom = nullptr;
+    b.refused();
+    check(b.write() && !strcmp(media_roms_result(), "failed: the EEPROM does not answer"), "%s", media_roms_result());
+    b.t.m.run_ms(100);
+    b.refused();
+}
+
 // No answer of U1401 on the I2C bus: the C64 must stay in reset.
 void no_sda() {
     Config c;
@@ -321,12 +409,16 @@ void media_scenarios(std::vector<Scenario> &s) {
     s.push_back({"media_tape_firmware", "the same with the CIA controllers' firmware",
                  [=] { tape("media_tape_firmware", firmware, true); }});
     s.push_back({"media_cold_reset", "the button for 5 s: RAM as after power-on", cold_reset});
-#if __has_include("drive_card.h")
+    s.push_back({"roms_write", "a board without ROM images gets them from the SD card, by `roms write`",
+                 [] { roms_write("roms_write", Config()); }});
+    s.push_back({"roms_write_firmware", "the same with the CIA controllers' firmware",
+                 [=] { roms_write("roms_write_firmware", firmware); }});
+    s.push_back({"roms_write_cut", "switched off in the middle of the write, then written again", roms_write_cut});
+    s.push_back({"fault_roms_no_eeprom", "`roms write` without an EEPROM on the board", roms_write_no_eeprom});
     s.push_back({"media_drive", "CD: to a .d64 on the SD card, and a LOAD from it", [] { drive_cd("media_drive", Config()); }});
     s.push_back({"media_drive_firmware", "the same with the CIA controllers' firmware",
                  [=] { drive_cd("media_drive_firmware", firmware); }});
     s.push_back({"fault_no_card", "CD: without a card in the slot", [] { drive_cd("", Config(), false); }});
-#endif
     s.push_back({"fault_sda_open", "SDA not connected at U1401", no_sda});
     s.push_back({"fault_i2c_noise", "a wrong bit in every 700th byte on the I2C bus: sent again", [] { noise(700, true); }});
     s.push_back({"fault_i2c_noise_more", "... in every 200th byte: given up and reported", [] { noise(200, false); }});

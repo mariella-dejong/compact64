@@ -23,7 +23,7 @@ void save_picture(const Machine &m, const char *name);
 void print_coverage(const Machine &m);
 void check_scoreboard(const Machine &m);
 
-// media_scenarios.cpp, with firmware sources that have the launcher.
+// media_scenarios.cpp
 void media_scenarios(std::vector<Scenario> &s);
 
 #endif

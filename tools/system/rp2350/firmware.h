@@ -21,8 +21,8 @@ enum class I2c {
 
 struct Firmware {
     rp::Chip *chip;
-    // RUN high: setup() and setup1(), then loop1() on core 1. The firmware
-    // starts once per process: its variables are not set up again.
+    // RUN high: setup() and setup1(), then loop1() on core 1. To start it
+    // again, start_firmware() puts its variables back first.
     void (*start)();
     // One pass of loop() on core 0, for a firmware whose core 0 does not
     // watch the pins; else 0.
@@ -33,10 +33,23 @@ struct Firmware {
     const uint8_t *ram, *color, *rom;
     // Its I2C target (sdk.h).
     bool (*i2c)(I2c step, uint8_t *b);
+    // Its variables, .data and .bss: sections of their own (`seal` in the
+    // Makefile), whose start and end the linker names.
+    struct { char *begin, *end; } data, bss;
 };
 
+#define FW_CAT_(a, b) a##b
+#define FW_CAT(a, b) FW_CAT_(a, b)
+#define FW_VARIABLES(name)                                                                  \
+    extern char FW_CAT(__start_fwdata_, name)[], FW_CAT(__stop_fwdata_, name)[];            \
+    extern char FW_CAT(__start_fwbss_, name)[], FW_CAT(__stop_fwbss_, name)[]
+#define FW_SECTIONS(name)                                                                   \
+    {FW_CAT(__start_fwdata_, name), FW_CAT(__stop_fwdata_, name)},                          \
+        {FW_CAT(__start_fwbss_, name), FW_CAT(__stop_fwbss_, name)}
+
 // U1401 with the bring-up ROM, the same with BUS_BANK_SOURCE=1, and with
-// programs/memmap.s, programs/serial.s (twice) and programs/os.s in place of the KERNAL.
-extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_cia1, fw_cia2;
+// programs/memmap.s, programs/serial.s (twice) and programs/os.s in place of the
+// KERNAL; and with stubs for BASIC and the KERNAL, as a build without ROM images.
+extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_u1401_stubs, fw_cia1, fw_cia2;
 
 #endif

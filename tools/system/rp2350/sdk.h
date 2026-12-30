@@ -181,10 +181,12 @@ static inline void gpio_set_input_enabled(uint, bool) {}
 static inline void gpio_set_drive_strength(uint, gpio_drive_strength) {}
 static inline void gpio_set_slew_rate(uint, gpio_slew_rate) {}
 
-// ---- I2C1 as a controller: only its name (fw_u1401.cpp) -------------------------
+// ---- I2C1 as a controller, by whole transfers (fw_u1401.cpp) ---------------------
 
 struct i2c_inst_t;
 #define i2c1 ((i2c_inst_t *)nullptr)
+#define PICO_ERROR_GENERIC (-1)
+#define PICO_ERROR_TIMEOUT (-2)
 
 // ---- I2C0 as a target, byte by byte ---------------------------------------------
 // The registers of the DesignWare block that Compact64Link uses, as the

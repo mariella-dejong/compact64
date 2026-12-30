@@ -5,6 +5,7 @@
 
 #include "machine.h"
 
+#include <map>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -223,34 +224,50 @@ bool Machine::boot(unsigned ms) {
     return sv.state == SV_RUNNING;
 }
 
+// The firmware's variables as they were before its first start: a reset of the
+// chip sets them up again.
+static void start_firmware(const Firmware &f) {
+    static std::map<const Firmware *, std::string> first;
+    const auto [was, fresh] = first.try_emplace(&f);
+    const size_t data = (size_t)(f.data.end - f.data.begin), bss = (size_t)(f.bss.end - f.bss.begin);
+    if (fresh) {
+        was->second.assign(f.data.begin, data);
+        was->second.append(f.bss.begin, bss);
+    } else {
+        memcpy(f.data.begin, was->second.data(), data);
+        memcpy(f.bss.begin, was->second.data() + data, bss);
+    }
+    f.start();
+}
+
 void Machine::sv_set(sv_out_t o, bool level) {
     if (out[o] == level) {
         return;
     }
     out[o] = level;
-    const auto run = [&](const Firmware &f, bool &ran) {
+    const auto run = [&](const Firmware &f) {
         if (!level) {
             f.chip->on = false;
-        } else if (ran) {
-            rp::die("the firmware of a controller can start only once in one simulation");
         } else {
-            ran = true;
-            f.start();
+            start_firmware(f);
             f.chip->time_us = ns / 1000u;
         }
     };
     switch (o) {
     case SV_OUT_POWER_ON:
         t_power = ns;
+        u301_loaded = u301_loaded && level;  // it forgets its configuration
         break;
     case SV_OUT_RUN_U1401:
-        run(*cfg.u1401, u1401_ran);
+        run(*cfg.u1401);
+        // It starts with its RAM at 0 (power_on_ram()).
+        memset(g_ram, 0, sizeof(g_ram));
+        memset(g_color, 0, sizeof(g_color));
         break;
     case SV_OUT_RUN_CIA1:
     case SV_OUT_RUN_CIA2:
         if (cfg.cias == CiaKind::FIRMWARE) {
-            static bool ran[2];
-            run(o == SV_OUT_RUN_CIA1 ? fw_cia1 : fw_cia2, ran[o == SV_OUT_RUN_CIA2]);
+            run(o == SV_OUT_RUN_CIA1 ? fw_cia1 : fw_cia2);
         }
         break;
     default:

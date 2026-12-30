@@ -175,7 +175,7 @@ struct Machine {
     // Supervisor outputs and rails.
     bool out[SV_OUT_COUNT] = {};
     uint64_t t_power = 0;
-    bool synth_on = false, u301_loaded = false, u1401_ran = false, cias_ran = false;
+    bool synth_on = false, u301_loaded = false;
     uint64_t next_step = 0, next_watch = 0, next_poll = 0;
     uint64_t phi_edges = 0;
     bool in_step = false, i2c_busy = false;
