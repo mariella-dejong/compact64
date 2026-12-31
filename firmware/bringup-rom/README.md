@@ -110,8 +110,18 @@ usable yet:
      The sprite-to-background collision register shows where the VIC-II saw
      the character, which tests the bank lines through CIA 2 (`~VA14`,
      `~VA15`) and U1401's VIC-II side.
-10. **SID:** with voice 3 on noise, `OSC3` must change. With attack 0 and
-    sustain 15, `ENV3` must reach `$F0`.
+10. **SID**, with the method of the launcher's test (#50, #372):
+    - **Why not just changing values:** without a SID nobody drives the data
+      bus in a read, and what is left on it can change from read to read.
+    - **`OSC3` has to follow a pattern:** at frequency 0 and phase 0 the
+      pulse waveform is `$FF` for pulse width 0 and `$00` for a larger one.
+      The ROM sets 32 values this way, in an irregular order, and all 32
+      have to read back right.
+    - **`ENV3` has to follow the gate:** 0 before it, `$FF` one to two frames
+      after it (attack 0, sustain 15).
+    - **Silent:** the volume is 0, and voice 3 is off the output. The tone
+      after the tests is the sound to listen for. The test leaves all
+      registers of the SID 0.
 11. **Control ports:** CIA 1 ports A and B, all inputs, must read `$FF` with
     nothing pressed. The cassette key sense (`$01` bit 4) is shown.
 
@@ -119,8 +129,11 @@ Then it shows the results. Each row has a label, a status (PASS in green,
 FAIL in red, SKIP in yellow, `----` for a value that is only reported) and
 details. The details are the first bad address and bits (or `LINES` and the
 bad address lines, when the address line test failed), the sums, the
-lines, the bank matrix (`1248` when right), the CIA flags, the counts and
-the port values. Below them come the 16 colours, eight sprites on the bottom
+lines, the bank matrix (`1248` when right), the CIA flags, the counts, the
+SID's values (`20 00 FF` when right: the number of right `OSC3` values in
+hex, `ENV3` before and after the gate) and the port values. An empty SID
+socket that always reads `$FF` gives `11 FF FF`, one that reads `$00` gives
+`0F 00 00`. Below them come the 16 colours, eight sprites on the bottom
 row (below the hint on row 23) and a 0.3 s tone of 440 Hz. Fire on control
 port 2 then opens the menu of scope loops.
 
@@ -153,7 +166,7 @@ trigger on the select line of that access.
 | 7 | BASIC ROM read (`$A000`) |
 | 8 | Character ROM read (`$D000`, `CHAREN` low) |
 | 9, 10 | CIA 1, CIA 2 read (timer A low byte) |
-| 11 | SID read (`OSC3`) |
+| 11 | SID read (`OSC3`, with voice 3 on noise and silent, so that the data changes) |
 | 12 | VIC-II read (raster) |
 | 13 | Cassette motor bit toggled every 20 ms (25 Hz) |
 | 14 | A continuous tone on voice 1 |
@@ -179,7 +192,7 @@ C64:
 - RAM with the 6510 port's banking and the ROMs;
 - colour RAM with open upper bits;
 - a VIC-II with registers, a raster counter, banks and the sprite collision;
-- a SID with `OSC3` and `ENV3`;
+- a SID with `OSC3` (noise and pulse) and `ENV3` of voice 3;
 - both CIAs from the 6526 model of the CIA controllers.
 
 It checks the result block and the screen on a good PAL and NTSC model.
@@ -194,7 +207,10 @@ right tests as failed:
 - a dead raster counter;
 - swapped bank lines, and the character ROM in all four banks;
 - no CIA 1, no CIA 2, no TOD clock;
-- no SID;
+- a SID whose `ENV3` stays 0 or `$FF`, with a data line stuck low, or that no
+  write reaches;
+- no SID, with the open data bus as a constant, the last byte fetched or
+  written, noise, `$00` and `$FF` at random or in turn, and a counter;
 - a stuck port line;
 - damaged, swapped or missing ROM bytes;
 - a zero page or stack bit;

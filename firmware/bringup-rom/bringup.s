@@ -1280,51 +1280,84 @@ bits:    .byte $01, $02, $04, $08
 
 ; --- SID -------------------------------------------------------------------
 
-; Voice 3 on noise: OSC3 must change; with attack 0 and sustain 15, ENV3
-; must reach $F0 or more within a frame.
+; The launcher's method (firmware/launcher/launcher.s, sid_test; a copy, as
+; the two programs share no source). Without a SID nobody drives the data bus
+; in a read, and what is left on it can change from read to read: changing
+; values prove nothing (#372). So OSC3 has to follow a pattern. At frequency
+; 0 and phase 0 the pulse waveform is all ones for pulse width 0 and all
+; zeros for any other: the program sets each value itself, and no timing is
+; involved. Then ENV3, which needs the clock, has to be 0 before the gate and
+; $FF after it (attack 0, which takes 2.3 ms, and sustain 15).
+; Silent: the volume is 0 and voice 3 is off the output. The tone after the
+; tests is the one to listen to. Leaves the SID's registers 0, as at reset.
 sid_test:
-        lda #$0F
+        jsr sid_clear
+        lda #$80                ; voice 3 off the output, volume 0
         sta SID+$18
-        lda #$FF
-        sta SID+$0E
-        sta SID+$0F
+        lda #$48                ; pulse with the test bit: phase 0
+        sta SID+$12
+        lda #$40
+        sta SID+$12
         lda #$00
-        sta SID+$13
+        sta T0                  ; right values of OSC3
+        ldx #SID_BYTES - 1
+@byte:  lda sid_bits,x
+        sta T1
+        ldy #$08
+@bit:   lda #$00
+        asl T1
+        bcs @width              ; 1: OSC3 has to be $FF, 0: $00
+        lda #$0F
+@width: sta SID+$11
+        lda #$00
+        sbc #$00                ; the opposite: $00 for 1, $FF for 0
+        eor SID+$1B
+        cmp #$FF
+        bne @wrong
+        inc T0
+@wrong: dey
+        bne @bit
+        dex
+        bpl @byte
+        lda SID+$1C
+        sta RB_ENV3_OFF
         lda #$F0
         sta SID+$14
-        lda #$81
+        lda #$41                ; the gate
         sta SID+$12
-        lda #$00
-        sta T0
-        lda SID+$1B
-        sta T1
-        ldx #$10
-@r:     ldy #$10
-@d:     dey
-        bne @d
-        lda SID+$1B
-        cmp T1
-        beq @same
-        inc T0
-        sta T1
-@same:  dex
-        bne @r
-        jsr wait_frame
+        lda #2                  ; the first may be a part of a frame
+        jsr wait_frames
         lda SID+$1C
         sta RB_ENV3
-        lda #$80
-        sta SID+$12
+        jsr sid_clear
         lda T0
         sta RB_OSC3
         ldx #T_SID
-        cmp #$04
-        bcc @f
+        cmp #8 * SID_BYTES
+        bne @f
+        lda RB_ENV3_OFF
+        bne @f
         lda RB_ENV3
-        cmp #$F0
-        bcc @f
+        cmp #$FF
+        bne @f
         jsr set_pass
         jmp port_test
 @f:     jsr set_fail
+        jmp port_test
+
+; All SID registers to 0, the volume first.
+sid_clear:
+        ldx #$18
+        lda #$00
+@c:     sta SID,x
+        dex
+        bpl @c
+        rts
+
+; The values of OSC3, a bit each: no short period, and neither all the same
+; nor alternating.
+sid_bits: .byte $1A, $6E, $C5, $D3
+SID_BYTES = * - sid_bits
 
 ; --- Control ports, cassette sense ------------------------------------------
 
@@ -1538,6 +1571,10 @@ d_tod1:   lda RB_TOD1
 d_tod2:   lda RB_TOD2
           jmp print_hex8
 d_sid:    lda RB_OSC3
+          jsr print_hex8
+          lda #' '
+          jsr putc
+          lda RB_ENV3_OFF
           jsr print_hex8
           lda #' '
           jsr putc
@@ -1809,8 +1846,13 @@ loop9:  lda CIA1+$04
         jmp loop9
 loop10: lda CIA2+$04
         jmp loop10
-loop11: lda SID+$1B
-        jmp loop11
+loop11: lda #$FF                ; voice 3 on noise, silent: the data changes
+        sta SID+$0E
+        sta SID+$0F
+        lda #$80
+        sta SID+$12
+@l:     lda SID+$1B
+        jmp @l
 loop12: lda VIC+$12
         jmp loop12
 loop13: lda $01                 ; motor bit, low = on, every 20 ms
