@@ -128,7 +128,7 @@ typedef struct {
     uint32_t launcher_len;
     uint16_t launcher_load;
     uint32_t poll_ms;        // status polls while the launcher runs (20)
-    uint32_t reset_ms;       // longest wait for ~RESET after the soft reset (2000)
+    uint32_t reset_ms;       // longest wait for ~RESET to end, once the file is sent (2000)
     uint32_t commit_ms;      // longest wait for COMMITTED: U1401's 5 s for READY and more (8000)
     uint32_t start_ms;       // longest wait for the launcher's magic after it was started (3000)
     uint32_t lock_ms;        // longest wait for the card's lock (200, below the watchdog's 500 ms)
@@ -185,7 +185,7 @@ typedef struct {
     uint32_t runs, failures, requests;
     // The hotkey
     bool held, cancelled, pending;
-    uint32_t t_held;
+    uint32_t t_held;         // start of the press, then its release
     // The USB keyboard's hotkey (U1501's EVENTS)
     uint32_t t_keys;         // last poll
     bool keys_clearing;      // the bit read last belongs to a press already taken
@@ -216,7 +216,7 @@ bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_onl
 // `cancel` is true once the press means something else: it became a cold
 // reset (held for 5 s, #88), or the C64 went off. The press itself already
 // gave a soft reset; the launcher's own reset follows once the C64 is back
-// in `running`.
+// in `running`, or not at all if that takes longer than reset_ms (#368).
 void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms);
 // The USB keyboard's hotkey is polled by launch_step(): every keys_poll_ms
 // while the start-up is in `running`, EVENTS of U1501 is read; a set

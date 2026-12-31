@@ -85,7 +85,8 @@ state machine does so. All other scenarios run as if the loader were there.
 ## Scenarios
 
 - `startup*`: order of the supervisor's start-up, U1401's bus gate, the reset
-  button, and the start without a loader for U301.
+  button, a `~RESET` that is still held from outside after the start-up or a
+  soft reset, and the start without a loader for U301.
 - `bringup_*`: the whole bring-up ROM. PAL, NTSC, with the CIA controllers'
   firmware, with `BUS_BANK_SOURCE=1` in U1401, and with the edges at the end of
   the cycle far apart, in two orders, the second with late write data.
@@ -103,7 +104,8 @@ state machine does so. All other scenarios run as if the loader were there.
   starts; the launcher is called with the reset button, shows folders and
   starts a program; a `.tap` plays into CIA 1's FLAG; `CD:` on the virtual
   drive changes to a `.d64` on the card; the reset button held for 5 s clears
-  RAM; a `~RESET` from outside in the middle of a start leaves the C64 alone.
+  RAM; a `~RESET` from outside in the middle of a start leaves the C64 alone, and
+  one that is held for longer than the start ends it.
 - `roms_write*`: a board without ROM images refuses to start. `roms write`
   brings them from the SD card into U1401's EEPROM, and the C64 starts with
   them and runs a program. A second `roms write` leaves the EEPROM alone. In

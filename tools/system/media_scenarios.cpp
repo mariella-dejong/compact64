@@ -319,6 +319,43 @@ void external_reset() {
     t.end("media_external_reset");
 }
 
+// A ~RESET from outside that lasts longer than the soft reset of a program
+// start (#368). The C64 stays on. A short one only delays the program; after a
+// long one the C64 is at READY and nothing starts by itself.
+void reset_held() {
+    Media t(Config{});
+    if (!t.boot()) {
+        return;
+    }
+    const auto run = [&](const char *path) {
+        t.m.ext_reset = true;
+        check(media_run(path, false), "run: %s", media_error());
+        check(t.until(2000, [&] { return sv_reset_held(&t.m.sv); }), "%s: state %s, error %d", path,
+              sv_state_name(t.m.sv.state), t.m.sv.error);
+    };
+    for (const char *path : {"/GAMES/TEST.PRG", "/TAPES/TEST.TAP"}) {
+        run(path);
+        check(t.until(3000, [&] { return !strcmp(media_state(), "idle"); }) && !strcmp(media_error(), "RESET HELD LOW"),
+              "%s: the run ends (%s, '%s')", path, media_state(), media_error());
+        const uint64_t written = t.m.core0_writes;
+        t.m.run_ms(300);
+        check(sv_reset_held(&t.m.sv) && t.m.sv.out[SV_OUT_POWER_ON], "%s: still on: %s", path, sv_state_name(t.m.sv.state));
+        t.m.ext_reset = false;
+        bool play = false;
+        t.until(3000, [&] { return (play = play || media_sense_low()); });
+        check(!play && t.m.core0_writes == written && !t.started(), "%s: something starts by itself", path);
+        check(t.m.sv.state == SV_RUNNING && t.on_screen("READY.") && !t.on_screen("LOAD"), "%s: it is at an empty READY.",
+              path);
+    }
+    run("/GAMES/TEST.PRG");
+    t.m.run_ms(1000);
+    t.m.ext_reset = false;
+    check(t.until(6000, [&] { return t.started(); }), "after 1 s the program starts (%s, '%s')", media_state(),
+          media_error());
+    t.loaded(image_basic_prg, sizeof(image_basic_prg));
+    t.end("media_reset_held");
+}
+
 // `roms write` on a board that has no ROM images yet: neither in U1401's
 // firmware nor in its EEPROM.
 const std::vector<media_file_t> rom_files = {{"/ROMS/BASIC.BIN", image_rom_basic, sizeof(image_rom_basic)},
@@ -449,6 +486,7 @@ void media_scenarios(std::vector<Scenario> &s) {
                  [=] { tape("media_tape_firmware", firmware, true); }});
     s.push_back({"media_cold_reset", "the button for 5 s: RAM as after power-on", cold_reset});
     s.push_back({"media_external_reset", "~RESET pulled from outside while a program or a tape starts", external_reset});
+    s.push_back({"media_reset_held", "~RESET held from outside for longer than the reset of a program start", reset_held});
     s.push_back({"roms_write", "a board without ROM images gets them from the SD card, by `roms write`",
                  [] { roms_write("roms_write", Config()); }});
     s.push_back({"roms_write_firmware", "the same with the CIA controllers' firmware",

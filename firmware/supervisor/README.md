@@ -63,9 +63,9 @@ Nothing of this has run on a board yet.
 | `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the version check (#53), tells the CIA controllers the video standard for their TOD clocks (50 Hz for PAL, 60 Hz for NTSC; #293, one that does not take it is only logged), and the ROM image check (#52) | all passed | 41 to 43 after 2 s; 44 to 46; 51 to 53 |
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
 | `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON`, and at least 100 ms after `PHI0` and `PHI2` were found good | both | |
-| `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
+| `release-check` | GPIO0 low; waits until `~RESET` reads high. If it is still low after 10 ms, something outside holds it: the C64 stays in reset with the rails and clocks on, without a limit in time, and code 62 is shown meanwhile (#368, see [Other resets](#reset-button-and-other-resets-88)) | `~RESET` high | rails |
 | `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is logged and ends a load that is under way (#336); the state stays | | rails: 12, 13, 14 |
-| `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61, 62 |
+| `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61 |
 | `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 is not configured (a loader that reports "skipped", as in the host tests). A bring-up state; also on request (`bringup hold on`), then with `PLA_ENABLE` high if U301 is loaded | `restart` | rails |
 | `repeat-off` | Only in the repeat mode (`bringup repeat`): everything off for the set time, then `boot` again | the off time; the reset button ends the repeat mode | |
 | `fault` | Everything off, the error code on the ERR LED | reset button or `restart`: back to `boot` | |
@@ -113,7 +113,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Frequency tolerance | 0.5 % | PAL and NTSC are 3.8 % apart; the crystals are within 0.01 % |
 | `~RESET` after `POWER_ON` | at least 500 ms | the old power-on pulse of U20B (#88), for disk drives and cartridges |
 | `~RESET` after the clocks | at least 100 ms | the controllers drive the bus only after 50 ms of `~CAS` or `PHI2` (#262, #276), and the 6510 needs them from its first cycle. It counts when the controllers take more than about 400 ms to become ready |
-| `~RESET` release check | 10 ms | R201 (1k) pulls the line up in microseconds |
+| `~RESET` release check | 10 ms | R201 (1k) pulls the line up in microseconds; low for longer means that something else holds it |
 | Soft reset pulse | 500 ms | the same as the power-on reset, so that every device on the line sees a full reset |
 | Button debounce | 20 ms | the level must be stable this long |
 | Rail watch | every 0.5 ms, 3 low samples | switches off within 1.5 ms of a rail dropping, without reacting to a single glitch |
@@ -129,6 +129,7 @@ They are in `sv_default_config()` in `startup.c`.
 | ----- | ----------- | ----------- | ----------- |
 | Start-up checks running | blinks at 2 Hz | off | on while the clock synthesizer is programmed, U301 is loaded and the controllers are asked |
 | Running | on | off | activity |
+| `~RESET` held from outside (`release-check`) | blinks at 2 Hz | error code 62 | off |
 | Soft reset | on | off | activity |
 | Cold reset (button held 5 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
 | Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | activity |
@@ -160,7 +161,7 @@ Code 21 is two flashes, a pause, one flash.
 | 44, 45, 46 | U1401, U1501 or U1601 runs outdated or unknown firmware (#53) | `log` shows its version and the one needed; flash it, see [Controllers](#controllers-over-i2c-229-52-53) |
 | 51, 52, 53 | BASIC, KERNAL or character ROM image missing, a stub, or invalid (#52) | the images in U1403, or those U1401 was built with; `log` names them |
 | 61 | `~RESET` reads high while Q1301 should hold it low | Q1301, R1313, R1315 |
-| 62 | `~RESET` stays low after the release | J1309 (hold C64 reset) fitted? A device on the user port, serial bus or expansion port |
+| 62 | `~RESET` stays low after the release. Not a fault: everything stays on and the C64 starts when the line goes high (RDY blinks as well) | J1309 (hold C64 reset) fitted? A device on the user port, serial bus or expansion port; a short circuit on the line |
 
 The reset button (or `restart`) starts a new attempt from a fault. A chip
 that shorts its rail is then switched on again, which is why only the user
@@ -259,7 +260,8 @@ loop runs from flash.
   - **Held for 5 s:** the reset becomes a cold reset. RDY blinks fast to
     show it, and U1401 clears the RAM while `~RESET` is still low.
   - **From a fault:** a press starts a new attempt.
-  - **During the start-up and in `held`:** it does nothing.
+  - **During the start-up and in `held`:** it does nothing, except while
+    something outside holds `~RESET` (#368, below).
   - **No double press:** it would delay every soft reset while it waits
     for a second press.
 - **USB:** `reset` gives the same soft reset, `cold` the cold reset.
@@ -291,6 +293,28 @@ loop runs from flash.
   about 6.5 ms, a page for the launcher about 20 ms (worked out from the
   bus speed, not measured). The virtual drive watches the line by itself,
   see **Reset** in [Virtual drive](#virtual-drive).
+- **Held from outside after the supervisor's own reset (#368):** if
+  something else still holds `~RESET` low when the supervisor lets go of it,
+  the C64 stays in reset until the line goes high, as an original C64 does.
+  This is the same at the start-up, for the reset button, and for `reset`,
+  `cold`, `run` and `load`.
+  - **No limit in time:** somebody may hold a button on the user port for as
+    long as they like. Waiting is safe: the line carries only the 5 mA of
+    R201 (and of any pull-up in other devices), the jumper J1309 is meant
+    for the same, and the chips are in the state of any long reset.
+  - **Still visible:** a short circuit or a forgotten J1309 looks the same.
+    So after 10 ms the supervisor logs it once, counts it in `ext_resets`
+    (unless this reset was counted before), and shows code 62 on ERR and in
+    `status` (`state=release-check error=62`) for as long as it lasts.
+  - **Meanwhile** the reset button, `reset`, `cold`, `restart`, `usb on` and
+    the rail watch work as in `running`, also during the first start-up.
+    Settings can be written. The time counts as running for the restart
+    after a [power dip](#power-loss-111).
+  - **Length:** the line stays low from the supervisor's own pulse on, so every
+    device has seen at least the full 500 ms when it goes high.
+  - **A program or tape start** waits up to 2 s after the file is sent, then
+    it ends with "RESET HELD LOW" and U1401 drops the file. A press of the
+    reset button for the launcher is dropped after 2 s as well.
 - **RAM:** U1401 does not see `~RESET`, so a soft reset keeps the RAM; only
   the cold reset clears it.
 
@@ -346,7 +370,8 @@ is built to lose power at any moment.
     of a write.
   - **Unchanged settings:** they are not written again.
 - **When it writes:** only on a USB command. It writes only in `running`,
-  `held` or `fault`, only while no rail that should be up reads low, not
+  `held`, `fault` or `off`, or while something outside holds `~RESET`, only
+  while no rail that should be up reads low, not
   within 1 s of a rail drop (`sv_flash_write_allowed()`). If a write is not
   allowed, the change applies at once and is written later, from the main
   loop, as soon as the same rules allow it (the log says `settings saved`);
@@ -572,7 +597,9 @@ A reset from outside (user port, serial bus, cartridge) ends the run in
 each of these steps ("RESET BEFORE LOAD"): the supervisor sends ABORT, so
 that U1401 does not write the program at the READY of the C64 that has
 started again (#336). A short press of the reset button during a run does
-not end it: the program then starts at the READY after that reset.
+not end it: the program then starts at the READY after that reset. If
+something outside holds `~RESET` low after the reset of step 2, the run
+ends 2 s after the file is sent ("RESET HELD LOW", #368).
 
 A missing file, a card error or a link error leaves the C64 untouched at
 READY, and is logged and kept as the last error (`status`). A transfer to
@@ -584,7 +611,8 @@ an old answer and an old `LNCH` that an earlier run left in RAM.
 
 **Hotkey.** The reset button released after 2 to 5 s starts the launcher.
 The press itself already gave the soft reset of #88; the launcher's own
-reset follows once the C64 is back in `running`. Held for 5 s, the press is
+reset follows once the C64 is back in `running`, if that is within 2 s
+(#368). Held for 5 s, the press is
 a cold reset instead and the launcher does not start.
 
 On the USB keyboard (#12) the hotkey is **Alt + F12** (either Alt key). It
@@ -600,7 +628,7 @@ address 0x41, #229), which stays set until the supervisor clears it.
   twice.
 - **While `~RESET` is low** (start-up, reset button, cold reset) nothing is
   read. A press from that time starts the launcher once the C64 runs, also
-  after a cold reset.
+  after a cold reset, and however long something outside holds the line.
 - **With the reset button:** if the button's release starts the launcher
   too, it starts only once.
 - **While the launcher runs,** the hotkey starts it again. During a run it
@@ -764,7 +792,7 @@ the tape is stopped or has ended.
 | ------- | ------ |
 | `status` | state, error code, standard, the last `PHI0` and `PHI2` counts (per 10 ms), soft, cold and external resets, restarts after power dips, why the supervisor started (`boot=`), the settings copy in use (`settings_slot`, `settings_seq`), USB lines dropped; then a `status u301` line: the build ID of the embedded `u301.bin`, `CDONE` now, the result and time of the last attempt, the failed attempts of the last load, and loads and failures since start |
 | `log` | the last 32 event lines (the start-up runs before a terminal is open), then `end` |
-| `reset` | soft reset while running |
+| `reset` | soft reset while running, or while something outside holds `~RESET` |
 | `restart` | everything off, then a new start-up |
 | `pal`, `ntsc` | the standard for the next start-up, kept in flash; a setting on the SD card comes first |
 | `cold` | cold reset while running: the soft reset, and U1401 clears the RAM |
