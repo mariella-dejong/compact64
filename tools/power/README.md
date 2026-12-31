@@ -160,6 +160,12 @@ for 14 ms (`sv`), 2.6 ms (`sv-fix`) and 2.3 ms (`sv-12v`).
 - **Cost:** 3.8 mA while the rails are on (48 mW in the 3.3k, so 0603), and 0.8 mA
   in the divider. An interruption that takes 12V_MAIN below 9 V now always
   switches the rails off, and the firmware restarts them.
+- **Not the divider that was simulated:** at the 21.5 V to which D602 lets a transient
+  rise, 10k and 5.1k would put 7.3 V on the second detector, above its absolute
+  maximum of 6.5 V. For the board use a TLV803EA26 (2.64 V) with 10k and 4.02k: it
+  acts at 9.2 V instead of 9.1 V, and sees 6.2 V at 21.5 V and 5.4 V with a 19 V
+  adapter. This pair is calculated, not simulated. The 6.2 V is above the 6 V of the
+  recommended range, but only during the transient.
 - **What stays:** a failure of U1001 and a short on the 12 V input. Both are single
   faults, and no option changes the short.
 - **"Over the limit"** uses the criterion above. With the plain rule "over 3.63 V
