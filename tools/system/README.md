@@ -122,6 +122,9 @@ state machine does so. All other scenarios run as if the loader were there.
   the wrong polarity or a missing CIA. The table in `main.cpp` names what has to
   notice each of them: tests of the ROM, the scoreboard, or both. The scenario
   passes only if all of these do. They show that the checks above can fail.
+  The SID's socket is empty in two of them: in `fault_no_sid` its reads give
+  what was left on the bus, in `fault_no_sid_noise` another byte each time
+  (#372).
 
 ## A fault that it does not see
 
