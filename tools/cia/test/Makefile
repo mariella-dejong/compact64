@@ -75,8 +75,9 @@ gate: build/gate
 build/gate: gate.c $(CIA)/cia_gate.c $(CIA)/cia_gate.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ gate.c $(CIA)/cia_gate.c
 
-usbhost: build/usbhost
+usbhost: build/usbhost build/usbhost_bench
 	./build/usbhost
+	./build/usbhost_bench
 
 # The firmware's C files that use the SDK are built as C++: the stubs' SIO
 # registers are objects.
@@ -90,6 +91,10 @@ build/usbhost: usbhost.cpp $(FW)/usb_host.cpp $(FW)/usb_keys.c $(FW)/board_resto
 	$(CC) -c $(CFLAGS) -o build/c64keys.o $(KEYS)/c64keys.c
 	$(CC) -c $(CFLAGS) -o build/panic.o usbhost_stubs/panic.c
 	$(CXX) $(USB_CPPFLAGS) $(CXXFLAGS) $(USB_LDFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c -x none build/launch_hotkey.o build/c64keys.o build/panic.o build/cia_gate.o
+
+# The same without the overcurrent flag, as on the bench's WeAct board.
+build/usbhost_bench: build/usbhost
+	$(CXX) $(USB_CPPFLAGS) -DUSB_FLT_WIRED=0 $(CXXFLAGS) $(USB_LDFLAGS) -o $@ usbhost.cpp $(FW)/usb_host.cpp -x c++ $(FW)/board_restore.c $(FW)/usb_keys.c -x none build/launch_hotkey.o build/c64keys.o build/panic.o build/cia_gate.o
 
 keyboard: build/keyboard
 	./build/keyboard

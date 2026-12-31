@@ -101,8 +101,7 @@ mapping: positional by default, symbolic after Scroll Lock.
   (`cia/board_watch.h`). When the rails go down again, the driver gate of #276
   turns it off. On the bench, the console's `usb on` does it, as the port is
   on the PC there.
-- The keyboard's LEDs do not show Shift Lock or the mapping yet, and the
-  port's overcurrent flag is not read yet.
+- The keyboard's LEDs do not show Shift Lock or the mapping yet.
 
 **USB errors.** TinyUSB answers some errors on the bus, such as a wrong data
 sequence bit, with a `panic()` that would stop the port pins, so the joysticks
@@ -113,8 +112,42 @@ the host again, and the keyboards enumerate anew, with their Shift Lock and
 mapping at the start values. A keyboard with constant errors goes through this
 again and again, about once a second. If the host cannot start again, the
 port stays off until the next reset, and everything else goes on. The `usb`
-line has `errors=`, `restarts=` and `error=`, the last message. A keyboard
-that stops answering without an error is not noticed.
+line has `errors=`, `restarts=` and `error=`, the last message.
+
+**A silent keyboard.** A keyboard that stops answering raises no error, and
+its last keys would stay down. No reports is no sign of it: an idle keyboard
+sends none for hours. TinyUSB does not help either. Its RP2 driver drops the
+controller's timeout when a poll of the keyboard gets no answer, and a keyboard
+whose program hangs may still answer the polls with NAK. So the firmware asks
+the keyboard for its status (`GET_STATUS`, which every USB device must answer):
+
+- 1 s after its last report or answer while one of its keys is down, and 10 s
+  after it otherwise, or 0.5 s after a timeout on the bus. Typing asks for
+  nothing.
+- A refusal (STALL) is an answer too. Two failed requests in a row, each tried
+  four times by TinyUSB, or no end of a request within 1 s, mean that the
+  keyboard is silent: its keys are released, and the port goes off for 0.5 s
+  and on again, as after an error. With a key down that takes at most about
+  2 s. All keyboards on a hub start again with it.
+- A device that has never answered this request since it was plugged in is not
+  asked again, and is not taken for silent.
+- If the keyboard does not enumerate after that, it has to be unplugged.
+
+The `usb` line has `silent=`, the keyboards found silent, and `timeouts=`, the
+turns that found the controller's timeout flag.
+
+**Overcurrent.** U1502 pulls `USB_FLT` (GPIO47) low when the keyboard port
+takes too much current. The hook looks at it every 16 ms. The port then goes
+off, all USB keys are released, and the port is tried again after 2 s, then 4,
+8, 16, 32 and 64 s, and from then on every 64 s. So a short gets current for
+well under 0.1 s of each try, and a keyboard without the short works again
+without a reset. After 64 s without a fault, the next wait is 2 s again. While
+it waits, the `usb` line begins with `usb host=overcurrent`; `fault=` is the
+flag now, `overcurrents=` the count and `wait_ms=` the last wait. Bench builds
+(`BOARD=weact`) do not read the flag, as the exerciser drives GPIO47 there.
+
+Neither has run on hardware; the host tests are in
+`tools/cia/test/usbhost.cpp`.
 
 **RESTORE.** **Page Up** on the USB keyboard is RESTORE (#92): one pulse of
 about 20 us on `~NMI` per press, however long the key is held

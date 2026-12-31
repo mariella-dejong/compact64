@@ -820,6 +820,29 @@ again are the longest ones; `work_max` shows how long core 0 was away from the
 port pins. The WeAct board cannot switch its port's power, so a keyboard there
 probably needs to be unplugged and plugged in after it.
 
+A silent keyboard and an overcurrent also turn the port off
+([firmware/README.md](../README.md)). In a turn of the hook with nothing to do
+this adds three instructions, and in every 16th turn up to eight more. The
+rest runs from flash, at most every 10 s with nothing to do. Not tried with a
+keyboard yet. To do so:
+
+1. Several keyboards, low and full speed, each idle for an hour, with a key
+   held for ten minutes, and while somebody types: `silent=` and `errors=` must
+   stay 0. `timeouts=` should too; if it counts with a keyboard that works, the
+   firmware asks more often than needed. `work_max` and `away` show what a
+   request costs the port pins.
+2. A second RP2350 as a USB keyboard that holds a key and then stops: once with
+   its pull-up still on but its endpoints off (no answer), once in an endless
+   loop with interrupts off (NAK). `keys` must be 0 within about 2 s and
+   `silent=` count one. `timeouts=` in the first case shows whether the
+   controller raises its timeout for a keyboard's polls at all.
+3. On the main board only: an electronic load of 1.5 A at J1501, on `VBUS`.
+   With a scope on `VBUS` and `USB_FLT`: how long the port is on in each try,
+   the waits of 2 s to 64 s, and no fault when a keyboard is plugged in or the
+   port charges C1520.
+4. On the main board only: a keyboard whose program hangs must come back after
+   0.5 s without power. Look at how low `VBUS` gets in that time.
+
 The keys of the reports go to the matrix (#12, `cia/usb_keys.c`). The report
 only notes them. The hook's next call works out the matrix word, and 40 calls
 after that, 2 us or more apart, each set up a part of the matrix tables (an
