@@ -26,6 +26,7 @@ static const char *const state_names[SV_STATE_COUNT] = {
     [SV_HELD] = "held",
     [SV_REPEAT_OFF] = "repeat-off",
     [SV_FAULT] = "fault",
+    [SV_OFF] = "off",
 };
 
 const char *sv_state_name(sv_state_t state) {
@@ -267,6 +268,20 @@ void sv_request_restart(sv_t *sv) {
     sv->restart_request = true;
 }
 
+void sv_request_off(sv_t *sv) {
+    sv->restart_request = false;
+    sv->service_request = false;
+    sv->off_request = true;
+}
+
+void sv_keep_off(sv_t *sv, bool keep) {
+    sv->keep_off = keep;
+}
+
+bool sv_start_waiting(const sv_t *sv) {
+    return sv->state == SV_OFF && sv->restart_request;
+}
+
 void sv_request_service(sv_t *sv) {
     sv->service_request = true;
     sv->restart_request = true;
@@ -277,7 +292,7 @@ void sv_request_cold_reset(sv_t *sv) {
 }
 
 bool sv_flash_write_allowed(const sv_t *sv) {
-    if (sv->state != SV_RUNNING && sv->state != SV_HELD && sv->state != SV_FAULT) {
+    if (sv->state != SV_RUNNING && sv->state != SV_HELD && sv->state != SV_FAULT && sv->state != SV_OFF) {
         return false;
     }
     if (sv->rails_on && rail_missing() != SV_ERR_NONE) {
@@ -383,6 +398,12 @@ static void update_leds(sv_t *sv, uint32_t now) {
         break;
     case SV_FAULT:
         err = err_pattern(sv->error, t);
+        fast = false;
+        break;
+    case SV_OFF:
+        // Dark; RDY gives a short flash every 2 s, or blinks fast while a
+        // start waits for the PC to give the SD card back.
+        rdy = sv->restart_request ? (t / 100) % 2 == 0 : t % 2000 < 50;
         fast = false;
         break;
     default:  // start-up
@@ -764,6 +785,15 @@ static void step_state(sv_t *sv, uint32_t now) {
         }
         break;
 
+    case SV_OFF:
+        sv->reset_request = false;
+        sv->cold_request = false;
+        if (button_pressed(sv, now)) {
+            logf_("start by the reset button");
+            sv_request_restart(sv);  // sv_step() takes it, once it may
+        }
+        break;
+
     case SV_STATE_COUNT:
         break;
     }
@@ -771,7 +801,20 @@ static void step_state(sv_t *sv, uint32_t now) {
 
 void sv_step(sv_t *sv) {
     const uint32_t now = sv_hw_now_ms();
-    if (sv->restart_request) {
+    if (sv->off_request) {
+        sv->off_request = false;
+        sv->restart_pending = false;
+        sv->service = false;
+        sv->run_valid = false;
+        sv->cfg.repeat_on_ms = 0;  // it would switch on again
+        if (sv->state != SV_OFF) {
+            shut_down(sv);
+            sv->error = SV_ERR_NONE;
+            logf_("off on request");
+            enter(sv, SV_OFF, now);
+        }
+    }
+    if (sv->restart_request && !(sv->state == SV_OFF && sv->keep_off)) {
         sv->restart_request = false;
         sv->restart_pending = false;
         sv->dip_restarts = 0;

@@ -35,7 +35,7 @@ FRESULT sd_hw_mount(void *ctx) {
 
 void sd_hw_card_failed(void *ctx) {
     (void)ctx;
-    launch_card_drop(&card);
+    launch_card_failed(&card);
 }
 
 uint32_t sd_hw_card_generation(void *ctx) {
@@ -47,6 +47,8 @@ bool sd_hw_card_in(void *ctx) {
     (void)ctx;
     return c64sd_rp2350_card_in();
 }
+
+launch_card_t *sd_hw_card(void) { return &card; }
 
 void sd_hw_poll(uint32_t now_ms) { launch_card_poll(&card, now_ms); }
 

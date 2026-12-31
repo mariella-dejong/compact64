@@ -70,7 +70,16 @@ void launch_card_drop(launch_card_t *c) {
     c->generation++;
 }
 
+void launch_card_failed(launch_card_t *c) {
+    if (!c->lent) {
+        launch_card_drop(c);
+    }
+}
+
 FRESULT launch_card_mount(launch_card_t *c) {
+    if (c->lent) {
+        return FR_NOT_READY;
+    }
     if (c->removed) {
         // The card was taken out while the lock was busy: what is mounted
         // is not the card that is in now.
@@ -98,6 +107,21 @@ FRESULT launch_card_mount(launch_card_t *c) {
     return FR_OK;
 }
 
+const c64sd_blockdev_t *launch_card_lend(launch_card_t *c) {
+    launch_card_drop(c);
+    if (!c->card_in() || c64sd_init(&c->card, &c->bus, C64SD_FAST_HZ) != C64SD_OK) {
+        return NULL;
+    }
+    c64sd_disk_card(&c->dev, &c->card);
+    c->lent = true;
+    return &c->dev;
+}
+
+void launch_card_take(launch_card_t *c) {
+    c->lent = false;
+    launch_card_drop(c);
+}
+
 void launch_card_poll(launch_card_t *c, uint32_t now_ms) {
     if (c64sd_detect_update(&c->detect, c->card_in(), now_ms) == C64SD_DETECT_REMOVED) {
         c->removed = true;
@@ -105,7 +129,8 @@ void launch_card_poll(launch_card_t *c, uint32_t now_ms) {
     }
     // f_unmount is not covered by FatFs's own locking (c64sd_lock.h); the
     // main loop does not wait for the lock.
-    if (c->removed && c64sd_lock_try()) {
+    // A card that a PC has is taken from it first (usb_card.c).
+    if (c->removed && !c->lent && c64sd_lock_try()) {
         launch_card_drop(c);
         c64sd_unlock();
     }

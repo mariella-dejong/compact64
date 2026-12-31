@@ -80,6 +80,7 @@ typedef enum {
     SV_HELD,           // rails and clocks on, but ~RESET held: U301 not loaded, or on request (bring-up)
     SV_REPEAT_OFF,     // repeat mode (bring-up): everything off for repeat_off_ms, then again
     SV_FAULT,          // everything off, error code on the ERR LED
+    SV_OFF,            // everything off on request (#96: a PC may have the SD card)
     SV_STATE_COUNT,
 } sv_state_t;
 
@@ -207,6 +208,8 @@ typedef struct {
     uint32_t cold_resets;
     bool cold_request;      // cold reset asked for (USB)
     bool cold;              // this reset clears the RAM
+    bool off_request;       // switch off and stay off
+    bool keep_off;          // see sv_keep_off()
     bool service_request;   // the restart asked for is a service start
     bool service;           // this start-up is one: see sv_request_service()
     uint8_t clear;          // RAM clearing: 0 not started, 1 busy, 2 done or given up
@@ -261,8 +264,16 @@ void sv_request_restart(sv_t *sv);
 // time only: a fault or the next restart ends it.
 void sv_request_service(sv_t *sv);
 
+// Switch everything off and stay in SV_OFF until the reset button or
+// sv_request_restart(). For the SD card as a USB drive (#96).
+void sv_request_off(sv_t *sv);
+// While `keep` is true, SV_OFF does not end: a restart asked for, also with
+// the button, waits (sv_start_waiting()) until the PC has given the card back.
+void sv_keep_off(sv_t *sv, bool keep);
+bool sv_start_waiting(const sv_t *sv);
+
 // Whether the supervisor may start a write to its flash now (#111): only
-// in `running`, `held` or `fault`, not while a rail that should be up reads
+// in `running`, `held`, `fault` or `off`, not while a rail that should be up reads
 // low (the input is failing: CAN+5V goes first), and not within
 // flash_quiet_ms of a rail drop. A write that power cuts anyway is covered
 // by the two copies of settings.c.

@@ -1070,6 +1070,79 @@ static void test_standard_from_card(void) {
     CHECK(run_until(SV_FAULT, 3000) && sv.error == SV_ERR_PHI0_FREQ, "PAL's PHI0 with an NTSC card: error %d", sv.error);
 }
 
+// `usb on` (#96): off from any state, and off it stays until a start is asked
+// for and the SD card is back.
+static void test_off(void) {
+    static const uint32_t after[] = {0, 50, 130, 400, 700, 2000};
+    for (unsigned i = 0; i < sizeof(after) / sizeof(after[0]); i++) {
+        board_reset();
+        start();
+        run(after[i]);
+        const char *const from = sv_state_name(sv.state);
+        sv_request_off(&sv);
+        run(2);
+        CHECK(sv.state == SV_OFF, "from %s: %s", from, sv_state_name(sv.state));
+        safe_off("off");
+        run(5000);
+        CHECK(sv.state == SV_OFF && !b.out[SV_OUT_POWER_ON] && !b.out[SV_OUT_LED_ERR], "stays off");
+        CHECK(sv_flash_write_allowed(&sv), "settings can be written");
+        sv_request_reset(&sv);
+        sv_request_cold_reset(&sv);
+        run(100);
+        CHECK(sv.state == SV_OFF, "a reset does not start it");
+        sv_request_restart(&sv);
+        CHECK(run_until(SV_RUNNING, 4000), "restart: %s", sv_state_name(sv.state));
+    }
+    // A PC has the card: button and restart wait for it.
+    for (unsigned button = 0; button < 2; button++) {
+        sv_request_off(&sv);
+        run(2);
+        sv_keep_off(&sv, true);
+        run(1000);
+        CHECK(!sv_start_waiting(&sv), "nothing asked yet");
+        if (button) {
+            b.button = true;
+            run(100);
+            b.button = false;
+        } else {
+            sv_request_restart(&sv);
+        }
+        run(3000);
+        CHECK(sv.state == SV_OFF && sv_start_waiting(&sv) && !b.out[SV_OUT_POWER_ON], "waits: %s", sv_state_name(sv.state));
+        sv_keep_off(&sv, false);
+        CHECK(run_until(SV_RUNNING, 4000) && !sv_start_waiting(&sv), "then it starts: %s", sv_state_name(sv.state));
+        run(500);
+        CHECK(sv.state == SV_RUNNING, "once");
+    }
+    // `usb on` again takes a waiting start back; a fault and the repeat mode end.
+    sv_request_off(&sv);
+    run(2);
+    sv_keep_off(&sv, true);
+    sv_request_restart(&sv);
+    run(10);
+    sv_request_off(&sv);
+    run(2);
+    sv_keep_off(&sv, false);
+    run(1000);
+    CHECK(sv.state == SV_OFF, "the start was taken back: %s", sv_state_name(sv.state));
+    board_reset();
+    b.rail_dead[1] = true;
+    start();
+    CHECK(run_until(SV_FAULT, 3000), "fault");
+    sv_request_off(&sv);
+    run(2);
+    CHECK(sv.state == SV_OFF && sv.error == SV_ERR_NONE, "from a fault: %s", sv_state_name(sv.state));
+    board_reset();
+    start();
+    sv.cfg.repeat_off_ms = 100;
+    sv.cfg.repeat_on_ms = 200;
+    run(3000);
+    sv_request_off(&sv);
+    const unsigned ups = b.power_ups;
+    run(3000);
+    CHECK(sv.state == SV_OFF && b.power_ups == ups, "repeat mode: %s", sv_state_name(sv.state));
+}
+
 // The CIA controllers get the video standard in every start-up, also after a
 // restart, while ~RESET is low (#293). A soft reset leaves them alone.
 static void test_controller_settings(void) {
@@ -1463,6 +1536,7 @@ int main(int argc, char **argv) {
         {"rails stuck on", test_rails_stuck_on},
         {"rails still up at boot", test_rails_still_up_at_boot},
         {"controllers, ROM and versions", test_controllers},
+        {"off for the USB drive", test_off},
         {"video standard from the SD card", test_standard_from_card},
         {"video standard for the CIA controllers", test_controller_settings},
         {"controllers ready late", test_late_controllers},

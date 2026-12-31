@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "fatfs/ff.h"
+#include "launch_card.h"
 
 // Sets up SPI0 and the pins; the card itself is started at the first mount.
 // `service` is called again and again while the card is waited for (up to
@@ -29,6 +30,9 @@ FRESULT sd_hw_mount(void *ctx);
 void sd_hw_card_failed(void *ctx);
 uint32_t sd_hw_card_generation(void *ctx);
 bool sd_hw_card_in(void *ctx);
+
+// The card itself, for usb_card.h.
+launch_card_t *sd_hw_card(void);
 
 // From the main loop: card detect; a card that is taken out is unmounted.
 void sd_hw_poll(uint32_t now_ms);

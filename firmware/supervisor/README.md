@@ -29,6 +29,7 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
 | `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
+| `usb_card.c`, `usb_card.h` | The SD card as a USB drive for a PC (#96), in plain C |
 | `video_card.c`, `video_card.h` | The video standard from the SD card's settings file (#156), in plain C |
 | `drive_card.c`, `drive_card.h` | Virtual drive: `CD:name`, `.d64` images from the SD card, in plain C |
 | `launch_card.c`, `launch_card.h` | Starts, mounts and unmounts the SD card, in plain C |
@@ -66,6 +67,7 @@ Nothing of this has run on a board yet.
 | `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 is not configured (a loader that reports "skipped", as in the host tests). A bring-up state; also on request (`bringup hold on`), then with `PLA_ENABLE` high if U301 is loaded | `restart` | rails |
 | `repeat-off` | Only in the repeat mode (`bringup repeat`): everything off for the set time, then `boot` again | the off time; the reset button ends the repeat mode | |
 | `fault` | Everything off, the error code on the ERR LED | reset button or `restart`: back to `boot` | |
+| `off` | Everything off on request (`usb on`), so that a PC can have the SD card, see [SD card as a USB drive](#sd-card-as-a-usb-drive-96) | reset button, `usb off` or `restart`: back to `boot`, once the PC has let go of the card | |
 
 The rails are watched from `power-up` on, in every state, from a timer
 interrupt every 0.5 ms (`sv_watch_tick()`), so that nothing in the main loop
@@ -129,6 +131,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Cold reset (button held 5 s, or `cold`) | blinks at 5 Hz | off | on while U1401 clears the RAM |
 | Held (bring-up, U301 not loaded) | blinks at 0.5 Hz | off | activity |
 | Start refused or switched off | off | error code | activity |
+| Off for the USB drive | a short flash every 2 s; blinks at 5 Hz while a start waits for the PC | off | activity |
 | Firmware crashed (fault handler) | off | steady on | off |
 
 **ACT:** the start-up sequence owns it for its own steps. In every other
@@ -358,9 +361,8 @@ is built to lose power at any moment.
   - The Datasette's interrupt stops too. Its DMA plays on, and
     `flash_begin()` waits until it has enough of the tape for the erase or
     the page (#100).
-  - USB mass storage (#96) is not linked in yet. Its interrupts stop during
-    a write too, so once it is, a write must also wait until it is idle (a
-    TODO in `save_settings()`).
+  - The USB drive (#96) stops for the write: its interrupt reads and writes
+    the card only between two writes to the flash, and the PC waits.
 - **Later writers:**
   - the SD card (#96): write to a temporary file and rename it;
   - firmware updates (#53) and U301's configuration (#86): keep the old
@@ -394,6 +396,36 @@ usually starts within a few 100 ms; one that does not answer costs about 1 s.
 If the setting does not match the VIC-II, the frequencies are wrong for it and
 the picture too. The check of `PHI0` cannot notice that, because `PHI0`
 follows the clock that the supervisor sets.
+
+## SD card as a USB drive (#96)
+
+`usb on` over the USB serial port switches the C64 off (state `off`) and
+offers the SD card to the PC as a USB drive, next to the serial port
+(`usb_card.c`, with the handover of `Compact64Sd` and `Compact64SdUsb`, see
+[SD card as a USB drive](../README.md#sd-card-as-a-usb-drive)). At any other
+time the PC sees a drive without a medium. So the C64 and the PC never have
+the card at the same time.
+
+To go back, eject the drive on the PC, then press the reset button or send
+`usb off` or `restart`.
+
+- **The PC still has the drive mounted:** the start waits, and RDY blinks
+  fast. The PC keeps file system data in its memory, and taking the card away
+  would damage the file system. Eject the drive, or pull the cable.
+- **`usb off force`** takes the card at once. What the PC has not written yet
+  is lost.
+- **A card without a file system** is offered too, so that the PC can format
+  it. A card that is changed while the PC has it is offered again.
+- **During a `roms write`** the answer to `usb on` is `error busy: roms
+  write`. While the PC has the card, everything that reads it (`run`,
+  `roms write`) fails and leaves the card with the PC.
+- **`usb`** shows who has the card (`card=pc` or `firmware`), whether a start
+  waits (`start_waits`), whether the drive has to be ejected (`eject_on_pc`),
+  and the blocks read and written.
+
+While the PC uses the card, the USB interrupt can hold up the main loop until
+the card is done, up to 0.5 s. The card driver feeds the watchdog meanwhile.
+Nothing else is urgent then, as all rails are off.
 
 ## Bring-up options (#256)
 
@@ -697,6 +729,7 @@ the tape is stopped or has ended.
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 | `controllers`, `controllers <list>` | asks all controllers, or those in the list (`u1401`, `cia1`, `cia2`, with commas), the questions of the start-up over the I2C link, at any time and whatever the `RUN` lines are; for the bench |
 | `controllers clear` | only in `held` and `fault`: has U1401 clear its RAM and prints how long that took; for the bench (`cold` is the normal way) |
+| `usb`, `usb on`, `usb off [force]` | the SD card as a USB drive for the PC; `usb on` switches the C64 off, see [SD card as a USB drive](#sd-card-as-a-usb-drive-96) |
 | `bringup ...` | the bring-up options, see Bring-up options |
 
 `status` also prints a `launch` line: the service's state, the folder and
