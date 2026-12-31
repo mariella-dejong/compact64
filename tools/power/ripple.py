@@ -18,6 +18,7 @@ SVR = 32
 CORNERS = {
     "typical": dict(vin=12, i5=0.8, i33=0.3, k12=0.55, k5=0.75, k3=0.85, kl=1.0, ican=0.12, c801n=1e-6),
     "worst": dict(vin=12.6, i5=2.0, i33=1.0, k12=0.35, k5=0.5, k3=0.6, kl=0.8, ican=0.26, c801n=1e-6),
+    "worst, 12 V ceramics at 18 %": dict(vin=12.6, i5=2.0, i33=1.0, k12=0.18, k5=0.5, k3=0.6, kl=0.8, ican=0.26, c801n=1e-6),
     "worst, C801 10 uF": dict(vin=12.6, i5=2.0, i33=1.0, k12=0.35, k5=0.5, k3=0.6, kl=0.8, ican=0.26, c801n=10e-6),
 }
 

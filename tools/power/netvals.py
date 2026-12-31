@@ -16,7 +16,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "netcheck"))
 import netlist  # noqa: E402
 
-WANT = re.compile(r"([RCL])(5(01|1[23])|6\d\d|7\d\d|8\d\d|9\d\d|10\d\d|1101|120\d|1331|1332|1710)")
+WANT = re.compile(r"([RCL])(5(01|1[23])|6\d\d|7\d\d|8\d\d|9\d\d|10\d\d|110[1-5]|120\d|1331|1332|1710)")
 RAILS = {"main": "/12V_MAIN", "insw": "/12V_IN_SW", "5v": "+5V", "3v3": "+3V3", "can5v": "/CAN+5V", "9v": "+9V"}
 SUFFIX = {"p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "": 1, "k": 1e3, "K": 1e3, "M": 1e6}
 # ref, pin, end of the net name: the decks are drawn for exactly this circuit

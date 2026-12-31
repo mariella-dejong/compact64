@@ -21,7 +21,7 @@
 * (diode emulation) to the 4.8 A valley limit plus half the ripple. In dropout
 * it is a resistor of the high side switch (82 mOhm max) and the inductor.
 * The high side switch's body diode carries current from the output back to VIN.
-.subckt BUCK vin out pg vset=5 l=15u dcr=54m gm=60 eff=0.9 tfail=1e9
+.subckt BUCK vin out pg vset=5 l=15u dcr=54m gm=60 eff=0.9 tfail=1e9 iss=180u
 Vone one 0 1
 Suv en one vin 0 SWUV
 Ren en 0 100k
@@ -29,7 +29,7 @@ Cen en 0 100p
 * soft start ramp; tEN 0.7 ms counts as 0.126 below zero
 Css ss 0 1u
 Bfb fb 0 V=V(out)/{vset}
-Bss 0 ss I=V(en)>0.5 ? min(min(180u,10m*(1-V(ss))),-0.4*(V(ss)-max(V(fb)+0.08,0.1))) : -20m*(V(ss)+0.126)
+Bss 0 ss I=V(en)>0.5 ? min(min({iss},10m*(1-V(ss))),-0.4*(V(ss)-max(V(fb)+0.08,0.1))) : -20m*(V(ss)+0.126)
 Bic ic 0 V=(time<{tfail} ? V(en) : 0)*max(0,min(5,min({gm}*{vset}*(min(V(ss),1)-V(fb))/5,(V(vin)-V(out))/{0.082+dcr})))
 Ric ic icf 1k
 Cic icf 0 5n

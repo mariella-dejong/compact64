@@ -51,7 +51,7 @@ MQ605 qi2 sg main AO3401B
 Vi604 qi1 insw 0
 Vi605 qi2 insw 0
 R605 sg main {r605}
-C603 sg main {c603}
+C603 sg main {c603*kc603}
 @EXTRA@
 R604 q3d sg {r604}
 * proposal (fix = 4700): a resistor pulls the drain of Q603 up, a 1N4148W empties C603 fast
@@ -60,7 +60,9 @@ R604 q3d sg {r604}
 Rfix q3d main {fix}
 Dfix q3d sg D4148
 .endif
-MQ603 q3d q3g 0 AO3400A
+* AO3400A with the threshold vtn (0.65 to 1.45 V over tolerance)
+.model AO3400T VDMOS(nchan Vto={vtn} Kp=60 Rs=5m Rd=8m Rg=3 Cgs=580p Cgdmax=300p Cgdmin=50p a=0.3 Is=1e-12 Rb=30m Cjo=200p)
+MQ603 q3d q3g 0 AO3400T
 R602 pon q3g {r602}
 R603 q3g 0 {r603}
 * POWER_ON: the supervisor needs its core up; run.py gives the command
@@ -73,11 +75,33 @@ Cwat wat 0 1n
 Bwat 0 wat I=time<45m ? 0 : (V(pg)<0.8 ? 0.667u-10u*max(0,V(wat)-1.05) : -10u*V(wat))
 Rwat wat 0 1G
 Bwl lat 0 I=({watch}>0.5 && V(wat)>1) ? 1m*V(lat) : 0
+.if (sup > 0)
+* sup = threshold of a TLV803E on +3V3 (#332): its open drain output pulls RUN
+* low tpd after +3V3 fell below it. The pin then no longer drives: only the
+* RP2350's pull-down (rpd) and R603 discharge the gate of Q603, through R602.
+Cdet det 0 1n
+Bdet 0 det I=time<20m ? 0 : (V(v33)<{sup} ? 1n/{tpd} : -1m*V(det))
+Bdl lat 0 I=V(det)>1 ? 1m*V(lat) : 0
+Bpon pon 0 I=(V(lat)>0.5 && V(cmd)>0.5 && V(v33)>1.5) ? (V(pon)-min(V(v33),3.3))/40 : V(pon)/{rpd}
+Cpon pon 0 10p
+.else
 Bpon pon 0 V=(V(v33)>1.5 ? min(V(v33),3.3) : 0)*V(cmd)*(V(lat)>0.5 ? 1 : 0)
+.endif
+.if (sup12 > 0)
+* a second TLV803E, on 12V_MAIN through a divider: sup12 is its threshold seen
+* at 12V_MAIN. Its output pulls the gate of Q603 low, for at least 130 ms.
+Cl12 l12 0 1n IC=1
+Rd12 main dv {rdiv}
+Cd12 dv 0 {cdiv}
+Cdt12 dt12 0 1n
+Bdt12 0 dt12 I=time<15m ? 0 : (V(dv)<{sup12} ? 1n/{tpd} : -1m*V(dt12))
+Bl12 l12 0 I=V(dt12)>1 ? 1m*V(l12) : 0
+Bq12 q3g 0 I=V(l12)<0.5 ? V(q3g)/50 : 0
+.endif
 Vcmd cmd 0 @CMD@
 Cinsw insw 0 {(ctot_insw+0.3u)*k12}
 * bucks
-XU1001 main v33 pg BUCK vset=3.318 l={l1001} dcr=40.4m tfail={tfail}
+XU1001 main v33 pg BUCK vset=3.318 l={l1001} dcr=40.4m tfail={tfail} iss={iss}
 XU701 insw v5 pg BUCK vset=5 l={l701} dcr=54m
 C5 v5 0 {(ctot_5v-c714)*k5+c714*0.8}
 C33 v33 0 {ctot_3v3*k3}
@@ -90,7 +114,7 @@ D801 insw d1 M7
 D802 d1 d2 M7
 D803 d2 d3 M7
 D804 d3 d4 M7
-C801 d4 0 {c801*0.8}
+C801 d4 0 {c801*0.8*kc801}
 XU801 d4 can REG78 vset=5
 Ccan can 0 {ctot_can5v*k5}
 R706 can pg {r706*r1003/(r706+r1003)}
