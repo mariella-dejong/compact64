@@ -1066,8 +1066,7 @@ which has no settings, the register is read-only (ERROR 2).
 **Not covered** in CIA mode: code run from the CIA's registers and DMA from
 the expansion port (see above); the rise time of the open-drain lines with the
 board's pull-ups; an external device that pulls `CNT` low while the CIA drives
-it; timer A latch 0 in serial output mode, where `CNT` would change in every
-cycle; the TOD edges from the controller's crystal in the bus loop, as a batch
+it; timer A latch 0 in serial output mode, which shifts nothing out; the TOD edges from the controller's crystal in the bus loop, as a batch
 (under 1 ms) is much shorter than one period: `bench.py tod` checks only their
 rate, from the controller's own clock; `~IRQ`, `CNT` and `SP` as open-drain
 outputs at full speed, which needs pull-ups on the bench; keys that change

@@ -57,13 +57,23 @@ typedef struct {
     uint32_t ports;     // cia_pa_out(), and cia_pb_out() << 8, without the timers
     uint32_t on_pb;     // RELOAD of the timers shown on PB6, PB7 (PBON)
     uint32_t sr_in;     // the bits shifted in so far, below a 1
-    uint32_t sr_out;    // output mode: CIA_CORE_CNT, CIA_CORE_SP, CIA_CORE_SR_*
+    uint32_t sr_out;    // output mode: CIA_CORE_CNT, CIA_CORE_SP, CIA_CORE_TX_*
 } cia_core_t;
 
 // More bits in pipes: what the next clock has to do besides the timers.
-#define CIA_CORE_P_SERIAL 0x100u  // SDR goes into the shift register
 #define CIA_CORE_P_IRQ 0x200u     // ICR bit 7 is set
 #define CIA_CORE_P_CHECK 0x400u   // a source or the mask changed: may start the interrupt
+// Serial output (cia_core_serial_out()), T_* in cia6526.c. T_COUNTED is DONE
+// for the eighth bit and FELL, for which the clock has nothing to do, before.
+#define CIA_CORE_P_TX_WRITTEN 0x100u  // SDR was written
+#define CIA_CORE_P_TX_TOGGLE 0x800u
+#define CIA_CORE_P_TX_HELD 0x1000u
+#define CIA_CORE_P_TX_CNT 0x2000u
+#define CIA_CORE_P_TX_DONE 0x4000u
+#define CIA_CORE_P_TX_NEXT 0x8000u
+#define CIA_CORE_P_TX_LOAD 0x01000000u  // SDR was written in the cycle before
+#define CIA_CORE_P_TX_FELL 0x02000000u
+#define CIA_CORE_P_TX 0x0100F900u       // any but FELL
 
 #define CIA_CORE_B(x) ((uint32_t)(x) << 16)  // timer B's half
 #define CIA_CORE_BOTH(x) ((uint32_t)(x) * 0x00010001u)
@@ -72,12 +82,16 @@ typedef struct {
 #define CIA_CORE_CRA(x) ((uint32_t)(x) << 16)
 #define CIA_CORE_CRB(x) ((uint32_t)(x) << 24)
 
-// sr_out: the levels on CNT and SP where the pins are (c64cia_pins.h), how
-// many half periods of CNT are left, and from bit 24 up the bits to go.
+// sr_out: the levels on CNT and SP where the pins are (c64cia_pins.h), the
+// state of the transfer as in cia_t, and from bit 24 up the bits to go.
 #define CIA_CORE_CNT 0x1000u
 #define CIA_CORE_SP 0x2000u
-#define CIA_CORE_SR_ONE 0x10000u
-#define CIA_CORE_SR_LEFT 0x1F0000u
+#define CIA_CORE_TX_CLK 0x10000u     // tx_clk
+#define CIA_CORE_TX_ACTIVE 0x20000u  // tx_active
+#define CIA_CORE_TX_FULL 0x40000u    // sdr_full
+#define CIA_CORE_TX_ONE 0x100000u    // sr_count, bits 20 to 22
+#define CIA_CORE_TX_COUNT 0x700000u
+#define CIA_CORE_TX_KEEP (CIA_CORE_TX_CLK | CIA_CORE_TX_ACTIVE | CIA_CORE_TX_FULL | CIA_CORE_TX_COUNT)
 
 // Image words (registers 4n to 4n + 3) an access changed, besides the
 // counters and ctrl, which the caller shows in every cycle; and whether the
@@ -102,16 +116,13 @@ void cia_core_init(cia_core_t *k, const cia_t *cia);  // after cia_reset()
 uint32_t cia_core_tod_write(cia_t *cia, unsigned reg, uint8_t value);
 uint32_t cia_core_tod_edge(cia_t *cia);
 void cia_core_tod_prepare(cia_t *cia);
-
-// An underflow of timer A while a byte is shifted out: CNT toggles, and when
-// it falls, SP takes the next bit. sr: cia_core_t.sr_out.
-CIA_INLINE uint32_t cia_core_shift_out(uint32_t sr) {
-    sr = (sr ^ CIA_CORE_CNT) - CIA_CORE_SR_ONE;
-    if (!(sr & CIA_CORE_CNT)) {
-        sr = (sr & CIA_CORE_SR_LEFT) | ((sr >> 31) ? CIA_CORE_SP : 0) | ((sr & 0x7F000000u) << 1);
-    }
-    return sr;
-}
+// The serial port in output mode, in a clock with something to do for it: p
+// is pipes. Returns what goes into pipes (CIA_CORE_P_TX), with bit 0 set if
+// CNT or SP may have changed and bit 1 for the interrupt.
+uint32_t cia_core_serial_out(cia_core_t *k, uint32_t p);
+// CRA bit 6 changes: the end of any transfer. Returns 1 if that sets the
+// interrupt.
+uint32_t cia_core_serial_dir(cia_core_t *k);
 
 CIA_INLINE void cia_core_ports(cia_core_t *k, const cia_t *cia) {
     k->ports = (cia->pra | (~(uint32_t)cia->ddra & 0xFFu)) | ((cia->prb | (~(uint32_t)cia->ddrb & 0xFFu)) << 8);
@@ -204,12 +215,8 @@ CIA_INLINE unsigned cia_core_write(cia_core_t *k, cia_t *cia, unsigned reg, uint
         return 0;
     case CIA_SDR:
         k->ctrl = (k->ctrl & ~0xFFu) | d;
-        cia->sdr = (uint8_t)d;
         if (k->ctrl & CIA_CORE_CRA(0x40)) {
-            cia->sdr_full = true;
-            if (!(k->sr_out & CIA_CORE_SR_LEFT)) {  // else at the end of the byte being shifted
-                k->pipes |= CIA_CORE_P_SERIAL;
-            }
+            k->pipes |= CIA_CORE_P_TX_WRITTEN;
         }
         return 0;
     case CIA_ICR:
@@ -234,11 +241,10 @@ CIA_INLINE unsigned cia_core_write(cia_core_t *k, cia_t *cia, unsigned reg, uint
         cia->ta.cr = (uint8_t)d;  // TODIN
         unsigned chg = (on_pb | k->on_pb) ? CIA_CORE_LEVELS : 0;
         if ((old ^ k->ctrl) & CIA_CORE_CRA(0x40)) {
-            k->pipes &= ~CIA_CORE_P_SERIAL;
-            // The end of any transfer.
-            cia->sdr_full = false;
-            k->sr_in = 1;
-            k->sr_out = (k->sr_out & CIA_CORE_SP) | CIA_CORE_CNT;
+            if (cia_core_serial_dir(k)) {
+                k->ctrl |= CIA_CORE_ICR(CIA_INT_SP);
+                k->pipes |= CIA_CORE_P_CHECK;
+            }
             chg |= CIA_CORE_SERIAL | CIA_CORE_SERIAL_DIR;
         }
         return chg;
@@ -265,27 +271,12 @@ CIA_INLINE unsigned cia_core_write(cia_core_t *k, cia_t *cia, unsigned reg, uint
     }
 }
 
-// A write whose data may still change: what cia_core_write() (not of TOD),
-// cia_core_cnt(), cia_core_flag() and cia_core_clock() change, to do them
-// again with other data. Not cia_t's copies of CRA and CRB: the write itself
-// sets them, again.
-typedef struct {
-    cia_core_t k;
-    uint8_t sdr;
-    bool sdr_full;
-} cia_core_saved_t;
+// A write whose data may still change: cia_core_t is what cia_core_write()
+// (not of TOD), cia_core_cnt(), cia_core_flag() and cia_core_clock() change,
+// so a copy of it lets them be done again with other data. Not cia_t's copies
+// of CRA and CRB: the write itself sets them, again.
 CIA_INLINE bool cia_core_can_redo(unsigned reg) { return (reg & 0xCu) != CIA_TOD10; }
 _Static_assert(CIA_TOD10 == 8 && CIA_TODHR == 11, "the TOD registers");
-CIA_INLINE void cia_core_save(cia_core_saved_t *b, const cia_core_t *k, const cia_t *cia) {
-    b->k = *k;
-    b->sdr = cia->sdr;
-    b->sdr_full = cia->sdr_full;
-}
-CIA_INLINE void cia_core_restore(const cia_core_saved_t *b, cia_core_t *k, cia_t *cia) {
-    *k = b->k;
-    cia->sdr = b->sdr;
-    cia->sdr_full = b->sdr_full;
-}
 
 // A TOD pin edge. After the clock, and after any write. Returns the image
 // words it changed.
@@ -294,8 +285,9 @@ CIA_INLINE unsigned cia_core_tod(cia_core_t *k, cia_t *cia) {
     if (cia->tod_stopped) {
         return 0;
     }
-    if (cia->tod_div + 1u < ((k->ctrl & CIA_CORE_CRA(0x80)) ? 5u : 6u)) {
-        cia->tod_div++;
+    const uint32_t div = cia->tod_div;
+    if (div != ((k->ctrl & CIA_CORE_CRA(0x80)) ? 4u : 5u)) {
+        cia->tod_div = div == 5u ? 0 : (uint8_t)(div + 1u);
         return 0;
     }
     if (__builtin_expect(cia->tod_next_ok, 1)) {
@@ -325,7 +317,7 @@ CIA_INLINE void cia_core_flag(cia_core_t *k) {
 
 // A CNT edge, after the access: what a rising one puts into the timers'
 // pipelines, for cia_core_clock(). sp: the SP pin.
-CIA_INLINE uint32_t cia_core_cnt(cia_core_t *k, cia_t *cia, bool cnt, bool sp) {
+CIA_INLINE uint32_t cia_core_cnt(cia_core_t *k, bool cnt, bool sp) {
     const uint32_t ctrl = k->ctrl;
     if ((ctrl & CIA_CORE_CRB(0x61)) == CIA_CORE_CRB(0x61)) {
         k->b_counts = cnt ? CIA_P_RELOAD : 0;
@@ -343,7 +335,6 @@ CIA_INLINE uint32_t cia_core_cnt(cia_core_t *k, cia_t *cia, bool cnt, bool sp) {
             if (sr & 0x100u) {  // the eighth bit
                 k->ctrl = (ctrl & ~0xFFu) | (sr & 0xFFu) | CIA_CORE_ICR(CIA_INT_SP);
                 k->pipes |= CIA_CORE_P_CHECK;
-                cia->sdr = (uint8_t)sr;
                 sr = 1;
             }
             k->sr_in = sr;
@@ -357,7 +348,7 @@ CIA_INLINE uint32_t cia_core_cnt(cia_core_t *k, cia_t *cia, bool cnt, bool sp) {
 _Static_assert(CIA_CORE_CRA(0x04) >> 13 == CIA_P_RELOAD && CIA_CORE_CRB(0x04) >> 5 == CIA_CORE_B(CIA_P_RELOAD),
                "OUTMODE to RELOAD");
 
-CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
+CIA_INLINE unsigned cia_core_clock(cia_core_t *k, uint32_t step) {
     const uint32_t p = k->pipes;
     uint32_t ctrl = k->ctrl;  // stored once, at the end
     uint32_t n = k->feed | ((p & CIA_CORE_BOTH(CIA_P_COUNT2 | CIA_P_FLOAD)) << 1) | step;
@@ -365,19 +356,29 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
     unsigned chg = 0;
     // Not in the branch below, which a write that only sets this would take.
     uint32_t check = p & CIA_CORE_P_CHECK;
-    if (p & (CIA_CORE_BOTH(CIA_P_RELOAD) | CIA_CORE_P_SERIAL | CIA_CORE_P_IRQ)) {
+    if (p & (CIA_CORE_BOTH(CIA_P_RELOAD) | CIA_CORE_P_TX | CIA_CORE_P_IRQ)) {
+        uint32_t tx = p & CIA_CORE_P_TX;
         // The reload lasts into the cycle after the underflow. Timer B may
         // count timer A's: RELOAD to COUNT3.
         if (p & CIA_P_RELOAD) {
             c = cia_core_load_a(c, k->latches);
             n |= k->b_counts << 12;
+            tx |= k->sr_out & (CIA_CORE_TX_ACTIVE | CIA_CORE_TX_CLK);
         }
         if (p & CIA_CORE_B(CIA_P_RELOAD)) {
             c = cia_core_load_b(c, k->latches);
         }
-        if (p & CIA_CORE_P_SERIAL) {
-            cia->sdr_full = false;
-            k->sr_out = (k->sr_out & (CIA_CORE_CNT | CIA_CORE_SP)) | (16u * CIA_CORE_SR_ONE) | ((uint32_t)cia->sdr << 24);
+        if (__builtin_expect(tx != 0, 0)) {
+            // Serial output.
+            const uint32_t r = cia_core_serial_out(k, p);
+            n |= r & ~3u;
+            if (r & 1u) {
+                chg = CIA_CORE_SERIAL;
+            }
+            if (r & 2u) {
+                ctrl |= CIA_CORE_ICR(CIA_INT_SP);
+                check = 1u;
+            }
         }
         if (p & CIA_CORE_P_IRQ) {
             ctrl |= CIA_CORE_IRQ;
@@ -393,17 +394,6 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, cia_t *cia, uint32_t step) {
             ctrl &= ~CIA_CORE_CRA(0x01);
             k->feed &= ~(uint32_t)CIA_P_COUNT2;
             n &= ~(uint32_t)CIA_P_COUNT2;
-        }
-        // The serial port, in output mode, shifts.
-        if (__builtin_expect((ctrl & CIA_CORE_CRA(0x40)) && (k->sr_out & CIA_CORE_SR_LEFT), 0)) {
-            k->sr_out = cia_core_shift_out(k->sr_out);
-            chg = CIA_CORE_SERIAL;
-            if (!(k->sr_out & CIA_CORE_SR_LEFT)) {
-                ctrl |= CIA_CORE_ICR(CIA_INT_SP);
-                if (cia->sdr_full) {
-                    n |= CIA_CORE_P_SERIAL;
-                }
-            }
         }
         check = 1u;
     }

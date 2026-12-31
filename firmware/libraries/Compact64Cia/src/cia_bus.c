@@ -256,7 +256,7 @@ typedef struct {
     // The model as it was before pass before_pass, if that found the time
     // to copy it: for a write that does not wait for its data.
     uint32_t before_pass;
-    cia_core_saved_t before;
+    cia_core_t before;
     cia_t cia_m;      // and the rest of it: a copy of cia_bus_run()'s
     // The board's hooks (refresh()), last, as the loop seldom needs them:
     // where they do not move what it needs all the time.
@@ -808,13 +808,13 @@ CIA_INLINE uint32_t clock_model(uint32_t s, uint32_t edges) {
     uint32_t step = 0;
     if (edges & (CIA_S_CNT | CIA_S_FLAG)) {
         if (edges & CIA_S_CNT) {
-            step = cia_core_cnt(&L.k, &L.cia_m, s & CIA_S_CNT, s & CIA_S_SP);
+            step = cia_core_cnt(&L.k, s & CIA_S_CNT, s & CIA_S_SP);
         }
         if (edges & ~s & CIA_S_FLAG) {
             cia_core_flag(&L.k);
         }
     }
-    return cia_core_clock(&L.k, &L.cia_m, step);
+    return cia_core_clock(&L.k, step);
 }
 
 // Only PB6 or PB7 changed, and they have keys: sets the pins if the lines for
@@ -835,7 +835,7 @@ CIA_INLINE bool lines_timer(uint32_t levels) {
 // The write and the clock again, with the data d as they were at the fall,
 // from the copy that the last pass left.
 static uint32_t __attribute__((noinline)) __not_in_flash_func(write_again)(uint32_t s, uint32_t edges, uint32_t d) {
-    cia_core_restore(&L.before, &L.k, &L.cia_m);
+    L.k = L.before;
     const uint32_t chg = cia_core_write(&L.k, &L.cia_m, cia_s_reg(s), d & CIA_S_D, s & CIA_S_CNT);
     return chg | clock_model(s, edges);
 }
@@ -861,7 +861,7 @@ CIA_INLINE uint32_t write_early(uint32_t s, uint32_t edges, unsigned reg) {
         // with both timers at zero, this pass ends after the next sample. A
         // CNT released from low would be seen high a cycle late there, and a
         // timer that counts it would be late as well. The clock does not
-        // change them in this cycle: no byte is being shifted now.
+        // change them in this cycle: the switch has ended any transfer.
         if (early) {
             uint32_t d_fall;
             wait_fall(d_fall);
@@ -1226,7 +1226,7 @@ void __not_in_flash_func(cia_bus_run)(cia_t *cia_given, const cia_board_t *board
             if (__builtin_expect(!cia->tod_next_ok, 0)) {
                 cia_core_tod_prepare(cia);  // the copy again after the next pass
             } else {
-                cia_core_save(&L.before, &k, cia);
+                L.before = k;
                 L.before_pass = L.passes;
                 if (__builtin_expect(L.lines_ask, 0)) {
                     work_out_lines(&board);

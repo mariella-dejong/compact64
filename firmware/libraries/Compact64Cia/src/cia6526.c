@@ -19,6 +19,18 @@
 //     taken (CIA1TA, CIA2TA).
 //   - One-shot mode stops the timer at an underflow if the one-shot bit is
 //     set in this or the previous cycle.
+//
+// Serial port, output. Known from the tables that the VICE project's test
+// programs cia-sdr-* compare with, which were made on real chips (sources in
+// tools/cia/README.md). Timer A's underflows toggle a bit clock; CNT is its
+// inverse. If timer A underflows at the end of cycle U:
+//   - CNT, and SP when CNT falls, change at the end of U + 3.
+//   - The eighth fall of CNT, at the fifteenth underflow, sets the interrupt
+//     at the end of U + 4, half a bit before CNT rises for the last time.
+//     A byte that waits in SDR then follows without a gap.
+//   - After a write to SDR in cycle W, U = W + 1 is the first that counts.
+//   - A switch of the direction within a byte sets the interrupt. CNT, which
+//     is let go then, may rise, and counts as the first bit of an input.
 
 #include "cia6526.h"
 
@@ -54,6 +66,13 @@
 #define P_ONESHOT0 CIA_P_ONESHOT0
 #define P_RELOAD CIA_P_RELOAD
 
+// Serial output pipeline bits (tx_pipe): what the next clock does.
+#define T_TOGGLE 0x01   // the bit clock toggles
+#define T_HELD 0x02     // it does not: an underflow right after another
+#define T_CNT 0x04      // CNT follows it, SP takes the next bit
+#define T_COUNTED 0x08  // a bit was counted: the interrupt after the eighth
+#define T_NEXT 0x10     // the byte is done: the next one is loaded
+
 // Four TOD bytes, word aligned: one compare. __builtin_memcpy of a
 // constant 4 bytes is a single load (no call into memcpy, which lives in
 // flash).
@@ -87,7 +106,9 @@ void CIA_FN(cia_reset)(cia_t *cia) {
     timer_reset(&cia->tb);
     cia->pa_pins = 0xFF;
     cia->pb_pins = 0xFF;
-    cia->tod[3] = 0x01;  // 1:00:00.0 AM
+    // 1:00:00.0 AM, and it stands still until the tenths are written.
+    cia->tod[3] = 0x01;
+    cia->tod_stopped = true;
     cia->cnt_in = true;  // CNT and ~FLAG are pulled up
     cia->cnt_prev = true;
     cia->sp_in = true;
@@ -176,7 +197,8 @@ static void CIA_FN(write_tod)(cia_t *cia, unsigned i, uint8_t value) {
                 value ^= 0x80;
             }
             cia->tod_stopped = true;
-        } else if (i == 0) {
+        } else if (i == 0 && cia->tod_stopped) {
+            // The divider starts again only with a stopped clock.
             cia->tod_stopped = false;
             cia->tod_div = 0;
         }
@@ -226,9 +248,7 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
         break;
     case CIA_SDR:
         cia->sdr = value;
-        if (cia->ta.cr & CRA_SPMODE) {
-            cia->sdr_full = true;
-        }
+        cia->sdr_new = cia->ta.cr & CRA_SPMODE;
         break;
     case CIA_ICR:
         if (value & 0x80) {
@@ -239,9 +259,19 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
         break;
     case CIA_CRA:
         if ((value ^ cia->ta.cr) & CRA_SPMODE) {
-            // Switching the serial port direction ends a transfer.
-            cia->sr_count = 0;
+            // Switching the serial port's direction ends a transfer, in or
+            // out. One cut short within a byte sets the interrupt. The bit
+            // counter is cleared, but not if it counts a bit just then.
+            if (cia->sr_busy) {
+                cia->icr |= CIA_INT_SP;
+            }
+            const bool counts = (cia->tx_pipe & T_TOGGLE) && !cia->tx_clk;
+            cia->sr_count = counts ? (cia->sr_count + 1) & 7 : 0;
+            cia->sr_busy = cia->sr_count != 0;
             cia->sdr_full = false;
+            cia->tx_active = false;
+            cia->tx_clk = false;
+            cia->tx_pipe = 0;
             cia->cnt_out = true;
         }
         write_cr(&cia->ta, value);
@@ -252,40 +282,55 @@ void CIA_FN(cia_write)(cia_t *cia, unsigned reg, uint8_t value) {
     }
 }
 
-static uint8_t CIA_FN(bcd_inc)(uint8_t v) {
-    v++;
-    if ((v & 0x0F) == 0x0A) {
-        v = (uint8_t)((v & 0xF0) + 0x10);
+// Counts one TOD register: its digits are separate binary counters, a low one
+// of four bits and a high one of three, that go back to 0 after 9 and 5 and
+// only then carry. Another value, which is no BCD, counts on to its last one
+// and to 0, without a carry. Returns the carry.
+static bool CIA_FN(tod_count)(uint8_t *v) {
+    uint8_t low = *v & 0x0F, high = *v >> 4;
+    bool carry = false;
+    if (low != 9) {
+        low = (low + 1) & 0x0F;
+    } else {
+        low = 0;
+        carry = high == 5;
+        high = carry ? 0 : (high + 1) & 0x07;
     }
-    return v;
+    *v = (uint8_t)((high << 4) | low);
+    return carry;
 }
 
 void CIA_FN(cia_tod_tick)(cia_t *cia) {
     if (cia->tod_stopped) {
         return;
     }
-    if (++cia->tod_div < ((cia->ta.cr & CRA_TODIN) ? 5 : 6)) {
+    // The divider counts to 6 and is compared with 5 or 6 only at an edge:
+    // set to 50 Hz too late, it goes round once more.
+    if (cia->tod_div != ((cia->ta.cr & CRA_TODIN) ? 4 : 5)) {
+        cia->tod_div = cia->tod_div == 5 ? 0 : cia->tod_div + 1;
         return;
     }
     cia->tod_div = 0;
     uint8_t *t = cia->tod;
-    t[0] = (uint8_t)((t[0] + 1) & 0x0F);
-    if (t[0] == 10) {
+    if (t[0] != 9) {
+        t[0] = (uint8_t)((t[0] + 1) & 0x0F);
+    } else {
         t[0] = 0;
-        t[1] = (uint8_t)(t[1] == 0x59 ? 0 : bcd_inc(t[1]));
-        if (t[1] == 0) {
-            t[2] = (uint8_t)(t[2] == 0x59 ? 0 : bcd_inc(t[2]));
-            if (t[2] == 0) {
-                const uint8_t h = t[3] & 0x1F;
-                const uint8_t pm = t[3] & 0x80;
-                if (h == 0x11) {
-                    t[3] = (uint8_t)(0x12 | (pm ^ 0x80));
-                } else if (h == 0x12) {
-                    t[3] = (uint8_t)(0x01 | pm);
-                } else {
-                    t[3] = (uint8_t)(bcd_inc(h) | pm);
-                }
+        if (tod_count(&t[1]) && tod_count(&t[2])) {
+            // Hours: from 9 to 10 and from 12 to 1, by the low digit alone,
+            // and one bit for the high one. PM changes when 12 is reached.
+            uint8_t h = t[3] & 0x1F, pm = t[3] & 0x80;
+            if (h == 0x12) {
+                h = 0x01;
+            } else if (h == 0x09) {
+                h = 0x10;
+            } else {
+                h = (uint8_t)((h & 0x10) | ((h + 1) & 0x0F));
             }
+            if (h == 0x12) {
+                pm ^= 0x80;
+            }
+            t[3] = h | pm;
         }
     }
     tod_compare(cia);
@@ -333,6 +378,55 @@ static void timer_clock(cia_timer_t *t, bool phi2, bool step) {
     t->pipe = next;
 }
 
+// The serial port in output mode. underflow: timer A's, of the last cycle.
+static void serial_out(cia_t *cia, bool underflow) {
+    const uint8_t pipe = cia->tx_pipe;
+    uint8_t next = 0;
+    // CNT follows the bit clock. When it falls, SP takes the next bit.
+    if (pipe & T_CNT) {
+        cia->cnt_out = !cia->tx_clk;
+        if (cia->tx_clk) {
+            cia->sp_out = cia->sr & 0x80;
+            cia->sr = (uint8_t)(cia->sr << 1);
+            cia->sr_count = (cia->sr_count + 1) & 7;
+            next |= T_COUNTED;
+        }
+    }
+    // The interrupt comes with the eighth bit, half a bit before its end.
+    if (pipe & T_COUNTED) {
+        cia->sr_busy = cia->sr_count != 0;
+        if (!cia->sr_busy) {
+            cia->icr |= CIA_INT_SP;
+            next |= T_NEXT;
+        }
+    }
+    // The bit clock toggles when the underflows begin: not again while timer
+    // A underflows in every cycle (latch 0).
+    if (pipe & T_TOGGLE) {
+        cia->tx_clk = !cia->tx_clk;
+        next |= T_CNT;
+    }
+    // After the interrupt the next byte follows without a gap, if there is
+    // one. Without, the bit clock still goes back to its idle level.
+    if ((pipe & T_NEXT) && !cia->sdr_full) {
+        cia->tx_active = false;
+    }
+    if (underflow && (cia->tx_active || cia->tx_clk)) {
+        next |= (pipe & (T_TOGGLE | T_HELD)) ? T_HELD : T_TOGGLE;
+    }
+    if (cia->sdr_full && (!cia->tx_active || (pipe & T_NEXT))) {
+        cia->sr = cia->sdr;
+        cia->tx_active = true;
+        cia->sdr_full = false;
+    }
+    // A write to SDR counts from the next cycle on.
+    if (cia->sdr_new) {
+        cia->sdr_full = true;
+        cia->sdr_new = false;
+    }
+    cia->tx_pipe = next;
+}
+
 void cia_clock(cia_t *cia) {
     const bool cnt_in = cia->cnt_in;
     const bool cnt_rise = cnt_in && !cia->cnt_prev;
@@ -359,6 +453,7 @@ void cia_clock(cia_t *cia) {
         break;
     }
     timer_clock(&cia->tb, tb_phi2, tb_step);
+    const bool ta_underflow = cia->ta_underflow_prev;
     cia->ta_underflow_prev = cia->ta.underflow;
 
     if (cia->ta.underflow) {
@@ -370,24 +465,11 @@ void cia_clock(cia_t *cia) {
 
     // Serial port.
     if (cia->ta.cr & CRA_SPMODE) {
-        if (cia->sr_count == 0 && cia->sdr_full) {
-            cia->sr = cia->sdr;
-            cia->sdr_full = false;
-            cia->sr_count = 16;
-        }
-        if (cia->sr_count && cia->ta.underflow) {
-            cia->cnt_out = !cia->cnt_out;
-            if (!cia->cnt_out) {
-                cia->sp_out = cia->sr & 0x80;
-                cia->sr = (uint8_t)(cia->sr << 1);
-            }
-            if (--cia->sr_count == 0) {
-                cia->icr |= CIA_INT_SP;
-            }
-        }
+        serial_out(cia, ta_underflow);
     } else if (cnt_rise) {
         cia->sr = (uint8_t)((cia->sr << 1) | (cia->sp_in ? 1 : 0));
-        if (++cia->sr_count == 8) {
+        cia->sr_busy = ++cia->sr_count != 8;
+        if (!cia->sr_busy) {
             cia->sdr = cia->sr;
             cia->sr_count = 0;
             cia->icr |= CIA_INT_SP;

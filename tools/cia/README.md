@@ -22,7 +22,7 @@ make -C tools/cia/test clock    # a build below 300 MHz does not compile
 | Test | What it checks |
 | ---- | -------------- |
 | `test/lorenz.c` | Runs the 18 CIA programs of Wolfgang Lorenz's C64 Emulator Test Suite on a minimal C64: floooh's cycle-stepped 6502 (`m6502.h`), 64 KB of RAM, both CIAs and the raster line. The programs check timers, interrupts, one-shot mode, force load and PB6/PB7 at single-cycle resolution against tables measured on a real C64. The KERNAL routines they call are traps or a few bytes of our own code; no ROM image is needed. |
-| `test/unit.c` | What the suite does not cover: reset state, ports, `~PC`, `~FLAG`, time of day with alarm and latches, the serial port. |
+| `test/unit.c` | What the suite does not cover: reset state, ports, `~PC`, `~FLAG`, time of day with alarm, latches, divider and values that are no BCD, and the serial port with the cycles of `CNT`, `SP` and the interrupt. |
 | `test/core.c` | The model as the controllers' bus loop runs it (`cia_core.h`) against the reference model (`cia6526.c`): 20 million cycles of random accesses and inputs, aimed at busy timers, interrupts, TOD alarms and the serial port, go through both. After every cycle all registers and outputs must be the same. |
 | `test/busrules.c` | The rules the controllers' bus loop may rely on, measured on the bench exerciser's 6510 traffic (`firmware/bench/exerciser/cia_cpu.c`): a CIA read comes at least 4 cycles after a CIA write, no write falls in a cycle in which the VIC-II has the bus, and every non-JAM opcode, interrupts and RDY stalls occur. |
 | `test/matrix.c` | CIA 1's keyboard matrix (#183): the controller's tables (`cia_matrix.h`) against cases worked out by hand (the KERNAL's scan, a reversed scan, ghosting, joysticks through keys) and against the exerciser's own model (`firmware/bench/exerciser/matrix_ref.h`) on random keys and lines. |
@@ -78,10 +78,58 @@ pass:
 ## Status
 
 - **6526 (default):** all 18 Lorenz programs pass.
-- **8521:** a setting of the model (`CIA_MODEL_8521`), with the interrupt
-  one cycle earlier. The suite's tables are for the 6526, so 11 of 18 pass
-  as expected; the 8521 differences are not verified yet.
-- **Time of day, serial port:** tested against the data sheet only.
+- **Time of day and serial output (#362):** compared with test programs whose
+  expected results were made on real chips, see below.
+- **8521 (`CIA_MODEL_8521`): experimental.** The boards use the 6526. The one
+  difference in the model is the interrupt one cycle earlier. VICE's programs
+  for the new chips confirm it (`irqdelay`, `icr-test`, the serial port's
+  `sp-test` and `cia-sdr-icr` tables). Whether the two differ elsewhere is not
+  known. The Lorenz suite's tables are for the 6526, so 11 of 18 pass, as
+  expected.
+
+### References for the time of day and the serial port
+
+| Source | What was used |
+| --- | --- |
+| [VICE's test programs](https://svn.code.sf.net/p/vice-emu/code/testprogs/CIA/), folders `tod`, `shiftregister`, `irqdelay`, `ciavarious` | 6502 programs that compare with tables or results from real C64s with old and new CIAs. They ran on the model outside this repository: most have no licence of their own, so none is included. What they show is in `test/unit.c`, as our own tests. |
+| [The 8521 from the die](https://6502.org/forum/viewtopic.php?f=4&t=7418), Frank Wolf and Dieter Müller | A schematic of the 8521R1, read to explain the results. |
+| [MOS 6526 data sheet](https://archive.org/details/mos_6526_cia_recreated) | What the chip is meant to do. |
+
+What came from the test programs, and not from the data sheet:
+
+- **After a reset** the clock stands still at 1:00:00.0 until the tenths are
+  written.
+- **50/60 Hz divider:** it begins again only when a stopped clock is started,
+  not when the tenths are written while it runs. It is compared with 5 or 6
+  only at an edge, so a switch to 50 Hz after the fifth edge makes this one
+  tenth 11 edges long.
+- **Values that are no BCD** count on in binary, digit by digit; only 9, and 5
+  in a high digit, carry.
+- **Serial output:** `CNT` and `SP` follow timer A's underflow by three
+  cycles. The interrupt comes four cycles after the 15th underflow, not at
+  the 16th. A switch of the direction within a byte sets the interrupt too.
+  With timer A's latch at 0 nothing is shifted.
+
+Not known, for want of a measurement on a real chip:
+
+- **Serial input:** the model samples `SP` and sets the interrupt in the cycle
+  that sees `CNT` rise. In the 8521's schematic both come some cycles later.
+- **`SP` between a switch to output and the first bit:** the model keeps the
+  last level.
+- **Reading the hours while CRB bit 7 selects the alarm:** the model latches
+  the time. The 8521's schematic does not.
+- **Differences between batches:** 6526s with the date code 4485 give other
+  results in VICE's `cia-sdr-icr` programs. The model follows the others.
+
+Some of VICE's programs for the timers and their interrupts fail on the model
+(`ciavarious` 3, 3a, 4, 6 and 8, `cia-timer-oldcias`, `CIA-AcountsB`,
+`dd0dtest`), and failed before #362 too. The cause is not known yet: it may be
+the small C64 that they ran on here.
+
+The packed model does the work for serial output only while a byte is shifted,
+but then nearly every cycle has some. The pass times with the serial port at
+full speed have to be measured again on the bench (`CIA_BUS_TRACE`), with the
+exerciser built from the same sources.
 
 The third-party material is described in
 [`third_party/README.md`](third_party/README.md).
