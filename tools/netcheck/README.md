@@ -123,6 +123,10 @@ marked `[OPEN]`, and add a decision or fix the schematic.
   `cia1_pa_gpio` and `cia1_pb_gpio` in
   `firmware/libraries/Compact64Cia/src/c64cia_pins.h`, and
   `board_heartbeat_gpio` in `firmware/cia/board_cia1.c` and `board_cia2.c`.
+- **U1301 (the supervisor):** `SV_PIN_*` in `firmware/supervisor/pins.h`, and
+  the pins that Compact64Sd, Compact64SdUsb, Compact64Link, Compact64Tape and
+  Compact64Ice40 define for the SD card, `VBUS_DET`, the I2C link, the
+  cassette lines and U301.
 - **U301:** every `set_io` in `hardware/main-board/cpld/ice40/u301.pcf`,
   the global buffer pins for `~CAS` and `PLA_ENABLE`, and every connected
   pin of U301 that has no constraint (except the configuration pins and
@@ -136,6 +140,5 @@ The expected net of each firmware symbol is in the tables at the top of
 `pinmap.py`. A pin matches when that net is on the pin, or one step away
 through a series resistor, a ferrite bead or a buffer channel (U1402,
 U1602, U303 to U306); a heartbeat pin must reach an LED through a resistor.
-There is no supervisor firmware yet; its pins are checked against the
-README table. When the supervisor firmware gets a pin header, add a table
-for it like the others.
+A new pin of a firmware needs a line in its table: the script reports a symbol
+of the table that the firmware does not define, but not the other way round.
