@@ -723,8 +723,9 @@ static void step_state(sv_t *sv, uint32_t now) {
             enter(sv, SV_HELD, now);
             break;
         }
-        // A `reset` during the start-up does nothing, as the button.
+        // A `reset` or `cold` during the start-up does nothing, as the button.
         sv->reset_request = false;
+        sv->cold_request = false;
         set(sv, SV_OUT_RESET_HOLD, false);
         sv->run_valid = true;
         sv->t_run = now;

@@ -1629,7 +1629,9 @@ static void test_cold_reset_usb(void) {
     start();
     run(50);
     sv_request_cold_reset(&sv);
-    CHECK(run_until(SV_RUNNING, 3000) && sv.soft_resets == 0 && b.clear_starts == 0,
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    run(50);
+    CHECK(sv.state == SV_RUNNING && sv.soft_resets == 0 && b.clear_starts == 0,
           "a request during the start-up is dropped: %lu", (unsigned long)sv.soft_resets);
 }
 
