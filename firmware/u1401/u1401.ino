@@ -31,6 +31,7 @@
 #define U1401_LINK 1  // the supervisor's I2C link (#229)
 #endif
 #if U1401_LINK
+#include <c64build.h>
 #include <c64link.h>
 #endif
 #ifndef U1401_LOAD
@@ -621,6 +622,7 @@ void setup() {
     lc.caps |= LINK_CAPS_BULK_LOAD;
 #endif
     link_start(&lc);  // ready once core 1 has its pins (loop())
+    link_set_build(C64BUILD_SOURCES, C64BUILD_OPTIONS);
 #endif
 }
 

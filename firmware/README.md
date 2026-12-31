@@ -30,6 +30,7 @@ contains the Pico SDK.
 | `libraries/Compact64Tape/` | The supervisor's virtual Datasette (#101): plays `.tap` images into the cassette port, see [Virtual Datasette](#virtual-datasette); host tests in [`tools/tape`](../tools/tape/README.md) |
 | `libraries/Compact64SdUsb/` | The SD card as a USB drive for a PC (#96), next to the USB serial console, see [SD card as a USB drive](#sd-card-as-a-usb-drive) |
 | `build.sh` | Builds and uploads a sketch with `arduino-cli` |
+| `build_id.py` | Makes `c64build_id.h`, the build ID that U1401, U1501 and U1601 report to the supervisor, see [Build ID](#build-id) |
 | `u301_image.py` | Makes `u301_image.h`, U301's configuration file as a C array, for the sketches that load U301 |
 | `azure-pipelines.yml` | Azure Pipeline: builds every sketch and publishes the images, see [Continuous integration](#continuous-integration) |
 
@@ -163,6 +164,35 @@ an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
 flash; then the CPU speed above, and open the sketch. `supervisor` and
 `ice40-loader` need the generated `u301_image.h`, so build them with
 `build.sh`.
+
+## Build ID
+
+`build.sh` gives the firmware of U1401, U1501 and U1601 a build ID (#358),
+because the version in `c64versions.h` only changes when someone raises it.
+The supervisor reads the ID over the I2C link and logs it, for example
+`build=d525ac35-fed5713b`. `build.sh` prints it too.
+
+- **First half, the sources:** a hash of the C and C++ files of the sketch and
+  of the libraries in `libraries/` that it includes. U1501 and U1601 have one
+  sketch, so also the same first half.
+- **Second half, the options:** a hash of the board, clock, `-D` options, the
+  version of Arduino-Pico and, for `u1401-board`, the ROM images built in.
+- **The same sources give the same ID** in every folder, in the pipeline and
+  on a machine without the Git history, as there is no commit, path or time
+  in it. A change that is not committed gives another ID. So does a changed
+  comment, although the firmware does the same.
+- **From an ID to a commit:** check the commit out and run
+  `python3 firmware/build_id.py <any folder> supervisor`. It prints the
+  first half for both sketches.
+- **It fits the image also without `CLEAN=1`:** `arduino-cli` decides by the
+  files' times what to compile again, so it can miss a changed file with an
+  old time. With every new ID, `build_id.py` therefore deletes our compiled
+  files (not the core's), and `build.sh` fails if a source changes during
+  the build.
+- **Without `build.sh`** (the Arduino IDE) there is no ID, and the supervisor
+  shows `build=unknown`.
+
+`tools/link/test` tests the script.
 
 ## Loading U301
 
@@ -723,7 +753,7 @@ the header stale, the next firmware build fails instead. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
-- runs the host tests of the supervisor's link and the launcher hotkey
+- runs the host tests of the supervisor's link, the build ID and the launcher hotkey
   (`make -C tools/link/test`);
 - runs the host tests of the ROM image store (`make -C tools/romstore/test`);
 - runs the host tests of the clock synthesizer library

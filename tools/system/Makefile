@@ -112,6 +112,11 @@ $(B)/rom-%/u1401_rom_image.h: $(B)/%-kernal.bin $(B)/bringup.h $(B)/basic.bin $(
 	U1401_BASIC=$(B)/basic.bin U1401_KERNAL=$< U1401_CHAR=$(B)/bringup-char.bin \
 	    python3 -I $(FW)/u1401/rom_image.py $(@D)
 
+# ---- The build IDs (#358), as firmware/build.sh makes them, with other options ---------
+$(B)/id/%/c64build_id.h: $(FW)/build_id.py $(wildcard $(FW)/u1401/* $(FW)/cia/* $(LIB)/*/src/*)
+	python3 -I $< $(@D) $* $(if $(filter supervisor,$*),,--option simulation)
+	touch $@
+
 # ---- The controllers' firmware, one object each ------------------------------------
 # Only its Firmware struct stays visible, as two of them have the same names. Its
 # variables get sections of their own, for start_firmware() in machine.cpp.
@@ -138,13 +143,13 @@ $(B)/fw_u1401_os.o: $(B)/rom-os/u1401_rom_image.h
 $(B)/fw_u1401.o $(B)/fw_u1401_writes.o: $(B)/rom/u1401_rom_image.h
 $(B)/fw_u1401_map.o: $(B)/rom-map/u1401_rom_image.h
 $(B)/fw_u1401_serial.o: $(B)/rom-serial/u1401_rom_image.h
-$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
-	$(CXX) $(FWFLAGS) $(FWINC) -I. -I$(FW)/u1401 -I$(B)/$(ROM) -DU1401_BOARD=1 $(DEFS) -DFW_NAME=$(basename $(@F)) \
+$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp $(B)/id/u1401/c64build_id.h eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
+	$(CXX) $(FWFLAGS) $(FWINC) -I. -I$(FW)/u1401 -I$(B)/id/u1401 -I$(B)/$(ROM) -DU1401_BOARD=1 $(DEFS) -DFW_NAME=$(basename $(@F)) \
 	    -c -o $@.tmp.o $<
 	$(call seal,$(basename $(@F)))
 CIASRC := $(wildcard $(FW)/cia/* $(CIA)/*.c $(CIA)/*.h)
-$(B)/fw_cia1.o $(B)/fw_cia2.o: $(B)/fw_cia%.o: rp2350/fw_cia.cpp $(CIASRC) $(FWDEPS)
-	$(CXX) $(FWFLAGS) $(FWINC) -I$(CIA) -I$(FW)/cia -DCIA_LINK=1 -DCIA_WATCH_HOOK=1 \
+$(B)/fw_cia1.o $(B)/fw_cia2.o: $(B)/fw_cia%.o: rp2350/fw_cia.cpp $(B)/id/cia/c64build_id.h $(CIASRC) $(FWDEPS)
+	$(CXX) $(FWFLAGS) $(FWINC) -I$(CIA) -I$(FW)/cia -I$(B)/id/cia -DCIA_LINK=1 -DCIA_WATCH_HOOK=1 \
 	    -DCIA_UNIT=$* -DFW_NAME=fw_cia$* -c -o $@.tmp.o $<
 	$(call seal,fw_cia$*)
 SVSRC := $(wildcard $(FW)/supervisor/*)
@@ -167,8 +172,9 @@ $(B)/libu301.a: $(B)/u301/Vu301.mk
 	ar rcs $@ $(B)/u301/*.o
 
 # ---- The rest -----------------------------------------------------------------------------
-INC := -I. -I$(B) -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src
+INC := -I. -I$(B) -I$(B)/id/supervisor -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src
 HEADERS := machine.h eeprom.h vic.h u301.h rp2350/rp2350.h rp2350/firmware.h rp2350/drive_board.h $(wildcard $(FW)/supervisor/*.h) $(CIA)/cia6526.h
+$(B)/main.o $(B)/controllers.o: $(B)/id/supervisor/c64build_id.h
 $(B)/main.o: $(B)/bringup.h $(B)/images.h
 $(B)/%.o: %.cpp $(HEADERS)
 	@mkdir -p $(B)

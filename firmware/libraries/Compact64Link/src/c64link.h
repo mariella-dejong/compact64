@@ -41,9 +41,16 @@
 //                      a bit says "at least once", not how often. Bit 0: the launcher hotkey was pressed on
 //                      U1501's USB keyboard (#12, #97). Bits 1 to 7 are 0, so
 //                      0xFF means a firmware without this register.
+//   0x0A SOURCES   r   0x0A to 0x0D: build ID (#358, firmware/build_id.py), the
+//                      hash of the firmware's sources, highest byte first.
+//                      0: built without an ID; 0xFFFFFFFF: a firmware from
+//                      before these registers. The version does not depend
+//                      on it: it is for the log only
 //   0x0F SCRATCH   rw  for tests of the link
 //   0x10 CYCLES    r   0x10 to 0x13: PHI2 cycles so far, little endian, taken
 //                      when 0x10 is read (0 on U1401, which does not count them)
+//   0x14 OPTIONS   r   0x14 to 0x17: the second part of the build ID, the hash
+//                      of the build options, as SOURCES
 //   0x18 SINK_OK   r   0x18 and 0x19: SINK blocks that were right
 //   0x1A SINK_BAD  r   0x1A and 0x1B: SINK blocks that were not
 //   0x1F SINK      w   block: LINK_SINK_LEN bytes whose sum is 0 mod 256, for
@@ -123,8 +130,10 @@ extern "C" {
 #define LINK_REG_ERROR 0x07
 #define LINK_REG_SETTINGS 0x08
 #define LINK_REG_EVENTS 0x09
+#define LINK_REG_SOURCES 0x0A  // #358, 4 bytes
 #define LINK_REG_SCRATCH 0x0F
 #define LINK_REG_CYCLES 0x10
+#define LINK_REG_OPTIONS 0x14  // #358, 4 bytes
 #define LINK_REG_SINK_OK 0x18
 #define LINK_REG_SINK_BAD 0x1A
 #define LINK_REG_SINK 0x1F
@@ -219,6 +228,10 @@ void link_start(const link_config_t *cfg);
 void link_service(void);
 extern volatile bool link_busy;  // in a transaction: call link_service()
 
+// The build ID (c64build.h), after link_start() and before the firmware
+// reports that it is ready. Not in link_config_t, whose copy would then move
+// the variables of the bus loops in RAM.
+void link_set_build(uint32_t sources, uint32_t options);
 void link_set_status(uint8_t bits, bool on);
 // Sets bits of EVENTS (LINK_EVENT_*); the supervisor clears them. From
 // core 0, also with the I2C0 interrupt on. Runs from flash, as

@@ -42,6 +42,7 @@
 #include "hardware/vreg.h"
 #include "pico/bootrom.h"
 #if CIA_LINK
+#include <c64build.h>
 #include <c64link.h>
 #if !CIA_WATCH_HOOK
 #error "CIA_LINK needs CIA_WATCH_HOOK 1 (build.sh sets both)"
@@ -503,6 +504,7 @@ void setup() {
     lc.settings = LINK_SETTINGS_NTSC;
     lc.cycles = cia_bus_passes;  // in SCRATCH_Y, as the watcher
     link_start(&lc);
+    link_set_build(C64BUILD_SOURCES, C64BUILD_OPTIONS);
     cia_bus_fast_low_hi = 1u << (LINK_GPIO_SCL - 32);
     cia_bus_watch_fast = link_turn;
 #endif

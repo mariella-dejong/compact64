@@ -31,11 +31,13 @@ static int failures, checks;
 
 static struct {
     bool present;
-    uint8_t regs[LINK_REG_SETTINGS + 1];
+    uint8_t regs[LINK_REG_OPTIONS + 4];
     unsigned deaf;   // so many of the next writes to SETTINGS are dropped
     unsigned writes; // to SETTINGS
     uint8_t roms[LINK_ROMS_LEN];
     unsigned lose;   // so many of the next transfers fail
+    unsigned lose_build;  // ... of the reads of the build ID
+    unsigned build_reads;
     unsigned reads;  // transfers addressed to it
 } target[3];
 static char log_text[2048];
@@ -78,6 +80,15 @@ static int read_regs(uint8_t addr, uint8_t reg, uint8_t *buf, size_t len) {
         }
         return 0;
     }
+    if (reg == LINK_REG_SOURCES || reg == LINK_REG_OPTIONS) {
+        CHECK(len == 4, "build ID: %u bytes", (unsigned)len);
+        target[i].build_reads++;
+        if (target[i].lose_build) {
+            target[i].lose_build--;
+            return -1;
+        }
+    }
+    CHECK(reg + len <= sizeof(target[i].regs), "reads past the registers of the model: 0x%02x", reg);
     CHECK(reg > LINK_REG_ERROR || reg + len <= LINK_REG_ERROR, "reads up to register 0x%02x: ERROR is cleared by a read",
           (unsigned)(reg + len - 1));
     memcpy(buf, &target[i].regs[reg], len);
@@ -141,6 +152,13 @@ static void set_roms(uint8_t flags) {
     memcpy(target[0].roms, r, sizeof(r));
 }
 
+static void set_build(unsigned i, uint32_t sources, uint32_t options) {
+    for (unsigned b = 0; b < 4; b++) {
+        target[i].regs[LINK_REG_SOURCES + b] = (uint8_t)(sources >> (24 - 8 * b));
+        target[i].regs[LINK_REG_OPTIONS + b] = (uint8_t)(options >> (24 - 8 * b));
+    }
+}
+
 static void all_good(void) {
     static const uint8_t versions[3][2] = {{U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
                                            {CIA_VERSION_MAJOR, CIA_VERSION_MINOR},
@@ -154,6 +172,7 @@ static void all_good(void) {
         target[i].regs[LINK_REG_MINOR] = versions[i][1];
         target[i].regs[LINK_REG_PROTOCOL] = LINK_PROTOCOL;
         target[i].regs[LINK_REG_STATUS] = LINK_STATUS_READY;
+        set_build(i, ct_units[i].sources, 0xB0B1B2B3u + i);
     }
     set_roms(LINK_ROMS_ALL);
     log_text[0] = '\0';
@@ -318,6 +337,77 @@ static void test_versions(void) {
     target[1].regs[LINK_REG_PROTOCOL] = target[2].regs[LINK_REG_PROTOCOL] = 9;
     CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == 2, "two wrong: which=%u", which);
     CHECK(strstr(log_text, "cia2 firmware="), "log: %s", log_text);
+}
+
+// The build ID (#358) is in the log, and never makes the check fail.
+static void test_build_id(void) {
+    unsigned which = 9;
+    char want[128];
+    // The Makefile gives this supervisor the controllers' sources.
+    CHECK(ct_units[0].sources == 0x1401A0A1u && ct_units[1].sources == 0x0C1AA0A1u &&
+          ct_units[2].sources == 0x0C1AA0A1u, "the sources in ct_units");
+    all_good();
+    CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS && which == 0, "same sources: which=%u", which);
+    snprintf(want, sizeof(want), "controllers: u1401 firmware=%u.%u protocol=1 build=1401a0a1-b0b1b2b3\n",
+             U1401_VERSION_MAJOR, U1401_VERSION_MINOR);
+    CHECK(!strncmp(log_text, want, strlen(want)), "log: %s", log_text);
+    CHECK(strstr(log_text, "build=0c1aa0a1-b0b1b2b4\n") && strstr(log_text, "build=0c1aa0a1-b0b1b2b5\n"), "log: %s",
+          log_text);
+    CHECK(!strstr(log_text, "other sources"), "log: %s", log_text);
+
+    for (unsigned i = 0; i < 3; i++) {
+        const char *const name = ct_units[i].name;
+        // Another build of the same version.
+        all_good();
+        set_build(i, 0x00ABCDEFu, 0x00000001u);
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS && which == 0, "%s: another build refused", name);
+        snprintf(want, sizeof(want), "controllers: %s is from other sources than this supervisor's (%08lx)\n", name,
+                 (unsigned long)ct_units[i].sources);
+        CHECK(strstr(log_text, "build=00abcdef-00000001\n") && strstr(log_text, want), "log: %s", log_text);
+        // Only the options differ: in the ID, but not another source.
+        all_good();
+        set_build(i, ct_units[i].sources, 0x12345678u);
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS && strstr(log_text, "-12345678\n") &&
+              !strstr(log_text, "other sources"), "log: %s", log_text);
+
+        // Firmware from before the registers, and one built without an ID.
+        all_good();
+        set_build(i, 0xFFFFFFFFu, 0xFFFFFFFFu);
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS && which == 0, "%s: old firmware refused", name);
+        CHECK(strstr(log_text, "build=none\n") && !strstr(log_text, "other sources"), "log: %s", log_text);
+        all_good();
+        set_build(i, 0, 0);
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS, "%s: no ID refused", name);
+        CHECK(strstr(log_text, "build=unknown\n") && !strstr(log_text, "other sources"), "log: %s", log_text);
+
+        // Lost transfers: each half is tried again. If one never comes, the
+        // log says so and the start goes on.
+        for (unsigned lost = 1; lost <= 2 * CT_TRIES; lost++) {
+            all_good();
+            target[i].lose_build = lost;
+            CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS && which == 0, "%s: %u lost: refused", name, lost);
+            CHECK(!strstr(log_text, "build=no-answer") == (lost < CT_TRIES), "%u lost: log: %s", lost, log_text);
+            CHECK(target[i].build_reads == (lost < CT_TRIES ? 2 + lost : CT_TRIES), "%s: %u lost: %u reads", name, lost,
+                  target[i].build_reads);
+        }
+        // An absent controller costs no more transfers than before.
+        all_good();
+        target[i].present = false;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && which == i + 1, "%s: absent: which=%u", name, which);
+        CHECK(target[i].reads == CT_TRIES, "%s: absent: %u transfers", name, target[i].reads);
+        // Another register map: its registers there are not read.
+        all_good();
+        target[i].regs[LINK_REG_PROTOCOL]++;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && target[i].build_reads == 0, "%s: read anyway", name);
+        CHECK(strstr(log_text, "build=not-asked refused\n"), "log: %s", log_text);
+        // A refused version still shows its build.
+        all_good();
+        target[i].regs[LINK_REG_VERSION]++;
+        CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL, "%s: another major", name);
+        snprintf(want, sizeof(want), "build=%08lx-%08lx refused\n", (unsigned long)ct_units[i].sources,
+                 0xB0B1B2B3ul + i);
+        CHECK(strstr(log_text, want), "log: %s", log_text);
+    }
 }
 
 static void test_roms(void) {
@@ -648,6 +738,7 @@ int main(void) {
     test_poll_rate();
     test_ready_log();
     test_versions();
+    test_build_id();
     test_roms();
     test_settings();
     test_clear_ram();

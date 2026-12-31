@@ -135,6 +135,7 @@ static void start_u1501(void) {
     c.caps = LINK_CAPS_HOTKEY;
     c.settings = LINK_SETTINGS_NTSC;
     link_start(&c);
+    link_set_build(0x12345678, 0x9ABCDEF0);
     link_clear();
 }
 
@@ -176,8 +177,8 @@ static void test_events(void) {
     // In one transaction with its neighbours, by the register auto-increment.
     uint8_t three[3];
     read_regs(LINK_REG_SETTINGS, three, 3);
-    CHECK(three[0] == 0 && three[1] == LINK_EVENT_HOTKEY && three[2] == 0xFF,
-          "SETTINGS, EVENTS, 0x0A read as %02x %02x %02x", three[0], three[1], three[2]);
+    CHECK(three[0] == 0 && three[1] == LINK_EVENT_HOTKEY && three[2] == 0x12,
+          "SETTINGS, EVENTS, SOURCES read as %02x %02x %02x", three[0], three[1], three[2]);
     const uint8_t w[2] = {LINK_SETTINGS_NTSC, LINK_EVENT_HOTKEY};
     write_regs(LINK_REG_SETTINGS, w, 2);
     uint8_t v = 0;
@@ -200,9 +201,9 @@ static void test_neighbours(void) {
     CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_READ_ONLY, "a write to ID is refused");
     CHECK(read_reg(LINK_REG_ERROR) == 0, "ERROR is 0 once read");
     CHECK(read_reg(LINK_REG_ID) == LINK_ID, "ID unchanged");
-    write_reg(0x0A, 0x12);
-    CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_UNKNOWN, "0x0A does not exist");
-    CHECK(read_reg(0x0A) == 0xFF, "0x0A reads as 0xFF");
+    write_reg(0x0E, 0x12);
+    CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_UNKNOWN, "0x0E does not exist");
+    CHECK(read_reg(0x0E) == 0xFF, "0x0E reads as 0xFF");
     write_reg(LINK_REG_SCRATCH, 0x5A);
     CHECK(read_reg(LINK_REG_SCRATCH) == 0x5A, "SCRATCH");
     CHECK(read_reg(LINK_REG_EVENTS) == 0, "EVENTS untouched by the other writes");

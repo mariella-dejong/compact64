@@ -115,6 +115,7 @@ static void start(uint8_t unit, uint8_t settings) {
     c.settings = settings;
     c.bulk = block;
     link_start(&c);
+    link_set_build(0x12345678, 0x9ABCDEF0);
     link_clear();
     uint8_t v;
     (void)link_settings(&v);
@@ -178,6 +179,45 @@ static void test_abort_first(void) {
     CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_ABORT);
 }
 
+// `n` registers from `reg` on in one transaction.
+static void read_regs(uint8_t reg, uint8_t *out, unsigned n) {
+    reg_number(reg);
+    for (unsigned i = 0; i < n; i++) {
+        out[i] = (uint8_t)event(I2C_IC_RAW_INTR_STAT_RD_REQ_BITS, UNTOUCHED);
+    }
+    stop();
+}
+
+// The build ID (#358): two words of four registers, read only.
+static void test_build_id(void) {
+    static const uint8_t want[2][4] = {{0x12, 0x34, 0x56, 0x78}, {0x9A, 0xBC, 0xDE, 0xF0}};
+    static const uint8_t reg[2] = {LINK_REG_SOURCES, LINK_REG_OPTIONS};
+    start(LINK_UNIT_U1501, LINK_SETTINGS_NTSC);
+    for (unsigned w = 0; w < 2; w++) {
+        uint8_t r[4];
+        read_regs(reg[w], r, 4);
+        CHECK(!memcmp(r, want[w], 4));
+        for (unsigned i = 0; i < 4; i++) {
+            write_reg((uint8_t)(reg[w] + i), 0x55);
+            CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_READ_ONLY);
+            CHECK(read_reg((uint8_t)(reg[w] + i)) == want[w][i]);
+        }
+    }
+    // The registers around them are as before.
+    CHECK(read_reg(LINK_REG_EVENTS) == 0);
+    write_reg(LINK_REG_SCRATCH, 0x5A);
+    CHECK(read_reg(LINK_REG_SCRATCH) == 0x5A);
+    const uint8_t free_regs[] = {0x0E, 0x1C, 0x1D, 0x1E};
+    for (unsigned i = 0; i < sizeof(free_regs); i++) {
+        CHECK(read_reg(free_regs[i]) == 0xFF);
+        write_reg(free_regs[i], 1);
+        CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_UNKNOWN);
+    }
+    uint8_t cycles[4];
+    read_regs(LINK_REG_CYCLES, cycles, 4);
+    CHECK(!cycles[0] && !cycles[1] && !cycles[2] && !cycles[3]);
+}
+
 static void test_blocks(void) {
     start(LINK_UNIT_U1401, 0);
     reg_number(LINK_REG_BULK_FIRST);
@@ -213,6 +253,7 @@ int main(void) {
     test_settings_cia();
     test_settings_u1401();
     test_abort_first();
+    test_build_id();
     test_blocks();
     printf("link target: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

@@ -98,7 +98,9 @@ state machine does so. All other scenarios run as if the loader were there.
 - `link_firmware`: the supervisor's place on the I2C bus asks all three
   controllers who they are, and writes and reads a register, while the 6510 and
   the VIC-II use their buses. `link_ntsc` does the same on an NTSC machine.
-  Both check that the CIA controllers were told the video standard.
+  Both check that the CIA controllers were told the video standard, and that the
+  build IDs (#358) in the registers and in the supervisor's log are the ones of
+  the sources.
 - `media_*`: a `.prg` on the SD card goes over the I2C link into RAM and
   starts; the launcher is called with the reset button, shows folders and
   starts a program; a `.tap` plays into CIA 1's FLAG; `CD:` on the virtual
