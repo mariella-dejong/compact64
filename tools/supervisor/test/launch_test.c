@@ -72,6 +72,8 @@ static struct {
     // Faults
     int corrupt_seq, drop_seq;  // once, -1: none
     unsigned fail_at;           // fail transfer number n (0: none)
+    bool pulsed;                // ~RESET was low and is high again: latched, until the main loop looks (#373)
+    unsigned pulse_at;          // such a pulse at transfer number n (0: never)
     unsigned reset_at;          // ~RESET goes low for 50 ms at transfer number n (0: never)
     bool never_ready;
     bool no_card;
@@ -231,9 +233,17 @@ static void c64_reset(void *ctx) {
     }
 }
 
+// Shorter than a transfer. The KERNAL has cleared the keyboard buffer.
+static void short_pulse(void) {
+    reset_now();
+    m.running = true;
+    m.ram[0xC6] = 0;
+    m.pulsed = true;
+}
+
 static bool c64_running(void *ctx) {
     (void)ctx;
-    return m.running;
+    return m.running && !m.pulsed;
 }
 
 static void handle_cmd(const uint8_t *b, size_t n) {
@@ -382,6 +392,10 @@ static int link_write(void *ctx, uint8_t addr, const uint8_t *buf, size_t len) {
         return keys_write(buf, len);
     }
     m.transfers++;
+    if (m.transfers == m.pulse_at) {
+        m.pulse_at = 0;
+        short_pulse();
+    }
     if (m.transfers == m.reset_at) {
         m.reset_at = 0;
         reset_now();
@@ -427,6 +441,10 @@ static int link_write_read(void *ctx, uint8_t addr, const uint8_t *w, size_t wle
         return keys_write_read(w, wlen, r, rlen);
     }
     m.transfers++;
+    if (m.transfers == m.pulse_at) {
+        m.pulse_at = 0;
+        short_pulse();
+    }
     if (m.transfers == m.reset_at) {
         m.reset_at = 0;
         reset_now();
@@ -710,6 +728,11 @@ static void service_reset(void) {
 static void run_ms(uint32_t ms) {
     for (uint32_t i = 0; i < ms; i++) {
         model_tick();
+        if (m.pulsed) {  // c64_step() in supervisor.ino
+            m.pulsed = false;
+            launch_external_reset(&l);
+            sv_tape_c64_stopped(&tape);
+        }
         launch_step(&l, now);
         now++;
     }
@@ -1841,6 +1864,66 @@ static void test_external_reset(void) {
     (void)sv_tape_eject(&tape);
 }
 
+// A pulse from outside that begins and ends within one transfer or one read
+// of the card (#373): the service finds it through c64_running() alone.
+static void test_short_external_reset(void) {
+    // The launcher: during each transfer of an answer. RSP_SEQ is not written.
+    // The first two are the poll that finds the request.
+    unsigned hit = 0;
+    for (unsigned n = 1; n < 20; n++) {
+        model_reset();
+        service_reset();
+        start_launcher();
+        CHECK(ask(1, 0xFFFF), "running");
+        const uint8_t seq = m.ram[LAUNCH_MB_RSP];
+        const unsigned raws = m.raw_commits, from = m.transfers;
+        m.pulse_at = from + n;
+        const bool answered = ask(1, 0xFFFF);
+        run_ms(100);
+        if (m.pulse_at) {
+            break;  // no such transfer any more
+        }
+        // Once RSP_SEQ is on its way the answer is complete.
+        CHECK(!answered || m.raw_commits > raws + 1, "transfer %u: an answer", n);
+        CHECK(answered || m.ram[LAUNCH_MB_RSP] == seq, "transfer %u: RSP_SEQ", n);
+        CHECK(l.state == LAUNCH_IDLE, "transfer %u: the service has ended: %s", n, launch_state_name(l.state));
+        hit += !answered;
+    }
+    CHECK(hit >= 5, "%u transfers", hit);
+
+    // A program: while U1401 waits for READY.
+    static const uint8_t prg[] = {0x01, 0x08, 1, 2, 3};
+    model_reset();
+    service_reset();
+    CHECK(launch_run_mem(&l, prg, sizeof(prg), false, now) && run_until_state(LAUNCH_COMMIT, 1000), "commit");
+    m.pulse_at = m.transfers + 1;
+    CHECK(run_until_state(LAUNCH_IDLE, 200) && !strcmp(l.error_text, "RESET BEFORE LOAD"), "%s", l.error_text);
+    run_ms(6000);
+    CHECK(m.commits == 0 && m.state == UL_STATE_IDLE, "nothing is written");
+
+    // A tape: during the look at NDX, which then reads 0, as after LOAD.
+    for (unsigned n = 1; n <= 2; n++) {
+        model_reset();
+        tape_service();
+        m.editor = false;
+        CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now) && run_until_state(LAUNCH_TAPE, 10000), "keys typed");
+        m.pulse_at = m.transfers + n;
+        CHECK(run_until_state(LAUNCH_IDLE, 200) && !strcmp(l.error_text, "RESET BEFORE LOAD"), "transfer %u: %s", n,
+              l.error_text);
+        CHECK(m.plays == 0 && !m.sense, "transfer %u: no PLAY", n);
+    }
+
+    // And while PLAY fills its ring.
+    model_reset();
+    tape_service();
+    tape.cfg.c64_running = c64_running;
+    CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now) && run_until_state(LAUNCH_TAPE, 10000), "keys typed");
+    during_play = short_pulse;
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !strcmp(l.error_text, "RESET BEFORE PLAY"), "%s", l.error_text);
+    CHECK(!during_play && m.plays_early == 0 && !m.sense && deck.state == C64TAPE_STOPPED, "PLAY never went down");
+    (void)sv_tape_eject(&tape);
+}
+
 // Something outside still holds ~RESET after a run's own reset (#368). For a
 // short time the run waits; after that it ends, and nothing starts whenever
 // the line goes high.
@@ -2192,7 +2275,7 @@ int main(int argc, char **argv) {
         {"hotkey", test_hotkey},     {"USB keyboard hotkey", test_usb_hotkey}, {"both hotkeys", test_both_hotkeys},
         {"card", test_card},         {"tape entries", test_tape},
         {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"external reset", test_external_reset},
-        {"~RESET held from outside", test_reset_held},
+        {"short external reset", test_short_external_reset}, {"~RESET held from outside", test_reset_held},
         {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

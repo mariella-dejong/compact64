@@ -165,7 +165,8 @@ const char *sv_tape_insert(sv_tape_t *t, const char *path) {
 }
 
 static bool c64_stopped(void *ctx) {
-    return ((const sv_tape_t *)ctx)->c64_stopped;
+    const sv_tape_t *t = ctx;
+    return t->c64_stopped || (t->cfg.c64_running && !t->cfg.c64_running(t->cfg.ctx));
 }
 
 // PLAY, unless the C64 was reset since c64_stopped was cleared.

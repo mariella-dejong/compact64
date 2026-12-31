@@ -98,7 +98,7 @@ static launch_t lnch;
 // One step of the state machine. While ~RESET is low, the launcher service
 // and the Datasette are told, so that they leave the C64 that starts again
 // alone; also when the user port, the serial bus or a cartridge pulls it low,
-// in `running` (#336).
+// in `running` (#336), or has done so since the last step (#373).
 static void c64_step() {
     sv_step(&sv);
     if (sv_c64_running(&sv)) {
@@ -235,7 +235,7 @@ static void launch_setup() {
     cfg.launcher = launcher_code;
     cfg.launcher_len = LAUNCHER_SIZE;
     cfg.launcher_load = LAUNCHER_LOAD;
-    if (tape_hw_init(sd_hw_mount, sd_hw_card_failed)) {
+    if (tape_hw_init(sd_hw_mount, sd_hw_card_failed, lnch_running)) {
         sd_hw_on_unmount(tape_hw_card_gone);  // its image stays open on the card
         tape_hw_set_standard(sv.cfg.standard);
         cfg.tape_insert = lnch_tape_insert;

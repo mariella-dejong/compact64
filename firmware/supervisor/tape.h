@@ -61,6 +61,10 @@ typedef struct {
     // that the next mount starts it again. Called with the lock held and the
     // image closed. NULL: nothing.
     void (*card_failed)(void *ctx);
+    // Whether the C64 runs (sv_c64_running()), asked just before PLAY goes
+    // down: finds a reset since the state machine's last step (#373). NULL:
+    // only sv_tape_c64_stopped().
+    bool (*c64_running)(void *ctx);
     void (*log)(void *ctx, const char *line);
     uint32_t lock_ms;     // longest wait for the card's lock (200)
     uint32_t poll_edges;  // edges written per sv_tape_poll() at most (256)

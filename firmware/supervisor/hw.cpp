@@ -20,6 +20,7 @@
 #include "hardware/gpio.h"
 #include "hardware/i2c.h"
 #include "hardware/pio.h"
+#include "hardware/structs/io_bank0.h"
 #include "hardware/structs/powman.h"
 #include "hardware/watchdog.h"
 #include "pico/time.h"
@@ -566,6 +567,19 @@ void sv_hw_set(sv_out_t out, bool level) {
 
 bool sv_hw_get(sv_in_t in) {
     return gpio_get(in_pins[in]);
+}
+
+// The raw interrupt register keeps a falling edge until it is written with a 1,
+// also with no interrupt enabled, as here. Nothing else uses this pin's bits:
+// core 1 (drive.cpp) reads the level. gpio_acknowledge_irq() writes only the
+// bit of this pin's falling edge; the other pins in the register are left alone.
+bool sv_hw_reset_fell(bool clear) {
+    const uint32_t bit = (uint32_t)GPIO_IRQ_EDGE_FALL << (4u * (SV_PIN_RESET_LINE % 8u));
+    const bool fell = (io_bank0_hw->intr[SV_PIN_RESET_LINE / 8u] & bit) != 0;
+    if (fell && clear) {
+        gpio_acknowledge_irq(SV_PIN_RESET_LINE, GPIO_IRQ_EDGE_FALL);
+    }
+    return fell;
 }
 
 uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) {
