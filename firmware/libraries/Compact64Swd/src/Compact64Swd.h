@@ -7,5 +7,6 @@
 #define COMPACT64SWD_H
 
 #include "c64swd.h"
+#include "c64swd_flash.h"
 
 #endif

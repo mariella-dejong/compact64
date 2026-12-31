@@ -33,6 +33,8 @@ typedef struct {
     unsigned flip_parity;    // so many of the next reads arrive with wrong parity
     bool no_power;           // never powers up
     unsigned restart_ms;     // time of a rescue reset
+    // The program on core 0, called now and then while that core runs
+    void (*program)(void);
     // Seen
     unsigned rescues, accesses, violations, wrap_errors;
     char first_violation[100];

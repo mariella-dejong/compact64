@@ -397,7 +397,13 @@ static uint32_t pin_read(void *ctx, unsigned n) {
 }
 
 static void pin_drive(void *ctx, bool on) { ((target_t *)ctx)->host_drives = on; }
-static uint32_t pin_millis(void *ctx) { return now(ctx); }
+static uint32_t pin_millis(void *ctx) {
+    target_t *const t = ctx;
+    if (t->program && t->present && powered(t) && t->core[0].debug && !t->core[0].halted && !t->core[0].lockup) {
+        t->program();
+    }
+    return now(t);
+}
 
 void target_pins(target_t *t, c64swd_pins_t *pins) {
     *pins = (c64swd_pins_t){t, pin_write, pin_read, pin_drive, pin_millis};

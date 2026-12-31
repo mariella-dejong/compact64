@@ -256,7 +256,7 @@ stages:
 
           - bash: |
               set -euo pipefail
-              # The SWD host for the controllers' firmware (#343) against a
+              # The SWD host and the flash program (#343) against a
               # model of the RP2350's debug port.
               make -C tools/swd/test
               make -C tools/swd/test clean
