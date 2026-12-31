@@ -245,6 +245,9 @@ void sv_watch_tick(sv_t *sv);
 // that its press gave, up to `running` again: for the launcher's hotkey,
 // a press of 2 to 5 s (#97).
 bool sv_button_held(const sv_t *sv);
+// True while the C64 runs or is in a soft reset, from the press to the
+// release check: PLAY of the virtual Datasette stays down (#100).
+bool sv_c64_on(const sv_t *sv);
 // Soft reset of the running system, as the reset button does.
 void sv_request_reset(sv_t *sv);
 // Cold reset (#88): as the soft reset, and U1401 clears the RAM while

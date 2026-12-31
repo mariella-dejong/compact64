@@ -17,7 +17,9 @@
 #   u1401_load.c, #97) against a model of U1401 and a FAT RAM disk;
 # - video_card_test: the video standard from the SD card (video_card.c, #156);
 # - rom_write_test: writing the ROM images from the SD card (rom_write.c,
-#   #52) against U1401's real side of it.
+#   #52) against U1401's real side of it;
+# - tape_test: the virtual Datasette (tape.c, #100) on the PIO model of
+#   tools/tape/test, and the settings in flash while a tape plays.
 #   make                    build and run the tests
 #   make V=1                also print the event log and the directory listing
 #   make U301_BIN=u301.bin  load a real u301.bin in the U301 test
@@ -32,12 +34,13 @@ U1401 := ../../../firmware/u1401
 
 DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c
 SD := ../../../firmware/libraries/Compact64Sd/src
+TAPE := ../../../firmware/libraries/Compact64Tape/src
 SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $(SD)/c64sd_card.c \
          $(SD)/c64sd_detect.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
 all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/settings_test \
-		build/controllers_test build/launch_test build/rom_write_test build/video_card_test
+		build/controllers_test build/launch_test build/rom_write_test build/video_card_test build/tape_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
@@ -47,6 +50,7 @@ all: build/startup_test build/u301_test build/drive_test build/drive_sd_test bui
 	./build/launch_test $(if $(V),-v)
 	./build/video_card_test
 	./build/rom_write_test
+	./build/tape_test $(if $(V),-v)
 
 build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h $(HEARTBEAT) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
@@ -74,10 +78,20 @@ build/drive_sd_test: drive_sd_test.c drive_test.c $(DRIVE) $(DRIVE:.c=.h) $(SV)/
 
 # The launcher's supervisor side (#97): launch.c and u1401_load.c against a
 # model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).
+# With the virtual Datasette (tape.c) on a port without timing: the .tap
+# entries of the launcher (#100).
 build/launch_test: launch_test.c $(SV)/launch.c $(SV)/launch.h $(SV)/launch_card.c $(SV)/launch_card.h \
-		../../sd/test/card_model.h $(SV)/u1401_load.c $(SV)/u1401_load.h $(LINK)/c64link.h $(SDSRC) | build
-	$(CC) $(CPPFLAGS) -I$(LINK) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
-		$(SV)/launch.c $(SV)/launch_card.c $(SV)/u1401_load.c $(SDSRC)
+		../../sd/test/card_model.h $(SV)/u1401_load.c $(SV)/u1401_load.h \
+		$(SV)/tape.c $(SV)/tape.h $(TAPE)/c64tape.c $(TAPE)/c64tape.h $(LINK)/c64link.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(LINK) -I$(SD) -I$(TAPE) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ launch_test.c \
+		$(SV)/launch.c $(SV)/launch_card.c $(SV)/u1401_load.c $(SV)/tape.c $(TAPE)/c64tape.c $(SDSRC)
+
+# The virtual Datasette (#100): tape.c and Compact64Tape on the PIO model
+# and the KERNAL loader model of tools/tape/test, .tap files on a FAT RAM disk.
+build/tape_test: tape_test.c $(SV)/tape.c $(SV)/tape.h $(SV)/settings.c $(SV)/settings.h $(wildcard $(TAPE)/*.c $(TAPE)/*.h) \
+		../../tape/test/pio_sim.h ../../tape/test/kernal.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I$(TAPE) -I../../sd/test -I../../tape/test -DC64SD_MKFS=1 $(CFLAGS) -pthread \
+		-o $@ tape_test.c $(SV)/tape.c $(SV)/settings.c $(TAPE)/c64tape.c $(SDSRC)
 
 # The video standard (#156): video_card.c with a model of the card.
 build/video_card_test: video_card_test.c $(SV)/video_card.c $(SV)/video_card.h $(SV)/launch_card.c $(SV)/launch_card.h \

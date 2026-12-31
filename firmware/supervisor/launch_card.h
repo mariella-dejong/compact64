@@ -34,6 +34,10 @@ typedef struct {
     c64sd_bus_t bus;            // the same with the keepalive in millis()
     bool (*card_in)(void);      // card detect, not debounced
     void (*keepalive)(void);    // feeds the watchdog
+    // Called before the card is unmounted, with its lock held, to close
+    // files that stay open (the Datasette's image, #100). NULL: none; set it
+    // after launch_card_init().
+    void (*unmounting)(void);
     c64sd_card_t card;
     c64sd_blockdev_t dev;
     c64sd_detect_t detect;
@@ -49,7 +53,8 @@ void launch_card_init(launch_card_t *c, const c64sd_bus_t *bus, bool (*card_in)(
 FRESULT launch_card_mount(launch_card_t *c);
 // Unmounts the card, so that the next launch_card_mount() starts it again:
 // after a read error, which is also what a card swapped faster than the
-// debounce time gives. With the card's lock held and its files closed.
+// debounce time gives. With the card's lock held; `unmounting` closes the
+// files that are open.
 void launch_card_drop(launch_card_t *c);
 // From the main loop: card detect. Does not wait for the card's lock; a
 // card that is taken out is unmounted at once or at a later call.

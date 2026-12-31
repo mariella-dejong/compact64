@@ -186,6 +186,7 @@ typedef enum {
     C64TAPE_ERR_FORMAT,    // not a .tap the deck can play
     C64TAPE_ERR_IO,        // the image could not be read
     C64TAPE_ERR_ARGS,
+    C64TAPE_ERR_CANCELLED,  // c64tape_play_unless() was told not to press PLAY
 } c64tape_status_t;
 
 const char *c64tape_status_name(c64tape_status_t s);
@@ -237,6 +238,11 @@ void c64tape_eject(c64tape_deck_t *d);
 // Refused (ERR_BUSY) while CASS_SENSE is already low, as then a real
 // Datasette is playing.
 c64tape_status_t c64tape_play(c64tape_deck_t *d);
+// The same, for a caller whose reads of the image can wait for a card:
+// cancelled() is asked once the ring is filled, right before CASS_SENSE goes
+// low. If it is true, PLAY is not pressed (ERR_CANCELLED) and the tape stays
+// where it was.
+c64tape_status_t c64tape_play_unless(c64tape_deck_t *d, bool (*cancelled)(void *ctx), void *ctx);
 // Press STOP: both lines released; the position stays at the first edge
 // not played.
 void c64tape_stop(c64tape_deck_t *d);

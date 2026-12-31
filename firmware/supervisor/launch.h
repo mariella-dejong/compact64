@@ -26,6 +26,19 @@
 // firmware/launcher/README.md says: the page first, RSP_SEQ last in a
 // commit of its own. The current folder and selection stay in the
 // supervisor, so the next start of the launcher opens where the user was.
+//
+// A .tap (#100): the launcher's RUN (Return) or LOAD (L) on a .tap entry,
+// or launch_run_tape(), puts the tape into the virtual Datasette
+// (tape.h, through the tape_insert hook), resets the C64, and at READY
+// has U1401 type LOAD and Return (and RUN and Return for RUN, as
+// Shift+RUN/STOP does): a commit in mode none of the keys into the
+// keyboard buffer at $0277, then a RAW write of their number to NDX
+// ($C6). Once the C64 has taken LOAD and Return (NDX went down by five),
+// the tape_play hook presses PLAY. PLAY is pressed only then because the
+// KERNAL's interrupt runs the motor whenever PLAY is down and no tape
+// routine is active: a tape that plays at READY would run past its
+// header before LOAD is typed.
+//
 // The listing belongs to one card: after a card change it is read again,
 // and a request for an entry of the old listing (OPEN, RUN, LOAD) is
 // answered with the new page instead of being carried out.
@@ -77,6 +90,7 @@ typedef enum {
     LAUNCH_SENT,     // all of it is in U1401, waiting for ~RESET to be released
     LAUNCH_COMMIT,   // COMMIT sent, waiting for U1401 to copy and start it
     LAUNCH_SERVE,    // the launcher runs: serving its mailbox
+    LAUNCH_TAPE,     // LOAD typed for a .tap: PLAY once the C64 has taken it (#100)
 } launch_state_t;
 
 // One entry of the current folder or image.
@@ -119,6 +133,12 @@ typedef struct {
     uint32_t lock_ms;        // longest wait for the card's lock (200, below the watchdog's 500 ms)
     uint32_t keys_poll_ms;   // polls of U1501's EVENTS for the USB keyboard's hotkey (50; 0: none)
     uint32_t keys_retry_ms;  // the same after LAUNCH_KEYS_FAILS failed polls in a row (1000)
+    // The virtual Datasette (#100, tape.h): puts the .tap at path into the
+    // deck, rewound and stopped, and presses PLAY. NULL, or the text of
+    // the error. Without them a .tap is refused.
+    const char *(*tape_insert)(void *ctx, const char *path);
+    const char *(*tape_play)(void *ctx);
+    uint32_t keys_ms;        // longest wait for the C64 to take a typed LOAD (3000)
 } launch_config_t;
 
 #define LAUNCH_KEYS_FAILS 3u  // failed polls of U1501 in a row before they slow down
@@ -134,8 +154,9 @@ typedef struct {
     ul_mode_t mode;
     uint16_t sys;
     bool is_launcher;        // the file is the launcher: serve it afterwards
+    uint8_t tape_keys;       // a .tap: the keys typed (LOAD, or LOAD and RUN), 0 otherwise
     bool seen_reset;         // the start-up left `running` after the request
-    bool gone;               // a reset ended the launcher during card work
+    bool gone;               // a reset during card work, in COMMIT, SERVE or TAPE
     ul_send_t send;
     ul_status_t status;
     // The folder or image the launcher shows
@@ -181,6 +202,10 @@ bool launch_start_launcher(launch_t *l, uint32_t now_ms);
 // Runs a file of the card directly: a .prg, or with `inner` the file of
 // that name in a .d64 or .t64 (`load_only`: start mode none).
 bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load_only, uint32_t now_ms);
+// A .tap (#100): puts it into the deck, resets the C64, types LOAD at
+// READY (and RUN, unless `load_only`), and presses PLAY once the C64 has
+// taken the LOAD, as a user who types LOAD first and then presses PLAY.
+bool launch_run_tape(launch_t *l, const char *path, bool load_only, uint32_t now_ms);
 // Runs a program from memory (load address first), as the launcher does.
 bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_only, uint32_t now_ms);
 
@@ -205,7 +230,8 @@ void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms);
 // The C64 has left `running`. For a state machine that also runs while the
 // card is waited for (sd_service()): a reset can begin and end within one
 // such wait, so that launch_step() never sees it. No answer is written any
-// more to a launcher that the reset has ended. It only sets flags.
+// more to a launcher that the reset has ended, and a .tap run ends with
+// RESET BEFORE LOAD. It only sets flags.
 void launch_c64_stopped(launch_t *l);
 
 // Splits `<image> <file>` (the arguments of run and load) after the first

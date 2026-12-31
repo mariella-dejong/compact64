@@ -22,11 +22,20 @@
 // link, #12), or `launch`, loads the 6502 launcher straight into the C64's
 // RAM through U1401 and serves its mailbox from the SD card.
 //
+// The virtual Datasette of #100 (tape.c, tape_hw.cpp): a .tap from the SD
+// card played into the cassette port. The launcher's RUN or LOAD on a .tap
+// puts it into the deck, resets the C64, types LOAD (and RUN) and presses
+// PLAY once BASIC is in LOAD; `tape <path>` puts it in and presses PLAY at
+// once, for a C64 that already waits at PRESS PLAY ON TAPE. The tape stops
+// (PLAY released) when the C64 is switched off or faults.
+//
 // USB serial commands: `status`, `log`, `reset` (soft reset), `restart`
 // (everything off and start again; also leaves a fault), `pal`, `ntsc`
 // (standard for the next start-up, unless the SD card has one), `launch` (start the launcher), `run
 // <path>` and `load <path>` (a .prg straight into RAM, run or only
-// loaded; `run <image> <file>` for a file in a .d64 or .t64).
+// loaded; `run <image> <file>` for a file in a .d64 or .t64; for a .tap
+// the Datasette as from the launcher), `tape <path>` (insert and press
+// PLAY), `tape play`, `tape stop`, `tape eject`, `tape status`.
 //
 // With SV_DRIVE=1 (`build.sh supervisor-drive`) the supervisor is also a
 // disk drive on the serial bus (#99, drive.cpp, on core 1), with .d64
@@ -56,6 +65,7 @@
 #include "sd_hw.h"
 #include "startup.h"
 #include "sv_hw.h"
+#include "tape_hw.h"
 #include "video_card.h"
 
 // The 6502 launcher (#97) as a C array, made by firmware/build.sh
@@ -80,13 +90,15 @@ static launch_t lnch;
 // and the state machine while the C64 runs, so that the reset button and
 // the checks go on. (Start-up steps may take longer than the card's
 // timeouts, so they wait.) sv_step() itself never uses the card. A reset
-// can begin and end in here, so the launcher service is told.
+// can begin and end in here, so the launcher service and the Datasette are
+// told.
 static void sd_service() {
     hw_watchdog_feed();
     if (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET) {
         sv_step(&sv);
         if (sv.state != SV_RUNNING) {
             launch_c64_stopped(&lnch);
+            tape_hw_c64_stopped();
         }
     }
 }
@@ -106,6 +118,7 @@ void sv_hw_standard(int *standard, uint32_t *phi0_hz) {
     *standard = v;
     *phi0_hz = hw_phi0_hz(v);
     hw_set_standard(v);
+    tape_hw_set_standard(v);
     char line[96];
     snprintf(line, sizeof(line), "video standard=%s %s%s", c64clock_standard_name((c64clock_standard_t)v),
              video_source == VIDEO_CARD_SET ? "" : "from flash: ", video_card_text(video_source));
@@ -128,6 +141,14 @@ static void lnch_keepalive(void *) {
     hw_watchdog_feed();
 }
 
+static const char *lnch_tape_insert(void *, const char *path) {
+    return sv_tape_insert(tape_hw(), path);
+}
+
+static const char *lnch_tape_play(void *) {
+    return sv_tape_play(tape_hw());
+}
+
 static void launch_setup() {
     launch_config_t cfg;
     launch_default_config(&cfg);
@@ -142,6 +163,12 @@ static void launch_setup() {
     cfg.launcher = launcher_code;
     cfg.launcher_len = LAUNCHER_SIZE;
     cfg.launcher_load = LAUNCHER_LOAD;
+    if (tape_hw_init(sd_hw_mount, sd_hw_card_failed)) {
+        sd_hw_on_unmount(tape_hw_card_gone);  // its image stays open on the card
+        tape_hw_set_standard(sv.cfg.standard);
+        cfg.tape_insert = lnch_tape_insert;
+        cfg.tape_play = lnch_tape_play;
+    }
     launch_init(&lnch, &cfg);
 }
 
@@ -217,6 +244,47 @@ static void run_command(const char *args, bool load_only) {
         hw_printf("ok\n");
     } else {
         hw_printf("error %s\n", lnch.error_text[0] ? lnch.error_text : "busy");
+    }
+}
+
+static void print_tape() {
+    if (!tape_hw()) {
+        hw_printf("tape state=none\n");
+        return;
+    }
+    char line[400];
+    sv_tape_status_line(tape_hw(), line, sizeof(line));
+    hw_printf("%s\n", line);
+}
+
+// `tape <path>|play|stop|eject|status` (#100).
+static void tape_command(const char *arg) {
+    sv_tape_t *t = tape_hw();
+    if (!t) {
+        hw_printf("error no Datasette\n");
+        return;
+    }
+    const char *err = nullptr;
+    if (!strcmp(arg, "status")) {
+        print_tape();
+        return;
+    } else if (!strcmp(arg, "stop")) {
+        sv_tape_stop(t);
+    } else if (!strcmp(arg, "eject")) {
+        if (!sv_tape_eject(t)) {
+            err = "CARD BUSY";
+        }
+    } else if (sv.state != SV_RUNNING) {
+        err = "C64 NOT RUNNING";
+    } else if (!strcmp(arg, "play")) {
+        err = sv_tape_play(t);
+    } else {
+        err = sv_tape_insert_play(t, arg);
+    }
+    if (err) {
+        hw_printf("error %s\n", err);
+    } else {
+        hw_printf("ok\n");
     }
 }
 
@@ -436,21 +504,26 @@ static void print_status() {
 }
 
 // Stores the settings (#111). Writes only when the state machine allows it
-// (no rail failing). The virtual drive goes on during the write; a bus
-// transfer at that moment pauses for up to the erase time (README, Power
-// loss). TODO(#100, #96): once the Datasette and USB mass storage are
-// linked in, also wait until they are idle, as their interrupts stop
-// during the write.
-// A change that could not be written in the state or power of the moment
-// (the repeat mode of #256 never reaches `running`, `held` or `fault` with
-// a short on time) is written later, from loop(), once the same rules allow
-// it.
+// (no rail failing) and the Datasette plays on by itself meanwhile (#100).
+// The virtual drive goes on during the write; a bus transfer at that moment
+// pauses for up to the erase time (README, Power loss). TODO(#96): once USB
+// mass storage is linked in, also wait until it is idle, as its interrupts
+// stop during the write.
+// A change that could not be written in the state, power or tape of the
+// moment (the repeat mode of #256 never reaches `running`, `held` or `fault`
+// with a short on time; a turbo tape never leaves enough time) is written
+// later, from loop(), once the same rules allow it.
 static bool settings_pending = false;
 
 static void save_settings() {
     if (!sv_flash_write_allowed(&sv)) {
         settings_pending = true;
         hw_printf("ok later=state-or-power\n");
+        return;
+    }
+    if (!tape_hw_flash_ok(SV_TAPE_ERASE_US)) {
+        settings_pending = true;
+        hw_printf("ok later=tape\n");
         return;
     }
     settings_pending = false;
@@ -462,7 +535,7 @@ static void save_settings() {
 }
 
 static void save_settings_pending() {
-    if (settings_pending && sv_flash_write_allowed(&sv)) {
+    if (settings_pending && sv_flash_write_allowed(&sv) && tape_hw_flash_ok(SV_TAPE_ERASE_US)) {
         settings_pending = false;
         sv_hw_log(hw_settings_save(&settings) < 0 ? "settings not saved: flash error" : "settings saved");
     }
@@ -473,6 +546,7 @@ static void handle_command(const char *line) {
     if (!strcmp(line, "status")) {
         print_status();
         print_launch();
+        print_tape();
     } else if (!strcmp(line, "roms") || !strncmp(line, "roms ", 5)) {
         handle_roms(line[4] ? line + 5 : "");
     } else if (rw_busy(&romw) && (!strcmp(line, "launch") || !strncmp(line, "run ", 4) || !strncmp(line, "load ", 5))) {
@@ -487,6 +561,8 @@ static void handle_command(const char *line) {
         run_command(line + 4, false);
     } else if (!strncmp(line, "load ", 5)) {
         run_command(line + 5, true);
+    } else if (!strncmp(line, "tape ", 5)) {
+        tape_command(line + 5);
     } else if (!strcmp(line, "log")) {
         hw_print_log();
         hw_printf("end\n");
@@ -529,7 +605,7 @@ static void handle_command(const char *line) {
         }
 #endif
     } else {
-        hw_printf("error commands: status log reset cold restart pal ntsc launch run load roms controllers bringup" SV_DRIVE_HELP "\n");
+        hw_printf("error commands: status log reset cold restart pal ntsc launch run load tape roms controllers bringup" SV_DRIVE_HELP "\n");
     }
 }
 
@@ -569,11 +645,16 @@ void loop() {
     // when it is released; the press itself is the soft reset of #88. Held
     // for 5 s it becomes a cold reset instead.
     const uint32_t now = millis();
-    const bool on = sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET || sv.state == SV_RELEASE_CHECK;
-    launch_button(&lnch, sv_button_held(&sv), sv.cold || !on, now);
+    launch_button(&lnch, sv_button_held(&sv), sv.cold || !sv_c64_on(&sv), now);
     launch_step(&lnch, now);
     sd_hw_poll(now);
     rw_step(&romw, now);
+    // #100: the deck reads the card and fills its ring; PLAY comes up when
+    // the C64 is switched off or faults (a soft reset keeps it down).
+    tape_hw_poll();
+    if (tape_hw() && tape_hw()->cfg.deck->state == C64TAPE_PLAYING && !sv_c64_on(&sv)) {
+        sv_tape_stop(tape_hw());
+    }
 #if SV_DRIVE
     drive_poll();  // CD: from the C64, on this core
     static bool core1_logged;
