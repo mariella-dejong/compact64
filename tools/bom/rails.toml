@@ -19,6 +19,7 @@ CASS_POWER = 6.24
 "12V_MAIN" = 12.6
 "12V_IN_SW" = 12.6
 "9V_IN" = 12.6
+"Net-(U601-VDD)" = 3.7       # 12V_MAIN behind R609 and R610
 SW = 12.6
 CASS_SW = 12.6
 XOUT = 3.36

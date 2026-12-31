@@ -66,6 +66,7 @@ RAILS = {
     "Net-(U501-IN)": (12.0, "switched"),  # U501 input, behind R501
     "Net-(U701-VCC)": (5.0, "switched"),  # LM61440 internal bias
     "Net-(U1001-VCC)": (5.0, "main"),
+    "Net-(U601-VDD)": (3.4, "main"),  # 12V_MAIN behind the divider R609 and R610 (#333)
 }
 # Parts with more than one supply rail: the rail of their logic pins.
 PART_SUPPLY = {"U1701": "+5V"}  # 8580: VCC on +5V, VDD (+9V) only for the analogue part

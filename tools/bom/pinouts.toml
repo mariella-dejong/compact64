@@ -63,6 +63,9 @@ pins = { 1 = "OUT", 2 = "GND", 3 = "~{FLT}", 4 = "EN", 5 = "IN" }
 [pinout.C91301]   # TPS562208DDCR, TI pin functions
 pins = { 1 = "GND", 2 = "SW", 3 = "VIN", 4 = "VFB", 5 = "EN", 6 = "VBST" }
 
+[pinout.C702124] # TLV803RDBZR, TI SBVS157E figure 6-1
+pins = { 1 = "GND", 2 = "~{RESET}", 3 = "VDD" }
+
 [pinout.C5218924] # TLV803EA30DBZR, TI SLVSES2J table 6-1, DBZ with pin 1 = GND
 pins = { 1 = "GND", 2 = "~{RESET}", 3 = "VDD" }
 
