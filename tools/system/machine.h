@@ -11,6 +11,7 @@
 
 #include <stdint.h>
 
+#include <functional>
 #include <string>
 
 #include "cia6526.h"
@@ -50,6 +51,8 @@ struct Faults {
     bool reset_high_cias;   // ~RESET does not reach the CIAs
     bool pla_enable_low;    // PLA_ENABLE does not reach U301
     bool aec_early;         // AEC falls so long before PHI2 that U1401 reacts in between
+    bool cass_motor_open;   // CASS_MOTOR does not reach the supervisor (reads high: motor off)
+    bool cass_rd_open;      // CASS_RD does not reach CIA 1
     unsigned i2c_noise;     // one bit of every n-th byte on the I2C bus wrong; 0: none
     bool sda_open_u1401;    // SDA does not reach U1401: no ACK
     bool cas_early;         // ... and ~CAS rises so long before AEC and PHI2 fall
@@ -73,6 +76,7 @@ struct Config {
     const uint8_t *roml = nullptr, *romh = nullptr;
     // Supervisor.
     bool u301_loader = true;  // false: SV_SKIP, as the hook in main
+    int write_end_clocks = -1;  // see Machine::write_end()
     bool reset_wait = true;   // false: ~RESET released without its waits
     Faults f = {};
 };
@@ -103,8 +107,17 @@ struct Machine {
     // One transaction of the supervisor's I2C controller at 400 kHz: 0, or
     // negative without an answer.
     int i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn);
+    // More of the supervisor's main loop, after sv_step().
+    std::function<void()> supervisor_loop;
+    std::function<void()> each_cycle;
+
+    void write_end(unsigned clocks);
+    unsigned write_end_wrong = 0;  // writes whose byte was no longer on D
 
     // Controls and the outside world.
+    uint64_t keys = 0;      // the keyboard: bit 8 * column + row
+    bool sense_low = false; // the cassette port: PLAY is down
+    bool motor_on() const { return !(port_value() & 0x20u); }
     uint8_t joy2 = 0;       // control port 2: lines pressed (bit 0 up ... bit 4 fire)
     bool button = false;
     bool ext_clk_low = false, ext_data_low = false;  // the serial bus, pulled by another device
@@ -123,7 +136,8 @@ struct Machine {
     uint8_t ram(uint16_t a) const { return cfg.u1401->ram[a]; }  // in U1401
     uint8_t color(uint16_t a) const { return cfg.u1401->color[a & 0x3FF]; }
     uint8_t port_value() const {
-        return (uint8_t)((port_data & port_ddr) | (0xFFu & ~port_ddr));
+        const uint8_t in = sense_low ? 0xEF : 0xFF;  // the port's inputs: pull-ups, and CASS_SENSE
+        return (uint8_t)((port_data & port_ddr) | (in & ~port_ddr));
     }
     m6502_t cpu;
     uint8_t vic_bank() const { return (uint8_t)(3u - (va14n | va15n << 1)); }
@@ -161,7 +175,7 @@ struct Machine {
     // Supervisor outputs and rails.
     bool out[SV_OUT_COUNT] = {};
     uint64_t t_power = 0;
-    bool synth_on = false, u301_loaded = false, u1401_ran = false, cias_ran = false;
+    bool synth_on = false, u301_loaded = false;
     uint64_t next_step = 0, next_watch = 0, next_poll = 0;
     uint64_t phi_edges = 0;
     bool in_step = false, i2c_busy = false;

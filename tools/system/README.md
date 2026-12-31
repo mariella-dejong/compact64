@@ -27,8 +27,10 @@ the parts agree on **what** happens in each phase: who drives the bus, which
 byte, which address bit is on which pin, in which order things start.
 
 It does **not** show **when**. A firmware loop that is too slow by 10 ns works
-here. Nanoseconds are the subject of the [timing budget](../timing) and the
-bench tests, and analogue behaviour needs the board.
+here. U1401's core 0 copies a loaded program into RAM in one moment here, so
+the simulation cannot show what the copy does to core 1's timing. Nanoseconds
+are the subject of the [timing budget](../timing) and the bench tests, and
+analogue behaviour needs the board.
 
 One thing had to be taken from the budget. At the end of the 6510's half of
 the cycle, `~CAS` rises and AEC and PHI2 fall within some 25 ns. U301 and the
@@ -53,9 +55,12 @@ schematic.
 | U301 | **Real source**: `u301.v` and `casram_delay.v`, compiled by Verilator. The delay has no length here |
 | Supervisor | **Real source**: the state machine `startup.c`. Its hardware functions (`sv_hw.h`) are played by the simulation: the clock synthesizer always answers, and the load of U301 always works |
 | Virtual drive | **Real source**, in the scenarios `serial_*`: core 1 of the supervisor, `drive.cpp`, `iec.c`, `dos.c` and `d64.c`. The disk is an image in memory, made by `programs/make_d64.py` |
-| I2C link to the supervisor | **Real source** in the controllers (`Compact64Link`), in the scenarios with their firmware. The I2C blocks are models that pass whole bytes, without bits or arbitration. The supervisor's side is a test of ours, until `controllers.c` is there |
+| I2C link to the supervisor | **Real source** in the controllers (`Compact64Link`), in the scenarios with their firmware. The I2C blocks are models that pass whole bytes, without bits or arbitration. The supervisor asks them with its own `controllers.c`; `link_firmware` is a test of ours |
+| Programs from the SD card | **Real source**, in the scenarios `media_*`: the supervisor's `launch.c`, `launch_card.c`, `u1401_load.c`, `tape.c`, `drive_card.c` and `controllers.c`, the SD card driver and FatFs, `Compact64Link` and `Compact64Load` in the controllers, `c64tape.c`, and the launcher that runs on the C64. `media.c` does what `loop()` in `supervisor.ino` does. The SD card, the I2C blocks (byte by byte, no bits) and the state machine of the tape output are models. `c64tape_rp2350.c`, which feeds that state machine by DMA, is not in here |
+| ROM images in the EEPROM | **Real source**: `Compact64RomStore` and `store.c` in U1401, and in the scenarios `roms_*` the supervisor's `rom_write.c`. The EEPROM (`eeprom.cpp`) is a model that takes whole transfers, with its write cycles of 5 ms. In the other scenarios none is fitted, and U1401 serves the images it was built with |
+| KERNAL and BASIC for these | A stand-in of our own (`programs/os.s`): READY., the keyboard, `RUN`, `SYS`, `LOAD` from tape, and three KERNAL entries. It shows that the parts work together, not that they work with the real KERNAL |
 | Bring-up ROM | **Real source**, built by its own `build.py` |
-| RP2350B | Model (`rp2350/`): GPIOs, the PIO instructions these programs use, DMA, SIO, FIFOs, and two cores. The firmware is compiled for the host, so no Arm code runs. `rp2350/sdk.h` stands in for the Pico SDK. Something that is not modelled ends the simulation with an error |
+| RP2350B | Model (`rp2350/`): GPIOs, the PIO instructions these programs use, DMA, SIO, FIFOs, and two cores. The firmware is compiled for the host, so no Arm code runs. `rp2350/sdk.h` stands in for the Pico SDK. When the supervisor switches a controller off and on, its firmware starts again with fresh variables. Something that is not modelled ends the simulation with an error |
 | 6510 | Model: `m6502.h` of the bus exerciser, with the port at `$00` and `$01` added |
 | VIC-II | Model (`vic.cpp`): the order of accesses, bad lines, sprites, BA and AEC, interrupts, collisions, and the picture |
 | KERNAL for the serial bus | A program of our own (`programs/serial.s`), written from the documented protocol. It has the protocol's steps, but it is not the KERNAL, and its timing is its own |
@@ -94,6 +99,20 @@ state machine does so. All other scenarios run as if the loader were there.
   controllers who they are, and writes and reads a register, while the 6510 and
   the VIC-II use their buses. `link_ntsc` does the same on an NTSC machine.
   Both check that the CIA controllers were told the video standard.
+- `media_*`: a `.prg` on the SD card goes over the I2C link into RAM and
+  starts; the launcher is called with the reset button, shows folders and
+  starts a program; a `.tap` plays into CIA 1's FLAG; `CD:` on the virtual
+  drive changes to a `.d64` on the card; the reset button held for 5 s clears
+  RAM.
+- `roms_write*`: a board without ROM images refuses to start. `roms write`
+  brings them from the SD card into U1401's EEPROM, and the C64 starts with
+  them and runs a program. A second `roms write` leaves the EEPROM alone. In
+  `roms_write_cut` U1401 is switched off in the middle of the write: the board
+  refuses to start again, and the next `roms write` succeeds.
+- `write_end`: the end of each write gets a fixed number of PIO clocks between
+  the moment U1401 can see `~CHAROM` fall and the last sample of the byte. The
+  timing budget leaves at most 7 (#314). With 12 clocks (`fault_write_end`)
+  the load has to fail.
 - `fault_*`: one wiring fault each, such as crossed bank lines, a select with
   the wrong polarity or a missing CIA. The table in `main.cpp` names what has to
   notice each of them: tests of the ROM, the scoreboard, or both. The scenario

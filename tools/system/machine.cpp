@@ -5,6 +5,7 @@
 
 #include "machine.h"
 
+#include <map>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -94,6 +95,9 @@ void Machine::service() {
         next_step = ns + 1000000u;
         in_step = true;
         sv_step(&sv);
+        if (supervisor_loop) {
+            supervisor_loop();
+        }
         in_step = false;
     }
     const uint64_t us = ns / 1000u;
@@ -220,34 +224,50 @@ bool Machine::boot(unsigned ms) {
     return sv.state == SV_RUNNING;
 }
 
+// The firmware's variables as they were before its first start: a reset of the
+// chip sets them up again.
+static void start_firmware(const Firmware &f) {
+    static std::map<const Firmware *, std::string> first;
+    const auto [was, fresh] = first.try_emplace(&f);
+    const size_t data = (size_t)(f.data.end - f.data.begin), bss = (size_t)(f.bss.end - f.bss.begin);
+    if (fresh) {
+        was->second.assign(f.data.begin, data);
+        was->second.append(f.bss.begin, bss);
+    } else {
+        memcpy(f.data.begin, was->second.data(), data);
+        memcpy(f.bss.begin, was->second.data() + data, bss);
+    }
+    f.start();
+}
+
 void Machine::sv_set(sv_out_t o, bool level) {
     if (out[o] == level) {
         return;
     }
     out[o] = level;
-    const auto run = [&](const Firmware &f, bool &ran) {
+    const auto run = [&](const Firmware &f) {
         if (!level) {
             f.chip->on = false;
-        } else if (ran) {
-            rp::die("the firmware of a controller can start only once in one simulation");
         } else {
-            ran = true;
-            f.start();
+            start_firmware(f);
             f.chip->time_us = ns / 1000u;
         }
     };
     switch (o) {
     case SV_OUT_POWER_ON:
         t_power = ns;
+        u301_loaded = u301_loaded && level;  // it forgets its configuration
         break;
     case SV_OUT_RUN_U1401:
-        run(*cfg.u1401, u1401_ran);
+        run(*cfg.u1401);
+        // It starts with its RAM at 0 (power_on_ram()).
+        memset(g_ram, 0, sizeof(g_ram));
+        memset(g_color, 0, sizeof(g_color));
         break;
     case SV_OUT_RUN_CIA1:
     case SV_OUT_RUN_CIA2:
         if (cfg.cias == CiaKind::FIRMWARE) {
-            static bool ran[2];
-            run(o == SV_OUT_RUN_CIA1 ? fw_cia1 : fw_cia2, ran[o == SV_OUT_RUN_CIA2]);
+            run(o == SV_OUT_RUN_CIA1 ? fw_cia1 : fw_cia2);
         }
         break;
     default:
@@ -656,6 +676,9 @@ void Machine::cycle() {
     if (cfg.drive) {
         run_drive();
     }
+    if (each_cycle) {
+        each_cycle();
+    }
     cycles++;
     ns_part += cycle_ns;
     const uint64_t whole = (uint64_t)ns_part;
@@ -746,11 +769,37 @@ void Machine::phase2() {
         settle(cfg.ends == Config::CAS_FIRST || cfg.f.cas_early);
         aec = false;
         settle(cfg.f.aec_early);
+        if (cfg.write_end_clocks >= 0 && cpu_running && cpu_write && !cpu_port) {
+            write_end((unsigned)cfg.write_end_clocks);
+        }
         phi2 = false;
         settle();
     }
     cpu_d_out = false;
     cia_clock_all();
+}
+
+// The end of a write, with so many PIO clocks of U1401 between the moment its
+// state machines see the selects of the VIC-II's address and the last sample of
+// D by the CIA controllers and by U1401's core 1 (#314). settle(false) has just
+// set the nets.
+void Machine::write_end(unsigned clocks) {
+    rp::Chip *const m = cfg.u1401->chip;
+    m->set_pins(u1401_pins());
+    m->clocks(clocks);
+    drive_d();
+    if (d != cpu_d) {
+        write_end_wrong++;
+    }
+    m->set_pins(u1401_pins());
+    m->settle_core1();
+    for (int n = 0; n < 2; n++) {
+        if (cfg.cias == CiaKind::FIRMWARE && cia_chip(n)) {
+            rp::Chip *const c = n ? fw_cia2.chip : fw_cia1.chip;
+            c->set_pins(cia_pins(n));
+            c->settle();
+        }
+    }
 }
 
 void Machine::cpu_tick() {
@@ -841,6 +890,11 @@ void Machine::cia_clock_all() {
         if (n == 0) {
             c->pa_pins = (uint8_t)(cia_pa_out(c) & ~joy2);
             c->pb_pins = cia_pb_out(c);
+            for (unsigned col = 0; keys && col < 8; col++) {
+                if (!((c->pa_pins >> col) & 1u)) {
+                    c->pb_pins &= (uint8_t)~(keys >> (8 * col));
+                }
+            }
         } else {
             c->pa_pins = (uint8_t)((cia_pa_out(c) & 0x3Fu) | (serial_clk ? 0x40 : 0) | (serial_data ? 0x80 : 0));
             c->pb_pins = cia_pb_out(c);

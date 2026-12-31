@@ -20,7 +20,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -28,13 +27,14 @@
 #include "c64link.h"
 #include "images.h"
 #include "machine.h"
+#include "scenarios.h"
 
 static int checks, failures;
-static bool verbose, full_faults;
+bool verbose;
+static bool full_faults;
 static const char *picture_folder;
 
-static void check(bool ok, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
-static void check(bool ok, const char *fmt, ...) {
+void check(bool ok, const char *fmt, ...) {
     checks++;
     if (!ok) {
         failures++;
@@ -47,7 +47,7 @@ static void check(bool ok, const char *fmt, ...) {
     }
 }
 
-static void save_picture(const Machine &m, const char *name) {
+void save_picture(const Machine &m, const char *name) {
     if (picture_folder) {
         m.vic.save_ppm((std::string(picture_folder) + "/" + name + ".ppm").c_str());
     }
@@ -91,7 +91,7 @@ static std::string failed_tests(const Machine &m) {
     return s;
 }
 
-static void print_coverage(const Machine &m) {
+void print_coverage(const Machine &m) {
     printf("  6510 reads:");
     for (int i = 0; i < (int)From::COUNT; i++) {
         if (m.sb.reads_from[i]) {
@@ -113,7 +113,7 @@ static void print_coverage(const Machine &m) {
     }
 }
 
-static void check_scoreboard(const Machine &m) {
+void check_scoreboard(const Machine &m) {
     check(m.sb.bad() == 0, "scoreboard: %llu wrong reads, %llu wrong VIC-II fetches, %llu wrong colours, %llu times two drivers\n%s",
           (unsigned long long)m.sb.bad_reads, (unsigned long long)m.sb.bad_fetches, (unsigned long long)m.sb.bad_colours,
           (unsigned long long)m.sb.contention, m.sb.first.c_str());
@@ -303,6 +303,9 @@ static void serial_load(Config c, bool good) {
     }
     const double s = (double)m.cpu_cycles / 985249.0;
     m.run_cycles(40000);
+    if (c.write_end_clocks >= 0) {
+        printf("  %d clocks: %u writes had lost their byte on D\n", c.write_end_clocks, m.write_end_wrong);
+    }
     char message[33] = "";
     for (unsigned i = 0; i < 32; i++) {
         message[i] = (char)m.ram((uint16_t)(0x0350 + i));
@@ -349,9 +352,10 @@ static void startup_order() {
         mark(t_clock, m.cycles > 0);
         mark(t_pla, m.sv.out[SV_OUT_PLA_ENABLE]);
         mark(t_reset, m.sv.state == SV_RELEASE_CHECK || m.sv.state == SV_RUNNING);
-        // U1401 does not drive D before ~CAS has run for 50 ms.
+        // U1401 does not drive D before ~CAS has run for 50 of its windows of
+        // 1 ms. The first of them may have begun before the clocks did.
         const uint64_t drivers = m.cfg.u1401->chip->f_mask[rp::F_PIO0] & 0xFF;
-        if (drivers && (!t_clock || m.now_ms() < t_clock + 50)) {
+        if (drivers && (!t_clock || m.now_ms() < t_clock + 49)) {
             driven_early = true;
         }
     }
@@ -533,11 +537,6 @@ static void unseen_aec_high() {
 
 // ---- Running them ------------------------------------------------------------------------
 
-struct Scenario {
-    std::string name, what;
-    std::function<void()> run;
-};
-
 static std::vector<Scenario> scenarios() {
     std::vector<Scenario> s;
     s.push_back({"startup", "the supervisor's start-up, in order", startup_order});
@@ -573,6 +572,20 @@ static std::vector<Scenario> scenarios() {
                      c.cias = CiaKind::FIRMWARE;
                      serial_load(c, true);
                  }});
+    // tools/timing/budget.toml leaves at most 7 clocks (cia-write-char and
+    // ram-write-char, #314); U1401 answers after 10.
+    s.push_back({"write_end", "7 PIO clocks between ~CHAROM and the last sample of a write", [] {
+                     Config c;
+                     c.cias = CiaKind::FIRMWARE;
+                     c.write_end_clocks = 7;
+                     serial_load(c, true);
+                 }});
+    s.push_back({"fault_write_end", "the same with 12 clocks", [] {
+                     Config c;
+                     c.cias = CiaKind::FIRMWARE;
+                     c.write_end_clocks = 12;
+                     serial_load(c, false);
+                 }});
     s.push_back({"link_firmware", "the I2C link to all three controllers, while the C64 runs", [] { link_all(false, false); }});
     s.push_back({"link_ntsc", "the same on an NTSC machine: the CIA controllers know it", [] { link_all(false, true); }});
     s.push_back({"fault_link_sda", "SDA not connected at U1401", [] { link_all(true, false); }});
@@ -581,6 +594,7 @@ static std::vector<Scenario> scenarios() {
                      c.f.serial_swap = true;
                      serial_load(c, false);
                  }});
+    media_scenarios(s);
     s.push_back({"fault_va14_high_u301", "~VA14 stuck high at U301, with the memory map program", fault_va14});
     for (const FaultCase &f : faults) {
         s.push_back({std::string("fault_") + f.name, f.what, [&f] { fault_case(f); }});

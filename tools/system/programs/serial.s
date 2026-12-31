@@ -30,6 +30,7 @@ START   = $08
 RESULT  = $0340
 ENDING  = $0342
 MESSAGE = $0350
+CD_MESSAGE = $0370
 
 .segment "CODE"
 
@@ -78,6 +79,29 @@ reset:  sei
         inx
         cpx #20
         bne @wait
+
+.ifdef CHANGE
+        ; Another disk: CD: on the command channel, then its status
+        lda #$28
+        jsr command
+        lda #$6F                ; channel 15
+        jsr second
+        ldy #$00
+@cd:    lda cd,y
+        cpy #cd_end - cd - 1
+        ror EOI
+        jsr send
+        iny
+        cpy #cd_end - cd
+        bne @cd
+        jsr unlisten
+        jsr status
+        ldx #$1F
+@keep:  lda MESSAGE,x
+        sta CD_MESSAGE,x
+        dex
+        bpl @keep
+.endif
 
         ; OPEN 1,8,0,"TEST"
         lda #$28                ; LISTEN 8
@@ -304,6 +328,10 @@ receive:
         lda BYTE
         rts
 
+.ifdef CHANGE
+cd:     .byte "CD:DISKS/TEST.D64"
+cd_end:
+.endif
 name:   .byte "TEST"
 name_end:
 
