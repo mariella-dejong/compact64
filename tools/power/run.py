@@ -69,8 +69,8 @@ CASES = {
 # input switch (#333). None of them relies on the firmware (watch, vsup).
 #   sv      the supervisor alone
 #   sv-fix  and 4.7k and 1N4148W at Q603's drain (option 2 of #333)
-#   sv-12v  and 3.3k instead, and a second TLV803EA30 on 12V_MAIN behind
-#           10k/5.1k, which pulls the gate of Q603 low
+#   sv-12v  and 3.3k instead, and a TLV803R on 12V_MAIN behind
+#           10k/4.02k, which pulls the gate of Q603 low
 OPTIONS = {
     "now": {},
     "sv": dict(watch=0, vsup=0),
@@ -79,7 +79,7 @@ OPTIONS = {
 }
 RANGES = dict(i5=(0.05, 2), i33=(0.05, 1), ican=(0.06, 0.26), k12=(0.15, 0.6), k5=(0.35, 0.9), k3=(0.5, 1),
               vtp=(0.5, 1.3), vtp2=(0.5, 1.3), vtn=(0.65, 1.45), kc603=(0.9, 1.1), iss=(133e-6, 244e-6),
-              sup=(3.018, 3.142), tpd=(10e-6, 50e-6), rpd=(36e3, 189e3), sup12=(8.75, 9.5), vin=(11.4, 12.6),
+              sup=(3.018, 3.142), tpd=(10e-6, 50e-6), rpd=(36e3, 189e3), sup12=(8.87, 9.55), vin=(11.4, 12.6),
               ldo=(3.234, 3.366), cad=(0.47e-3, 2.2e-3), kc801=(1, 10))
 
 

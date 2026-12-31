@@ -118,7 +118,7 @@ gate of Q603. That path is in the model.
 | `now` | the schematic as it is |
 | `sv` | TLV803EA30 on +3V3 pulls RUN of U1301 low (#332) |
 | `sv-fix` | also 4.7k from Q603's drain to 12V_MAIN and a 1N4148W to the gates of Q604 and Q605 (option 2 of #333) |
-| `sv-12v` | as `sv-fix` with 3.3k, and a second TLV803EA30 behind 10k and 5.1k (10 nF) on 12V_MAIN, whose output pulls the gate of Q603 low |
+| `sv-12v` | as `sv-fix` with 3.3k, and a TLV803R behind 10k and 4.02k (10 nF) on 12V_MAIN, whose output pulls the gate of Q603 low |
 
 Runs in which a 5 V rail exceeded the limit, and the worst CAN+5V. "Extremes" are
 interruptions of 0.5 to 3 ms with two thirds of the values at an end of their
@@ -145,8 +145,8 @@ for 14 ms (`sv`), 2.6 ms (`sv-fix`) and 2.3 ms (`sv-12v`).
 - **`sv-12v` removes the exposure except in stacked extremes.** All 13 of those have
   +5V loaded with 1.6 to 2 A, most of them also 10 uF for C801 (#279) and a CAN+5V
   load of 60 mA. Another 240 extreme corners, not kept in `run.py`, gave 9 exposures of
-  at most 1.3 ms. The second detector acts at 8.8 to 9.4 V on 12V_MAIN, before +3V3
-  starts to fall, and then holds the switch off for at least 130 ms, longer than any
+  at most 1.3 ms. The second detector acts at 8.9 to 9.55 V on 12V_MAIN, before +3V3
+  starts to fall, and then holds the switch off for at least 120 ms, longer than any
   soft start. 12V_MAIN stays above 10.7 V while the rails switch on, so it does not
   trip there.
 - **Weak points of the model:** both detectors are latches with a delay; what a
@@ -160,12 +160,10 @@ for 14 ms (`sv`), 2.6 ms (`sv-fix`) and 2.3 ms (`sv-12v`).
 - **Cost:** 3.8 mA while the rails are on (48 mW in the 3.3k, so 0603), and 0.8 mA
   in the divider. An interruption that takes 12V_MAIN below 9 V now always
   switches the rails off, and the firmware restarts them.
-- **Not the divider that was simulated:** at the 21.5 V to which D602 lets a transient
-  rise, 10k and 5.1k would put 7.3 V on the second detector, above its absolute
-  maximum of 6.5 V. For the board use a TLV803EA26 (2.64 V) with 10k and 4.02k: it
-  acts at 9.2 V instead of 9.1 V, and sees 6.2 V at 21.5 V and 5.4 V with a 19 V
-  adapter. This pair is calculated, not simulated. The 6.2 V is above the 6 V of the
-  recommended range, but only during the transient.
+- **The detector and its divider:** a TLV803R (TLV803RDBZR, 2.58 to 2.70 V) with 10k
+  and 4.02k, 1 %. At the 21.5 V to which D602 lets a transient rise, it sees 6.2 V:
+  above the recommended 6 V, but below the absolute maximum of 6.5 V. A TLV803EA30
+  with 10k and 5.1k, simulated first with the same results, would see 7.3 V.
 - **What stays:** a failure of U1001 and a short on the 12 V input. Both are single
   faults, and no option changes the short.
 - **"Over the limit"** uses the criterion above. With the plain rule "over 3.63 V
@@ -260,4 +258,4 @@ mV. Spikes above 5 MHz depend on the layout and are not included.
 6. RUN of U1301 and +3V3 with the adapter pulled while the rails are off: RUN low
    between 3.02 and 3.14 V.
 7. With the second detector fitted: the gate of Q603 low when 12V_MAIN falls below
-   8.8 to 9.4 V, and no trip at `POWER_ON`.
+   8.9 to 9.55 V, and no trip at `POWER_ON`.
