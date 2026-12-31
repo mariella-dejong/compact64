@@ -374,6 +374,7 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
     vc.deck = &t.deck;
     vc.mount = mount;
     vc.card_failed = card_failed;
+    vc.c64_running = c64_running;
     vc.log = log_line;
     sv_tape_init(&tape, &vc);
 

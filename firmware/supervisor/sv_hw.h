@@ -20,6 +20,12 @@ extern "C" {
 uint32_t sv_hw_now_ms(void);
 void sv_hw_set(sv_out_t out, bool level);
 bool sv_hw_get(sv_in_t in);
+// Whether ~RESET has fallen since the last call with `clear` true, by the
+// hardware's own memory: also when it is high again (#373). It remembers
+// every falling edge, the supervisor's own too. With `clear` false it only
+// looks. Look here first and at SV_IN_RESET_LINE afterwards: a pulse that
+// begins in between is then low, or remembered for the next look.
+bool sv_hw_reset_fell(bool clear);
 // Rising edges on SV_IN_PHI0 or SV_IN_PHI2 within window_us (blocks).
 uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us);
 

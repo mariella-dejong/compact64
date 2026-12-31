@@ -140,7 +140,10 @@ typedef struct {
     uint32_t freq_tolerance_ppm;      // PHI0 against phi0_hz, PHI2 against PHI0
     uint32_t reset_min_ms;            // ~RESET low at least this long after POWER_ON
     uint32_t reset_clocks_ms;         // and this long after PHI0 and PHI2 were found good
-    uint32_t release_check_ms;        // ~RESET low longer than this after the release: held from outside
+    // ~RESET low longer than this after the release: held from outside. Pulses
+    // without end, with the line high at every look: ten times this.
+    uint32_t release_check_ms;
+    uint32_t reset_quiet_ms;          // a reset from outside is over once ~RESET was high this long, without an edge
     uint32_t soft_reset_ms;           // soft reset pulse
     uint32_t debounce_ms;             // reset button
     unsigned clock_attempts;          // tries to program the clock synthesizer
@@ -202,7 +205,9 @@ typedef struct {
     bool button;            // debounced button state
     bool button_raw;
     uint32_t t_button;      // last change of the raw button
-    bool ext_reset;         // ~RESET seen low from another source
+    bool ext_reset;         // ~RESET pulled low by another source, until it was quiet for reset_quiet_ms
+    bool release_outside;   // SV_RELEASE_CHECK: something outside has pulled ~RESET since the release
+    uint32_t t_reset_low;   // ~RESET last found low, or fallen since the look before
     uint32_t ext_resets;    // count of those
     uint32_t soft_resets;
     uint32_t cold_resets;
@@ -261,7 +266,9 @@ bool sv_c64_on(const sv_t *sv);
 bool sv_reset_held(const sv_t *sv);
 // True in `running` while ~RESET is high: false also while the user port, the
 // serial bus or a cartridge holds it low, which leaves the state `running`
-// (#336). It reads the line itself too, so that it is right between two steps.
+// (#336), and for a short time after it (reset_quiet_ms). It reads the line and
+// its latched falling edge too, so that it is right between two steps, also
+// after a pulse that is already over (#373).
 bool sv_c64_running(const sv_t *sv);
 // Soft reset of the running system, as the reset button does.
 void sv_request_reset(sv_t *sv);

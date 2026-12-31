@@ -63,8 +63,8 @@ Nothing of this has run on a board yet.
 | `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the version check (#53), tells the CIA controllers the video standard for their TOD clocks (50 Hz for PAL, 60 Hz for NTSC; #293, one that does not take it is only logged), and the ROM image check (#52) | all passed | 41 to 43 after 2 s; 44 to 46; 51 to 53 |
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
 | `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON`, and at least 100 ms after `PHI0` and `PHI2` were found good | both | |
-| `release-check` | GPIO0 low; waits until `~RESET` reads high. If it is still low after 10 ms, something outside holds it: the C64 stays in reset with the rails and clocks on, without a limit in time, and code 62 is shown meanwhile (#368, see [Other resets](#reset-button-and-other-resets-88)) | `~RESET` high | rails |
-| `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is logged and ends a load that is under way (#336); the state stays | | rails: 12, 13, 14 |
+| `release-check` | GPIO0 low; waits until `~RESET` reads high, and for 20 ms more if something outside has pulled it (#373). If it is still low after 10 ms, something outside holds it: the C64 stays in reset with the rails and clocks on, without a limit in time, and code 62 is shown meanwhile (#368, see [Other resets](#reset-button-and-other-resets-88)) | `~RESET` high | rails |
+| `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge), also a short pulse (#373), is logged and ends a load that is under way (#336); the state stays | | rails: 12, 13, 14 |
 | `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61 |
 | `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 is not configured (a loader that reports "skipped", as in the host tests). A bring-up state; also on request (`bringup hold on`), then with `PLA_ENABLE` high if U301 is loaded | `restart` | rails |
 | `repeat-off` | Only in the repeat mode (`bringup repeat`): everything off for the set time, then `boot` again | the off time; the reset button ends the repeat mode | |
@@ -294,14 +294,38 @@ loop runs from flash.
   is logged (`ext_resets` in `status`), and the state stays `running`. The
   launcher service and the Datasette are told (#336, `sv_c64_running()`,
   `launch_external_reset()`): the launcher's service ends, and a load or a
-  `.tap` run that is under way is given up. While the line is low, `tape
-  play` answers "C64 NOT RUNNING" and a hotkey waits. A tape that already
-  plays goes on, as after a soft reset. The supervisor looks at the line in
-  every pass of its main loop and while it waits for the card, so it misses
-  a pulse that begins and ends between two looks: one chunk of a load is
-  about 6.5 ms, a page for the launcher about 20 ms (worked out from the
-  bus speed, not measured). The virtual drive watches the line by itself,
-  see **Reset** in [Virtual drive](#virtual-drive).
+  `.tap` run that is under way is given up. While the line is low, and for
+  20 ms after it, `tape play` answers "C64 NOT RUNNING" and a hotkey waits.
+  A tape that already plays goes on, as after a soft reset. The virtual
+  drive watches the line by itself, see **Reset** in
+  [Virtual drive](#virtual-drive).
+- **Short pulses from outside (#373):** the main loop can be away for about
+  6.5 ms (one chunk of a load) or 20 ms (a page for the launcher; both
+  worked out from the bus speed, not measured). A pulse that begins and ends
+  in that time is not missed: the RP2350 remembers a falling edge on GPIO1
+  in its raw interrupt register (`INTR0`), without an interrupt, and
+  `sv_hw_reset_fell()` reads it.
+  - **Order:** first the edge, then the level. A pulse that begins between
+    the two is found by the level or at the next look.
+  - **The supervisor's own pulses** do not count: the edge is forgotten just
+    before GPIO0 releases the line, while Q1301 still holds it low.
+  - **One reset is counted once:** it is over when the line has been high for
+    20 ms without another edge, so a bouncing button does not count twice.
+    After the supervisor's own release, `release-check` waits for the same
+    20 ms if something outside has pulled the line; edges in that time
+    belong to that reset. With nothing outside, it does not wait.
+  - **Every edge counts, however short the pulse:** the board has no filter
+    on `~RESET`. There is only R201 (1k to `+5V`) and no capacitor, and R1315
+    (4.7k) with the few pF of the pin passes everything longer than some
+    tens of ns. The latch does not say how long the pulse was. The 6510
+    needs only a few cycles of about 1 us, so a longer minimum would miss
+    real resets.
+  - **What a mistake costs:** a glitch too short for the 6510 ends a load
+    with "RESET BEFORE LOAD", or the launcher's service, and is counted; the
+    user starts it again. Without a load under way it only counts. A missed
+    reset writes a program into a C64 that has started again, or presses PLAY
+    at it. If `ext_resets` goes up on a board without a reset from outside,
+    look for noise on the line.
 - **Held from outside after the supervisor's own reset (#368):** if
   something else still holds `~RESET` low when the supervisor lets go of it,
   the C64 stays in reset until the line goes high, as an original C64 does.

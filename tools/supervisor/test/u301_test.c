@@ -181,6 +181,10 @@ bool sv_hw_get(sv_in_t in) {
         return false;
     }
 }
+bool sv_hw_reset_fell(bool clear) {
+    (void)clear;
+    return false;  // nothing outside pulls it here
+}
 uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) {
     (void)in;
     return b.clocks_on && rails() ? (uint32_t)((uint64_t)sv.cfg.phi0_hz * window_us / 1000000u) : 0;
