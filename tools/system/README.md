@@ -65,7 +65,7 @@ schematic.
 | 6510 | Model: `m6502.h` of the bus exerciser, with the port at `$00` and `$01` added |
 | VIC-II | Model (`vic.cpp`): the order of accesses, bad lines, sprites, BA and AEC, interrupts, collisions, and the picture |
 | KERNAL for the serial bus | A program of our own (`programs/serial.s`), written from the documented protocol. It has the protocol's steps, but it is not the KERNAL, and its timing is its own |
-| SID | Model: only the two read registers that the ROM looks at |
+| SID | Model: only `OSC3` (noise and pulse) and `ENV3` of voice 3, for the bring-up ROM and the launcher's SID test (#50) |
 | U305, U505, U506, U508, U1602, pull-ups | Model (`machine.cpp`) |
 
 On `main` the supervisor's own `sv_hw_u301_load()` does not load U301 yet, so
@@ -111,12 +111,16 @@ state machine does so. All other scenarios run as if the loader were there.
   build IDs (#358) in the registers and in the supervisor's log are the ones of
   the sources.
 - `media_*`: a `.prg` on the SD card goes over the I2C link into RAM and
-  starts; the launcher is called with the reset button, shows folders and
-  starts a program; a `.tap` plays into CIA 1's FLAG; `CD:` on the virtual
-  drive changes to a `.d64` on the card; the reset button held for 5 s clears
-  RAM; a `~RESET` from outside in the middle of a start leaves the C64 alone,
-  also one of 20 us that the supervisor's main loop does not see, and
+  starts; the launcher is called with the reset button, tests the SID, shows
+  folders and starts a program; a `.tap` plays into CIA 1's FLAG; `CD:` on the
+  virtual drive changes to a `.d64` on the card; the reset button held for 5 s
+  clears RAM; a `~RESET` from outside in the middle of a start leaves the C64
+  alone, also one of 20 us that the supervisor's main loop does not see, and
   one that is held for longer than the start ends it.
+  In `media_launcher_no_sid` the SID's socket is empty, and reads of it give
+  another byte each time, so that a test that only looks for changing values
+  would find a SID. The supervisor has to report it as missing, and
+  everything else has to work.
 - `roms_write*`: a board without ROM images refuses to start. `roms write`
   brings them from the SD card into U1401's EEPROM, and the C64 starts with
   them and runs a program. A second `roms write` leaves the EEPROM alone. In

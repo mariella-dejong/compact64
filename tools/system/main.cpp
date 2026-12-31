@@ -554,6 +554,7 @@ static const FaultCase faults[] = {
     {"cias_swapped", "~CIA1 and ~CIA2 crossed", SET(cias_swapped), BIT(BANK), true},
     {"no_cia1", "CIA 1 missing", SET(no_cia1), BIT(CIA1) | BIT(IRQ) | BIT(TOD1), true},
     {"no_cia2", "CIA 2 missing", SET(no_cia2), BIT(CIA2) | BIT(NMI) | BIT(TOD2) | BIT(BANK), true},
+    {"no_sid", "SID missing", SET(no_sid), BIT(SID), false},
     {"irq_nmi_swapped", "~IRQ and ~NMI crossed at the CIAs", SET(irq_nmi_swapped), BIT(IRQ) | BIT(NMI), false},
     {"reset_high_cias", "the CIAs held in reset", SET(reset_high_cias), BIT(CIA1) | BIT(CIA2), true},
     {"pla_enable_low", "PLA_ENABLE does not reach U301", SET(pla_enable_low), 0, true},

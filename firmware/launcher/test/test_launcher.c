@@ -5,7 +5,8 @@
 // from build.py) in the m6502 emulator with a stub KERNAL (CHROUT, GETIN,
 // RDTIM), and a model of the supervisor that answers the mailbox requests
 // from a made-up card. Feeds keys and checks the screen, the colour RAM,
-// the requests, and that the program writes nowhere else.
+// the requests, and that the program writes nowhere else. Its SID test (#50)
+// runs against a model of voice 3, broken SIDs, and data buses without a SID.
 
 #define CHIPS_IMPL
 #include "m6502.h"
@@ -71,7 +72,125 @@ static unsigned chrout_len;
 static uint8_t keys[16];
 static unsigned key_head, key_tail;
 
+// ---- The SID (#50) -----------------------------------------------------------------
+
+// Voice 3 with pulse and sawtooth and an envelope at rate 0 (9 cycles a
+// step), sustain 15 or 0; and what a read gives without a SID.
+enum sid_kind {
+    S_PRESENT,
+    S_ENV_DEAD,    // ENV3 stays 0
+    S_ENV_STUCK,   // ENV3 stays $FF
+    S_LINE_LOW,    // D3 of the SID stuck low
+    S_NO_WRITES,   // reads work, no write arrives
+    // No SID: the byte left on the data bus.
+    S_OPEN_FF,
+    S_OPEN_00,
+    S_OPEN_FETCH,  // the last byte of the instruction, $D4
+    S_OPEN_WRITE,  // the last byte written
+    S_OPEN_NOISE,
+    S_OPEN_NOISE2, // only $00 and $FF
+    S_OPEN_TOGGLE, // $00 and $FF in turn
+    S_OPEN_COUNT,  // like a sawtooth
+    S_OPEN_VIC,    // the screen memory, a byte a cycle
+    S_KINDS,
+};
+
+static struct {
+    enum sid_kind kind;
+    uint8_t reg[32];
+    uint32_t acc;
+    uint8_t env;
+    unsigned rate, exp;
+    bool attack;
+    // The open bus
+    uint32_t rnd;
+    unsigned reads;
+    uint8_t last_write;
+    // What the program did
+    unsigned writes, loud, unknown;
+    uint8_t first_reg, first_val;
+    uint64_t t_first, t_last;
+} sid;
+
+static void sid_tick(void) {
+    const uint8_t ctrl = sid.reg[0x12];
+    if (ctrl & 0x08) {
+        sid.acc = 0;
+    } else {
+        sid.acc = (sid.acc + (sid.reg[0x0E] | (unsigned)sid.reg[0x0F] << 8)) & 0xFFFFFFu;
+    }
+    // The rate counter has 15 bits and is compared with the period for
+    // equality: past it, it first runs through all of its values.
+    sid.rate = (sid.rate + 1) & 0x7FFFu;
+    if (sid.rate != 9) return;
+    sid.rate = 0;
+    if (sid.attack) {
+        if (sid.env < 0xFF) sid.env++;
+        if (sid.env == 0xFF) sid.attack = false;
+        return;
+    }
+    if ((ctrl & 1) && sid.env == (sid.reg[0x14] >> 4) * 0x11) return;
+    const unsigned e = sid.env;
+    const unsigned period = e > 93 ? 1 : e > 54 ? 2 : e > 26 ? 4 : e > 14 ? 8 : e > 6 ? 16 : 30;
+    if (++sid.exp >= period) {
+        sid.exp = 0;
+        if (sid.env) sid.env--;
+    }
+}
+
+static uint8_t open_bus(void) {
+    sid.rnd ^= sid.rnd << 13;
+    sid.rnd ^= sid.rnd >> 17;
+    sid.rnd ^= sid.rnd << 5;
+    sid.reads++;
+    switch (sid.kind) {
+    case S_OPEN_FF: return 0xFF;
+    case S_OPEN_FETCH: return 0xD4;
+    case S_OPEN_WRITE: return sid.last_write;
+    case S_OPEN_NOISE: return (uint8_t)(sid.rnd >> 11);
+    case S_OPEN_NOISE2: return sid.rnd & 0x800 ? 0xFF : 0;
+    case S_OPEN_TOGGLE: return sid.reads & 1 ? 0xFF : 0;
+    case S_OPEN_COUNT: return (uint8_t)sid.reads;
+    case S_OPEN_VIC: return mem[screen + cycle % 1000];
+    default: return 0;
+    }
+}
+
+static uint8_t sid_read(unsigned r) {
+    if (sid.kind >= S_OPEN_FF) return open_bus();
+    uint8_t v = 0;
+    if (r == 0x1B) {
+        const uint8_t ctrl = sid.reg[0x12];
+        const unsigned pw = sid.reg[0x10] | (sid.reg[0x11] & 0xFu) << 8;
+        if (ctrl & 0x40) v = (ctrl & 0x08) || (sid.acc >> 12) >= pw ? 0xFF : 0;
+        if (ctrl & 0x20) v = (uint8_t)(sid.acc >> 16);
+    } else if (r == 0x1C) {
+        v = sid.kind == S_ENV_DEAD ? 0 : sid.kind == S_ENV_STUCK ? 0xFF : sid.env;
+    }
+    return sid.kind == S_LINE_LOW ? v & 0xF7 : v;
+}
+
+static void sid_write(unsigned r, uint8_t v) {
+    if (!sid.writes++) {
+        sid.first_reg = (uint8_t)r;
+        sid.first_val = v;
+        sid.t_first = cycle;
+    }
+    sid.t_last = cycle;
+    if (sid.kind == S_NO_WRITES) return;
+    if (r == 0x12 && (v & 1) && !(sid.reg[0x12] & 1)) sid.attack = true;
+    if (!(v & 1) && r == 0x12) sid.attack = false;
+    sid.reg[r] = v;
+    // Nothing may be heard: the volume is 0, and voice 3 is off the output
+    // whenever it does something. Voices 1 and 2 only get zeros.
+    if (sid.reg[0x18] & 0x0F || (r < 0x0E && v)) sid.loud++;
+    if (sid.reg[0x12] && r == 0x12 && !(sid.reg[0x18] & 0x80)) sid.loud++;
+    // The model knows rate 0 only, and no filter, ring modulation or sync.
+    if (sid.reg[0x13] || (sid.reg[0x14] & 0x0F) || (r >= 0x15 && r < 0x18 && v)) sid.unknown++;
+}
+
 static bool allowed(uint16_t a) {
+    if (a >= 0xD400 && a <= 0xD418) return true;
     if (a >= 0x0100 && a < 0x0200) return true;  // stack
     if (a >= 0xFB && a <= 0xFE) return true;     // ptr, src
     if (a >= screen && a < screen + 1000) return true;
@@ -89,6 +208,8 @@ static void bus_write(uint16_t a, uint8_t d) {
         bad_writes++;
         bad_addr = a;
     }
+    if (a >= 0xD400 && a <= 0xD418) sid_write(a & 0x1F, d);
+    sid.last_write = d;
     mem[a] = d;
 }
 
@@ -148,6 +269,10 @@ static void c64_reset(unsigned hibase, uint8_t old_rsp_seq) {
     bad_writes = 0;
     returned = false;
     chrout_len = 0;
+    const enum sid_kind kind = sid.kind;  // kept, as a socket would
+    memset(&sid, 0, sizeof(sid));
+    sid.kind = kind;
+    sid.rnd = 0x1234567;
     key_head = key_tail = 0;
     getin_empty = 0;
     cycle = 0;
@@ -234,6 +359,7 @@ static const folder_t folders[F_COUNT] = {
 typedef struct {
     uint8_t seq, cmd;
     uint16_t arg;
+    uint8_t sid;  // REQ_SID when the request was seen
 } request_t;
 
 static struct {
@@ -316,7 +442,8 @@ static void supervisor_poll(void) {
     sv.last_seq = seq;
     getin_empty = 0;
     request_t r = {seq, mem[LAUNCHER_REQ_CMD],
-                   (uint16_t)(mem[LAUNCHER_REQ_ARG] | mem[LAUNCHER_REQ_ARG + 1] << 8)};
+                   (uint16_t)(mem[LAUNCHER_REQ_ARG] | mem[LAUNCHER_REQ_ARG + 1] << 8),
+                   mem[LAUNCHER_REQ_SID]};
     if (sv.nlog < 512) sv.log[sv.nlog++] = r;
     if (sv.silent) return;
     const folder_t *f = &folders[sv.folder];
@@ -382,10 +509,12 @@ static void step(void) {
         }
     }
     if (pins & M6502_RW) {
-        M6502_SET_DATA(pins, mem[addr]);
+        const bool io = addr >= 0xD400 && addr < 0xD420;
+        M6502_SET_DATA(pins, io ? sid_read(addr & 0x1F) : mem[addr]);
     } else {
         bus_write(addr, M6502_GET_DATA(pins));
     }
+    sid_tick();
     cycle++;
     if ((cycle & 63) == 0) supervisor_poll();
 }
@@ -476,7 +605,7 @@ static int cursor_row(void) {
 }
 
 static request_t last_request(void) {
-    return sv.nlog ? sv.log[sv.nlog - 1] : (request_t){0, 0, 0};
+    return sv.nlog ? sv.log[sv.nlog - 1] : (request_t){0, 0, 0, 0};
 }
 
 static void check_request(unsigned before, uint8_t cmd, uint16_t arg) {
@@ -886,6 +1015,81 @@ static void test_start_again(void) {
     check(row_has(0, "SD CARD /"), "a second start shows the page");
 }
 
+// The SID test (#50): its result comes with the first request.
+static void test_sid(void) {
+    static const struct {
+        const char *name;
+        uint8_t result;
+        bool changes;    // the bus changes from read to read: this is not a SID yet
+        unsigned max_us; // the time that the test may take
+    } kinds[S_KINDS] = {
+        [S_PRESENT] = {"a SID", LAUNCHER_SID_PRESENT, false, 5000},
+        [S_ENV_DEAD] = {"ENV3 stays 0", LAUNCHER_SID_FAULTY, false, 125000},
+        [S_ENV_STUCK] = {"ENV3 stays $FF", LAUNCHER_SID_FAULTY, false, 65000},
+        [S_LINE_LOW] = {"D3 stuck low", LAUNCHER_SID_MISSING, false, 2000},
+        [S_NO_WRITES] = {"no writes", LAUNCHER_SID_MISSING, false, 2000},
+        [S_OPEN_FF] = {"no SID, $FF", LAUNCHER_SID_MISSING, false, 2000},
+        [S_OPEN_00] = {"no SID, $00", LAUNCHER_SID_MISSING, false, 2000},
+        [S_OPEN_FETCH] = {"no SID, the last fetch", LAUNCHER_SID_MISSING, false, 2000},
+        [S_OPEN_WRITE] = {"no SID, the last write", LAUNCHER_SID_MISSING, false, 2000},
+        [S_OPEN_NOISE] = {"no SID, noise", LAUNCHER_SID_MISSING, true, 2000},
+        [S_OPEN_NOISE2] = {"no SID, $00 and $FF at random", LAUNCHER_SID_MISSING, true, 2000},
+        [S_OPEN_TOGGLE] = {"no SID, $00 and $FF in turn", LAUNCHER_SID_MISSING, true, 2000},
+        [S_OPEN_COUNT] = {"no SID, counting up", LAUNCHER_SID_MISSING, true, 2000},
+        [S_OPEN_VIC] = {"no SID, the VIC-II's fetches", LAUNCHER_SID_MISSING, true, 2000},
+    };
+    for (unsigned k = 0; k < S_KINDS; k++) {
+        sid.kind = (enum sid_kind)k;
+        start(0x04);
+        const char *n = kinds[k].name;
+        const unsigned us = (unsigned)((sid.t_last - sid.t_first) * 1000000u / hz);
+        printf("  SID test, %-30s result %u, %6u us\n", n, sv.log[0].sid, us);
+        check(sv.nlog == 1 && sv.log[0].sid == kinds[k].result, "%s: result %u, expected %u", n, sv.log[0].sid,
+              kinds[k].result);
+        check(us <= kinds[k].max_us, "%s: %u us", n, us);
+        check(sid.loud == 0 && sid.unknown == 0, "%s: %u loud writes, %u outside the model", n, sid.loud, sid.unknown);
+        unsigned left = 0;
+        for (unsigned r = 0; r <= 0x18; r++) left += sid.reg[r] != 0;
+        check(left == 0, "%s: %u registers are not cleared", n, left);
+        check(row_has(2, "GAMES") && bad_writes == 0, "%s: the launcher works on", n);
+        if (kinds[k].changes) {
+            // A test that only looks for changing values would take this for
+            // a SID: 16 reads, 25 cycles apart, as the bring-up ROM's.
+            unsigned changes = 0;
+            uint8_t last = open_bus();
+            for (unsigned i = 0; i < 16; i++, cycle += 25) {
+                const uint8_t v = open_bus();
+                changes += v != last;
+                last = v;
+            }
+            check(changes >= 4, "%s: only %u changes in 16 reads, so this shows nothing", n, changes);
+        }
+    }
+    // Noise with other seeds.
+    unsigned wrong = 0;
+    for (unsigned i = 0; i < 200; i++) {
+        sid.kind = i & 1 ? S_OPEN_NOISE2 : S_OPEN_NOISE;
+        c64_reset(0x04, 0x41);
+        supervisor_reset();
+        sid.rnd = 0x9E3779B9u * (i + 1);
+        while (!mem[LAUNCHER_REQ_SID] && cycle < MS(1000)) step();
+        wrong += mem[LAUNCHER_REQ_SID] != LAUNCHER_SID_MISSING;
+    }
+    check(wrong == 0, "%u of 200 noisy buses are not \"missing\"", wrong);
+    // A start with SYS after a program that left the SID playing, its rate
+    // counter past the period of rate 0 and the envelope high.
+    sid.kind = S_PRESENT;
+    c64_reset(0x04, 0x41);
+    supervisor_reset();
+    memset(sid.reg, 0x5F, 0x19);
+    sid.env = 0xFF;
+    sid.rate = 10;
+    while (!mem[LAUNCHER_REQ_SID] && cycle < MS(1000)) step();
+    check(mem[LAUNCHER_REQ_SID] == LAUNCHER_SID_PRESENT, "after a program with sound: result %u", mem[LAUNCHER_REQ_SID]);
+    check(sid.first_reg == 0x18 && sid.first_val == 0, "the volume goes to 0 first");
+    printf("  SID test, after a program with sound: %u us\n", (unsigned)((sid.t_last - sid.t_first) * 1000000u / hz));
+}
+
 int main(void) {
     printf("launcher: %u bytes at $%04X\n", LAUNCHER_SIZE, LAUNCHER_LOAD);
     check(LAUNCHER_SIZE <= 4096, "at most 4 KB");
@@ -905,6 +1109,7 @@ int main(void) {
     test_stop();
     test_screen_elsewhere();
     test_ntsc();
+    test_sid();
     printf("test_launcher: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
