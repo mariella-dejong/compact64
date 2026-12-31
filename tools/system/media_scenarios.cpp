@@ -280,6 +280,45 @@ void cold_reset() {
     t.end("media_cold_reset");
 }
 
+// ~RESET pulled low from outside, for example by a button on the user port,
+// while a program or a tape is being started (#336): the C64 that starts again
+// is left alone. 50 ms are shorter than the start-up of the C64.
+void external_reset() {
+    Media t(Config{});
+    if (!t.boot()) {
+        return;
+    }
+    const auto pull = [&](const char *path, const char *state, unsigned ms) {
+        printf("  %s, %u ms in '%s'\n", path, ms, state);
+        const uint32_t resets = t.m.sv.ext_resets, failures = media_stats().failures;
+        check(media_run(path, false), "run: %s", media_error());
+        check(t.until(6000, [&] { return !strcmp(media_state(), state); }), "state %s, not %s", media_state(), state);
+        t.m.ext_reset = true;
+        t.m.run_ms(ms);
+        t.m.ext_reset = false;
+        const uint64_t written = t.m.core0_writes;
+        bool play = false;
+        t.until(3000, [&] { return (play = play || media_sense_low()); });
+        check(!play, "PLAY is pressed at the C64 that has started again");
+        check(t.m.core0_writes == written, "U1401 wrote %llu bytes into it",
+              (unsigned long long)(t.m.core0_writes - written));
+        check(!t.started() && t.on_screen("READY.") && !t.on_screen("LOAD"), "it is not at an empty READY.");
+        check(t.m.sv.state == SV_RUNNING && t.m.sv.ext_resets == resets + 1, "state %s, %u external resets",
+              sv_state_name(t.m.sv.state), (unsigned)(t.m.sv.ext_resets - resets));
+        check(!strcmp(media_state(), "idle") && media_stats().failures == failures + 1 &&
+                  !strcmp(media_error(), "RESET BEFORE LOAD"),
+              "the run is given up (%s, '%s')", media_state(), media_error());
+    };
+    pull("/GAMES/TEST.PRG", "commit", 50);
+    pull("/TAPES/TEST.TAP", "commit", 50);
+    pull("/TAPES/TEST.TAP", "tape", 50);
+    // And the next run works.
+    check(media_run("/GAMES/TEST.PRG", false), "run: %s", media_error());
+    check(t.until(6000, [&] { return t.started(); }), "the program starts (%s, '%s')", media_state(), media_error());
+    t.loaded(image_basic_prg, sizeof(image_basic_prg));
+    t.end("media_external_reset");
+}
+
 // `roms write` on a board that has no ROM images yet: neither in U1401's
 // firmware nor in its EEPROM.
 const std::vector<media_file_t> rom_files = {{"/ROMS/BASIC.BIN", image_rom_basic, sizeof(image_rom_basic)},
@@ -409,6 +448,7 @@ void media_scenarios(std::vector<Scenario> &s) {
     s.push_back({"media_tape_firmware", "the same with the CIA controllers' firmware",
                  [=] { tape("media_tape_firmware", firmware, true); }});
     s.push_back({"media_cold_reset", "the button for 5 s: RAM as after power-on", cold_reset});
+    s.push_back({"media_external_reset", "~RESET pulled from outside while a program or a tape starts", external_reset});
     s.push_back({"roms_write", "a board without ROM images gets them from the SD card, by `roms write`",
                  [] { roms_write("roms_write", Config()); }});
     s.push_back({"roms_write_firmware", "the same with the CIA controllers' firmware",

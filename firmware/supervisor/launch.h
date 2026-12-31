@@ -108,7 +108,8 @@ typedef struct {
     void *ctx;
     // Soft reset of the C64 (#88), as the reset button does.
     void (*reset_c64)(void *ctx);
-    // True while the start-up is in `running` (~RESET released).
+    // True while the start-up is in `running` and ~RESET is high, whoever
+    // pulls it (sv_c64_running()).
     bool (*c64_running)(void *ctx);
     // The card, mounted. Called with the card's lock held; FR_OK if a file
     // system is there.
@@ -157,6 +158,7 @@ typedef struct {
     uint8_t tape_keys;       // a .tap: the keys typed (LOAD, or LOAD and RUN), 0 otherwise
     bool seen_reset;         // the start-up left `running` after the request
     bool gone;               // a reset during card work, in COMMIT, SERVE or TAPE
+    bool external;           // a reset from outside the supervisor: it ends any run
     ul_send_t send;
     ul_status_t status;
     // The folder or image the launcher shows
@@ -233,6 +235,11 @@ void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms);
 // more to a launcher that the reset has ended, and a .tap run ends with
 // RESET BEFORE LOAD. It only sets flags.
 void launch_c64_stopped(launch_t *l);
+// The user port, the serial bus or a cartridge pulls ~RESET low while the
+// start-up stays in `running` (#336). Never the reset that a run asked for,
+// so it ends a run in every state, a program's too: RESET BEFORE LOAD, and
+// U1401 drops what it has. It only sets flags.
+void launch_external_reset(launch_t *l);
 
 // Splits `<image> <file>` (the arguments of run and load) after the first
 // .d64 or .t64 that a space follows: line then ends after the image, and

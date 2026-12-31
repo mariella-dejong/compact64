@@ -64,7 +64,7 @@ Nothing of this has run on a board yet.
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
 | `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON`, and at least 100 ms after `PHI0` and `PHI2` were found good | both | |
 | `release-check` | GPIO0 low; `~RESET` must read high within 10 ms | released | 62 |
-| `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is only logged | | rails: 12, 13, 14 |
+| `running` | The C64 runs. The reset button or `reset` gives a soft reset. A low `~RESET` from another source (user port, serial bus, cartridge) is logged and ends a load that is under way (#336); the state stays | | rails: 12, 13, 14 |
 | `soft-reset` | `~RESET` held low for 500 ms, then `release-check` | 500 ms | 61, 62 |
 | `held` | Rails and clocks on, `~RESET` held low, `PLA_ENABLE` low: U301 is not configured (a loader that reports "skipped", as in the host tests). A bring-up state; also on request (`bringup hold on`), then with `PLA_ENABLE` high if U301 is loaded | `restart` | rails |
 | `repeat-off` | Only in the repeat mode (`bringup repeat`): everything off for the set time, then `boot` again | the off time; the reset button ends the repeat mode | |
@@ -280,7 +280,17 @@ loop runs from flash.
   - If U1401 is not done within 500 ms, or does not run (`bringup run`),
     the supervisor logs it and the reset goes on as a soft reset.
 - **Other sources:** a low `~RESET` while the supervisor does not hold it
-  is logged (`ext_resets` in `status`), and nothing else happens.
+  is logged (`ext_resets` in `status`), and the state stays `running`. The
+  launcher service and the Datasette are told (#336, `sv_c64_running()`,
+  `launch_external_reset()`): the launcher's service ends, and a load or a
+  `.tap` run that is under way is given up. While the line is low, `tape
+  play` answers "C64 NOT RUNNING" and a hotkey waits. A tape that already
+  plays goes on, as after a soft reset. The supervisor looks at the line in
+  every pass of its main loop and while it waits for the card, so it misses
+  a pulse that begins and ends between two looks: one chunk of a load is
+  about 6.5 ms, a page for the launcher about 20 ms (worked out from the
+  bus speed, not measured). The virtual drive watches the line by itself,
+  see **Reset** in [Virtual drive](#virtual-drive).
 - **RAM:** U1401 does not see `~RESET`, so a soft reset keeps the RAM; only
   the cold reset clears it.
 
@@ -558,6 +568,12 @@ launcher itself:
 4. U1401 waits for READY, copies, starts the program and reports
    COMMITTED. The supervisor gives up after 8 s.
 
+A reset from outside (user port, serial bus, cartridge) ends the run in
+each of these steps ("RESET BEFORE LOAD"): the supervisor sends ABORT, so
+that U1401 does not write the program at the READY of the C64 that has
+started again (#336). A short press of the reset button during a run does
+not end it: the program then starts at the READY after that reset.
+
 A missing file, a card error or a link error leaves the C64 untouched at
 READY, and is logged and kept as the last error (`status`). A transfer to
 U1401 that hangs is given up after 25 ms and the bus is freed, as in
@@ -620,8 +636,9 @@ page. If the new card does not have the folder or image, the launcher goes
 to the root.
 
 The service ends at `QUIT`, when the launcher's magic is gone, or at a
-soft reset. `RUN` or `LOAD` on a `.tap` goes to the virtual Datasette
-(see below); `OPEN` on one gives "TAP: USE THE DATASETTE".
+reset, also one from outside; an answer that is under way then stops.
+`RUN` or `LOAD` on a `.tap` goes to the virtual Datasette (see below);
+`OPEN` on one gives "TAP: USE THE DATASETTE".
 
 **Protocol with U1401.** On the I2C link of #229 (U1401 at 0x40, block
 registers 0x20 to 0x2F), little endian, as `u1401_load.h` defines it:
@@ -708,9 +725,10 @@ motor whenever PLAY is down and no tape routine is active: a tape that
 plays at READY would run past its first header before `LOAD` is typed. If
 the C64 does not take the keys within 3 s ("LOAD NOT TYPED") or is reset
 first ("RESET BEFORE LOAD", "RESET BEFORE PLAY"), PLAY is not pressed and
-the tape stays in the deck. This also holds for a reset that begins and
-ends while the supervisor waits for the card, which `sd_service()` reports
-to the launcher service and the Datasette.
+the tape stays in the deck. This also holds for a reset from the user port,
+the serial bus or a cartridge (#336), and for one that begins and ends
+while the supervisor waits for the card, which `sd_service()` reports to
+the launcher service and the Datasette.
 
 `tape <path>` puts a tape in and presses PLAY at once, for a C64 that
 already shows "PRESS PLAY ON TAPE" (type `LOAD` first, as with a real

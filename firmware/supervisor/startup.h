@@ -253,6 +253,10 @@ bool sv_button_held(const sv_t *sv);
 // True while the C64 runs or is in a soft reset, from the press to the
 // release check: PLAY of the virtual Datasette stays down (#100).
 bool sv_c64_on(const sv_t *sv);
+// True in `running` while ~RESET is high: false also while the user port, the
+// serial bus or a cartridge holds it low, which leaves the state `running`
+// (#336). It reads the line itself too, so that it is right between two steps.
+bool sv_c64_running(const sv_t *sv);
 // Soft reset of the running system, as the reset button does.
 void sv_request_reset(sv_t *sv);
 // Cold reset (#88): as the soft reset, and U1401 clears the RAM while

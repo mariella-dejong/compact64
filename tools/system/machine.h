@@ -120,6 +120,7 @@ struct Machine {
     bool motor_on() const { return !(port_value() & 0x20u); }
     uint8_t joy2 = 0;       // control port 2: lines pressed (bit 0 up ... bit 4 fire)
     bool button = false;
+    bool ext_reset = false; // ~RESET, pulled low by the user port, the serial bus or a cartridge
     bool ext_clk_low = false, ext_data_low = false;  // the serial bus, pulled by another device
     bool flag1 = true;      // ~FLAG of CIA 1: the cassette read line and the serial bus's SRQ
     bool serial_atn = true, serial_clk = true, serial_data = true;  // the levels on the bus
@@ -184,7 +185,7 @@ struct Machine {
     void poll_u1401();
     bool rails() const { return out[SV_OUT_POWER_ON] && ns - t_power > 5000000u; }
     bool clocks() const { return rails() && synth_on; }
-    bool reset_line() const { return !out[SV_OUT_RESET_HOLD] && rails(); }
+    bool reset_line() const { return !out[SV_OUT_RESET_HOLD] && !ext_reset && rails(); }
     double cycle_ns, ns_part = 0;
     void run_drive();
     void service();  // the supervisor and U1401's core 0, when they are due
