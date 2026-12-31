@@ -7,6 +7,8 @@ of the main board README, with the schematic, net by net (#226).
   - U1401: firmware/libraries/Compact64Bus/src/c64bus_pins.h
   - U1501, U1601: firmware/libraries/Compact64Cia/src/c64cia_pins.h and the
     heartbeat pins in firmware/cia/board_cia1.c and board_cia2.c
+  - U1301: firmware/supervisor/pins.h, and the pins that the libraries for
+    the SD card, the USB drive, the link, the Datasette and U301 define
   - U301: hardware/main-board/cpld/ice40/u301.pcf
   - README: the "Pins" tables of the supervisor, the RAM and ROM
     controller, the CIA controllers and the PLA replacement
@@ -30,6 +32,14 @@ BUS_H = os.path.join(FW, "libraries", "Compact64Bus", "src", "c64bus_pins.h")
 CIA_H = os.path.join(FW, "libraries", "Compact64Cia", "src", "c64cia_pins.h")
 CIA1_C = os.path.join(FW, "cia", "board_cia1.c")
 CIA2_C = os.path.join(FW, "cia", "board_cia2.c")
+SUPERVISOR_H = [os.path.join(FW, *f.split("/")) for f in (
+    "supervisor/pins.h",
+    "libraries/Compact64Sd/src/c64sd_rp2350.h",
+    "libraries/Compact64SdUsb/src/c64msc_usb.h",
+    "libraries/Compact64Link/src/c64link.h",
+    "libraries/Compact64Tape/src/c64tape_rp2350.h",
+    "libraries/Compact64Ice40/src/ice40_load.h",
+)]
 PCF = os.path.join(REPO, "hardware", "main-board", "cpld", "ice40", "u301.pcf")
 README = os.path.join(REPO, "hardware", "main-board", "README.md")
 
@@ -115,6 +125,58 @@ U1601_MAP = CIA_SHARED + [
     ("CIA2_GPIO_CLK_OUT", ["CLK"]),
     ("CIA2_GPIO_ATN_OUT", ["ATN"]),
     ("board_heartbeat_gpio@cia2", ["LED"]),
+]
+# The supervisor. Lines with a name of their own at a connector or another chip
+# are given by that pin, so that a swapped label on the way is found too.
+U1301_MAP = [
+    ("SV_PIN_POWER_ON", ["PREFLIGHT_OK"]),
+    ("SV_PIN_PGOOD", ["PGOOD_PROBE"]),
+    ("SV_PIN_CAN5V", ["CAN5V_PROBE"]),
+    ("SV_PIN_9V", ["9V_PROBE"]),
+    ("SV_PIN_PHI0", ["PHI0_PROBE"]),
+    ("SV_PIN_PHI2", ["PHI2_PROBE"]),
+    ("SV_PIN_SER_ATN", ["ATN"]),
+    ("SV_PIN_SER_CLK", ["CLK"]),
+    ("SV_PIN_SER_DATA", ["DATA"]),
+    ("SV_PIN_SER_CLK_IN", ["CLK"]),    # through U1602, which pulls CLK low
+    ("SV_PIN_SER_DATA_IN", ["DATA"]),  # through U1602, which pulls DATA low
+    ("SV_PIN_PLA_ENABLE", ["PLA_ENABLE"]),
+    ("SV_PIN_RESET_REQ", ["RESET_REQ"]),
+    ("SV_PIN_RUN_CIA1", [("pin", "U1501", "35")]),
+    ("SV_PIN_RUN_U1401", [("pin", "U1401", "35")]),
+    ("SV_PIN_RUN_CIA2", [("pin", "U1601", "35")]),
+    ("SV_PIN_PLA_RESET", [("pin", "U301", "44")]),
+    ("SV_PIN_PLA_CDONE", [("pin", "U301", "43")]),
+    ("SV_PIN_LED_RDY", ["RDY_LED"]),
+    ("SV_PIN_LED_ERR", ["ERR_LED"]),
+    ("SV_PIN_LED_ACT", ["ACT_LED"]),
+    ("SV_PIN_CASS_RD", ["CASS_RD"]),
+    ("SV_PIN_CASS_SENSE", ["CASS_SENSE"]),
+    ("SV_PIN_CASS_MOTOR", ["CASS_MOTOR"]),
+    ("SV_PIN_CASS_WRT", ["CASS_WRT"]),
+    ("SV_PIN_HEARTBEAT", ["LED"]),
+    ("C64SD_GPIO_DET", [("pin", "J1302", "9")]),
+    ("C64SD_GPIO_SCK", [("pin", "J1302", "5")]),
+    ("C64SD_GPIO_CMD", [("pin", "J1302", "3")]),
+    ("C64SD_GPIO_DAT0", [("pin", "J1302", "7")]),
+    ("C64SD_GPIO_DAT1", [("pin", "J1302", "8")]),
+    ("C64SD_GPIO_DAT2", [("pin", "J1302", "1")]),
+    ("C64SD_GPIO_DAT3", [("pin", "J1302", "2")]),
+    ("C64MSC_USB_VBUS_PIN", ["VBUS_DET"]),
+    ("LINK_GPIO_SDA", ["SDA"]),
+    ("LINK_GPIO_SCL", ["SCL"]),
+    ("C64TAPE_PIN_RD", ["CASS_RD"]),
+    ("C64TAPE_PIN_SENSE", ["CASS_SENSE"]),
+    ("C64TAPE_PIN_MOTOR", ["CASS_MOTOR"]),
+    ("C64TAPE_PIN_WRT", ["CASS_WRT"]),
+    # The iCE40's SPI_SO, SPI_SI, SPI_SCK and SPI_SS_B in slave mode.
+    ("ICE40_U301_GPIO_SDO", [("pin", "U301", "45")]),
+    ("ICE40_U301_GPIO_SDI", [("pin", "U301", "46")]),
+    ("ICE40_U301_GPIO_SCK", [("pin", "U301", "48")]),
+    ("ICE40_U301_GPIO_SS", [("pin", "U301", "49")]),
+    ("ICE40_U301_GPIO_CRESET", [("pin", "U301", "44")]),
+    ("ICE40_U301_GPIO_CDONE", [("pin", "U301", "43")]),
+    ("ICE40_U301_GPIO_ENABLE", ["PLA_ENABLE"]),
 ]
 # For CIA_GPIO_CNT and the like, the CIA 1 and CIA 2 sheets both have a net
 # called CNT; the sheet is checked too.
@@ -207,7 +269,7 @@ class Map:
 
 def defines(path):
     s = open(path).read()
-    d = {m.group(1): int(m.group(2)) for m in re.finditer(r"#define\s+(\w+)\s+(\d+)\b", s)}
+    d = {m.group(1): int(m.group(2)) for m in re.finditer(r"#define\s+(\w+)\s+(\d+)u?\b", s)}
     for m in re.finditer(r"(\w+)\[\d*\]\s*=\s*\{([\d,\s]+)\}", s):
         d[m.group(1)] = [int(x) for x in m.group(2).split(",")]
     m = re.search(r"board_heartbeat_gpio\s*=\s*(\d+)", s)
@@ -469,6 +531,9 @@ def main():
     m = Map(nl)
     bus = defines(BUS_H)
     cia = defines(CIA_H)
+    supervisor = {}
+    for path in SUPERVISOR_H:
+        supervisor.update(defines(path))
     cia1 = dict(cia, **defines(CIA1_C))
     cia2 = dict(cia, **defines(CIA2_C))
     bad = 0
@@ -476,6 +541,8 @@ def main():
         ("U1401 (c64bus_pins.h)", lambda r: check_firmware(m, "U1401", U1401_MAP, bus, r)),
         ("U1501 (c64cia_pins.h, board_cia1.c)", lambda r: check_firmware(m, "U1501", U1501_MAP, cia1, r)),
         ("U1601 (c64cia_pins.h, board_cia2.c)", lambda r: check_firmware(m, "U1601", U1601_MAP, cia2, r)),
+        ("U1301 (supervisor/pins.h and the libraries' pins)",
+         lambda r: check_firmware(m, "U1301", U1301_MAP, supervisor, r)),
         ("U301 (u301.pcf)", lambda r: check_pcf(m, r)),
         ("README pin tables", lambda r: check_readme(m, r)),
     ]:
