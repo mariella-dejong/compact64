@@ -194,6 +194,7 @@ static void shut_down(sv_t *sv) {
     if (clocks) {
         (void)sv_hw_clock_outputs(false);
     }
+    sv->error = SV_ERR_NONE;  // fault() sets its own
     set(sv, SV_OUT_LED_ACT, false);
     if (sv->cfg.repeat_on_ms) {
         set(sv, SV_OUT_HEARTBEAT, false);  // the scope trigger follows POWER_ON
@@ -266,6 +267,10 @@ bool sv_c64_on(const sv_t *sv) {
     return sv->state == SV_RUNNING || sv->state == SV_SOFT_RESET || sv->state == SV_RELEASE_CHECK;
 }
 
+bool sv_reset_held(const sv_t *sv) {
+    return sv->state == SV_RELEASE_CHECK && sv->entered;
+}
+
 bool sv_c64_running(const sv_t *sv) {
     return sv->state == SV_RUNNING && !sv->ext_reset && sv_hw_get(SV_IN_RESET_LINE);
 }
@@ -312,7 +317,8 @@ void sv_request_cold_reset(sv_t *sv) {
 }
 
 bool sv_flash_write_allowed(const sv_t *sv) {
-    if (sv->state != SV_RUNNING && sv->state != SV_HELD && sv->state != SV_FAULT && sv->state != SV_OFF) {
+    if (sv->state != SV_RUNNING && sv->state != SV_HELD && sv->state != SV_FAULT && sv->state != SV_OFF &&
+        !sv_reset_held(sv)) {
         return false;
     }
     if (sv->rails_on && rail_missing() != SV_ERR_NONE) {
@@ -428,6 +434,7 @@ static void update_leds(sv_t *sv, uint32_t now) {
         break;
     default:  // start-up
         rdy = (t / 250) % 2 == 0;  // 2 Hz
+        err = sv_reset_held(sv) && err_pattern(sv->error, t);
         fast = true;
         break;
     }
@@ -493,6 +500,33 @@ static void step_clear(sv_t *sv, uint32_t now) {
             sv->clear = 2;
         }
         break;
+    }
+}
+
+// The reset button, `reset` and `cold`, while ~RESET is released: true if one
+// of them has started a soft reset.
+static bool soft_reset_asked(sv_t *sv, uint32_t now) {
+    if (!button_pressed(sv, now) && !sv->reset_request && !sv->cold_request) {
+        return false;
+    }
+    sv->reset_request = false;
+    sv->cold = sv->cold_request;
+    sv->cold_request = false;
+    sv->clear = 0;
+    sv->soft_resets++;
+    sv->error = SV_ERR_NONE;
+    set(sv, SV_OUT_RESET_HOLD, true);
+    logf_("soft reset n=%lu%s", (unsigned long)sv->soft_resets, sv->cold ? " cold" : "");
+    enter(sv, SV_SOFT_RESET, now);
+    return true;
+}
+
+// ~RESET is low, and the supervisor does not hold it.
+static void external_reset(sv_t *sv) {
+    if (!sv->ext_reset) {
+        sv->ext_reset = true;
+        sv->ext_resets++;
+        logf_("external reset n=%lu", (unsigned long)sv->ext_resets);
     }
 }
 
@@ -706,43 +740,45 @@ static void step_state(sv_t *sv, uint32_t now) {
         // A `reset` during the start-up does nothing, as the button.
         sv->reset_request = false;
         set(sv, SV_OUT_RESET_HOLD, false);
+        sv->run_valid = true;
+        sv->t_run = now;
         enter(sv, SV_RELEASE_CHECK, now);
         break;
 
     case SV_RELEASE_CHECK:
         if (sv_hw_get(SV_IN_RESET_LINE)) {
+            // The line was low in every pass since before Q1301 let go, so
+            // the C64 has had at least the full pulse, whoever ended it.
             sv->ext_reset = false;
-            if (!sv->run_valid) {  // a start-up, not a soft reset
-                sv->run_valid = true;
-                sv->t_run = now;
-            }
+            sv->error = SV_ERR_NONE;
             enter(sv, SV_RUNNING, now);
-        } else if (t >= c->release_check_ms) {
-            fault(sv, SV_ERR_RESET_STUCK, now);
+            break;
         }
+        if (!sv->entered) {
+            if (t < c->release_check_ms) {
+                break;
+            }
+            // #368: the user port, the serial bus, a cartridge or J1309 holds
+            // the line. As on an original C64, the computer stays in reset
+            // until it lets go, with the rails and clocks on. The code is
+            // shown meanwhile, as it may be a short circuit.
+            sv->entered = true;
+            sv->error = SV_ERR_RESET_STUCK;
+            external_reset(sv);
+            logf_("~RESET held low from outside: waiting, code=%d", (int)sv->error);
+        }
+        (void)soft_reset_asked(sv, now);
         break;
 
     case SV_RUNNING:
-        if (button_pressed(sv, now) || sv->reset_request || sv->cold_request) {
-            sv->reset_request = false;
-            sv->cold = sv->cold_request;
-            sv->cold_request = false;
-            sv->clear = 0;
-            sv->soft_resets++;
-            set(sv, SV_OUT_RESET_HOLD, true);
-            logf_("soft reset n=%lu%s", (unsigned long)sv->soft_resets, sv->cold ? " cold" : "");
-            enter(sv, SV_SOFT_RESET, now);
+        if (soft_reset_asked(sv, now)) {
             break;
         }
         // #88: resets from the user port, the serial bus or a cartridge are
         // logged and leave the state alone; sv_c64_running() is false
         // meanwhile (#336).
         if (!sv_hw_get(SV_IN_RESET_LINE)) {
-            if (!sv->ext_reset) {
-                sv->ext_reset = true;
-                sv->ext_resets++;
-                logf_("external reset n=%lu", (unsigned long)sv->ext_resets);
-            }
+            external_reset(sv);
         } else {
             sv->ext_reset = false;
         }
@@ -864,8 +900,7 @@ void sv_step(sv_t *sv) {
     if (sv->rails_on) {
         const sv_error_t missing = sv->watch.tripped;
         if (missing != SV_ERR_NONE) {
-            const bool long_run = (sv->state == SV_RUNNING || sv->state == SV_SOFT_RESET) && sv->run_valid &&
-                                  now - sv->t_run >= sv->cfg.dip_min_run_ms;
+            const bool long_run = sv_c64_on(sv) && sv->run_valid && now - sv->t_run >= sv->cfg.dip_min_run_ms;
             sv->rail_dropped = true;
             sv->t_rail_drop = now;
             fault(sv, missing, now);

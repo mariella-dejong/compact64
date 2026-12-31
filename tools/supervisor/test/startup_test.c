@@ -54,6 +54,7 @@ typedef struct {
     bool button;
     bool ext_reset;          // another device holds ~RESET low
     bool q1301_open;         // Q1301 does not pull ~RESET low
+    unsigned held_logs;      // log lines about ~RESET held from outside
     uint32_t phi0_hz;
     bool outputs_fail;       // the clock outputs cannot be enabled
     unsigned outputs_lost;   // or not at the first attempts, this many
@@ -351,6 +352,7 @@ sv_boot_reason_t sv_hw_boot_reason(void) {
 }
 
 void sv_hw_log(const char *line) {
+    b.held_logs += strstr(line, "held low from outside") != NULL;
     if (b.verbose) {
         printf("    [%6lu] %s\n", (unsigned long)b.now, line);
     }
@@ -812,11 +814,182 @@ static void test_reset_line_faults(void) {
     start();
     CHECK(run_until(SV_FAULT, 3000), "state %s", sv_state_name(sv.state));
     CHECK(sv.error == SV_ERR_RESET_NOT_LOW, "Q1301 open: error %d", sv.error);
+}
+
+// ---- Something outside holds ~RESET after the release (#368) ----
+
+// The board waits, on, with code 62 shown.
+static void check_held(const char *when) {
+    CHECK(sv.state == SV_RELEASE_CHECK && sv_reset_held(&sv) && sv.error == SV_ERR_RESET_STUCK,
+          "%s: state %s error %d", when, sv_state_name(sv.state), sv.error);
+    CHECK(b.out[SV_OUT_POWER_ON] && b.clocks_on && b.out[SV_OUT_PLA_ENABLE] && b.out[SV_OUT_RUN_U1401] &&
+              b.out[SV_OUT_RUN_CIA1] && b.out[SV_OUT_RUN_CIA2] && !b.out[SV_OUT_RESET_HOLD],
+          "%s: all on, Q1301 off", when);
+    CHECK(sv_c64_on(&sv) && !sv_c64_running(&sv) && sv_flash_write_allowed(&sv), "%s: on, but not running", when);
+}
+
+static void check_let_go(const char *when) {
+    const unsigned offs = b.power_downs;
+    b.ext_reset = false;
+    run(2);
+    CHECK(sv.state == SV_RUNNING && sv_c64_running(&sv) && sv.error == SV_ERR_NONE && !sv_reset_held(&sv),
+          "%s: let go: state %s error %d", when, sv_state_name(sv.state), sv.error);
+    CHECK(!b.out[SV_OUT_LED_ERR] && b.out[SV_OUT_LED_RDY] && b.power_downs == offs, "%s: LEDs as normal", when);
+}
+
+static void start_held(void) {
     board_reset();
-    b.ext_reset = true;  // something holds ~RESET low
+    b.ext_reset = true;
     start();
-    CHECK(run_until(SV_FAULT, 3000), "state %s", sv_state_name(sv.state));
-    CHECK(sv.error == SV_ERR_RESET_STUCK, "stuck low: error %d", sv.error);
+    CHECK(run_until(SV_RELEASE_CHECK, 3000), "state %s", sv_state_name(sv.state));
+    run(20);
+}
+
+static void test_reset_held_at_start(void) {
+    start_held();
+    check_held("start-up");
+    // Code 62 on the ERR LED: 6 and 2 flashes in 7 s. RDY goes on blinking.
+    run(7000 - (b.now - sv.t_state) % 7000);
+    unsigned flashes = 0, blinks = 0;
+    for (unsigned i = 0; i < 7000; i++) {
+        const bool err = b.out[SV_OUT_LED_ERR], rdy = b.out[SV_OUT_LED_RDY];
+        run(1);
+        flashes += b.out[SV_OUT_LED_ERR] && !err;
+        blinks += b.out[SV_OUT_LED_RDY] && !rdy;
+    }
+    CHECK(flashes == 8 && blinks == 14, "ERR %u flashes, RDY %u", flashes, blinks);
+    run(600000);  // no limit
+    check_held("10 minutes");
+    CHECK(b.held_logs == 1 && sv.ext_resets == 1 && b.power_ups == 1, "logged once: %u %lu", b.held_logs,
+          (unsigned long)sv.ext_resets);
+    check_let_go("start-up");
+
+    // Let go within the 10 ms of the release check: nothing to report.
+    board_reset();
+    b.ext_reset = true;
+    start();
+    CHECK(run_until(SV_RELEASE_CHECK, 3000), "state %s", sv_state_name(sv.state));
+    run(8);
+    check_let_go("8 ms");
+    CHECK(b.held_logs == 0 && sv.ext_resets == 0, "not reported");
+}
+
+static void test_reset_held_after_soft_reset(void) {
+    // A button on the user port, held for longer than the soft reset.
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    run(100);
+    b.ext_reset = true;
+    run(100);
+    CHECK(sv.state == SV_RUNNING && sv.ext_resets == 1, "an external reset");
+    sv_request_reset(&sv);
+    run(600);
+    check_held("soft reset");
+    CHECK(b.held_logs == 1 && sv.ext_resets == 1, "the same external reset: %lu", (unsigned long)sv.ext_resets);
+    run(5000);
+    // `reset` again: a full pulse of its own. The source lets go in the
+    // middle of it, and the C64 still sees all 500 ms.
+    sv_request_reset(&sv);
+    run(2);
+    CHECK(sv.state == SV_SOFT_RESET && sv.error == SV_ERR_NONE && b.out[SV_OUT_RESET_HOLD], "`reset` while held: %s",
+          sv_state_name(sv.state));
+    run(200);
+    b.ext_reset = false;
+    uint32_t low = 202;
+    while (!sv_hw_get(SV_IN_RESET_LINE) && low < 2000) {
+        run(1);
+        low++;
+    }
+    CHECK(low >= 500 && low <= 510, "~RESET low for %lu ms after `reset`", (unsigned long)low);
+    CHECK(run_until(SV_RUNNING, 10) && sv.soft_resets == 2, "running");
+
+    // The button while held: the hotkey's press, then a cold reset.
+    b.ext_reset = true;
+    sv_request_reset(&sv);
+    run(600);
+    check_held("held again");
+    b.button = true;
+    run(2500);
+    CHECK(sv.state == SV_SOFT_RESET && sv_button_held(&sv) && !sv.cold, "the button: %s", sv_state_name(sv.state));
+    b.button = false;
+    run(100);
+    check_held("after the button");
+    CHECK(b.clear_starts == 0, "no cold reset");
+    b.clear_pending = 30;
+    b.button = true;
+    run(5100);
+    b.button = false;
+    run(100);
+    check_held("after 5 s");
+    CHECK(b.clear_starts == 1 && b.clear_reset_low && sv.cold_resets == 1 && !sv.cold, "a cold reset, with ~RESET low");
+    sv_request_cold_reset(&sv);
+    run(700);
+    check_held("after `cold`");
+    CHECK(b.clear_starts == 2 && b.clear_reset_low, "`cold`");
+    check_let_go("after the resets");
+    run(1000);
+    CHECK(sv.state == SV_RUNNING && b.power_ups == 1, "and it stays: %s", sv_state_name(sv.state));
+}
+
+static void test_reset_held_and_rails(void) {
+    // A rail that fails while waiting: off as always. By itself again only
+    // after 10 s, as while running.
+    for (unsigned i = 0; i < 3; i++) {
+        for (unsigned longer = 0; longer < 2; longer++) {
+            start_held();
+            run(longer ? 11000 : 2000);
+            check_held("before the fault");
+            b.rail_lost[i] = true;
+            run(3);
+            CHECK(sv.state == SV_FAULT && sv.error == (sv_error_t)(SV_ERR_PGOOD + i), "rail %u: %s %d", i,
+                  sv_state_name(sv.state), sv.error);
+            safe_off("rail lost while held");
+            b.rail_lost[i] = false;
+            run(5000);
+            if (longer) {
+                CHECK(sv.dip_restarts == 1, "a dip");
+                check_held("started again");
+            } else {
+                CHECK(sv.state == SV_FAULT, "stays off: %s", sv_state_name(sv.state));
+            }
+        }
+    }
+}
+
+static void test_reset_held_and_commands(void) {
+    start_held();
+    sv_request_restart(&sv);
+    run(2);
+    safe_off("restart while held");
+    CHECK(sv.error == SV_ERR_NONE, "error %d", sv.error);
+    run(3000);
+    check_held("restarted");
+    sv_request_off(&sv);
+    run(2);
+    safe_off("off while held");
+    CHECK(sv.state == SV_OFF && sv.error == SV_ERR_NONE, "off: %s %d", sv_state_name(sv.state), sv.error);
+    // `bringup hold on` acts at the next start-up.
+    start_held();
+    sv.cfg.hold = true;
+    run(1000);
+    check_held("hold on");
+    sv_request_restart(&sv);
+    run(2);
+    CHECK(run_until(SV_HELD, 3000) && sv.error == SV_ERR_NONE && b.out[SV_OUT_RESET_HOLD], "held by the supervisor: %s",
+          sv_state_name(sv.state));
+    // The repeat mode goes on, with the rails cut after its time.
+    board_reset();
+    b.ext_reset = true;
+    start();
+    sv.cfg.repeat_off_ms = 200;
+    sv.cfg.repeat_on_ms = 1000;
+    CHECK(run_until(SV_REPEAT_OFF, 3000) && sv.error == SV_ERR_NONE, "cut: %s %d", sv_state_name(sv.state), sv.error);
+    safe_off("repeat mode");
+    run(5000);
+    CHECK(sv.cfg.repeat_on_ms && b.power_ups >= 4 && b.held_logs >= 3, "repeats: %u", b.power_ups);
+    CHECK(b.t_power_down[1] - b.t_power_up[1] <= 1002, "on for %lu ms",
+          (unsigned long)(b.t_power_down[1] - b.t_power_up[1]));
 }
 
 static void test_rails_stuck_on(void) {
@@ -1663,6 +1836,10 @@ int main(int argc, char **argv) {
         {"soft reset", test_soft_reset},
         {"external reset", test_external_reset},
         {"reset line faults", test_reset_line_faults},
+        {"~RESET held from outside at the start-up", test_reset_held_at_start},
+        {"~RESET held from outside after a soft reset", test_reset_held_after_soft_reset},
+        {"~RESET held from outside: rails", test_reset_held_and_rails},
+        {"~RESET held from outside: commands", test_reset_held_and_commands},
         {"rails stuck on", test_rails_stuck_on},
         {"rails still up at boot", test_rails_still_up_at_boot},
         {"controllers, ROM and versions", test_controllers},

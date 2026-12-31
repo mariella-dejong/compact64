@@ -119,7 +119,7 @@ static void c64_step() {
 // can begin and end in here.
 static void sd_service() {
     hw_watchdog_feed();
-    if (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET) {
+    if (sv_c64_on(&sv)) {
         c64_step();
     }
 }
