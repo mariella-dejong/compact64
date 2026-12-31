@@ -8,6 +8,7 @@ Needs ngspice ($NGSPICE) and numpy.
 """
 import csv
 import os
+import random
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -25,7 +26,8 @@ OFF_AT = f"PWL(0 1 {T0} 1 {T0 + 1e-6} 0)"
 CMD = "PWL(0 0 20m 0 20.001m 1)"  # POWER_ON 20 ms after the adapter
 
 NOM = dict(vin=12, vtp=0.9, vtp2=0.9, k12=0.55, k9=0.6, k5=0.8, k3=0.9, i5=0.8, i33=0.3, ican=0.12,
-           ldo=3.3, cad=1e-3, vsup=2.2, watch=1, tfail=1e9, fix=0)
+           ldo=3.3, cad=1e-3, vsup=2.2, watch=1, tfail=1e9, fix=0,
+           sup=0, tpd=50e-6, rpd=80e3, vtn=1.05, kc603=1, iss=180e-6, sup12=0, rdiv=3377, cdiv=10e-9, kc801=1)
 # Loads: the corners that pull +3V3 and +5V apart, and the capacitors with them.
 LOADS = [dict(i5=i5, i33=i33) for i5, i33 in ((0.05, 0.05), (0.05, 0.8), (0.4, 0.3), (1.5, 0.05), (1.5, 0.8))]
 CAPS = [dict(), dict(k5=1.1, k3=0.6), dict(k5=0.5, k3=1.1)]
@@ -63,8 +65,56 @@ CASES = {
 }
 
 
+# Voltage supervisor TLV803EA30 on RUN (#332), alone and with changes at the
+# input switch (#333). None of them relies on the firmware (watch, vsup).
+#   sv      the supervisor alone
+#   sv-fix  and 4.7k and 1N4148W at Q603's drain (option 2 of #333)
+#   sv-12v  and 3.3k instead, and a TLV803R on 12V_MAIN behind
+#           10k/4.02k, which pulls the gate of Q603 low
+OPTIONS = {
+    "now": {},
+    "sv": dict(watch=0, vsup=0),
+    "sv-fix": dict(watch=0, vsup=0, fix=4700),
+    "sv-12v": dict(watch=0, vsup=0, fix=3300),
+}
+RANGES = dict(i5=(0.05, 2), i33=(0.05, 1), ican=(0.06, 0.26), k12=(0.15, 0.6), k5=(0.35, 0.9), k3=(0.5, 1),
+              vtp=(0.5, 1.3), vtp2=(0.5, 1.3), vtn=(0.65, 1.45), kc603=(0.9, 1.1), iss=(133e-6, 244e-6),
+              sup=(3.018, 3.142), tpd=(10e-6, 50e-6), rpd=(36e3, 189e3), sup12=(8.87, 9.55), vin=(11.4, 12.6),
+              ldo=(3.234, 3.366), cad=(0.47e-3, 2.2e-3), kc801=(1, 10))
+
+
+def corners(option, n, extremes=False, **more):
+    """n random corners, the same ones for every option; half of the
+    interruptions between 0.5 and 2 ms, the rest up to 20 ms. With extremes,
+    two thirds of the values sit at an end of their range (0.5 to 3 ms)."""
+    rnd = random.Random(333)
+    out = []
+    for i in range(n):
+        c = {k: float(f"{rnd.choice((*r, rnd.uniform(*r))) if extremes else rnd.uniform(*r):.4g}") for k, r in RANGES.items()}
+        ms = 0.5 * 6 ** rnd.random() if extremes else 0.5 * 4 ** rnd.random() if i % 2 else 2 * 10 ** rnd.random()
+        if option == "now":
+            c.update(sup=0, sup12=0, vsup=rnd.choice((1.5, 2.7)), watch=rnd.choice((0, 1)))
+        elif option != "sv-12v":
+            c["sup12"] = 0
+        c.update(OPTIONS[option], **{k: v(ms) if callable(v) else v for k, v in more.items()})
+        out.append(c)
+    return out
+
+
+for _o in OPTIONS:
+    CASES[f"{_o}-dips"] = ({}, corners(_o, 120, ev=lambda ms: dip(round(ms, 3), "SJ")), 100e-3)
+    CASES[f"{_o}-extremes"] = ({}, corners(_o, 200, True, ev=lambda ms: dip(round(ms, 3), "SJ")), 85e-3)
+    CASES[f"{_o}-u1001"] = ({}, corners(_o, 40, tfail=T0), 100e-3)
+    CASES[f"{_o}-short"] = (CASES["input-short"][0], corners(_o, 40), 80e-3)
+    CASES[f"{_o}-off"] = ({"SP": OFF_AT}, corners(_o, 40), 100e-3)
+    CASES[f"{_o}-unplugged"] = ({"SJ": OFF_AT}, corners(_o, 40), 100e-3)
+    CASES[f"{_o}-rails-off"] = (CASES["power-on-low"][0], corners(_o, 40), 100e-3)
+    CASES[f"{_o}-plug-power-up"] = ({}, corners(_o, 40), 60e-3)
+
+
 def deck(name, event, corner, stop, extra="", back=""):
     p = {**NOM, **corner}
+    event = {**event, **p.pop("ev", {})}
     with open(os.path.join(HERE, "rails.cir"), encoding="utf-8") as f:
         s = f.read()
     ev = {"SM": ON, "SJ": ON, "SS": "0", "SP": ON, "CMD": CMD, **event}
@@ -110,6 +160,11 @@ def measure(case, t, v, stop):
     for k, n in (("viol", "5V"), ("vcan", "CAN")):  # the rail against the RP2350's pin limit
         m[f"over_{n}_V"] = v[k].max()
         m[f"over_{n}_us"] = (dt * (v[k] > 0)).sum() * 1e6
+        # the plain criterion: over 3.63 V while +3V3 is below 2.97 V, its lowest valid value
+        r = v["v5" if n == "5V" else "can"]
+        low = ev & (v["v33"] < 2.97)
+        m[f"plain_{n}_V"] = (r[low] - 3.63).max() if low.any() else float("nan")
+        m[f"plain_{n}_us"] = (dt * (low & (r > 3.63))).sum() * 1e6
     m["gap_max_V"] = (v["v5"] - v["v33"])[ev].max()
     low = ev & (v["v33"] < 3.0)
     m["gap_below_3V_V"] = (v["v5"] - v["v33"])[low].max() if low.any() else float("nan")
@@ -126,18 +181,21 @@ def measure(case, t, v, stop):
             m[f"t_{r}<{lvl}_ms"] = (first(t, v[r] < lvl, T0) - T0) * 1e3
         m["v5_end_V"] = v["v5"][-1]
     # energy in each MOSFET during a turn-on
-    for q, i, a, b in (("604", "i604", "main", "insw"), ("606", "i606", "prot", "main")):
+    for q, i, a, b in (("604", "i604", "main", "insw"), ("605", "i605", "main", "insw"), ("606", "i606", "prot", "main"), ("607", "i607", "prot", "main")):
         p = np.abs(v[i] * (v[a] - v[b]))
         w = on & (t < 45e-3) & (p > 1)  # the first turn-on only
         m[f"e{q}_mJ"] = (p * dt)[w].sum() * 1e3
         m[f"t{q}_us"] = dt[on & (p > p[on].max() / 2)].sum() * 1e6
         m[f"p{q}_W"] = p[on].max()
+        w = (t > T0) & (p > 1)  # the event
+        m[f"event_p{q}_W"] = p[t > T0].max() if (t > T0).any() else float("nan")
+        m[f"event_e{q}_mJ"] = (p * dt)[w].sum() * 1e3
     return m
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    names = sys.argv[1:] or list(CASES)
+    names = [c for a in sys.argv[1:] for c in CASES if c == a or (a.endswith("*") and c.startswith(a[:-1]))] or list(CASES)
     jobs = []
     for c in names:
         event, corners, stop = CASES[c]

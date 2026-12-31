@@ -6,10 +6,12 @@ back-feeding) and 5 (buck converters) of #113. Nothing has been measured.
 ```sh
 tools/power/netvals.py            # reads values.inc from the schematic (KiCad 10 CLI)
 cd tools/power
-NGSPICE=ngspice ./run.py          # power sequencing, all cases (about 10 minutes)
+NGSPICE=ngspice ./run.py          # power sequencing, all cases (about 30 minutes)
 NGSPICE=ngspice ./run.py unplug   # one case
 NGSPICE=ngspice ./sync.py         # sync clock at EN/SYNC of the buck converters
 NGSPICE=ngspice ./ripple.py       # switching ripple on the rails
+NGSPICE=ngspice ./run.py 'sv-12v-*'   # one group of cases, here an option of #333
+./loop.py                         # converter limits, and an estimate of the loop
 ```
 
 Python 3 with numpy, and ngspice (42 used). `JOBS` sets the number of parallel
@@ -21,6 +23,7 @@ runs (2), and `KEEP=1` keeps the waveforms in `out/`.
 | `parts.inc` | Behavioural models, written from data sheet figures |
 | `rails.cir`, `run.py` | Input stage, both switches, both buck converters, the backup U1002, the linear regulators, and the events |
 | `sync.cir`, `sync.py` | U1201, R1201, FB1201, C710 and C1005 into both EN/SYNC pins |
+| `loop.py` | The converters against the data sheets' limits (calculated), and an estimate of the LM61440's loop |
 | `ripple.cir`, `ripple.py` | The converters' switching currents in the input and output capacitors |
 
 ## Models and limits
@@ -31,7 +34,12 @@ runs (2), and `KEEP=1` keeps the waveforms in `out/`.
   loop margin is not simulated**.
 - **MOSFETs, diodes and linear regulators:** typical curves of the data sheets,
   with the threshold of the AO3401A from 0.5 to 1.3 V.
-- **Capacitors:** 35 % to 110 % of their value, for DC bias and tolerance.
+- **Capacitors:** 35 % to 110 % of their value, for DC bias and tolerance. The
+  cases of [the options of #333](#results-options-of-333-and-the-voltage-supervisor-of-332)
+  use Samsung's own DC bias curves instead: at 12 V only 26 % of the 22 uF
+  CL31A226KAHNNNE and 18 % of the 10 uF CL21A106KAYNNNE is left, so the ceramics
+  on the 12 V nets are taken at 15 to 60 %. The older cases are too optimistic
+  there.
 - **Loads:** +5V 0.05, 0.4 and 1.5 A, +3V3 0.05, 0.3 and 0.8 A, in five
   combinations.
 - **Supervisor:** drives `POWER_ON` until its own supply falls below 2.7 V or
@@ -95,6 +103,87 @@ only does so at 1.5 V. A 2.93 V detector on +3V3 that also holds Q603 off
 (`detector-*`) brings that down to about 1.3 ms, and to nothing from 3 ms of
 interruption on. Neither removes the exposure completely.
 
+## Results: options of #333 and the voltage supervisor of #332
+
+The cases `now-*`, `sv-*`, `sv-fix-*` and `sv-12v-*` draw random corners (the
+same ones for each option) over loads (+5V 0.05 to 2 A, +3V3 0.05 to 1 A,
+CAN+5V 0.06 to 0.26 A), capacitors, MOSFET thresholds, C603, the converters' soft
+start (3.5 to 7 ms), the adapter and the supervisor's tolerances. No option gets
+any help from the firmware. Pulling RUN low does not drive `POWER_ON` low: the pin
+only stops driving, and its pull-down (36k to 189k), R602 and R603 discharge the
+gate of Q603. That path is in the model.
+
+| Option | Parts |
+| ------ | ----- |
+| `now` | the schematic as it is |
+| `sv` | TLV803EA30 on +3V3 pulls RUN of U1301 low (#332) |
+| `sv-fix` | also 4.7k from Q603's drain to 12V_MAIN and a 1N4148W to the gates of Q604 and Q605 (option 2 of #333) |
+| `sv-12v` | as `sv-fix` with 3.3k, and a TLV803R behind 10k and 4.02k (10 nF) on 12V_MAIN, whose output pulls the gate of Q603 low |
+
+Runs in which a 5 V rail exceeded the limit, and the worst CAN+5V. "Extremes" are
+interruptions of 0.5 to 3 ms with two thirds of the values at an end of their
+range:
+
+| Case | Runs | `now` | `sv` | `sv-fix` | `sv-12v` |
+| ---- | ---: | ---: | ---: | ---: | ---: |
+| Interruption of 0.5 to 20 ms | 120 | 71: 7.8 ms, +1.67 V | 69: 7.7 ms, +1.69 V | 18: 1.6 ms, +1.40 V | **0**: -0.22 V |
+| Interruption, extremes | 200 | 119: 8.2 ms, +1.73 V | 138: 8.1 ms, +1.61 V | 64: 2.0 ms, +1.49 V | 13: 0.54 ms, +1.36 V |
+| U1001 fails | 40 | 40: whole run, +1.37 V | 39: 12.8 ms, +1.37 V | 39: 1.6 ms, +1.37 V | 39: 1.3 ms, +1.37 V |
+| 12 V input shorted | 40 | 39: 0.51 ms, +1.37 V | 40: 0.50 ms | 40: 0.50 ms | 40: 0.50 ms |
+| Case switch off, adapter unplugged, `POWER_ON` low, plug-in and `POWER_ON` | 160 | 0: -0.27 V | 0: -0.25 V | 0: -0.22 V | 0: -0.22 V |
+
++5V exceeds the limit too: after an interruption for up to 2.7 ms (extremes: 7.4 ms
+with `sv`, 1.2 ms with `sv-fix`, never with `sv-12v`), and after a failure of U1001
+for 14 ms (`sv`), 2.6 ms (`sv-fix`) and 2.3 ms (`sv-12v`).
+
+- **The supervisor alone changes little** after an interruption, because C603 still
+  holds the switch on for milliseconds. It does help when U1001 fails: without it,
+  U1002 can keep +3V3 near 2 V and the rails on until the firmware reacts.
+- **`sv-fix` is better but not good enough:** +3V3 falls only when 12V_MAIN is
+  already below about 4 V. If the input returns in the 0.5 ms after that, CAN+5V
+  comes up without +3V3.
+- **`sv-12v` removes the exposure except in stacked extremes.** All 13 of those have
+  +5V loaded with 1.6 to 2 A, most of them also 10 uF for C801 (#279) and a CAN+5V
+  load of 60 mA. Another 240 extreme corners, not kept in `run.py`, gave 9 exposures of
+  at most 1.3 ms. The second detector acts at 8.9 to 9.55 V on 12V_MAIN, before +3V3
+  starts to fall, and then holds the switch off for at least 120 ms, longer than any
+  soft start. 12V_MAIN stays above 10.7 V while the rails switch on, so it does not
+  trip there.
+- **Weak points of the model:** both detectors are latches with a delay; what a
+  TLV803E does while its own supply collapses and returns is not modelled. The
+  converters are averaged, and the MOSFETs are typical curves with a varied threshold.
+- **The switch-on does not change:** CAN+5V 0.86 ms after `POWER_ON` at most, the
+  inrush stays under 5 A, and the worst single MOSFET takes 17 W and 2.9 mJ.
+  After an interruption Q604 and Q605 take up to 35 W for well under 0.1 ms; the
+  AO3401A's single pulse curve allows roughly 100 W for 0.1 ms. The current when
+  the input returns falls from 21 to 14 A (Q604 and Q605 together).
+- **Cost:** 3.8 mA while the rails are on (48 mW in the 3.3k, so 0603), and 0.8 mA
+  in the divider. An interruption that takes 12V_MAIN below 9 V now always
+  switches the rails off, and the firmware restarts them.
+- **The detector and its divider:** a TLV803R (TLV803RDBZR, 2.58 to 2.70 V) with 10k
+  and 4.02k, 1 %. At the 21.5 V to which D602 lets a transient rise, it sees 6.2 V:
+  above the recommended 6 V, but below the absolute maximum of 6.5 V. A TLV803EA30
+  with 10k and 5.1k, simulated first with the same results, would see 7.3 V.
+- **What stays:** a failure of U1001 and a short on the 12 V input. Both are single
+  faults, and no option changes the short.
+- **"Over the limit"** uses the criterion above. With the plain rule "over 3.63 V
+  while +3V3 is below 2.97 V", `sv-12v` still shows +5V for up to 0.25 ms at up to
+  4.4 V, while +3V3 falls through 2.97 to 2.5 V. The data sheet allows 4.2 V at
+  2.5 V.
+
+**The voltage supervisor of #332.** 2.93 V is too low for an RP2354: its data sheet
+asks for at least 2.97 V on QSPI_IOVDD (the flash die alone, a W25Q16JV, needs
+2.7 V), and a 2.93 V part may act as late as 2.87 V. The TLV803EA30DBZR has 3.08 V:
+
+| | V |
+| - | -: |
+| Lowest +3V3 at DC (reference -1 %, R1004 and R1005 1 %) | 3.24 |
+| After a load step of 0.5 A (`loop.py`, an estimate) | 3.20 |
+| Highest release threshold (3.08 V +2 %, hysteresis 1.5 %) | 3.19 |
+| Highest reset threshold (+2 %) | 3.14 |
+| Lowest reset threshold (-2 %) | 3.02 |
+| Lowest QSPI_IOVDD of the RP2354 | 2.97 |
+
 ## Results: sync clock
 
 | At both EN/SYNC pins, PAL and NTSC | Simulated | LM61440 needs |
@@ -118,6 +207,7 @@ capacitors at 35 to 60 %.
 | ---- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Typical | 10 | 18 | 2.2 | 1.9 | 3.3 | 0.4 | 0.02 |
 | Worst | 49 | 70 | 4.2 | 3.4 | 20 | 2.6 | 0.09 |
+| Worst, 12 V ceramics at 18 % | 108 | 129 | 4.2 | 3.4 | 37 | 9.0 | 0.16 |
 | Worst, C801 10 uF (#279) | 49 | 70 | 4.2 | 3.4 | 2.0 | 2.6 | 0.09 |
 
 ST gives the L78M05 58 dB at 100 kHz. Taken down by 40 dB per decade, 32 dB
@@ -134,9 +224,25 @@ mV. Spikes above 5 MHz depend on the layout and are not included.
   limit, 6 to 8.1 A. The FCH0650-150M (L701) has 5.5 A and the FCH0650-100M
   (L1001) 6.5 A. At the board's 2 A and 1 A the peaks are about 2.2 A and 1.3 A,
   so this only matters while an output is overloaded or shorted.
-- **Loop:** the output capacitors match TI's examples for 400 kHz (3 or 4 times
-  22 uF, 8.2 uH), but the inductors are larger and the rail has more
-  capacitance behind it. That needs a load step on the first board.
+- **Subharmonic oscillation:** TI's equation 10 asks for at least 5.6 uH (+5V) and
+  3.7 uH (+3V3) at 443 kHz. With -20 % the board has 12 and 8 uH.
+- **On-time and off-time:** at least 594 ns and 1230 ns, against limits of 70 and
+  85 ns.
+- **Output capacitors, compared with TI's table 10-3:** the rated values match its
+  minimum for 400 kHz (3 or 4 times 22 uF). TI assumes 16 V X7R parts. By
+  Samsung's curves, 62 % (+5V, 41 uF) and 80 % (+3V3, 70 uF) of the X5R parts
+  is left. The other ceramics on the rails add about 18 and 23 uF.
+- **Loop, only an estimate:** TI gives neither the compensation nor a Bode plot.
+  `loop.py` fits a generic peak current mode loop to TI's one load step at
+  400 kHz (figure 10-31) and moves it to this board. Over the capacitors, loads,
+  inductors +-20 % and a gain of -30 to +40 %, the phase margin comes out at 37 to
+  80 degrees on +5V and 27 to 61 degrees on +3V3. No corner oscillates, but +3V3
+  can ring at the low end. 22 pF for C1008 instead of 10 pF adds 3 to 8 degrees in
+  the model; decide that after the load step on the first board. 470 uF
+  outside on a rail does no harm.
+- **U1101 (TPS562208):** L1101 is within TI's table (3.3 to 4.7 uH). C1104 and
+  C1105 have 23 uF left at 6.1 V, and 18 uF with tolerance and temperature. TI's
+  table says 20 to 68 uF without saying whether that is the rated value.
 
 ## To measure on the first board
 
@@ -147,4 +253,9 @@ mV. Spikes above 5 MHz depend on the layout and are not included.
    the SW nodes at 443.4 kHz (PAL).
 4. A load step of 0.2 to 1.2 A on +5V and 0.1 to 0.6 A on +3V3: under 5 %
    deviation and no more than two rings.
+   Above two rings on +3V3: C1008 to 22 pF.
 5. Ripple at U801 pin 1, CAN+5V and +9V with a 20 MHz limit.
+6. RUN of U1301 and +3V3 with the adapter pulled while the rails are off: RUN low
+   between 3.02 and 3.14 V.
+7. With the second detector fitted: the gate of Q603 low when 12V_MAIN falls below
+   8.9 to 9.55 V, and no trip at `POWER_ON`.

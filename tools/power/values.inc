@@ -43,6 +43,10 @@
 .param c1014=1e-06
 .param c1015=1e-06
 .param c1101=1e-05
+.param c1102=1e-07
+.param c1103=1e-07
+.param c1104=2.2e-05
+.param c1105=2.2e-05
 .param c1201=1e-07
 .param c1202=1e-07
 .param c1203=1e-07
@@ -76,6 +80,10 @@
 .param r1005=22000
 .param r1006=1000
 .param r1101=39000
+.param r1102=5600
+.param r1103=100000
+.param r1104=10000
+.param r1105=100000
 .param r1201=27
 .param r1202=27
 .param r1203=27
