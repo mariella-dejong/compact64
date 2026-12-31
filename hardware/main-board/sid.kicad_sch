@@ -5343,10 +5343,10 @@
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
-		(in_bom yes)
+		(in_bom no)
 		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
+		(in_pos_files no)
+		(dnp yes)
 		(uuid "7d361080-8100-4e0f-81fe-3a6dd5906fc7")
 		(property "Reference" "R1701"
 			(at 153.8986 85.0138 0)
@@ -5450,7 +5450,7 @@
 				)
 			)
 		)
-		(property "Value" "1800pF"
+		(property "Value" "2200pF"
 			(at 155.575 123.19 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5492,7 +5492,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C385028"
+		(property "LCSC Part #" "C2987940"
 			(at 155.575 115.57 0)
 			(hide yes)
 			(show_name no)
@@ -6087,7 +6087,7 @@
 				)
 			)
 		)
-		(property "Value" "1800pF"
+		(property "Value" "2200pF"
 			(at 147.955 123.19 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6129,7 +6129,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C385028"
+		(property "LCSC Part #" "C2987940"
 			(at 147.955 115.57 0)
 			(hide yes)
 			(show_name no)
