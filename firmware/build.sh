@@ -138,6 +138,7 @@ case ${1:-} in
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
         launcher=1
+        swd=1
         u301=1
         ;;
     supervisor-drive)
@@ -145,6 +146,7 @@ case ${1:-} in
         sketch=$here/supervisor
         fqbn=$board,freq=${FREQ:-150}
         launcher=1
+        swd=1
         flags="-DSV_DRIVE=1"
         u301=1
         ;;
@@ -322,6 +324,17 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Tape" \
     --library "$here/libraries/Compact64SdUsb" \
     --output-dir "$out" "$sketch"
+
+# The supervisor writes only images that say which controller they are for
+# (#343, libraries/Compact64Link/src/c64fwtag.h).
+case $1 in
+    u1401|cia1|cia2)
+        if ! grep -aq "compact64-firmware:$1:[0-9]*\.[0-9]*;" "$out/$(basename "$sketch").ino.bin"; then
+            echo "error: no \"compact64-firmware:$1:\" in the image" >&2
+            exit 1
+        fi
+        ;;
+esac
 
 if [ -n "${2:-}" ]; then
     # arduino-cli does not follow links such as /dev/serial/by-id/...

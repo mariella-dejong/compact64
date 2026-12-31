@@ -916,6 +916,61 @@ static void test_service_start(void) {
           "from a fault");
 }
 
+// The one-time start for writing a controller's firmware (#343).
+static void test_program_start(void) {
+    static const struct {
+        uint8_t run;
+        sv_out_t out;
+    } units[3] = {{SV_RUN_U1401, SV_OUT_RUN_U1401}, {SV_RUN_CIA1, SV_OUT_RUN_CIA1}, {SV_RUN_CIA2, SV_OUT_RUN_CIA2}};
+    for (unsigned i = 0; i < 3; i++) {
+        board_reset();
+        start();
+        CHECK(run_until(SV_RUNNING, 3000), "runs");
+        const unsigned roms = b.rom_calls;
+        b.ready_run = b.version_run = 0;
+        sv_request_program(&sv, units[i].run);
+        run(1);
+        safe_off("program start");
+        for (unsigned k = 0; k < SV_OUT_COUNT; k++) {
+            b.first_high[k] = NEVER;
+        }
+        CHECK(sv.program == units[i].run && run_until(SV_HELD, 3000), "ends in held: %s", sv_state_name(sv.state));
+        run(500);
+        CHECK(sv.state == SV_HELD && b.out[SV_OUT_RESET_HOLD] && b.out[SV_OUT_POWER_ON] && b.out[units[i].out],
+              "it runs, ~RESET low");
+        for (unsigned k = 0; k < 3; k++) {
+            CHECK(k == i || b.first_high[units[k].out] == NEVER, "controller %u stays in reset", k);
+        }
+        CHECK(b.first_high[SV_OUT_PLA_ENABLE] == NEVER && !b.clocks_on, "nothing else runs");
+        CHECK(b.ready_run == 0 && b.version_run == 0 && b.rom_calls == roms, "and nothing is asked");
+        sv_request_restart(&sv);
+        run(1);
+        CHECK(!sv.program && !sv.service && run_until(SV_RUNNING, 3000) && b.ready_run == SV_RUN_ALL,
+              "then a normal start");
+    }
+    // The last request counts.
+    sv_request_program(&sv, SV_RUN_CIA1);
+    sv_request_service(&sv);
+    run(1);
+    CHECK(!sv.program && sv.service && run_until(SV_HELD, 3000) && b.ready_run == SV_RUN_U1401, "a service start");
+    sv_request_program(&sv, SV_RUN_CIA1);
+    sv_request_restart(&sv);
+    run(1);
+    CHECK(!sv.program && !sv.service, "a restart replaces it");
+    sv_request_program(&sv, SV_RUN_CIA1);
+    CHECK(run_until(SV_HELD, 3000) && sv.program, "again");
+    sv_request_off(&sv);
+    run(1);
+    CHECK(sv.state == SV_OFF && !sv.program, "off ends it");
+    // A rail that fails ends it, with that controller off.
+    sv_request_program(&sv, SV_RUN_CIA1);
+    CHECK(run_until(SV_POWER_UP, 3000), "on its way");
+    b.rail_up_ms = NEVER;
+    b.t_power_change = b.now;
+    CHECK(run_until(SV_FAULT, 3000) && !sv.program && !sv.service && !b.out[SV_OUT_RUN_CIA1], "a fault ends it");
+    b.rail_up_ms = 5;
+}
+
 static void test_bringup_hold(void) {
     board_reset();
     start();
@@ -1546,6 +1601,7 @@ int main(int argc, char **argv) {
         {"bring-up: RUN lines", test_bringup_run_mask},
         {"bring-up: stub ROM images", test_bringup_stubs},
         {"service start", test_service_start},
+        {"program start", test_program_start},
         {"bring-up: held on request", test_bringup_hold},
         {"bring-up: repeat mode", test_bringup_repeat},
         {"reset button held", test_reset_button_held},

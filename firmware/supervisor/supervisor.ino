@@ -63,6 +63,7 @@
 
 #include "drive.h"
 #include "drive_card.h"
+#include "firmware_write.h"
 #include "hw.h"
 #include "launch.h"
 #include "launch_hw.h"
@@ -70,6 +71,7 @@
 #include "sd_hw.h"
 #include "startup.h"
 #include "sv_hw.h"
+#include "swd_hw.h"
 #include "tape_hw.h"
 #include "usb_card.h"
 #include "video_card.h"
@@ -78,6 +80,7 @@
 // (firmware/launcher/build.py) in the build's output folder.
 #if __has_include("launcher.h")
 #include "launcher.h"
+#include "swd_flash.h"
 #else
 #error "launcher.h is missing: build with firmware/build.sh supervisor, which makes it (firmware/launcher/README.md)"
 #endif
@@ -131,7 +134,8 @@ void sv_hw_standard(int *standard, uint32_t *phi0_hz) {
     sv_hw_log(line);
 }
 
-static rw_t romw;  // `roms write` (#52), see romw_setup()
+static rw_t romw;        // `roms write` (#52), see romw_setup()
+static fw_t fwrite_job;  // `firmware write` (#343)
 
 // The SD card as a USB drive (#96).
 static usb_card_t usb_card;
@@ -161,8 +165,8 @@ static void handle_usb(const char *arg) {
                   c64msc_usb_attached() ? 1 : 0, sv_start_waiting(&sv) ? 1 : 0, usb_card_pc_holds(&usb_card) ? 1 : 0,
                   (unsigned long)m->blocks_read, (unsigned long)m->blocks_written, (unsigned long)m->errors,
                   (unsigned long)m->lost_writes);
-    } else if (!strcmp(arg, "on") && rw_busy(&romw)) {
-        hw_printf("error busy: roms write\n");  // the rails must stay on until the EEPROM is written
+    } else if (!strcmp(arg, "on") && (rw_busy(&romw) || fw_busy(&fwrite_job))) {
+        hw_printf("error busy: %s write\n", rw_busy(&romw) ? "roms" : "firmware");  // it needs the rails
     } else if (!strcmp(arg, "on")) {
         sv_request_off(&sv);
         hw_printf("ok\n");
@@ -268,7 +272,7 @@ static void handle_roms(const char *arg) {
         hw_printf("roms state=%s result=\"%s\"\n", rw_state_name(&romw), romw.result);
     } else if (strcmp(arg, "write") && strncmp(arg, "write ", 6)) {
         hw_printf("error usage: roms [write [folder]]\n");
-    } else if (rw_busy(&romw) || (lnch.state != LAUNCH_IDLE && lnch.state != LAUNCH_SERVE)) {
+    } else if (rw_busy(&romw) || fw_busy(&fwrite_job) || (lnch.state != LAUNCH_IDLE && lnch.state != LAUNCH_SERVE)) {
         hw_printf("error busy\n");
     } else if (sv.cfg.repeat_on_ms) {
         hw_printf("error the repeat mode is on (bringup off)\n");
@@ -276,6 +280,60 @@ static void handle_roms(const char *arg) {
         hw_printf("ok\n");
     } else {
         hw_printf("error %s\n", romw.result);
+    }
+}
+
+// `firmware write` (#343, firmware_write.h).
+static void fwj_start(void *, fw_unit_t unit) {
+    static const uint8_t run[FW_UNITS] = {SV_RUN_U1401, SV_RUN_CIA1, SV_RUN_CIA2};
+    sv_request_program(&sv, run[unit]);
+}
+
+static fw_service_t fwj_state(void *) {
+    if (sv.restart_request) {
+        return FW_SERVICE_WAIT;
+    }
+    if (!sv.program) {  // a fault, or another restart
+        return FW_SERVICE_GONE;
+    }
+    return sv.state == SV_HELD ? FW_SERVICE_READY : FW_SERVICE_WAIT;
+}
+
+static void firmware_setup() {
+    fw_config_t cfg = {};
+    swd_hw_pins(cfg.pins);
+    cfg.program = swd_flash_program;
+    cfg.program_words = SWD_FLASH_WORDS;
+    cfg.mount = sd_hw_mount;
+    cfg.card_failed = sd_hw_card_failed;
+    cfg.keepalive = lnch_keepalive;
+    cfg.start_service = fwj_start;
+    cfg.service = fwj_state;
+    cfg.restart = romw_restart;
+    cfg.log = lnch_log;
+    cfg.lock_ms = 200;  // well below the watchdog's time
+    fw_init(&fwrite_job, &cfg);
+}
+
+// `firmware`: how the last write went. `firmware write <unit> [file]`: a
+// controller's firmware from the SD card. It switches the C64 off and on again.
+static void handle_firmware(const char *arg) {
+    fw_unit_t unit;
+    const char *name = arg + 6;
+    const size_t len = !strncmp(arg, "write ", 6) ? strcspn(name, " ") : 0;
+    if (!*arg) {
+        hw_printf("firmware state=%s written=%lu size=%lu result=\"%s\"\n", fw_state_name(&fwrite_job),
+                  (unsigned long)fwrite_job.written, (unsigned long)fwrite_job.size, fwrite_job.result);
+    } else if (!len || !fw_parse_unit(name, len, &unit)) {
+        hw_printf("error usage: firmware [write u1401|cia1|cia2 [file]]\n");
+    } else if (fw_busy(&fwrite_job) || rw_busy(&romw) || (lnch.state != LAUNCH_IDLE && lnch.state != LAUNCH_SERVE)) {
+        hw_printf("error busy\n");
+    } else if (sv.cfg.repeat_on_ms) {
+        hw_printf("error the repeat mode is on (bringup off)\n");
+    } else if (fw_begin(&fwrite_job, unit, name[len] ? name + len + 1 : "", millis())) {
+        hw_printf("ok\n");
+    } else {
+        hw_printf("error %s\n", fwrite_job.result);
     }
 }
 
@@ -602,8 +660,11 @@ static void handle_command(const char *line) {
         print_tape();
     } else if (!strcmp(line, "roms") || !strncmp(line, "roms ", 5)) {
         handle_roms(line[4] ? line + 5 : "");
-    } else if (rw_busy(&romw) && (!strcmp(line, "launch") || !strncmp(line, "run ", 4) || !strncmp(line, "load ", 5))) {
-        hw_printf("error busy: roms write\n");  // they use the same staging buffer in U1401
+    } else if (!strcmp(line, "firmware") || !strncmp(line, "firmware ", 9)) {
+        handle_firmware(line[8] ? line + 9 : "");
+    } else if ((rw_busy(&romw) || fw_busy(&fwrite_job)) &&
+               (!strcmp(line, "launch") || !strncmp(line, "run ", 4) || !strncmp(line, "load ", 5))) {
+        hw_printf("error busy: roms or firmware write\n");  // the staging buffer in U1401, or no U1401
     } else if (!strcmp(line, "launch")) {
         if (launch_start_launcher(&lnch, millis())) {
             hw_printf("ok\n");
@@ -660,7 +721,7 @@ static void handle_command(const char *line) {
         }
 #endif
     } else {
-        hw_printf("error commands: status log reset cold restart pal ntsc launch run load tape roms usb controllers bringup" SV_DRIVE_HELP "\n");
+        hw_printf("error commands: status log reset cold restart pal ntsc launch run load tape roms usb controllers firmware bringup" SV_DRIVE_HELP "\n");
     }
 }
 
@@ -689,6 +750,7 @@ void setup() {
     configure(settings.standard);
     launch_setup();
     romw_setup();
+    firmware_setup();
     hw_watch_start(&sv);
     hw_watchdog_start();
 }
@@ -706,6 +768,7 @@ void loop() {
     usb_step();
     sd_hw_poll(now);
     rw_step(&romw, now);
+    fw_step(&fwrite_job, now);
     // #100: the deck reads the card and fills its ring; PLAY comes up when
     // the C64 is switched off or faults (a soft reset keeps it down).
     tape_hw_poll();

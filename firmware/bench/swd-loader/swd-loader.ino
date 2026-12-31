@@ -322,7 +322,7 @@ void setup() {
     }
     gpio_pull_up(PIN_SWDIO);  // a missing target reads ones
     set_half(half_ns);
-    static const c64swd_pins_t pins = {nullptr, pin_write, pin_read, pin_drive, pin_millis};
+    static const c64swd_pins_t pins = {nullptr, pin_write, pin_read, pin_drive, pin_millis, nullptr};
     c64swd_init(&swd, &pins);
     Serial.begin(115200);
 }

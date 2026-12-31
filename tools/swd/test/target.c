@@ -406,5 +406,5 @@ static uint32_t pin_millis(void *ctx) {
 }
 
 void target_pins(target_t *t, c64swd_pins_t *pins) {
-    *pins = (c64swd_pins_t){t, pin_write, pin_read, pin_drive, pin_millis};
+    *pins = (c64swd_pins_t){t, pin_write, pin_read, pin_drive, pin_millis, NULL};
 }

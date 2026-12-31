@@ -22,6 +22,7 @@ typedef enum {
     C64SWD_FLASH_LINK,     // SWD: see `link`
     C64SWD_FLASH_PROGRAM,  // the program did not start, or stopped
     C64SWD_FLASH_CHIP,     // the program reported an error: see `result`
+    C64SWD_FLASH_PENDING,  // c64swd_flash_step(): not done yet
 } c64swd_flash_error_t;
 
 typedef struct {
@@ -30,6 +31,7 @@ typedef struct {
     uint32_t result;  // swf_result_t
     uint32_t addr;    // the sector at the time of an error
     uint32_t seq;
+    uint32_t next;    // the sector that c64swd_flash_step() writes
 } c64swd_flash_t;
 
 // The image: `n` bytes at `offset` into `buf`. False on an error.
@@ -47,6 +49,10 @@ c64swd_flash_error_t c64swd_flash_begin(c64swd_flash_t *f, c64swd_t *swd, const 
 // ROM starts nothing, is erased first and written last: a write that is cut
 // off leaves a chip that stays in its boot ROM, not half a firmware.
 c64swd_flash_error_t c64swd_flash_write(c64swd_flash_t *f, const c64swd_image_t *image);
+// The same in parts, for a main loop: start, then step until it is not
+// PENDING. Each writes at most one sector.
+c64swd_flash_error_t c64swd_flash_start(c64swd_flash_t *f, const c64swd_image_t *image);
+c64swd_flash_error_t c64swd_flash_step(c64swd_flash_t *f, const c64swd_image_t *image);
 // Lets go of the pins. RUN low and high then starts the new firmware.
 void c64swd_flash_end(c64swd_flash_t *f);
 

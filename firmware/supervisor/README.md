@@ -25,6 +25,8 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `rom_write.c`, `rom_write.h` | `roms write`: the ROM images from the SD card into U1401's EEPROM (#52), in plain C |
 | `tape.c`, `tape.h` | The virtual Datasette of #100 over Compact64Tape and the SD card, in plain C |
 | `tape_hw.cpp`, `tape_hw.h` | The deck on the cassette lines, PIO2 and a DMA channel |
+| `firmware_write.c`, `firmware_write.h` | `firmware write`: a controller's firmware from the SD card over SWD (#343), in plain C |
+| `swd_hw.cpp`, `swd_hw.h` | the SWD lines of the three controllers as GPIOs |
 | `iec.c`, `iec.h` | Virtual drive: the device side of the serial bus, in plain C |
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
@@ -216,9 +218,9 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   free a bus whose SCL a controller holds low. The version check tries three
   times.
 
-The supervisor does not update the controllers' firmware. It has their SWD
-lines, so it could later; for now they are flashed with a debug probe
-(#255).
+The supervisor does not update the controllers' firmware by itself. The
+command `firmware write` does it from the SD card, see
+[Controller firmware from the SD card](#controller-firmware-from-the-sd-card-343).
 
 ## Heartbeat (#132)
 
@@ -416,9 +418,9 @@ To go back, eject the drive on the PC, then press the reset button or send
   is lost.
 - **A card without a file system** is offered too, so that the PC can format
   it. A card that is changed while the PC has it is offered again.
-- **During a `roms write`** the answer to `usb on` is `error busy: roms
-  write`. While the PC has the card, everything that reads it (`run`,
-  `roms write`) fails and leaves the card with the PC.
+- **During a `roms write` or `firmware write`** the answer to `usb on` is
+  `error busy`. While the PC has the card, everything that reads it (`run`,
+  `roms write`, `firmware write`) fails and leaves the card with the PC.
 - **`usb`** shows who has the card (`card=pc` or `firmware`), whether a start
   waits (`start_waits`), whether the drive has to be ejected (`eject_on_pc`),
   and the blocks read and written.
@@ -498,6 +500,37 @@ step 3, the EEPROM counts as empty, never as half written: write again.
 
 `make -C tools/supervisor/test` runs it against U1401's side of the
 registers, with every single transfer failing once. Not run on a board yet.
+
+## Controller firmware from the SD card (#343)
+
+`firmware write <unit> [file]` writes the firmware of U1401 (`u1401`), U1501
+(`cia1`) or U1601 (`cia2`) over the SWD lines that the supervisor has to them.
+Without a file it takes `/firmware/<unit>.bin`: the `.ino.bin` of
+`firmware/build.sh`, renamed. **It has never run on a board.**
+
+1. The whole file is read and checked: an RP2350 image with the text
+   `compact64-firmware:<unit>:<version>;` in it
+   (`libraries/Compact64Link/src/c64fwtag.h`), for this controller, and with a
+   version that this supervisor accepts at the start-up. If it is wrong, the
+   command says so and the C64 goes on running.
+2. **The C64 is switched off** and starts for service: the rails and U301,
+   `~RESET` low, and only this controller's `RUN` high.
+3. The supervisor stops the chip in its boot ROM (a rescue reset), puts a small
+   program into its RAM (`firmware/swd-flash`), and sends it one 4 KB sector at
+   a time. The program writes the sector and compares it. The old firmware is
+   never needed, so an empty or broken controller can be written too.
+4. The C64 starts normally, and the version check (#53) sees the new firmware.
+
+`firmware` and `log` say how it went. If the power goes or the card is pulled
+during step 3, that controller has no firmware that starts: the start-up stops
+with code 41, 42 or 43. Give the command again.
+
+**Not with a debug probe connected** to the same controller (J1401, J1504 or
+J1603): both would drive the lines. The supervisor's SWD pins are only
+outputs during the command.
+
+`make -C tools/supervisor/test` runs it against a model of the chip, and cuts
+it off at every sector.
 
 ## Launcher and direct RAM load (#97)
 
@@ -719,6 +752,8 @@ the tape is stopped or has ended.
 | `cold` | cold reset while running: the soft reset, and U1401 clears the RAM |
 | `roms` | how the last `roms write` went |
 | `roms write [folder]` | writes the ROM images from the SD card (`/roms` without a folder) into U1401's EEPROM; **switches the C64 off and on again**. See [ROM images from the SD card](#rom-images-from-the-sd-card-52) |
+| `firmware` | how the last `firmware write` went |
+| `firmware write u1401\|cia1\|cia2 [file]` | writes that controller's firmware from the SD card (`/firmware/<unit>.bin` without a file); **switches the C64 off and on again**. See [Controller firmware from the SD card](#controller-firmware-from-the-sd-card-343) |
 | `launch` | start the launcher (as the reset button released after 2 to 5 s) |
 | `run <path>`, `load <path>` | a `.prg` on the card straight into RAM, run or only loaded; `run <image> <file>` for a file in a `.d64` or `.t64`, by name in any case. The image ends at the first `.d64` or `.t64` before a space; without a file name the answer is an error. A `.tap` goes to the Datasette, with `LOAD` (and `RUN`) typed |
 | `tape <path>` | put the `.tap` into the Datasette and press PLAY (the C64 must be running) |

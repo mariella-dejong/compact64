@@ -15,7 +15,8 @@
 
 const char *c64swd_flash_error_name(c64swd_flash_error_t e) {
     static const char *const names[] = {"ok",        "wrong size", "image not readable", "SWD error", "program stopped",
-                                        "flash error"};
+                                        "flash error",
+                                        "under way"};
     return (unsigned)e < sizeof(names) / sizeof(names[0]) ? names[e] : "?";
 }
 
@@ -151,24 +152,33 @@ static c64swd_flash_error_t sector(c64swd_flash_t *f, const c64swd_image_t *imag
     return e;
 }
 
-c64swd_flash_error_t c64swd_flash_write(c64swd_flash_t *f, const c64swd_image_t *image) {
+c64swd_flash_error_t c64swd_flash_start(c64swd_flash_t *f, const c64swd_image_t *image) {
     if (image->size == 0 || image->size > SWF_FLASH_SIZE) {
         return C64SWD_FLASH_SIZE;
     }
-    c64swd_flash_error_t e = command(f, SWF_ERASE, 0, 0);
-    uint32_t done = 0;
-    for (uint32_t addr = SWF_SECTOR; addr < image->size && !e; addr += SWF_SECTOR) {
-        e = sector(f, image, addr);
-        done += SWF_SECTOR;
-        if (!e && image->progress) {
-            image->progress(image->ctx, done < image->size ? done : image->size);
-        }
+    f->next = SWF_SECTOR;
+    return command(f, SWF_ERASE, 0, 0);
+}
+
+c64swd_flash_error_t c64swd_flash_step(c64swd_flash_t *f, const c64swd_image_t *image) {
+    const bool last = f->next >= image->size;
+    const c64swd_flash_error_t e = sector(f, image, last ? 0 : f->next);
+    if (e) {
+        return e;
     }
+    if (image->progress) {
+        image->progress(image->ctx, last ? image->size : f->next);
+    }
+    f->next += SWF_SECTOR;
+    return last ? C64SWD_FLASH_OK : C64SWD_FLASH_PENDING;
+}
+
+c64swd_flash_error_t c64swd_flash_write(c64swd_flash_t *f, const c64swd_image_t *image) {
+    c64swd_flash_error_t e = c64swd_flash_start(f, image);
     if (!e) {
-        e = sector(f, image, 0);
-    }
-    if (!e && image->progress) {
-        image->progress(image->ctx, image->size);
+        do {
+            e = c64swd_flash_step(f, image);
+        } while (e == C64SWD_FLASH_PENDING);
     }
     return e;
 }

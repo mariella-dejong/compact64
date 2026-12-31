@@ -21,6 +21,8 @@
 #   #52) against U1401's real side of it;
 # - tape_test: the virtual Datasette (tape.c, #100) on the PIO model of
 #   tools/tape/test, and the settings in flash while a tape plays.
+# - firmware_write_test: writing a controller's firmware (firmware_write.c,
+#   #343) into the model of an RP2350 of tools/swd/test.
 #   make                    build and run the tests
 #   make V=1                also print the event log and the directory listing
 #   make U301_BIN=u301.bin  load a real u301.bin in the U301 test
@@ -42,7 +44,7 @@ SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $
 
 all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/settings_test \
 		build/controllers_test build/launch_test build/rom_write_test build/video_card_test \
-		build/usb_card_test build/tape_test
+		build/usb_card_test build/tape_test build/firmware_write_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
@@ -54,6 +56,7 @@ all: build/startup_test build/u301_test build/drive_test build/drive_sd_test bui
 	./build/usb_card_test
 	./build/rom_write_test
 	./build/tape_test $(if $(V),-v)
+	./build/firmware_write_test
 
 build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h $(HEARTBEAT) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
@@ -107,6 +110,18 @@ build/rom_write_test: rom_write_test.c $(SV)/rom_write.c $(SV)/rom_write.h $(SV)
 		$(U1401)/store.c $(U1401)/store.h $(LOAD)/c64load.c $(LOAD)/c64load.h $(LINK)/c64link.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I$(LINK) -I$(LOAD) -I$(U1401) -DC64SD_MKFS=1 $(CFLAGS) -pthread -o $@ rom_write_test.c \
 		$(SV)/rom_write.c $(SV)/u1401_load.c $(U1401)/store.c $(LOAD)/c64load.c $(SDSRC)
+
+# A controller's firmware over SWD (#343): firmware_write.c with the program
+# for the target's RAM, on the model of the target.
+SWD := ../../../firmware/libraries/Compact64Swd/src
+SWDFLASH := ../../../firmware/swd-flash
+SWDTEST := ../../swd/test
+build/firmware_write_test: firmware_write_test.c $(SV)/firmware_write.c $(SV)/firmware_write.h $(wildcard $(SWD)/*) \
+		$(SWDFLASH)/flash.c $(SWDFLASH)/flash.h $(SWDTEST)/target.c $(SWDTEST)/target.h $(SWDTEST)/host/flash_hw.h \
+		$(LINK)/c64fwtag.h $(LINK)/c64versions.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I$(LINK) -I$(SWD) -I$(SWDFLASH) -I$(SWDTEST) -I$(SWDTEST)/host -DC64SD_MKFS=1 $(CFLAGS) \
+		-pthread -o $@ firmware_write_test.c $(SV)/firmware_write.c $(SWD)/c64swd.c $(SWD)/c64swd_flash.c \
+		$(SWDFLASH)/flash.c $(SWDTEST)/target.c $(SDSRC)
 
 # The SD card as a USB drive (#96): usb_card.c with a model of the card.
 build/usb_card_test: usb_card_test.c $(SV)/usb_card.c $(SV)/usb_card.h $(SV)/launch_card.c $(SV)/launch_card.h \
