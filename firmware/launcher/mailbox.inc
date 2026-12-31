@@ -15,6 +15,7 @@ REQ_CMD         = MB_REQ+1  ; CMD_*
 REQ_ARG         = MB_REQ+2  ; 16 bits, low byte first
 REQ_MAGIC       = MB_REQ+4  ; "LNCH" (4 bytes), while the launcher runs
 REQ_VERSION     = MB_REQ+8  ; MB_VERSION
+REQ_SID         = MB_REQ+9  ; SID_*: the SID test (#50), before the first request
 REQ_SIZE        = 16
 
 MB_RSP          = $CC00     ; written by the supervisor
@@ -46,6 +47,13 @@ CMD_BACK        = 3         ; up to the parent folder (or out of the image)
 CMD_RUN         = 4         ; load and run entry ARG (the supervisor resets the C64)
 CMD_LOAD        = 5         ; load entry ARG only
 CMD_QUIT        = 6         ; the launcher has ended; no answer
+
+; The result of the SID test. The supervisor clears the request area before
+; it starts the launcher, so a launcher without the test leaves SID_NOT_RUN.
+SID_NOT_RUN     = 0
+SID_PRESENT     = 1
+SID_MISSING     = 2         ; OSC3 does not follow voice 3: nothing answers, or not a SID
+SID_FAULTY      = 3         ; OSC3 does, but ENV3 does not follow the gate
 
 STATUS_OK       = 0
 STATUS_ERROR    = 1         ; RSP_TEXT says what; the page fields are unchanged

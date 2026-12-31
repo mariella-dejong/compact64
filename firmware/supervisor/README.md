@@ -670,6 +670,18 @@ same index can be another program on the new card. So `OPEN`, `RUN` and
 page. If the new card does not have the folder or image, the launcher goes
 to the root.
 
+**SID test (#50).** The supervisor cannot read the SID, so the launcher
+tests it at its start and leaves the result in its mailbox
+([how](../launcher/README.md#the-sid-test-50)). The supervisor reads it with
+the first request, logs `launch sid=present`, `missing` or `faulty`, and
+shows it as `sid=` in the `launch` line of `status`. It is only reported: no
+error code, no LED, and the launcher goes on. `sid=not_run` means that there
+is no result: the launcher has not run since the supervisor started, the
+start in progress has not asked for anything yet, or its launcher has no
+such test. The result is that of the last start of the launcher; a SID
+that was changed since then shows only after the next one. The normal start
+of the C64 has no SID test.
+
 The service ends at `QUIT`, when the launcher's magic is gone, or at a
 reset, also one from outside; an answer that is under way then stops.
 `RUN` or `LOAD` on a `.tap` goes to the virtual Datasette (see below);
@@ -822,7 +834,8 @@ the tape is stopped or has ended.
 
 `status` also prints a `launch` line: the service's state, the folder and
 image the launcher shows, the selection, runs, failures, requests, whether
-the card is mounted, and the last error, and the `tape status` line.
+the card is mounted, the result of the launcher's SID test (`sid=`), and the
+last error, and the `tape status` line.
 
 The firmware also prints each event as an `event ...` line while a terminal
 is connected.

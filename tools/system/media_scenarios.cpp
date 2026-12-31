@@ -169,6 +169,15 @@ void launcher(const char *name, Config c) {
     for (uint32_t i = 0; i < s.launcher_len; i++) {
         differ += t.m.ram((uint16_t)(0xC000 + i)) != s.launcher[i];
     }
+    // Its SID test (#50): the supervisor has the result, and the SID is quiet.
+    const char *const sid = c.f.no_sid ? "missing" : "present";
+    unsigned set = 0;
+    for (unsigned r = 0; r <= 0x18; r++) {
+        set += t.m.sid[r] != 0;
+    }
+    printf("  SID: %s\n", s.sid);
+    check(!strcmp(s.sid, sid) && s.failures == 0, "the SID is '%s', not '%s'; %u failures", s.sid, sid, s.failures);
+    check(set == 0, "%u registers of the SID are not 0", set);
     check(differ < 64, "%u bytes of the launcher differ (its variables may)", differ);
     t.m.run_ms(50);
     if (verbose) {
@@ -444,6 +453,11 @@ void media_scenarios(std::vector<Scenario> &s) {
     s.push_back({"media_launcher", "the launcher: button, folders, a program", [] { launcher("media_launcher", Config()); }});
     s.push_back({"media_launcher_firmware", "the same with the CIA controllers' firmware",
                  [=] { launcher("media_launcher_firmware", firmware); }});
+    s.push_back({"media_launcher_no_sid", "the same without a SID: reported, and everything works", [] {
+                     Config c;
+                     c.f.no_sid = c.f.open_noise = true;
+                     launcher("media_launcher_no_sid", c);
+                 }});
     s.push_back({"media_tape", "a .tap through the Datasette port", [] { tape("media_tape", Config(), true); }});
     s.push_back({"media_tape_firmware", "the same with the CIA controllers' firmware",
                  [=] { tape("media_tape_firmware", firmware, true); }});
