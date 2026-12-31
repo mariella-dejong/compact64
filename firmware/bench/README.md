@@ -1281,6 +1281,72 @@ What to check on the test board:
   sequence in `libraries/Compact64Ice40/src/ice40_load.h`, and `SPI_SCK`
   does not pause during the image.
 
+## SWD loader
+
+[`swd-loader/`](swd-loader) writes the flash of a second RP2350 board over
+SWD, with the `Compact64Swd` library and the program in `../swd-flash` that
+the supervisor will use for U1401, U1501 and U1601 (#343).
+
+The loader is a WeAct RP2350B board, and so is the target. The sketch uses the
+supervisor's GPIOs for U1401:
+
+| Loader GPIO | Target | Notes |
+| ----------- | ------ | ----- |
+| 17 | `RUN` | Only pulled low, never driven high: the target needs its own pull-up |
+| 18 | `SWCLK` | |
+| 19 | `SWDIO` | With the loader's pull-up |
+| GND | GND | Next to the SWD wires |
+
+Keep the wires short. Do not connect the two boards' 3V3 or VBUS: each has
+its own USB cable. No debug probe may be connected to the target.
+
+**The target's flash is overwritten** by `write`, and `ram` stops whatever it
+runs. Nothing touches the target until a command does.
+
+```sh
+BOARD=weact firmware/build.sh swd-loader <loader port>
+BOARD=weact firmware/build.sh keymap
+firmware/bench/swd-loader/swd_load.py <loader port> firmware/build/weact/keymap/keymap.ino.bin
+```
+
+`swd_load.py` needs pyserial. It sends the image in pieces as the sketch asks
+for them, and restarts the target. Commands over USB serial (one per line):
+
+| Command | Does |
+| ------- | ---- |
+| `info` | Pins and their levels, half a clock, size of the program for the target |
+| `half <ns>` | Half an `SWCLK` period, 20 to 10000, default 1000. The code around it adds to that |
+| `connect [n]` | n times: restarts the target, connects, stops it with a rescue reset, halts both cores, and reads its IDs. A line for the first and for each failure, then a summary |
+| `ram [kb]` | Random words into the target's RAM and back, default 64 KB, at most 256 |
+| `write <size>` | Writes an image; `swd_load.py` does this |
+| `read <addr> <n>` | n words of the target's memory, at most 1024, after `connect` or `ram` |
+| `hold` | `RUN` low |
+| `run` | Lets go of SWD and restarts the target |
+
+What to check:
+
+- `connect`: `cpuid` is `411fd210` (Cortex-M33 r1p0), and `chip_id` ends in
+  `0004927` (RP2350). Then `connect 1000` without a failure.
+- `ram 256`: `ok`, no wrong words. The same with a shorter `half` until it
+  fails, for the margin.
+- `write` of a small and of a large image: `write ok`, and the target starts
+  it and shows up on USB.
+- Stop `swd_load.py` in mid-write (or pull the loader's USB plug), then `run`:
+  the target stays in its boot ROM and shows up as a USB drive. The next
+  `write` works.
+- With the wire to `SWDIO` or `RUN` off, `connect` and `write` report an
+  error and do not hang.
+
+After `write error: program stopped`, the lines `core0` show where the
+target's core is and its fault registers.
+
+First run on 2026-12-30, with two WeAct boards and short wires: 256 KB of RAM
+without a wrong word at every `half` from 1000 down to 20 (420 kHz to about
+3 MHz with the code around it), 1000 connects without a failure, and images of
+74 and 85 KB written in 6 to 7 s at the default, or about 5 s with a `half` of
+100 or 20. Both started. After a write that was
+cut off, the target stayed in its boot ROM and could be written again. The
+wires were not taken off, and no controller of the main board was a target.
 ## iCE40 test board
 
 U301, the iCE40HX1K that replaces the PLA, is tested on its own small board:
