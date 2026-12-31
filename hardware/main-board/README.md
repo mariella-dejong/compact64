@@ -2673,7 +2673,7 @@ the original board) with the original pinout. The part is a Minlenda
 MLD-DS-6-03-08 (C53056242); the CAX DIN-603-H (C54573054) has the same
 layout and also fits. The footprint
 `compact64:DIN-6_Minlenda_MLD-DS-6-03-08_Horizontal` (#147) follows their
-datasheet; the original footprint assigned four of the pins differently.
+datasheet, with Commodore's pin numbers instead of the datasheet's (#350).
 The socket's two front legs are on pin 2, ground.
 
 | Pin | Signal | TVS | Then |
@@ -3523,6 +3523,7 @@ Add an entry here for every change to the design files, newest first.
 
 | Date       | Description                                                   |
 | ---------- | ------------------------------------------------------------- |
+| 2026-12-31 | Renumbered pads 2 to 5 of J1601's footprint `compact64:DIN-6_Minlenda_MLD-DS-6-03-08_Horizontal` to Commodore's order round the ring (#350). With the datasheet's numbers, GND, ATN, CLK and DATA were on the wrong contacts. The upstream footprint `SERIAL_CON_DIN6` had them right. The schematic does not change; the PCB is not updated |
 | 2026-12-22 | Added the design of U301 in `cpld/` (#93): Verilog for the 906114-01 PLA equations, U15, U27, the `~AEC` inverter, `AEC_~{OE}`, `PLA_ENABLE`, U305's output enable and the heartbeat LED, a `~CASRAM` delay of 15 logic cells, exhaustive tests, the iCE40 pin constraints, the build script, the timing report, and the `cpld` job in the firmware pipeline that builds, tests and publishes the configuration file `u301.bin`. No change to the schematic or the PCB |
 | 2026-12-22 | Replaced the CPLD U301 on the `PLA Replacement` sheet with an FPGA (#219), because AMD discontinued the XC9500XL family: XC9572XL-10VQG64C (C90569) became a Lattice ICE40HX1K-VQ100 (C1519043, symbol `compact64:ICE40HX1K-VQ100`, footprint `Package_QFP:TQFP-100_14x14mm_P0.5mm`). Added U302 (TLV75512PDRV, C2866903) for `+1.2V` with C305 and C306 (1 uF, C52923), the level shifters U303 to U306 (Nexperia 74LVC244APW,118, C6079, TSSOP-20), C307 to C316 (100 nF, C1525), R306 (10k, `CDONE` pull-up), R307 (4.7k, `CRESET_B` pull-down) and R308 (10k, pull-up on U305's `~OE`). Removed J301 (JTAG header), R301 and R302. On the `Supervisor and SD card slot` sheet: the JTAG lines became the SPI configuration lines `PLA_SDO`, `PLA_SS`, `PLA_SCK` and `PLA_SDI` on GPIO44 to GPIO47 (SPI1), `PLA_RESET` on GPIO20, `PLA_CDONE` on GPIO31 and `PLA_ENABLE` (formerly `EN_PLA`) on GPIO14 with R1348 (4.7k, C25900) to GND; the `RUN` lines of U1501 and U1401 and U1401's SWD lines moved from GPIO44 to GPIO47 to GPIO16 to GPIO19 |
 | 2026-12-21 | Changed the pull-ups R1615 to R1628 on the `CIA2, Serial Port and User Port` sheet (PB0 to PB7, `CNT2`, `SP2`, `~PC2`, `PA2`, `~NMI`, `~FLAG2`) and R1531, R1532 and R1534 on the `CIA1, Keyboard and Joysticks` sheet (`SP1`, `CNT1`, `CASS_RD`) from 4.7k (C25900) to 3.3k (C25890), the value of RP3 on the original board, so that the port lines come closer to a 6526 driving high and a device pulling one low sinks no more than with a 6526 (#215). The PCB is not updated |
