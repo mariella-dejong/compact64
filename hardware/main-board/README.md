@@ -3067,7 +3067,7 @@ to SMD.
 | FB10, C50 | VCC filter | FB1702, C1702 |
 | C52, C62 | `+12V` decoupling | C1707, C1710 (`+9V`) |
 | C49, C34 | `+5V` decoupling | C1708, C1711 |
-| R6 | Load on AUDIO | R1701 |
+| R6 | Load on AUDIO | R1701 (not fitted with the 8580) |
 | FB13, R7, C37 | Feed to the audio buffer | FB1703, R1702, C1709 |
 | Q8, R38, C205 | Audio buffer (2SC1815) | Q1701 (MMBT3904), R1703, C1712 |
 | C12, C13 | Audio coupling capacitors | C1713, C1714 |
@@ -3090,9 +3090,12 @@ U305 and the `~SELECT` sheet pin.
 - **Filter capacitors:** C1704 and C1705, 22 nF C0G (the 8580 value). C0G
   keeps the filter's cutoff frequency independent of the signal voltage and
   temperature; X7R would distort and drift.
-- **Audio output:** AUDIO (pin 27) has R1701 (1k) to ground as its load. FB1703
-  and R1702 (10k) feed the emitter follower Q1701 (MMBT3904, collector on
-  `+9V`), with C1709 (1 nF) forming a low-pass filter at about 16 kHz with
+- **Audio output:** R1701 (1k from AUDIO, pin 27, to ground) is the load that
+  the 6581 needs. It is not fitted (DNP): a note on Commodore's schematic
+  250469 rev. B says to remove it (R8 there) for the 8580. Its footprint stays,
+  so that it can be tried on the board; how audible the difference is was not
+  checked. FB1703 and R1702 (10k) feed the emitter follower Q1701 (MMBT3904,
+  collector on `+9V`), with C1709 (1 nF) forming a low-pass filter at about 16 kHz with
   R1702. R1703 (1k) is the emitter resistor and C1712 (220 pF) shunts RF to
   ground. C1714 (22 uF) blocks the DC level of the emitter, so `AUDIO_OUT`
   carries only the audio. With a 10k amplifier input, the low-frequency limit
@@ -3106,8 +3109,9 @@ U305 and the `~SELECT` sheet pin.
   J1502) to POTX and POTY (pins 24 and 23). `CIA1_PA6` and `CIA1_PA7` from the
   CIA 1 controller select the port, with R1704 and R1705 (10k) as pull-ups to
   +5V, because the 4066B needs at least 3.5 V on its control inputs. C1703 and
-  C1706 (1.8 nF C0G) are the timing capacitors the SID measures; C0G keeps the
-  paddle readings stable. C1715 decouples U1702.
+  C1706 (2.2 nF C0G) are the timing capacitors the SID measures; C0G keeps the
+  paddle readings stable. 2200 pF is the 8580's value on 250469 rev. B; with the
+  6581's 1800 pF the readings would be about 18 % too low. C1715 decouples U1702.
   - U1702 uses KiCad's `4xxx:4066` symbol (#115): one unit per switch
     (U1702A to U1702D) and a power unit (U1702E). Switches A and B (control
     pins 13 and 5) switch control port 2 on `CIA1_PA7`, C and D (pins 6 and
@@ -3121,13 +3125,13 @@ U305 and the `~SELECT` sheet pin.
 | --- | ---- | ---- | ------- |
 | C1701, C1707 | 100 nF 50 V X7R | C307331 | 0402 |
 | C1702, C1708, C1715 | 100 nF 16 V X7R | C1525 | 0402 |
-| C1703, C1706 | 1.8 nF 50 V C0G | C385028 | 0402 |
+| C1703, C1706 | 2.2 nF 50 V C0G, 2 % | C2987940 | 0402 |
 | C1704, C1705 | 22 nF 50 V C0G | C77069 | 0805 |
 | C1709 | 1 nF 50 V C0G | C76947 | 0402 |
 | C1710, C1713, C1714 | 22 uF 25 V X5R | C45783 | 0805 |
 | C1711 | 10 uF 25 V X5R | C96446 | 0603 |
 | C1712 | 220 pF 50 V X7R | C1530 | 0402 |
-| R1701, R1703 | 1k 1 % | C11702 | 0402 |
+| R1701 (DNP), R1703 | 1k 1 % | C11702 | 0402 |
 | R1702, R1704, R1705 | 10k 1 % | C25744 | 0402 |
 | FB1701 to FB1703 | 600 Ohm at 100 MHz, 200 mA | C1002 | 0603 |
 | Q1701 | MMBT3904 | C20526 | SOT-23 |
@@ -3141,8 +3145,8 @@ U305 and the `~SELECT` sheet pin.
   capacitors. With 22 uF only a few percent of the signal appears across
   them, even at 50 Hz, so the voltage dependence of X5R adds far less
   distortion than the SID itself has.
-- **R1701:** carries a few volts DC, about 20 to 25 mW, within the 62.5 mW
-  of an 0402 resistor.
+- **R1701:** if it is fitted, it carries a few volts DC, about 20 to 25 mW,
+  within the 62.5 mW of an 0402 resistor.
 
 ## Audio and video connectors
 
@@ -3523,6 +3527,7 @@ Add an entry here for every change to the design files, newest first.
 
 | Date       | Description                                                   |
 | ---------- | ------------------------------------------------------------- |
+| 2026-12-31 | Changed two values on the `SID and internal audio output` sheet from the 6581's to the 8580's, as on Commodore's schematic 250469 rev. B (#352): R1701 (1k from the SID's AUDIO pin to ground) is DNP and excluded from the BOM and the position files, its footprint stays; C1703 and C1706 (`POTX` and `POTY`) from 1.8 nF (C385028) to 2.2 nF C0G (Murata GRM1555C1H222GA01D, C2987940). The PCB does not have this sheet yet and is not changed |
 | 2026-12-31 | Renumbered pads 2 to 5 of J1601's footprint `compact64:DIN-6_Minlenda_MLD-DS-6-03-08_Horizontal` to Commodore's order round the ring (#350). With the datasheet's numbers, GND, ATN, CLK and DATA were on the wrong contacts. The upstream footprint `SERIAL_CON_DIN6` had them right. The schematic does not change; the PCB is not updated |
 | 2026-12-22 | Added the design of U301 in `cpld/` (#93): Verilog for the 906114-01 PLA equations, U15, U27, the `~AEC` inverter, `AEC_~{OE}`, `PLA_ENABLE`, U305's output enable and the heartbeat LED, a `~CASRAM` delay of 15 logic cells, exhaustive tests, the iCE40 pin constraints, the build script, the timing report, and the `cpld` job in the firmware pipeline that builds, tests and publishes the configuration file `u301.bin`. No change to the schematic or the PCB |
 | 2026-12-22 | Replaced the CPLD U301 on the `PLA Replacement` sheet with an FPGA (#219), because AMD discontinued the XC9500XL family: XC9572XL-10VQG64C (C90569) became a Lattice ICE40HX1K-VQ100 (C1519043, symbol `compact64:ICE40HX1K-VQ100`, footprint `Package_QFP:TQFP-100_14x14mm_P0.5mm`). Added U302 (TLV75512PDRV, C2866903) for `+1.2V` with C305 and C306 (1 uF, C52923), the level shifters U303 to U306 (Nexperia 74LVC244APW,118, C6079, TSSOP-20), C307 to C316 (100 nF, C1525), R306 (10k, `CDONE` pull-up), R307 (4.7k, `CRESET_B` pull-down) and R308 (10k, pull-up on U305's `~OE`). Removed J301 (JTAG header), R301 and R302. On the `Supervisor and SD card slot` sheet: the JTAG lines became the SPI configuration lines `PLA_SDO`, `PLA_SS`, `PLA_SCK` and `PLA_SDI` on GPIO44 to GPIO47 (SPI1), `PLA_RESET` on GPIO20, `PLA_CDONE` on GPIO31 and `PLA_ENABLE` (formerly `EN_PLA`) on GPIO14 with R1348 (4.7k, C25900) to GND; the `RUN` lines of U1501 and U1401 and U1401's SWD lines moved from GPIO44 to GPIO47 to GPIO16 to GPIO19 |
