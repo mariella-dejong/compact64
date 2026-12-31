@@ -50,10 +50,10 @@ ground bounce. Those need the layout.
   condition. These are the values of the original board.
 - **User port, `CNT`, `SP` (3.3k):** high within one cycle up to 433 pF,
   about 3 m of cable at 150 pF per metre.
-- **I2C (4.7k):** the 300 ns rise time of the 400 kHz mode is only met up to
+- **I2C (2.2k, R1306 and R1312):** the 300 ns rise time of the 400 kHz mode
+  is met up to 159 pF, at 1.5 mA. With the 4.7k of before #334 the limit was
   75 pF. Four RP2354B, the clock synthesizer, the header J1306 and the traces
-  across the board can come close to that or exceed it. 2.2k (R1306, R1312) moves the limit
-  to 159 pF at 1.5 mA. At 100 kHz 4.7k is fine up to 249 pF.
+  across the board can come close to that or exceed it.
 - **Serial bus:** with three devices U1602 sinks 20 to 22 mA, inside its 24
   mA. With four it needs 25 to 27 mA and still reaches 0.4 V typical and
   0.77 V at worst; five no longer reach 0.8 V in the worst case. The edges

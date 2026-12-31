@@ -949,7 +949,7 @@ address is NACKed.
 
 On the bench, the exerciser plays the supervisor. Its core 1 is free, so it
 runs I2C0 as the master on the same pins during the batches (`i2c`
-command), with the pull-ups inside both chips. The board has 4.7k pull-ups.
+command), with the pull-ups inside both chips. The board has 2.2k pull-ups.
 With the bench's pull-ups, a set 400 kHz runs at about 310 kHz (the master
 waits for the slow rise), and a set 1 MHz at about 615 kHz. Traffic modes:
 
@@ -1019,7 +1019,7 @@ last timeout:
    read `i2c`. `to_scl=0`: the target or a short holds the clock; then
    `link` on the DUT says which step it is at. `to_scl=1 to_sda=1`, with
    bit 5 of `to_status` (master active) 0: the arbitration was lost.
-2. Fit 4.7k from GPIO40 and from GPIO41 to 3V3, as on the board, and repeat.
+2. Fit 2.2k from GPIO40 and from GPIO41 to 3V3, as on the board, and repeat.
    With a lost arbitration as the cause, the timeouts should go away, and
    the mean write time should come down towards 2.4 ms.
 

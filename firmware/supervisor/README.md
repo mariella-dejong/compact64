@@ -316,8 +316,9 @@ is built to lose power at any moment.
   until `+3V3` is far below what the flash and the I/O need. A higher
   level would therefore not notice a sagging `+3V3` any earlier, and would
   only add the risk of resets from load steps. A sagging `+3V3` itself is
-  only caught by a voltage supervisor on RUN, which the board does not
-  have (see the PR for #111).
+  caught by the voltage supervisor U1305 on RUN (#332): it resets the
+  supervisor below 3.02 to 3.14 V, and lets it start 130 to 270 ms after
+  `+3V3` is back.
 - **Settings in flash (`settings.c`):** the supervisor stores only small
   settings: the video standard (`pal`, `ntsc`) and the drive's device
   number (`drive <n>`).

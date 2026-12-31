@@ -85,7 +85,7 @@ typedef struct {
 } c64clock_frequencies_t;
 
 // Sets GPIO40 and GPIO41 to I2C and starts `i2c` (i2c0 on the supervisor)
-// at `baud`; the synthesizer takes up to 400 kHz. The board has 4.7k
+// at `baud`; the synthesizer takes up to 400 kHz. The board has 2.2k
 // pull-ups; the pads' pull-ups are switched on as well, for a bench board
 // without them. The controllers share this bus. Clears the bus first (nine
 // clocks on SCL and a stop), in case a slave was reset in mid-transfer.
