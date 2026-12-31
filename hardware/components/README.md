@@ -270,10 +270,14 @@ drawing and fits too. The other right-angle 6-pin "DIN" sockets at LCSC
 
 - **Source:** the recommended PCB layout ("PCB板安装孔图"), seen from the
   component side with the front of the socket at the bottom. This matches
-  the front view: pin 3 top left, 1 top right, 5 and 4 below them, 2 at the
-  bottom and 6 in the centre, the standard DIN numbering.
-- **Contacts:** pins 3, 2 and 1 in a row 15 mm wide, 12 mm behind the front
-  face; 5 and 4 10 mm apart, 14.5 mm behind it; 6 in the centre, 17.1 mm
+  the front view.
+- **Numbering:** as Commodore numbers the serial port, in order round the
+  ring: from the front, pin 1 top right, 2 lower right, 3 at the bottom, 4
+  lower left, 5 top left and 6 in the centre. **The datasheet's numbers
+  differ:** its 4, 2, 5 and 3 are our 2, 3, 4 and 5 (#350). Compare the holes,
+  not the numbers.
+- **Contacts:** pins 5, 3 and 1 in a row 15 mm wide, 12 mm behind the front
+  face; 4 and 2 10 mm apart, 14.5 mm behind it; 6 in the centre, 17.1 mm
   behind it. The origin is pin 1.
 - **Front legs:** 10 mm apart, 2.5 mm behind the front face. They are the
   socket's ground contact, so they are numbered 2, the DIN ground pin, as in

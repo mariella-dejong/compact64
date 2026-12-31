@@ -3,7 +3,7 @@
 	(generator "pcbnew")
 	(generator_version "10.0")
 	(layer "F.Cu")
-	(descr "DIN-6 socket (DIN 45322, 240 degree, centre pin), full size, right angle, through hole, Minlenda MLD-DS-6-03-08 (also CAX DIN-603-H), front face on the board edge, recommended PCB layout from the datasheet (drawing MLD-2509031032 rev. A/0); the two front legs are numbered 2 (ground, the DIN shield pin), https://datasheet.lcsc.com/datasheet/pdf/83857c2ae8e46b673d2bd5467c14fb47.pdf?productCode=C53056242")
+	(descr "DIN-6 socket (DIN 45322, 240 degree, centre pin), full size, right angle, through hole, Minlenda MLD-DS-6-03-08 (also CAX DIN-603-H), front face on the board edge, recommended PCB layout from the datasheet (drawing MLD-2509031032 rev. A/0); contacts numbered 1 to 5 round the ring as on the C64, not 1-4-2-5-3 as in the drawing; the two front legs are numbered 2 (ground, the DIN shield pin), https://datasheet.lcsc.com/datasheet/pdf/83857c2ae8e46b673d2bd5467c14fb47.pdf?productCode=C53056242")
 	(tags "DIN 6 pin 240 degree socket THT horizontal Commodore serial IEC Minlenda MLD-DS-6-03-08 DIN-603-H")
 	(property "Reference" "REF**"
 		(at -7.5 -8.3 0)
@@ -39,7 +39,7 @@
 			)
 		)
 	)
-	(property "Description" "DIN-6 socket (DIN 45322, 240 degree, centre pin), full size, right angle, through hole, Minlenda MLD-DS-6-03-08 (also CAX DIN-603-H), front face on the board edge, recommended PCB layout from the datasheet (drawing MLD-2509031032 rev. A/0); the two front legs are numbered 2 (ground, the DIN shield pin), https://datasheet.lcsc.com/datasheet/pdf/83857c2ae8e46b673d2bd5467c14fb47.pdf?productCode=C53056242"
+	(property "Description" "DIN-6 socket (DIN 45322, 240 degree, centre pin), full size, right angle, through hole, Minlenda MLD-DS-6-03-08 (also CAX DIN-603-H), front face on the board edge, recommended PCB layout from the datasheet (drawing MLD-2509031032 rev. A/0); contacts numbered 1 to 5 round the ring as on the C64, not 1-4-2-5-3 as in the drawing; the two front legs are numbered 2 (ground, the DIN shield pin), https://datasheet.lcsc.com/datasheet/pdf/83857c2ae8e46b673d2bd5467c14fb47.pdf?productCode=C53056242"
 		(at 0 0 0)
 		(layer "F.Fab")
 		(hide yes)
@@ -214,7 +214,7 @@
 			)
 		)
 	)
-	(fp_text user "3"
+	(fp_text user "5"
 		(at -15 2 0)
 		(layer "F.Fab")
 		(uuid "d2f66bee-fc29-4b71-be20-0f1049958a26")
@@ -225,7 +225,7 @@
 			)
 		)
 	)
-	(fp_text user "5"
+	(fp_text user "4"
 		(at -12.5 -0.5 0)
 		(layer "F.Fab")
 		(uuid "33e6b71e-4b2c-4dce-b6ae-62750afb5e73")
@@ -258,7 +258,7 @@
 			)
 		)
 	)
-	(fp_text user "2"
+	(fp_text user "3"
 		(at -7.5 2 0)
 		(layer "F.Fab")
 		(uuid "abe05c71-216b-409b-a8d0-b00a277d4946")
@@ -280,7 +280,7 @@
 			)
 		)
 	)
-	(fp_text user "4"
+	(fp_text user "2"
 		(at -2.5 -0.5 0)
 		(layer "F.Fab")
 		(uuid "4fd3ae82-2ccc-4112-92b5-268865e0d432")
@@ -330,7 +330,7 @@
 		(remove_unused_layers no)
 		(uuid "3b6e43c9-6525-4179-a9a8-827d449259d1")
 	)
-	(pad "2" thru_hole circle
+	(pad "3" thru_hole circle
 		(at -7.5 0)
 		(size 2.5 2.5)
 		(drill 1.5)
@@ -346,7 +346,7 @@
 		(remove_unused_layers no)
 		(uuid "21f32143-eab2-4430-ae12-6bf8ef64b6fc")
 	)
-	(pad "3" thru_hole circle
+	(pad "5" thru_hole circle
 		(at -15 0)
 		(size 2.5 2.5)
 		(drill 1.5)
@@ -354,7 +354,7 @@
 		(remove_unused_layers no)
 		(uuid "44a514e2-3559-425e-b957-76c74acd1608")
 	)
-	(pad "4" thru_hole circle
+	(pad "2" thru_hole circle
 		(at -2.5 -2.5)
 		(size 2.5 2.5)
 		(drill 1.5)
@@ -362,7 +362,7 @@
 		(remove_unused_layers no)
 		(uuid "34f33a3a-d4a6-42d0-bfc8-c3221ca5c15f")
 	)
-	(pad "5" thru_hole circle
+	(pad "4" thru_hole circle
 		(at -12.5 -2.5)
 		(size 2.5 2.5)
 		(drill 1.5)

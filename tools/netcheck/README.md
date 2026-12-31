@@ -1,6 +1,6 @@
-# netcheck: 5 V on 3.3 V pins, back-feeding and pin maps
+# netcheck: 5 V on 3.3 V pins, back-feeding, pin maps and pinouts
 
-Two desk checks of the main board schematic (#226), run on the netlist
+Three desk checks of the main board schematic (#226, #113), run on the netlist
 that the KiCad 10 CLI exports from `hardware/main-board/compact64.kicad_sch`:
 
 - `netcheck.py`: every pin of a 3.3 V part on a net that can carry more than
@@ -8,8 +8,11 @@ that the KiCad 10 CLI exports from `hardware/main-board/compact64.kicad_sch`:
   whose supply is off.
 - `pinmap.py`: the GPIO maps of the firmware, the FPGA pin constraints and
   the pin tables of the main board README against the schematic, net by net.
+- `pinouts.py`: the 8500, 8565, 8580 and 4066 and the C64's ports against
+  Commodore's pinouts, and for the serial socket J1601 the net in each hole
+  of the footprint, because its maker numbers the contacts differently.
 
-Both exit with status 0 when everything is accounted for, and with 1
+All exit with status 0 when everything is accounted for, and with 1
 otherwise, so they can run in a pipeline once it has the KiCad CLI.
 
 ## Running
@@ -20,6 +23,7 @@ From the repository root:
 python3 tools/netcheck/netcheck.py        # levels and back-feeding
 python3 tools/netcheck/netcheck.py -v     # also list every protected pin
 python3 tools/netcheck/pinmap.py          # pin maps; -v lists the matches
+python3 tools/netcheck/pinouts.py         # chips and ports against the C64
 ```
 
 - **KiCad CLI:** the scripts export the netlist themselves with the KiCad 10
