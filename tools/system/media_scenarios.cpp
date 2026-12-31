@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "chips.h"
 #include "eeprom.h"
 #include "media.h"
 #include "media_images.h"
@@ -23,6 +24,13 @@ uint64_t media_hw_ns(void) { return board->ns; }
 int media_hw_i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t rn) { return board->i2c(addr, w, wn, r, rn); }
 bool media_hw_motor_on(void) { return !board->cfg.f.cass_motor_open && board->motor_on(); }
 void media_hw_log(const char *line) { sv_hw_log(line); }
+void chips_hw_wait_ns(uint64_t ns) { board->wait_ns(ns); }
+uint32_t chips_hw_ms(void) { return board->now_ms(); }
+void chips_hw_stopped(unsigned unit) { board->stop_firmware(unit); }
+const char *chips_hw_unsafe(void) {
+    const bool *const out = board->sv.out;
+    return !out[SV_OUT_RESET_HOLD] ? "SWD with ~RESET high" : out[SV_OUT_PLA_ENABLE] ? "SWD with PLA_ENABLE high" : nullptr;
+}
 }
 
 enum { RESULT = 0x0344, TAPEST = 0x02A7 };  // loaded.s, os.s
@@ -362,6 +370,108 @@ void roms_write_no_eeprom() {
     b.refused();
 }
 
+// `firmware write` (#343): a controller's firmware from the SD card, over SWD.
+// `chips.c` has their flash.
+struct FirmwareBoard {
+    struct Files {
+        Files() { chips_init(); }
+        std::vector<media_file_t> list() const {
+            return {{"/FIRMWARE/U1401.BIN", chips_image(0), CHIPS_IMAGE_SIZE},
+                    {"/FIRMWARE/CIA1.BIN", chips_image(1), CHIPS_IMAGE_SIZE},
+                    {"/FIRMWARE/CIA2.BIN", chips_image(2), CHIPS_IMAGE_SIZE}};
+        }
+    } files;
+    Media t;
+    unsigned unit;
+
+    FirmwareBoard(unsigned n, Config c) : t(c, files.list()), unit(n) {
+        media_firmware_init(c.f.swd_swap_cias);
+        t.m.on_run = [](unsigned u, bool level) { return chips_run(u, level); };
+    }
+    void refused() {
+        t.until(6000, [&] { return t.m.sv.state == SV_FAULT; });
+        check(t.m.sv.state == SV_FAULT && t.m.sv.error == (int)(SV_ERR_U1401_READY + unit), "without firmware: state %s, error %d",
+              sv_state_name(t.m.sv.state), t.m.sv.error);
+        check(!t.m.sv.out[SV_OUT_POWER_ON], "and the board is off");
+    }
+    void begin() { check(media_firmware_write(unit), "firmware write: %s", media_firmware_result()); }
+    void write(const char *want) {
+        const uint64_t from = t.m.ns;
+        begin();
+        check(t.until(30000, [] { return !strcmp(media_firmware_state(), "idle"); }), "the command ends");
+        const chips_stats_t s = chips_stats();
+        printf("  firmware write: '%s' after %u ms, %u sectors erased, %u rescue resets so far\n", media_firmware_result(),
+               (unsigned)((t.m.ns - from) / 1000000u), s.sectors, s.rescues);
+        check(!strcmp(media_firmware_result(), want), "%s", media_firmware_result());
+    }
+    void written() {
+        write("done, 85004 bytes written and compared");
+        check(chips_good(unit), "the image is in the flash");
+    }
+    void running() {
+        check(t.until(6000, [&] { return t.m.sv.state == SV_RUNNING && t.on_screen("READY."); }),
+              "READY. on the screen: state %s, error %d", sv_state_name(t.m.sv.state), t.m.sv.error);
+    }
+    void program() {
+        check(media_run("/GAMES/TEST.PRG", false), "run: %s", media_error());
+        check(t.until(6000, [&] { return t.started(); }), "a program starts (%s, '%s')", media_state(), media_error());
+        t.loaded(image_basic_prg, sizeof(image_basic_prg));
+    }
+    void end(const char *name) {
+        const chips_stats_t s = chips_stats();
+        check(s.violations == 0, "%u violations on SWD, first: %s", s.violations, s.first_violation);
+        check(!s.driven, "the supervisor still drives SWDIO");
+        for (unsigned u = 0; u < CHIPS; u++) {
+            check(u == unit || chips_good(u), "the flash of controller %u has changed", u);
+        }
+        t.end(name);
+    }
+};
+
+// A blank controller, and then one whose firmware works.
+void firmware_write(const char *name, unsigned unit, Config c) {
+    static FirmwareBoard b(unit, c);
+    chips_erase(unit);
+    b.refused();
+    b.written();
+    b.running();
+    b.written();
+    b.running();
+    b.program();
+    b.end(name);
+}
+
+// The board is switched off in the middle of the write.
+void firmware_write_cut() {
+    static FirmwareBoard b(0, Config());
+    b.running();
+    b.begin();
+    check(b.t.until(10000, [] { return media_firmware_written() >= 10u * 4096u; }), "10 sectors: '%s'", media_firmware_result());
+    sv_request_restart(&b.t.m.sv);
+    check(b.t.until(200, [] { return !strcmp(media_firmware_state(), "idle"); }), "the command ends");
+    printf("  firmware write: '%s'\n", media_firmware_result());
+    check(!strncmp(media_firmware_result(), "stopped", 7), "and says that it was stopped");
+    check(chips_blank(0), "nothing in the flash that would start");
+    b.t.m.run_ms(100);
+    b.refused();
+    b.written();
+    b.running();
+    b.program();
+    b.end("firmware_write_cut");
+}
+
+// The SWD lines of the CIA controllers crossed: the other one is in reset, so
+// nobody answers, and neither loses its firmware.
+void firmware_write_crossed(Config c) {
+    c.f.swd_swap_cias = true;
+    static FirmwareBoard b(1, c);
+    b.running();
+    b.write("failed: SWD error (no answer), nothing written");
+    check(chips_good(1), "CIA 1's flash is as it was");
+    b.running();
+    b.end("");
+}
+
 // No answer of U1401 on the I2C bus: the C64 must stay in reset.
 void no_sda() {
     Config c;
@@ -415,6 +525,12 @@ void media_scenarios(std::vector<Scenario> &s) {
                  [=] { roms_write("roms_write_firmware", firmware); }});
     s.push_back({"roms_write_cut", "switched off in the middle of the write, then written again", roms_write_cut});
     s.push_back({"fault_roms_no_eeprom", "`roms write` without an EEPROM on the board", roms_write_no_eeprom});
+    s.push_back({"firmware_write_u1401", "a blank U1401 gets its firmware from the SD card, by `firmware write`; then once more",
+                 [] { firmware_write("firmware_write_u1401", 0, Config()); }});
+    s.push_back({"firmware_write_cia1", "the same for CIA 1", [=] { firmware_write("firmware_write_cia1", 1, firmware); }});
+    s.push_back({"firmware_write_cia2", "the same for CIA 2", [=] { firmware_write("firmware_write_cia2", 2, firmware); }});
+    s.push_back({"firmware_write_cut", "switched off in the middle of the write, then written again", firmware_write_cut});
+    s.push_back({"fault_swd_swap", "SWCLK and SWDIO of the two CIA controllers crossed", [=] { firmware_write_crossed(firmware); }});
     s.push_back({"media_drive", "CD: to a .d64 on the SD card, and a LOAD from it", [] { drive_cd("media_drive", Config()); }});
     s.push_back({"media_drive_firmware", "the same with the CIA controllers' firmware",
                  [=] { drive_cd("media_drive_firmware", firmware); }});

@@ -55,6 +55,7 @@ struct Faults {
     bool cass_rd_open;      // CASS_RD does not reach CIA 1
     unsigned i2c_noise;     // one bit of every n-th byte on the I2C bus wrong; 0: none
     bool sda_open_u1401;    // SDA does not reach U1401: no ACK
+    bool swd_swap_cias;     // the SWD lines of the two CIA controllers crossed
     bool cas_early;         // ... and ~CAS rises so long before AEC and PHI2 fall
 };
 
@@ -110,6 +111,11 @@ struct Machine {
     // More of the supervisor's main loop, after sv_step().
     std::function<void()> supervisor_loop;
     std::function<void()> each_cycle;
+    // RUN of controller n (0: U1401, 1 and 2: the CIAs) changes. False: it has
+    // no firmware that starts. Without the hook, all have one.
+    std::function<bool(unsigned n, bool level)> on_run;
+    // Its firmware stops, with RUN still high: a rescue reset over SWD.
+    void stop_firmware(unsigned n);
 
     void write_end(unsigned clocks);
     unsigned write_end_wrong = 0;  // writes whose byte was no longer on D

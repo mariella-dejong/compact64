@@ -156,6 +156,9 @@ int Machine::i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t r
     } else if ((addr == 0x41 || addr == 0x42) && cfg.cias == CiaKind::FIRMWARE) {
         f = addr == 0x41 ? &fw_cia1 : &fw_cia2;
     }
+    if (f && !f->chip->on) {
+        f = nullptr;  // RUN low, or no firmware in it
+    }
     const uint64_t byte = 22500;  // 9 bits
     const auto noise = [&](uint8_t v) {
         if (cfg.f.i2c_noise && ++i2c_bytes % cfg.f.i2c_noise == 0) {
@@ -246,7 +249,8 @@ void Machine::sv_set(sv_out_t o, bool level) {
     }
     out[o] = level;
     const auto run = [&](const Firmware &f) {
-        if (!level) {
+        const bool starts = !on_run || on_run((unsigned)(o - SV_OUT_RUN_U1401), level);
+        if (!level || !starts) {
             f.chip->on = false;
         } else {
             start_firmware(f);
@@ -257,6 +261,7 @@ void Machine::sv_set(sv_out_t o, bool level) {
     case SV_OUT_POWER_ON:
         t_power = ns;
         u301_loaded = u301_loaded && level;  // it forgets its configuration
+        cpu_running = false;
         break;
     case SV_OUT_RUN_U1401:
         run(*cfg.u1401);
@@ -267,12 +272,17 @@ void Machine::sv_set(sv_out_t o, bool level) {
     case SV_OUT_RUN_CIA1:
     case SV_OUT_RUN_CIA2:
         if (cfg.cias == CiaKind::FIRMWARE) {
+            static_assert(SV_OUT_RUN_CIA1 == SV_OUT_RUN_U1401 + 1 && SV_OUT_RUN_CIA2 == SV_OUT_RUN_U1401 + 2);
             run(o == SV_OUT_RUN_CIA1 ? fw_cia1 : fw_cia2);
         }
         break;
     default:
         break;
     }
+}
+
+void Machine::stop_firmware(unsigned n) {
+    (n == 0 ? *cfg.u1401 : n == 1 ? fw_cia1 : fw_cia2).chip->on = false;
 }
 
 bool Machine::sv_get(sv_in_t in) const {

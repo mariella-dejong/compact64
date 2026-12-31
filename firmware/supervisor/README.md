@@ -530,7 +530,9 @@ J1603): both would drive the lines. The supervisor's SWD pins are only
 outputs during the command.
 
 `make -C tools/supervisor/test` runs it against a model of the chip, and cuts
-it off at every sector.
+it off at every sector. The [simulation of the whole
+computer](../../tools/system) runs it with the real start-up sequence, for each
+of the three controllers.
 
 ## Launcher and direct RAM load (#97)
 

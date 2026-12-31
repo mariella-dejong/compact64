@@ -11,8 +11,10 @@
 
 #include "c64sd_disk.h"
 #include "card_model.h"
+#include "chips.h"
 #include "drive_card.h"
 #include "fatfs/ff.h"
+#include "firmware_write.h"
 #include "kernal.h"
 #include "launch.h"
 #include "launch_card.h"
@@ -314,6 +316,54 @@ bool media_roms_write(void) { return rw_begin(&romw, "", (uint32_t)(media_hw_ns(
 const char *media_roms_state(void) { return rw_state_name(&romw); }
 const char *media_roms_result(void) { return romw.result; }
 
+// ---- `firmware write` (supervisor.ino) ------------------------------------------
+
+static fw_t fwrite_job;
+static bool fw_ready;
+
+static void fwj_start(void *ctx, fw_unit_t unit) {
+    (void)ctx;
+    static const uint8_t run[FW_UNITS] = {SV_RUN_U1401, SV_RUN_CIA1, SV_RUN_CIA2};
+    sv_request_program(sv, run[unit]);
+}
+static fw_service_t fwj_state(void *ctx) {
+    (void)ctx;
+    if (sv->restart_request) {
+        return FW_SERVICE_WAIT;
+    }
+    if (!sv->program) {
+        return FW_SERVICE_GONE;
+    }
+    return sv->state == SV_HELD ? FW_SERVICE_READY : FW_SERVICE_WAIT;
+}
+
+void media_firmware_init(bool crossed) {
+    // The model runs flash.c itself; these words only have to arrive.
+    static const uint32_t program[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    fw_config_t cfg = {0};
+    for (unsigned i = 0; i < FW_UNITS; i++) {
+        chips_pins(crossed && i ? FW_UNITS - i : i, &cfg.pins[i]);
+    }
+    cfg.program = program;
+    cfg.program_words = 8;
+    cfg.mount = mount;
+    cfg.card_failed = card_failed;
+    cfg.keepalive = romw_keepalive;
+    cfg.start_service = fwj_start;
+    cfg.service = fwj_state;
+    cfg.restart = romw_restart;
+    cfg.log = log_line;
+    cfg.lock_ms = 200;
+    fw_init(&fwrite_job, &cfg);
+    fw_ready = true;
+}
+bool media_firmware_write(unsigned unit) {
+    return fw_begin(&fwrite_job, (fw_unit_t)unit, "", (uint32_t)(media_hw_ns() / 1000000u));
+}
+const char *media_firmware_state(void) { return fw_state_name(&fwrite_job); }
+const char *media_firmware_result(void) { return fwrite_job.result; }
+uint32_t media_firmware_written(void) { return fwrite_job.written; }
+
 static drive_card_t drive_card;
 static bool drive_card_in(void *ctx) {
     (void)ctx;
@@ -401,6 +451,9 @@ void media_loop(uint32_t now) {
     launch_step(&lnch, now);
     launch_card_poll(&card, now);
     rw_step(&romw, now);
+    if (fw_ready) {
+        fw_step(&fwrite_job, now);
+    }
     sv_tape_poll(&tape);
     if (t.deck.state == C64TAPE_PLAYING && !sv_c64_on(sv)) {
         sv_tape_stop(&tape);

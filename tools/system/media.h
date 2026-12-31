@@ -57,6 +57,13 @@ const char *media_error(void);  // the last error's text, "" if none
 bool media_roms_write(void);
 const char *media_roms_state(void);
 const char *media_roms_result(void);
+// `firmware write <unit>` (#343): unit as in fw_unit_t. Needs media_firmware_init()
+// before the first start-up; `crossed` swaps the SWD lines of the two CIAs.
+void media_firmware_init(bool crossed);
+bool media_firmware_write(unsigned unit);
+const char *media_firmware_state(void);
+const char *media_firmware_result(void);
+uint32_t media_firmware_written(void);  // bytes
 typedef struct {
     uint32_t requests, runs, failures;
     unsigned card_violations;   // mistakes of the driver against the SD protocol

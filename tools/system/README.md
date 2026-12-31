@@ -58,6 +58,7 @@ schematic.
 | I2C link to the supervisor | **Real source** in the controllers (`Compact64Link`), in the scenarios with their firmware. The I2C blocks are models that pass whole bytes, without bits or arbitration. The supervisor asks them with its own `controllers.c`; `link_firmware` is a test of ours |
 | Programs from the SD card | **Real source**, in the scenarios `media_*`: the supervisor's `launch.c`, `launch_card.c`, `u1401_load.c`, `tape.c`, `drive_card.c` and `controllers.c`, the SD card driver and FatFs, `Compact64Link` and `Compact64Load` in the controllers, `c64tape.c`, and the launcher that runs on the C64. `media.c` does what `loop()` in `supervisor.ino` does. The SD card, the I2C blocks (byte by byte, no bits) and the state machine of the tape output are models. `c64tape_rp2350.c`, which feeds that state machine by DMA, is not in here |
 | ROM images in the EEPROM | **Real source**: `Compact64RomStore` and `store.c` in U1401, and in the scenarios `roms_*` the supervisor's `rom_write.c`. The EEPROM (`eeprom.cpp`) is a model that takes whole transfers, with its write cycles of 5 ms. In the other scenarios none is fitted, and U1401 serves the images it was built with |
+| Firmware from the SD card | **Real source**, in the scenarios `firmware_write_*`: the supervisor's `firmware_write.c` and `startup.c`, the SWD host `Compact64Swd`, and the flash program of `firmware/swd-flash`. The SWD port of the chips is the model of `tools/swd/test`, and `chips.c` has their flash. The images on the card are stand-ins with the right header and tag, and random bytes: the controllers' firmware is compiled for the host here, and a controller starts it only if its flash holds every byte of the image |
 | KERNAL and BASIC for these | A stand-in of our own (`programs/os.s`): READY., the keyboard, `RUN`, `SYS`, `LOAD` from tape, and three KERNAL entries. It shows that the parts work together, not that they work with the real KERNAL |
 | Bring-up ROM | **Real source**, built by its own `build.py` |
 | RP2350B | Model (`rp2350/`): GPIOs, the PIO instructions these programs use, DMA, SIO, FIFOs, and two cores. The firmware is compiled for the host, so no Arm code runs. `rp2350/sdk.h` stands in for the Pico SDK. When the supervisor switches a controller off and on, its firmware starts again with fresh variables. Something that is not modelled ends the simulation with an error |
@@ -109,6 +110,14 @@ state machine does so. All other scenarios run as if the loader were there.
   them and runs a program. A second `roms write` leaves the EEPROM alone. In
   `roms_write_cut` U1401 is switched off in the middle of the write: the board
   refuses to start again, and the next `roms write` succeeds.
+- `firmware_write_*`: a controller with a blank flash stops the start-up with
+  its code (41 to 43). `firmware write` writes it from the SD card, the C64
+  starts, and a second write replaces the firmware while it runs. In
+  `firmware_write_cut` the board is switched off in the middle of the write: it
+  refuses to start, and the next write succeeds. All of them check that SWD is
+  used only with `~RESET` and `PLA_ENABLE` low and the other two controllers in
+  reset, and that their flash does not change. In `fault_swd_swap` the SWD lines
+  of the two CIA controllers are crossed: the command fails and erases nothing.
 - `write_end`: the end of each write gets a fixed number of PIO clocks between
   the moment U1401 can see `~CHAROM` fall and the last sample of the byte. The
   timing budget leaves at most 7 (#314). With 12 clocks (`fault_write_end`)
