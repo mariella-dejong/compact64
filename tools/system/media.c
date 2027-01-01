@@ -315,7 +315,18 @@ static void romw_start(void) {
     cfg.lock_ms = 200;
     rw_init(&romw, &cfg);
 }
-bool media_roms_write(void) { return rw_begin(&romw, "", (uint32_t)(media_hw_ns() / 1000000u)); }
+// A console command runs in the supervisor's main loop, which goes on when the
+// command is done. Here a transfer of the command takes simulated time, in
+// which the machine calls media_loop(): a run would be stepped before it is set
+// up.
+static bool in_command;
+
+bool media_roms_write(void) {
+    in_command = true;
+    const bool ok = rw_begin(&romw, "", (uint32_t)(media_hw_ns() / 1000000u));
+    in_command = false;
+    return ok;
+}
 const char *media_roms_state(void) { return rw_state_name(&romw); }
 const char *media_roms_result(void) { return romw.result; }
 
@@ -489,6 +500,9 @@ uint32_t media_card_read(const char *path, uint8_t *buf, uint32_t size) {
 }
 
 void media_loop(uint32_t now) {
+    if (in_command) {
+        return;
+    }
     if (sv->presses != presses) {  // c64_step()
         presses = sv->presses;
         launch_user_reset(&lnch);
@@ -515,7 +529,10 @@ void media_loop(uint32_t now) {
 }
 
 bool media_run(const char *path, bool load_only) {
-    return launch_run_path(&lnch, path, NULL, load_only, (uint32_t)(media_hw_ns() / 1000000u));
+    in_command = true;
+    const bool ok = launch_run_path(&lnch, path, NULL, load_only, (uint32_t)(media_hw_ns() / 1000000u));
+    in_command = false;
+    return ok;
 }
 const char *media_state(void) { return launch_state_name(lnch.state); }
 const char *media_error(void) { return lnch.error_text; }

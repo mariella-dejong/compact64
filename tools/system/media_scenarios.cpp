@@ -506,7 +506,8 @@ void button_cancels() {
     };
     press("/GAMES/TEST.PRG", "reset");  // within the run's own reset
     press("/GAMES/TEST.PRG", "commit");
-    press("/TAPES/TEST.TAP", "tape");
+    // Not in "tape": the C64 may take the keys within the button's 20 ms.
+    press("/TAPES/TEST.TAP", "commit");
     check(media_run("/GAMES/TEST.PRG", false), "run: %s", media_error());
     check(t.until(6000, [&] { return t.started(); }), "the program starts (%s, '%s')", media_state(), media_error());
     t.loaded(image_basic_prg, sizeof(image_basic_prg));
