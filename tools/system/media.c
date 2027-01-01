@@ -367,7 +367,16 @@ uint32_t media_firmware_written(void) { return fwrite_job.written; }
 static drive_card_t drive_card;
 const char *media_drive_disk(void) { return drive_card.image; }
 static bool (*swap_key)(void);
-void media_swap_key(bool (*swap)(void)) { swap_key = swap; }
+static void (*insert_request)(void);
+void media_set_drive(bool (*swap)(void), void (*insert)(void)) {
+    swap_key = swap;
+    insert_request = insert;
+}
+static void insert_disk(void *ctx, const char *path) {  // lnch_insert_disk()
+    (void)ctx;
+    drive_card_insert(&drive_card, path);
+    insert_request();
+}
 static bool swap_disk(void *ctx) {
     (void)ctx;
     return swap_key();
@@ -450,6 +459,7 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
     cfg.tape_insert = tape_insert;
     cfg.tape_play = tape_play;
     cfg.swap_disk = swap_key ? swap_disk : NULL;
+    cfg.insert_disk = insert_request ? insert_disk : NULL;
     launch_init(&lnch, &cfg);
     romw_start();
     drive_card_start();

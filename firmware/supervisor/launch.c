@@ -172,7 +172,12 @@ static uint8_t next_session(launch_t *l) {
     return l->session;
 }
 
-static bool begin_run(launch_t *l, uint32_t now) {
+// `image`: the image that the file comes from, or NULL.
+static bool begin_run(launch_t *l, const char *image, uint32_t now) {
+    l->disk[0] = '\0';
+    if (image && c64media_kind(image) == C64MEDIA_D64) {
+        snprintf(l->disk, sizeof(l->disk), "%s", image);
+    }
     if (l->len < 3) {
         set_error(l, "EMPTY FILE");
         l->failures++;
@@ -213,7 +218,7 @@ bool launch_run_mem(launch_t *l, const uint8_t *prg, uint32_t len, bool load_onl
     l->mode = launch_mode_for(load, load + (len >= 2 ? len - 2 : 0), load_only);
     l->sys = 0;
     l->is_launcher = false;
-    return begin_run(l, now_ms);
+    return begin_run(l, NULL, now_ms);
 }
 
 // The keys for a .tap go into the keyboard buffer in a commit at READY
@@ -230,7 +235,7 @@ static bool begin_tape(launch_t *l, bool load_only, uint32_t now) {
     l->sys = 0;
     l->is_launcher = false;
     logf_(l, "launch tape keys=%s", load_only ? "load" : "load,run");
-    if (!begin_run(l, now)) {
+    if (!begin_run(l, NULL, now)) {
         return false;
     }
     l->tape_keys = (uint8_t)n;
@@ -279,7 +284,7 @@ bool launch_start_launcher(launch_t *l, uint32_t now_ms) {
     l->sys = (uint16_t)load;
     l->is_launcher = true;
     logf_(l, "launch launcher");
-    return begin_run(l, now_ms);
+    return begin_run(l, NULL, now_ms);
 }
 
 void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms) {
@@ -980,7 +985,9 @@ static void request(launch_t *l, const uint8_t *req, uint32_t now) {
         l->sys = 0;
         l->is_launcher = false;
         // No answer if it works: the C64 is reset and the program loaded.
-        if (!begin_run(l, now)) {
+        char full[LAUNCH_PATH_MAX];
+        const bool in_image = l->image[0] && join(full, sizeof(full), l->path, l->image);
+        if (!begin_run(l, in_image ? full : NULL, now)) {
             enter(l, LAUNCH_SERVE, now);
             answer_error(l, seq, l->error_text);
         }
@@ -1075,6 +1082,13 @@ void launch_step(launch_t *l, uint32_t now) {
         if (!l->cfg.c64_running(l->cfg.ctx)) {
             l->seen_reset = true;
         } else if (l->seen_reset) {
+            // Not earlier: the reset of the drive would come in the middle, and
+            // until the copy is done the drive would say that it has no disk.
+            // Not later: after COMMIT the program may start at any time.
+            if (l->disk[0] && l->cfg.insert_disk) {
+                logf_(l, "launch disk %s", l->disk);
+                l->cfg.insert_disk(l->cfg.ctx, l->disk);
+            }
             if (ul_commit(l->cfg.link, l->session, l->mode, l->sys, l->send.crc32) != UL_OK) {
                 fail(l, now, "LINK ERROR");
                 break;
@@ -1258,5 +1272,5 @@ bool launch_run_path(launch_t *l, const char *path, const char *inner, bool load
     l->mode = launch_mode_for(load, load + (len >= 2 ? len - 2 : 0), load_only);
     l->sys = 0;
     l->is_launcher = false;
-    return begin_run(l, now_ms);
+    return begin_run(l, inner ? path : NULL, now_ms);
 }

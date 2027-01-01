@@ -63,6 +63,7 @@ static drive_mounter_t mounter;
 
 // drive_swap(): core 0 counts up, core 1 follows once it has let go of the disk.
 static volatile uint32_t swap_seq, swap_taken;
+static volatile uint32_t insert_seq, insert_taken;  // drive_insert(), the same way
 #define SWAP_LIGHT_US 500000u  // ACT after a swap
 static uint32_t card_steps, swap_done_us;  // core 0
 static bool swap_light;
@@ -197,6 +198,12 @@ bool drive_swap(void) {
     return true;
 }
 
+void drive_insert(void) {
+    if (mounter) {
+        insert_seq = insert_seq + 1;
+    }
+}
+
 void drive_poll(void) {
     if (swap_light) {
         card_steps++;
@@ -225,6 +232,12 @@ void drive_poll(void) {
         snprintf(line, sizeof(line), "drive swap status=%d disk=%s", r, a.disk);
         swap_light = r == DOS_OK;
         swap_done_us = time_us_32();
+    } else if (mount_request.op == DOS_REQ_INSERT) {
+        const unsigned device = dos.device;
+        snprintf(line, sizeof(line), "drive insert status=%d device=%u disk=%s", r, device, a.disk);
+        if (device != DRIVE_LAUNCH_DEVICE) {
+            sv_hw_log("drive insert: the program is told device 8, the drive has another number or is off");
+        }
     } else {
         snprintf(line, sizeof(line), "drive %s %s status=%d", mount_request.op == DOS_REQ_LIST ? "list" : "cd",
                  mount_request.name, r);
@@ -339,6 +352,10 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
         dos_answer(&dos, &mount_request, *mount_stale, mount_status, &mount_answer);
         mount_posted = false;
         *mount_stale = false;
+    }
+    const uint32_t nseq = insert_seq;
+    if (nseq != insert_taken && iec_idle(&iec, time_us_32(), 0) && dos_insert(&dos)) {
+        insert_taken = nseq;  // also while an answer from before the reset is on its way
     }
     const uint32_t sseq = swap_seq;
     if (sseq != swap_taken && !mount_posted && iec_idle(&iec, time_us_32(), 0) &&

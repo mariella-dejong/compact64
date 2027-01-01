@@ -226,6 +226,8 @@ static const char *lnch_tape_play(void *) {
 static bool lnch_swap_disk(void *) {
     return drive_swap();
 }
+
+static void lnch_insert_disk(void *, const char *path);  // below, with drive_card
 #endif
 
 static void launch_setup() {
@@ -250,6 +252,7 @@ static void launch_setup() {
     }
 #if SV_DRIVE
     cfg.swap_disk = lnch_swap_disk;
+    cfg.insert_disk = lnch_insert_disk;
 #endif
     launch_init(&lnch, &cfg);
 }
@@ -432,6 +435,11 @@ static_assert(DRIVE_CARD_BUSY == DRIVE_MOUNT_BUSY, "drive_card.h and drive.h agr
 
 static int drive_card_step(const dos_request_t *r, bool first, dos_answer_t *a) {
     return drive_card_mount(&drive_card, r, first, a);
+}
+
+static void lnch_insert_disk(void *, const char *path) {
+    drive_card_insert(&drive_card, path);
+    drive_insert();
 }
 
 static uint32_t drive_card_now(void *) {
