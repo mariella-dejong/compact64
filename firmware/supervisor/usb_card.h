@@ -29,7 +29,7 @@ typedef struct {
     c64msc_t msc;
     launch_card_t *card;
     void (*log)(const char *line);
-    bool failed;            // this card does not start: not tried again until it is taken out
+    bool failed;            // this card does not start: not tried again in this `usb on`
     c64msc_owner_t logged;
 } usb_card_t;
 

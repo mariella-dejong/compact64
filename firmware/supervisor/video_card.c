@@ -67,7 +67,7 @@ video_card_result_t video_card_read(const video_card_t *c, c64set_video_t *video
 const char *video_card_text(video_card_result_t r) {
     static const char *const text[] = {
         [VIDEO_CARD_SET] = "from " C64SET_PATH,
-        [VIDEO_CARD_NONE] = "no SD card",
+        [VIDEO_CARD_NONE] = "no SD card, or it does not start",
         [VIDEO_CARD_BUSY] = "SD card busy",
         [VIDEO_CARD_NO_FILE] = "no " C64SET_PATH,
         [VIDEO_CARD_NO_LINE] = "no video line in " C64SET_PATH,
