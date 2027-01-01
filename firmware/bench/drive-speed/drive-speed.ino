@@ -166,24 +166,26 @@ static void FAST(host_step)() {
     }
 }
 
-static uint32_t working_since, last_now;
+static uint32_t working_since;
+#ifdef DS_PROFILE
+static uint32_t last_now;
 static struct {
     uint32_t clocks, cycles, n;
 } prof[0x400];  // the ROM is shorter than 1 KB
+#endif
 
 static uint8_t FAST(sync_bus)(void *, uint32_t cycle) {
     st.looks++;
     {
-        const uint32_t now = dwt(), n = now - working_since, pc = drive.pc & 0x3FFu;
+        const uint32_t now = dwt(), n = now - working_since;
         st.busy += n;
         working_since = now;
 #ifdef DS_PROFILE
+        const uint32_t pc = drive.pc & 0x3FFu;
         prof[pc].clocks += n;
         prof[pc].cycles += drive.now - last_now;
         prof[pc].n++;
         last_now = drive.now;
-#else
-        (void)pc;
 #endif
     }
     const int32_t late = (int32_t)(seen - cycle);
@@ -439,12 +441,14 @@ void loop() {
             unsigned bad = 0;
             measure("read", 1, rounds * 9, &bad);
             measure("write", 2, rounds, &bad);
+#ifdef DS_PROFILE
             for (unsigned i = 0; i < 0x400; i++) {
                 if (prof[i].n > 2000) {
                     Serial.printf("prof %03x n=%lu cycles=%lu clocks=%lu\n", i, (unsigned long)prof[i].n,
                                   (unsigned long)prof[i].cycles, (unsigned long)prof[i].clocks);
                 }
             }
+#endif
             Serial.printf("done bad=%u jam=%d\n", bad, drive.jam);
         } else {
             Serial.println("error commands: info, run [n]");
