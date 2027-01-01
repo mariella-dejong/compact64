@@ -343,16 +343,22 @@ void hw_settings_info(int *slot, uint32_t *seq) {
 
 // ---- Fault handler (#132) ----
 
+// The emulated 1541 has the two pins on a PIO (drive_1541.cpp).
+static void release_serial(void) {
+    const uint pins[] = {SV_PIN_SER_CLK_IN, SV_PIN_SER_DATA_IN};
+    for (const uint pin : pins) {
+        gpio_put(pin, false);
+        gpio_set_function(pin, GPIO_FUNC_SIO);
+    }
+}
+
 // A HardFault, and with it the SDK's panic() (its breakpoint escalates to
 // one without a debugger), ends here. The state machine no longer watches
 // the rails, so everything goes off in the order of shut_down(), ERR and
 // the heartbeat stay on, and the reset button restarts the supervisor.
 // Only register writes: no I2C, no USB, no flash writes.
 extern "C" void isr_hardfault(void) {
-    gpio_put(SV_PIN_SER_CLK_IN, false);  // release the serial bus
-    gpio_put(SV_PIN_SER_DATA_IN, false);
-    gpio_set_function(SV_PIN_SER_CLK_IN, GPIO_FUNC_SIO);  // the emulated 1541 has them on a PIO (drive_1541.cpp)
-    gpio_set_function(SV_PIN_SER_DATA_IN, GPIO_FUNC_SIO);
+    release_serial();
     if (get_core_num() == 1) {
         // The virtual drive's core: core 0 still watches the system, and
         // holds this core in reset before it writes the flash.
@@ -374,8 +380,7 @@ extern "C" void isr_hardfault(void) {
     // After the outputs, and with the watchdog still on: this waits for core 1
     // without a limit.
     multicore_reset_core1();
-    gpio_put(SV_PIN_SER_CLK_IN, false);  // core 1 may have pulled them again
-    gpio_put(SV_PIN_SER_DATA_IN, false);
+    release_serial();  // core 1 may have pulled them again, or given them to the PIO
     // The watchdog would restart the supervisor, and with it the system,
     // again and again if the fault comes back: stay off until the button.
     hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);

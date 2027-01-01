@@ -31,7 +31,7 @@ static_assert(SV_PIN_SER_CLK == SV_PIN_SER_ATN + 1 && SV_PIN_SER_DATA == SV_PIN_
 static const PIO pio = pio1;  // PIO0 has the edge counter, PIO2 the Datasette
 static int gate_sm = -1, sample_sm = -1, dma = -1;
 static uint8_t ring[RING] __attribute__((aligned(RING)));
-static const drive_1541_disk_t *source;
+static drive_1541_disk_t source;  // a copy, as the caller's may be in flash
 
 static d1541_t model;
 static disk1541_t deck;
@@ -49,7 +49,7 @@ static volatile uint32_t worst, late, worst_out, lost;
 // ---- Core 0 ----
 
 bool d41_init(const drive_1541_disk_t *disk) {
-    source = disk;
+    source = *disk;
     gate_sm = pio_claim_unused_sm(pio, false);
     sample_sm = pio_claim_unused_sm(pio, false);
     dma = dma_claim_unused_channel(false);
@@ -214,7 +214,7 @@ void __not_in_flash_func(d41_start)(uint8_t device) {
 }
 
 void __not_in_flash_func(d41_run)(void) {
-    gcr_image.write_sector = source->is_protected(source->ctx) ? nullptr : source->write_sector;
+    gcr_image.write_sector = source.is_protected(source.ctx) ? nullptr : source.write_sector;
     d1541_run(&model, model.now + D41_SLICE);
 }
 
@@ -230,12 +230,12 @@ void __not_in_flash_func(d41_resume)(uint32_t paused) {
 }
 
 void __not_in_flash_func(d41_insert)(bool in) {
-    const uint8_t *const bam = in ? source->sector(source->ctx, 18, 0) : nullptr;
+    const uint8_t *const bam = in ? source.sector(source.ctx, 18, 0) : nullptr;
     if (bam) {
-        gcr_image.ctx = source->ctx;
-        gcr_image.sector = source->sector;
+        gcr_image.ctx = source.ctx;
+        gcr_image.sector = source.sector;
         gcr_image.write_sector = nullptr;  // see d41_run()
-        gcr_image.error = source->error;
+        gcr_image.error = source.error;
         gcr_image.id[0] = bam[0xA2];
         gcr_image.id[1] = bam[0xA3];
     }
