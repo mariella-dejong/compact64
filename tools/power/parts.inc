@@ -4,8 +4,8 @@
 
 * AO3401A (AOS rev 3.1): gfs 17 S at 4 A, 47 mOhm typ at -4.5 V, Ciss 645 pF,
 * Crss 55 pF at -15 V, about 300 pF near 0 V. vtp: 0.5, 0.9 or 1.3 V.
-.model AO3401A VDMOS(pchan Vto={-vtp} Kp=36 Rs=15m Rd=20m Rg=7.8 Cgs=590p Cgdmax=400p Cgdmin=50p a=0.3 Is=1e-12 N=1.0 Rb=30m Cjo=200p)
-.model AO3401B VDMOS(pchan Vto={-vtp2} Kp=36 Rs=15m Rd=20m Rg=7.8 Cgs=590p Cgdmax=400p Cgdmin=50p a=0.3 Is=1e-12 N=1.0 Rb=30m Cjo=200p)
+.model AO3401A VDMOS(pchan Vto={-vtp} Kp=36 Rs=15m Rd={rda} Rg=7.8 Cgs=590p Cgdmax=400p Cgdmin=50p a=0.3 Is=1e-12 N=1.0 Rb=30m Cjo=200p)
+.model AO3401B VDMOS(pchan Vto={-vtp2} Kp=36 Rs=15m Rd={rdb} Rg=7.8 Cgs=590p Cgdmax=400p Cgdmin=50p a=0.3 Is=1e-12 N=1.0 Rb=30m Cjo=200p)
 * AO3400A: gfs 33 S at 5.7 A, 19 mOhm at 4.5 V, Vth 1.05 V
 .model AO3400A VDMOS(nchan Vto=1.05 Kp=60 Rs=5m Rd=8m Rg=3 Cgs=580p Cgdmax=300p Cgdmin=50p a=0.3 Is=1e-12 Rb=30m Cjo=200p)
 * SS34 (MDD): 0.34 V at 0.1 A, 0.43 V at 1 A, 0.55 V at 3 A

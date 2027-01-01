@@ -18,7 +18,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "out")
 NGSPICE = os.environ.get("NGSPICE", "ngspice")
-COLS = "jack prot main insw v5 v33 can v9 pg pon viol vcan sg i604 i605 i606 i607".split()
+COLS = "jack prot main insw v5 v33 can v9 pg pon viol vcan sg i604 i605 i606 i607 qd i601 i602 gate pswg".split()
 
 T0 = 60e-3  # the event; the board has been up since about 35 ms
 ON = "1"
@@ -27,7 +27,9 @@ CMD = "PWL(0 0 20m 0 20.001m 1)"  # POWER_ON 20 ms after the adapter
 
 NOM = dict(vin=12, vtp=0.9, vtp2=0.9, k12=0.55, k9=0.6, k5=0.8, k3=0.9, i5=0.8, i33=0.3, ican=0.12,
            ldo=3.3, cad=1e-3, vsup=2.2, watch=1, tfail=1e9, fix=0,
-           sup=0, tpd=50e-6, rpd=80e3, vtn=1.05, kc603=1, iss=180e-6, sup12=0, rdiv=3377, cdiv=10e-9, kc801=1)
+           sup=0, tpd=50e-6, rpd=80e3, vtn=1.05, kc603=1, iss=180e-6, sup12=0, rdiv=3377, cdiv=10e-9, kc801=1,
+           # adapter and cable, F601, D602, C602's resistance, C604, drain resistances, ceramics (inrush.py varies them)
+           rad=30e-3, lcab=1e-6, rcab=40e-3, rf601=40e-3, d602=0, esr602=1, kc604=1, rda=20e-3, rdb=20e-3, cv=0, pair="AO3401A")
 # Loads: the corners that pull +3V3 and +5V apart, and the capacitors with them.
 LOADS = [dict(i5=i5, i33=i33) for i5, i33 in ((0.05, 0.05), (0.05, 0.8), (0.4, 0.3), (1.5, 0.05), (1.5, 0.8))]
 CAPS = [dict(), dict(k5=1.1, k3=0.6), dict(k5=0.5, k3=1.1)]
@@ -112,7 +114,8 @@ for _o in OPTIONS:
     CASES[f"{_o}-plug-power-up"] = ({}, corners(_o, 40), 60e-3)
 
 
-def deck(name, event, corner, stop, extra="", back=""):
+def deck(name, event, corner, stop, extra="", back="", start=None, tmax="20u"):
+    """With start, only the time from there on is saved, at the simulator's own steps."""
     p = {**NOM, **corner}
     event = {**event, **p.pop("ev", {})}
     with open(os.path.join(HERE, "rails.cir"), encoding="utf-8") as f:
@@ -120,12 +123,14 @@ def deck(name, event, corner, stop, extra="", back=""):
     ev = {"SM": ON, "SJ": ON, "SS": "0", "SP": ON, "CMD": CMD, **event}
     if "power-up" in name:
         ev["SJ"] = "PWL(0 0 1m 0 1.001m 1)"  # hot plug into a running adapter
+    s = s.replace("@PWRSW@", p.pop("pwrsw", "")).replace("{pair}", p.pop("pair"))
+    s = s.replace("@TSTART@", str(start or 0)).replace("@LINEARIZE@", "linearize" if start is None else "")
     s = s.replace("@PARAMS@", "\n".join(f".param {k}={v}" for k, v in p.items()))
     s = s.replace("@CMD@", ev.pop("CMD")).replace("@EXTRA@", extra).replace("@BACK@", back)
     for k, v in ev.items():
         s = s.replace(f"@{k}@", v)
     out = os.path.join(OUT, name + ".txt")
-    s = s.replace("@TSTOP@", str(stop)).replace("@TMAX@", "20u").replace("@OUT@", out)
+    s = s.replace("@TSTOP@", str(stop)).replace("@TMAX@", tmax).replace("@OUT@", out)
     path = os.path.join(OUT, name + ".cir")
     for inc in ("values.inc", "parts.inc"):
         s = s.replace(f".include {inc}", f".include {os.path.join(HERE, inc)}")

@@ -18,20 +18,27 @@ Vsp csp 0 @SP@
 Rsrc src src1 60m
 Ssm src1 ad csm 0 SWX
 Cad ad ada {cad}
-Rad ada 0 30m
-Lcab ad j1 1u
-Rcab j1 j2 40m
+Rad ada 0 {rad}
+Lcab ad j1 {lcab}
+Rcab j1 j2 {rcab}
 Ssj j2 jack csj 0 SWX
 Sss jack 0 css 0 SWS
 Rjk jack 0 1meg
 * F601 (2.5 A polyfuse), then the reverse polarity pair
-Rf601 jack qd 40m
-MQ601 qd gate prot AO3401A
-MQ602 qd gate prot AO3401A
+Rf601 jack qd {rf601}
+MQ601 qd1 gate prot AO3401A
+MQ602 qd2 gate prot {pair}
+Vi601 qd qd1 0
+Vi602 qd qd2 0
 R601 0 gate {r601}
 .model DZ10 D(Is=1e-12 N=1 BV=10 IBV=5m)
 D601 gate prot DZ10
 C605 prot 0 {c605}
+* D602 SMAJ13A: 14.4 to 15.9 V at 1 mA, 21.5 V at 18.6 A
+.model TVS13 D(Is=1e-12 N=1 BV=15.1 IBV=1m Rs=0.34)
+.if (d602 > 0)
+D602 0 prot TVS13
+.endif
 * power switch, closed (the event may drive pswg)
 MQ606 qm1 pswg prot AO3401A
 MQ607 qm2 pswg prot AO3401B
@@ -39,12 +46,21 @@ Vi606 qm1 main 0
 Vi607 qm2 main 0
 R606 pswg prot {r606}
 R607 pswg psw2 {r607}
-C604 prot pswg {c604}
+C604 prot pswg {c604*kc604}
+@PWRSW@
 Ssp psw2 0 csp 0 SWX
 * 12V_MAIN: C602 is the 47 uF electrolytic, ESR about 1 Ohm; the rest is ceramic
 C602 main ma {c602}
-Rc602 ma 0 1
+Rc602 ma 0 {esr602}
+* Ceramics on the 12 V nets: k12 of their value, or with cv > 0 following the
+* voltage: all of it at 0 V, 21 % at 12 V, 54 % of it as charge up to 12 V
+.if (cv > 0)
+Cmain main 0 Q='{(ctot_main-c602)*cv}*(0.05*V(main)+0.95*5.4*atan(V(main)/5.4))'
+Cinsw insw 0 Q='{(ctot_insw+0.3u)*cv}*(0.05*V(insw)+0.95*5.4*atan(V(insw)/5.4))'
+.else
 Cmain main 0 {(ctot_main-c602)*k12}
+Cinsw insw 0 {(ctot_insw+0.3u)*k12}
+.endif
 * input switch; AO3401B is an AO3401A with the threshold vtp2
 MQ604 qi1 sg main AO3401A
 MQ605 qi2 sg main AO3401B
@@ -99,7 +115,6 @@ Bl12 l12 0 I=V(dt12)>1 ? 1m*V(l12) : 0
 Bq12 q3g 0 I=V(l12)<0.5 ? V(q3g)/50 : 0
 .endif
 Vcmd cmd 0 @CMD@
-Cinsw insw 0 {(ctot_insw+0.3u)*k12}
 * bucks
 XU1001 main v33 pg BUCK vset=3.318 l={l1001} dcr=40.4m tfail={tfail} iss={iss}
 XU701 insw v5 pg BUCK vset=5 l={l701} dcr=54m
@@ -140,14 +155,14 @@ Blim lim 0 V=V(v33)<1.8 ? 3.63 : (V(v33)<2.5 ? 3.63+0.57*(V(v33)-1.8)/0.7 : min(
 Bviol viol 0 V=V(v5)-V(lim)
 Bvcan vcan 0 V=V(can)-V(lim)
 .options reltol=2e-3 abstol=1e-7 vntol=1e-4 method=gear itl4=100
-.tran 5u @TSTOP@ 0 @TMAX@ uic
+.tran 5u @TSTOP@ @TSTART@ @TMAX@ uic
 .control
 set filetype=ascii
 run
-linearize
+@LINEARIZE@
 set wr_vecnames
 set wr_singlescale
 option numdgt=5
-wrdata @OUT@ v(jack) v(prot) v(main) v(insw) v(v5) v(v33) v(can) v(v9) v(pg) v(pon) v(viol) v(vcan) v(sg) i(vi604) i(vi605) i(vi606) i(vi607)
+wrdata @OUT@ v(jack) v(prot) v(main) v(insw) v(v5) v(v33) v(can) v(v9) v(pg) v(pon) v(viol) v(vcan) v(sg) i(vi604) i(vi605) i(vi606) i(vi607) v(qd) i(vi601) i(vi602) v(gate) v(pswg)
 .endc
 .end

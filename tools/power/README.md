@@ -11,6 +11,7 @@ NGSPICE=ngspice ./run.py unplug   # one case
 NGSPICE=ngspice ./sync.py         # sync clock at EN/SYNC of the buck converters
 NGSPICE=ngspice ./ripple.py       # switching ripple on the rails
 NGSPICE=ngspice ./run.py 'sv-12v-*'   # one group of cases, here an option of #333
+NGSPICE=ngspice ./inrush.py now:dip now:sweep   # input stage after a dip (#366)
 ./loop.py                         # converter limits, and an estimate of the loop
 ```
 
@@ -22,6 +23,7 @@ runs (2), and `KEEP=1` keeps the waveforms in `out/`.
 | `netvals.py` | Reads the values from the netlist into `values.inc`; stops if the circuit no longer matches the model |
 | `parts.inc` | Behavioural models, written from data sheet figures |
 | `rails.cir`, `run.py` | Input stage, both switches, both buck converters, the backup U1002, the linear regulators, and the events |
+| `inrush.py` | Current, energy and junction temperature of the input stage's MOSFETs when the input returns; uses `rails.cir` |
 | `sync.cir`, `sync.py` | U1201, R1201, FB1201, C710 and C1005 into both EN/SYNC pins |
 | `loop.py` | The converters against the data sheets' limits (calculated), and an estimate of the LM61440's loop |
 | `ripple.cir`, `ripple.py` | The converters' switching currents in the input and output capacitors |
@@ -115,10 +117,10 @@ gate of Q603. That path is in the model.
 
 | Option | Parts |
 | ------ | ----- |
-| `now` | the schematic as it is |
+| `now` | the schematic before #332 and #333 |
 | `sv` | TLV803EA30 on +3V3 pulls RUN of U1301 low (#332) |
 | `sv-fix` | also 4.7k from Q603's drain to 12V_MAIN and a 1N4148W to the gates of Q604 and Q605 (option 2 of #333) |
-| `sv-12v` | as `sv-fix` with 3.3k, and a TLV803R behind 10k and 4.02k (10 nF) on 12V_MAIN, whose output pulls the gate of Q603 low |
+| `sv-12v` | the schematic now: as `sv-fix` with 3.3k, and a TLV803R behind 10k and 4.02k (10 nF) on 12V_MAIN, whose output pulls the gate of Q603 low |
 
 Runs in which a 5 V rail exceeded the limit, and the worst CAN+5V. "Extremes" are
 interruptions of 0.5 to 3 ms with two thirds of the values at an end of their
@@ -184,6 +186,81 @@ asks for at least 2.97 V on QSPI_IOVDD (the flash die alone, a W25Q16JV, needs
 | Lowest reset threshold (-2 %) | 3.02 |
 | Lowest QSPI_IOVDD of the RP2354 | 2.97 |
 
+## Results: current when the input returns (#366)
+
+When the input returns after a dip, C604 still holds the power switch Q606 and Q607
+on, so nothing limits the current except the resistance and the inductance of the
+adapter, its cable and the board. `inrush.py` compares that pulse with the AO3401A's
+data sheet (AOS, rev 3.1).
+
+**Result: no change of the circuit is needed.** The MOSFETs are far from their
+thermal limit, and the pulse current stays within its rating for every interrupted
+plug that was simulated. At the stacked extremes it just reaches the rating.
+
+Worst values over 150 random corners per case, with the circuit of #364. The junction
+starts at 60 °C (50 °C in the case and 10 K from the load):
+
+| MOSFET | Limit | Plug out 0.2 to 20 ms | Same, extremes | Plug bounces 10 times, extremes | Jack shorted meanwhile, extremes (149) |
+| ------ | ----: | ----: | ----: | ----: | ----: |
+| Q601, Q602 | 27 A, 150 °C | 16.0 A, 62 °C | 25.8 A, 65 °C | 21.8 A, 64 °C | **32.6 A**, 69 °C |
+| Q606, Q607 | 27 A, 150 °C | 18.9 A, 78 °C | 26.8 A, 80 °C | 22.0 A, 64 °C | **33.4 A**, 98 °C |
+| Q604, Q605 | 27 A, 150 °C | 9.2 A, 65 °C | 11.3 A, 76 °C | 12.4 A, 67 °C | 8.7 A, 77 °C |
+| F601 | 40 A | 25.3 A | 40.6 A | 34.1 A | **50.9 A** |
+
+- **Shape of the pulse:** the highest peaks last about 10 us at half their height, with
+  0.7 to 2 V across the MOSFET: it is fully on. After dips of about 7 to 20 ms the gate is
+  only at 1.4 to 1.7 V, and the MOSFET works in its linear region. It then takes up to
+  141 W for some microseconds, or about 25 W for longer, 2.2 mJ at most.
+- **Safe operating area:** the data sheet allows 27 A up to about 16 V for 10 us and up to
+  about 4 V for 0.1 ms. Its lines for 0.1 and 1 ms follow constant power, so the
+  temperature rise, calculated from its single pulse curve (figure 11), covers
+  the linear region too.
+- **Uneven sharing** is included: thresholds of 0.5 to 1.65 V and 32 to 65 mOhm. With the
+  gate near the threshold, one of the two can take all of the current, but that current
+  is then smaller. At the highest peaks one takes up to about 80 %.
+- **Jack shorted:** a bound, not an expected event. It empties 12V_MAIN within
+  microseconds and assumes an adapter capacitor that stays charged. In 8 of 149
+  runs a MOSFET exceeds 27 A, for at most 12 us; it stays below 100 °C.
+- **F601:** at most 0.064 A2s, against a trip time of up to 2.5 s at 8 A (160 A2s). It does
+  not trip. Its 40 A is the largest fault current at 24 V.
+
+**What decides the current:** the inductance and the resistance of the path from the
+adapter's capacitor to the board. One value at a time, for a 2.5 ms dip from a middle
+corner (22 A for Q606 and Q607 together):
+
+| Value | Range | Together |
+| ----- | ----- | -------: |
+| Cable inductance | 0.3, 0.5, 2 uH | 31, 27, 18 A |
+| Cable with plug and jack | 15, 40, 150, 250 mOhm | 26, 25, 20, 17 A |
+| F601 | 15 to 90 mOhm | 23 to 20 A |
+| Resistance of C602 | 0.03, 0.3, 2 Ohm | 30, 24, 22 A |
+| 12 V ceramics | 50 to 110 % | 18 to 23 A |
+| Adapter's capacitor, its resistance | 0.47 to 2.2 mF, 5 to 50 mOhm | 22 to 23 A |
+| On-resistance of the MOSFETs | 32 to 65 mOhm | 23 to 22 A |
+| Stiff source: 0.3 uH, 15 mOhm cable, 5 mOhm capacitor, 15 mOhm F601 | | 43 A |
+
+- **Realistic range:** 15 to 25 A together. A Mean Well GST36E has 1 m of 16 AWG cable: 26
+  mOhm for both conductors by the wire table, plus plug and jack, and roughly 0.7 uH.
+  Common adapters have 1.5 m of thinner cable, so less current.
+- **The 35 A (`now`) and 26 A (`sv-12v`)** of the sections above come from 1 uH and 110
+  mOhm in the cable, capacitor and F601, and from ceramics with a fixed value. Here the
+  ceramics follow their voltage: full value at 0 V, 21 % at 12 V.
+- **Stiff source:** a bench supply or a battery on short thick leads gives 21 to 22 A for
+  each MOSFET, and 30 A for one of them if the two are as unequal as possible. That
+  exceeds the 27 A, at under 70 °C.
+- **C602 must stay an electrolytic capacitor of about 1 Ohm.** A polymer part would raise
+  the current by a third.
+- **The adapter's own current limit** plays no role, because the pulse comes from its
+  output capacitor. If the mains fails instead of the plug, that capacitor is empty too,
+  and the adapter's limit then applies.
+- **Limits:** nothing was measured. The cable's values are estimates, 12V_PROT and
+  12V_MAIN have no trace inductance, and the thermal curve is for the data sheet's board
+  (for pulses this short the board hardly matters). A step of 0.5 us instead of
+  5 us changes the peaks by 2 %. One run with the shorted jack does not converge
+  and is left out.
+- **Before #364** (`before:*`, 149 of 150 runs each) a MOSFET carried up to 19.3 A and 99 °C,
+  and 29.8 A at the extremes.
+
 ## Results: sync clock
 
 | At both EN/SYNC pins, PAL and NTSC | Simulated | LM61440 needs |
@@ -248,7 +325,9 @@ mV. Spikes above 5 MHz depend on the layout and are not included.
 
 1. Unplug the adapter at light and at full load, and also interrupt it for
    about 3 ms: +5V, CAN+5V and +3V3 on one screen, against the limits above.
-2. Input current and 12V_MAIN at `POWER_ON`: under 7 A, above 10 V.
+2. Input current and 12V_MAIN at `POWER_ON`: under 7 A, above 10 V. Input current when the
+   plug returns after about 1 to 5 ms (#366): 15 to 25 A for some 10 us is expected.
+   Above 40 A, look at the adapter and its cable first.
 3. EN/SYNC of U701 and U1001 with a low capacitance probe: 2.4 V within 30 ns;
    the SW nodes at 443.4 kHz (PAL).
 4. A load step of 0.2 to 1.2 A on +5V and 0.1 to 0.6 A on +3V3: under 5 %
