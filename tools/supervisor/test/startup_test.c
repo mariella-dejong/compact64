@@ -56,6 +56,10 @@ typedef struct {
     bool q1301_open;         // Q1301 does not pull ~RESET low
     uint32_t phi0_hz;
     bool outputs_fail;       // the clock outputs cannot be enabled
+    unsigned outputs_lost;   // or not at the first attempts, this many
+    uint32_t u301_ms;        // time that loading U301 takes
+    sv_out_t trip_out;       // the rail watch trips just before this output goes high ...
+    bool trip_set;           // ... if this is true
     // Order of events within a millisecond: a sequence number for each.
     unsigned seq;
     unsigned seq_low[SV_OUT_COUNT];  // last time each output went low
@@ -143,6 +147,14 @@ uint32_t sv_hw_now_ms(void) {
 }
 
 void sv_hw_set(sv_out_t out, bool level) {
+    if (b.trip_set && out == b.trip_out && level) {
+        // The interrupt between set()'s check and the pin.
+        b.trip_set = false;
+        b.rail_lost[0] = true;
+        for (unsigned i = 0; i < SV_WATCH_SAMPLES; i++) {
+            sv_watch_tick(&sv);
+        }
+    }
     const bool was = b.out[out];
     if (out == SV_OUT_POWER_ON && level != b.out[out]) {
         b.t_power_change = b.now;
@@ -254,6 +266,10 @@ sv_result_t sv_hw_clock_outputs(bool on) {
     if (on && (b.programmed < 0 || b.outputs_fail)) {
         return SV_FAIL;
     }
+    if (on && b.outputs_lost) {
+        b.outputs_lost--;
+        return SV_FAIL;
+    }
     if (!on) {
         b.seq_clocks_off = ++b.seq;
     }
@@ -266,6 +282,7 @@ sv_result_t sv_hw_clock_outputs(bool on) {
 
 sv_result_t sv_hw_u301_load(void) {
     b.t_u301 = b.now;
+    b.now += b.u301_ms;
     if (b.u301_result == SV_PASS) {
         b.cdone = true;
     }
@@ -636,6 +653,46 @@ static void test_clock_outputs_fail(void) {
     CHECK(b.first_high[SV_OUT_POWER_ON] != NEVER, "after POWER_ON");
     CHECK(b.first_high[SV_OUT_PLA_ENABLE] == NEVER, "PLA_ENABLE never high");
     safe_off("clock outputs");
+}
+
+static void test_clock_outputs_second_attempt(void) {
+    board_reset();
+    b.outputs_lost = 1;
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "one lost transfer: %s", sv_state_name(sv.state));
+}
+
+// Loading U301 takes its own time, not the rails'.
+static void test_u301_slow(void) {
+    board_reset();
+    b.u301_ms = 45;
+    sv_config_t cfg;
+    sv_default_config(&cfg);
+    b.rail_up_ms = cfg.rails_up_timeout_ms - 10;
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s error %d", sv_state_name(sv.state), sv.error);
+}
+
+// The rail watch's interrupt just before an output goes high: nothing may
+// stay on until the next step.
+static void test_trip_inside_set(void) {
+    static const sv_out_t outs[] = {SV_OUT_RUN_U1401, SV_OUT_RUN_CIA1, SV_OUT_RUN_CIA2, SV_OUT_PLA_ENABLE};
+    for (unsigned i = 0; i < sizeof(outs) / sizeof(outs[0]); i++) {
+        board_reset();
+        start();
+        b.trip_out = outs[i];
+        b.trip_set = true;
+        for (unsigned ms = 0; ms < 3000 && b.trip_set; ms++) {
+            b.now++;
+            sv_step(&sv);
+            if (!b.trip_set) {
+                CHECK(!b.out[outs[i]] && !b.out[SV_OUT_POWER_ON], "output %u off again at once", (unsigned)outs[i]);
+            }
+        }
+        CHECK(!b.trip_set, "output %u was tried", (unsigned)outs[i]);
+        CHECK(run_until(SV_FAULT, 10) && sv.error == SV_ERR_PGOOD, "state %s", sv_state_name(sv.state));
+        run_unpowered = 0;  // the pulse itself is what the test makes
+    }
 }
 
 static void test_ntsc(void) {
@@ -1584,6 +1641,9 @@ int main(int argc, char **argv) {
         {"rail trip inside a step", test_rail_trip_inside_a_step},
         {"shutdown order", test_shutdown_order},
         {"clock outputs fail", test_clock_outputs_fail},
+        {"clock outputs at the second attempt", test_clock_outputs_second_attempt},
+        {"U301 slow", test_u301_slow},
+        {"rail trip inside set()", test_trip_inside_set},
         {"NTSC", test_ntsc},
         {"soft reset", test_soft_reset},
         {"external reset", test_external_reset},

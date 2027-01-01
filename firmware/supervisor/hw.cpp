@@ -357,10 +357,6 @@ extern "C" void isr_hardfault(void) {
             __wfe();
         }
     }
-    // The watchdog would restart the supervisor, and with it the system,
-    // again and again if the fault comes back: stay off until the button.
-    hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
-    multicore_reset_core1();
     bool out[SV_OUT_COUNT];
     sv_panic_levels(out);
     static const sv_out_t order[] = {
@@ -371,6 +367,14 @@ extern "C" void isr_hardfault(void) {
     for (sv_out_t o : order) {
         gpio_put(out_pins[o], out[o]);
     }
+    // After the outputs, and with the watchdog still on: this waits for core 1
+    // without a limit.
+    multicore_reset_core1();
+    gpio_put(SV_PIN_SER_CLK_IN, false);  // core 1 may have pulled them again
+    gpio_put(SV_PIN_SER_DATA_IN, false);
+    // The watchdog would restart the supervisor, and with it the system,
+    // again and again if the fault comes back: stay off until the button.
+    hw_clear_bits(&watchdog_hw->ctrl, WATCHDOG_CTRL_ENABLE_BITS);
     uint32_t t_press = 0;
     bool pressed = false;
     for (;;) {
@@ -408,7 +412,9 @@ static bool watch_cb(repeating_timer_t *t) {
 void hw_watch_start(sv_t *sv) {
     watch_sv = sv;
     // A negative delay: from the start of one call to the next.
-    add_repeating_timer_us(-(int64_t)SV_WATCH_TICK_US, watch_cb, sv, &watch_timer);
+    if (!add_repeating_timer_us(-(int64_t)SV_WATCH_TICK_US, watch_cb, sv, &watch_timer)) {
+        panic("no timer for the rail watch");  // never run without it
+    }
 }
 
 void hw_watchdog_start(void) {
@@ -574,13 +580,22 @@ uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) {
     sm_config_set_in_pins(&c, in_pins[in]);
     pio_sm_init(count_pio, count_sm, count_offset, &c);
     pio_sm_exec(count_pio, count_sm, pio_encode_set(pio_x, 0));
+    // Interrupts stay on for the rail watch, so one of them (USB) can make the
+    // window longer. Measure it, and scale the count to window_us.
+    uint32_t irq = save_and_disable_interrupts();
     pio_sm_set_enabled(count_pio, count_sm, true);
+    const uint32_t t0 = time_us_32();
+    restore_interrupts(irq);
     busy_wait_us(window_us);
+    irq = save_and_disable_interrupts();
     pio_sm_set_enabled(count_pio, count_sm, false);
+    const uint32_t took = time_us_32() - t0;
+    restore_interrupts(irq);
     pio_sm_clear_fifos(count_pio, count_sm);
     pio_sm_exec(count_pio, count_sm, pio_encode_mov(pio_isr, pio_x));
     pio_sm_exec(count_pio, count_sm, pio_encode_push(false, false));
-    return 0u - pio_sm_get(count_pio, count_sm);
+    const uint32_t edges = 0u - pio_sm_get(count_pio, count_sm);
+    return took ? (uint32_t)(((uint64_t)edges * window_us + took / 2u) / took) : edges;
 }
 
 static void log_report(const char *what, c64clock_error_t e, const c64clock_report_t &r) {
@@ -603,6 +618,9 @@ sv_result_t sv_hw_clock_outputs(bool on) {
     c64clock_report_t r;
     const c64clock_error_t e = c64clock_set_outputs(i2c0, on, &r);
     log_report(on ? "synth outputs on" : "synth outputs off", e, r);
+    if (on && e != C64CLOCK_OK) {
+        link_recover();  // for the next attempt
+    }
     return e == C64CLOCK_OK ? SV_PASS : SV_FAIL;
 }
 

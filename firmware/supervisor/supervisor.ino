@@ -556,6 +556,10 @@ static void handle_bringup(const char *arg) {
             hw_printf("error bringup repeat <on_ms 20-60000> <off_ms 100-60000>, or off\n");
             return;
         }
+        if (rw_busy(&romw) || fw_busy(&fwrite_job)) {
+            hw_printf("error busy\n");  // it would cut the power during the write
+            return;
+        }
         c->repeat_off_ms = off;
         c->repeat_on_ms = on;  // last: sv_step() acts on it
         sv.repeats = 0;

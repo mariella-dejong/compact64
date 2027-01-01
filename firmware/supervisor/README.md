@@ -109,7 +109,7 @@ They are in `sv_default_config()` in `startup.c`.
 | Controllers ready | 2 s | generous, until #229 gives a figure; U1401 loads 20 KB of ROM images from its EEPROM, about 0.5 s |
 | Rails up | within 100 ms, then 10 ms stable | the input switch turns on with a 2.4 ms time constant, and the LM61440s soft-start in a few ms |
 | Clocks to counting | 10 ms | the VIC-II's first cycles |
-| Count window | 10 ms per clock | about 9850 edges at PAL, enough for 0.5 % |
+| Count window | 10 ms per clock | about 9850 edges at PAL, enough for 0.5 %. The real length is measured and the count scaled to 10 ms, as an interrupt can make it longer |
 | Frequency tolerance | 0.5 % | PAL and NTSC are 3.8 % apart; the crystals are within 0.01 % |
 | `~RESET` after `POWER_ON` | at least 500 ms | the old power-on pulse of U20B (#88), for disk drives and cartridges |
 | `~RESET` after the clocks | at least 100 ms | the controllers drive the bus only after 50 ms of `~CAS` or `PHI2` (#262, #276), and the 6510 needs them from its first cycle. It counts when the controllers take more than about 400 ms to become ready |
