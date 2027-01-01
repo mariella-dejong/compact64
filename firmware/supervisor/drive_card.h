@@ -23,6 +23,11 @@
 // folder. In the last part, "*" and "?" match as on a 1541, for folders and
 // .d64 files, which is also how to reach a name longer than the 37
 // characters that fit into the command. Upper and lower case are the same.
+//
+// "$/name" lists a folder of the card: the folders and .d64 files in it, as
+// a BASIC program in list[], in the same steps. The name is as for CD:, and a
+// pattern in its last part picks the entries. The folder and the disk stay.
+// Each name in the listing works as it is after CD:, see put_name().
 
 #ifndef DRIVE_CARD_H
 #define DRIVE_CARD_H
@@ -41,6 +46,8 @@ extern "C" {
 #define DRIVE_CARD_CHUNK 4096u    // bytes copied in one step
 #define DRIVE_CARD_PATH_MAX 256u  // folder and name, in bytes of UTF-8
 #define DRIVE_CARD_SCAN 8u        // folder entries looked at in one step
+#define DRIVE_CARD_LIST_MAX 8192u  // a listing: about 200 entries
+#define DRIVE_CARD_NAME_MAX 37u   // of a name in it: what fits into CD:
 #define DRIVE_CARD_LOCK_MS 2000u  // how long a step may find the card busy
 
 #define DRIVE_CARD_BUSY (-1)  // DRIVE_MOUNT_BUSY of drive.h
@@ -61,6 +68,7 @@ typedef enum {
     DRIVE_CARD_SCAN_DIR,
     DRIVE_CARD_OPEN,
     DRIVE_CARD_COPY,
+    DRIVE_CARD_LIST,
 } drive_card_state_t;
 
 typedef struct {
@@ -68,6 +76,7 @@ typedef struct {
     const vd_image_t *current;  // what the drive has now (NULL: no disk)
     vd_image_t loaded;          // the image in data[]
     drive_card_state_t state;
+    dos_req_op_t op;
     uint32_t generation;        // of the card that folder[] and the open file are on
     uint32_t since_ms;          // the card's lock is busy since then
     bool waiting;
@@ -78,22 +87,25 @@ typedef struct {
     c64media_dir_t dir;
     c64media_image_t file;
     uint32_t size, copied;      // bytes of sectors: without the error table
+    uint16_t list_len;
+    uint16_t left_out;          // entries that did not fit into list[]
+    uint8_t list[DRIVE_CARD_LIST_MAX];  // read by core 1 until the next "$/"
     uint8_t data[D64_MAX_SECTORS * 256u];
 } drive_card_t;
 
 // `start` is the disk in the drive until the first CD: (the demo disk).
 void drive_card_init(drive_card_t *c, const drive_card_hooks_t *hooks, const vd_image_t *start);
 
-// One step of CD:name, as drive_mounter_t of drive.h: `first` on the first
-// call for a name. Returns DRIVE_CARD_BUSY until it is done, then the DOS
-// status, with the disk to go on with in *img:
-//   00  the new image, or the folder was changed;
+// One step of CD:name or "$/name", as drive_mounter_t of drive.h: `first` on
+// the first call for a request. Returns DRIVE_CARD_BUSY until it is done,
+// then the DOS status, with the disk to go on with and the listing in *a:
+//   00  the new image, the folder was changed, or the listing;
 //   20  the card gave a read error;
 //   62  no such file or folder;
 //   64  not a .d64 file;
 //   71  a .d64 file with a wrong size or without a valid BAM;
 //   74  no card, not one that can be read, or it was taken out.
-int drive_card_mount(drive_card_t *c, const char *name, bool first, const vd_image_t **img);
+int drive_card_mount(drive_card_t *c, const dos_request_t *r, bool first, dos_answer_t *a);
 
 #ifdef __cplusplus
 }

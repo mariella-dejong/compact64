@@ -880,7 +880,8 @@ against a model of the C64.
   file by name with the 1541's patterns (`*` for the rest of the name, `?`
   for one character, an optional `0:` and `,P`, `,S`, `,U` for the type);
   LOAD"*" loads the file loaded last, or the first PRG file; LOAD":*" and
-  LOAD"0:*" always load the first PRG file. Files opened on
+  LOAD"0:*" always load the first PRG file. LOAD"$/" lists the SD card, see
+  [Images from the SD card](#images-from-the-sd-card). Files opened on
   channels 2 to 14 can be read with GET# and INPUT#.
 - **Command channel 15:** the status message, read once, then
   `00, OK,00,00`. At power-on and after a reset of the drive:
@@ -1006,6 +1007,11 @@ The rules between the cores are in `drive.h`:
 - **Handing over an image:** `drive_set_image(img, timeout_ms)` on core 0
   waits until core 1 has switched to the new image between two bus steps.
   Only when it returns true may core 0 free or overwrite the old one.
+- **LOAD"$/":** goes the same way: core 1 asks, and core 0 reads the folder in
+  steps and makes the listing in a buffer of its own, which core 1 then sends.
+  The image and the files opened on it stay. Core 0 writes that buffer only
+  for the next `$/`, and core 1 closes the channel that reads it before it
+  asks. One request is under way at a time; a second one waits.
 - **`CD:name`:** the DOS lets go of the image at once, so that nothing on
   core 1 reads it any more, and asks core 0 with a sequence number.
   `drive_poll()` in core 0's main loop calls the mounter (`drive_card.c`),
@@ -1038,7 +1044,45 @@ The rules between the cores are in `drive.h`:
 room for 37 characters of name; a longer name needs a pattern.
 
 From BASIC: `OPEN 15,8,15,"CD:GAMES/NAME.D64":CLOSE 15`, then `LOAD"$",8`.
-There is no listing of the folders on the card yet.
+
+**The folders on the card:** `LOAD"$/",8` and then `LIST` shows the current
+folder. `LOAD"$",8` still shows the disk in the drive.
+
+| Name | What it lists |
+| ---- | ------------- |
+| `$/` | the current folder |
+| `$/GAMES`, `$/GAMES/RPG` | a folder in it |
+| `$//`, `$//GAMES` | from the root |
+| `$/..` | the folder above |
+| `$/G*`, `$/GAMES/G*` | only the folders and images that match |
+
+What follows `$/` is a name as after `CD:`. `$/:G*` and `$/GAMES/:G*`, as
+SD2IEC and CMD drives write it, work too. The disk in the drive, its open
+files and the current folder stay.
+
+```
+0 "GAMES           " SD 2A
+0    "RPG"              DIR
+689  "ELITE.D64"        PRG
+689  "MANIAC MANSION (SIDE 1).D64" PRG
+0 BLOCKS FREE.
+```
+
+- **Entries:** folders (`DIR`) and `.d64` files (`PRG`, as SD2IEC shows them),
+  in the order of the card. Other files are left out, as `CD:` cannot use them.
+- **Names:** each one works as it is after `CD:`. So up to 37 characters are
+  shown, more than the 16 of a disk. A longer name appears as its short name on
+  the card (`MANIAC~1.D64`), as on SD2IEC. The C64 shows `~` as the pi sign and
+  `CD:` takes that for it. A letter that the C64 does not have is `?`, which
+  matches it.
+- **Difference from SD2IEC:** there, `$` lists the card until an image is
+  mounted, and `CD:` with the left arrow takes the image out. Here the disk stays
+  in the drive when the folder changes, so the card has a name of its own.
+- **Limit:** the listing has 8 KB, about 190 entries with long names. If there
+  are more, the last line says how many (`111 MORE NOT LISTED.`); a pattern
+  shows them.
+- **Errors:** the same status as `CD:` gives, and `FILE NOT FOUND` for the LOAD.
+- **Blocks free** is 0, as nothing can be written.
 
 The status on the command channel:
 
@@ -1116,8 +1160,8 @@ memory. It checks:
 `drive_sd_test.c` runs the same drive and C64 with images from the SD card,
 down to a model of the card behind SPI (`tools/sd/test/card_model.h`), with
 FatFs on two generated cards. It loads files from several images and
-checks the folders, the patterns and every status above, cards pulled out
-in the middle of a copy and swapped, a CRC error, a card that takes 0.9 s to
+checks the folders, their listing, the patterns and every status above, cards
+pulled out in the middle of a copy and swapped, a CRC error, a card that takes 0.9 s to
 start and one that never does, and bad lines meanwhile. It also resets the
 C64 at many points of a `CD:`, and while the `CD:` waits for a card that is in
 use. It has a copy of the handshake between the cores; the one in
@@ -1126,8 +1170,7 @@ use. It has a copy of the handshake between the cores; the one in
 
 Images from the SD card have not run on a board yet.
 
-Fast loaders, writing and a listing of the card's folders are not there
-yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
+Fast loaders and writing are not there yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
 
 ## WeAct board
 

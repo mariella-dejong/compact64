@@ -13,6 +13,9 @@
 ;   CLOSE, then the drive's status message into MESSAGE. The end address goes
 ;   to ENDING, the outcome to RESULT ($A5 good, else the step that failed),
 ;   and the program starts with JMP to its load address.
+;   With -D CHANGE it first sends CD: for another disk on the SD card. With
+;   -D LISTING it loads the listing of a folder of the card to $0801 instead,
+;   as LOAD"$/DISKS",8 does, and stops.
 
 .setcpu "6502"
 
@@ -103,8 +106,18 @@ reset:  sei
         bpl @keep
 .endif
 
-        ; OPEN 1,8,0,"TEST"
-        lda #$28                ; LISTEN 8
+        jsr open                ; OPEN 1,8,0,"TEST"
+        jsr load
+        jsr status
+        lda #$A5
+        sta RESULT
+.ifdef LISTING
+@stop:  jmp @stop
+.else
+        jmp (START)
+.endif
+
+open:   lda #$28                ; LISTEN 8
         jsr command
         lda #$F0                ; OPEN channel 0
         jsr second
@@ -116,10 +129,10 @@ reset:  sei
         iny
         cpy #name_end - name
         bne @name
-        jsr unlisten
+        jmp unlisten
 
-        ; The file
-        lda #$48                ; TALK 8
+        ; The file, and CLOSE
+load:   lda #$48                ; TALK 8
         jsr command
         lda #$60                ; channel 0
         jsr talk_second
@@ -131,6 +144,12 @@ reset:  sei
         sta START+1
         lda EOI
         bmi nofile
+.ifdef LISTING
+        lda #<$0801             ; LOAD without ,1
+        sta PTR
+        lda #>$0801
+        sta PTR+1
+.endif
 @load:  jsr receive
         ldy #$00
         sta (PTR),y
@@ -148,12 +167,7 @@ reset:  sei
         jsr command
         lda #$E0                ; CLOSE channel 0
         jsr second
-        jsr unlisten
-
-        jsr status
-        lda #$A5
-        sta RESULT
-        jmp (START)
+        jmp unlisten
 
 nofile: jsr untalk
         jsr status
@@ -332,7 +346,11 @@ receive:
 cd:     .byte "CD:DISKS/TEST.D64"
 cd_end:
 .endif
+.ifdef LISTING
+name:   .byte "$/DISKS"
+.else
 name:   .byte "TEST"
+.endif
 name_end:
 
 rti_:   rti

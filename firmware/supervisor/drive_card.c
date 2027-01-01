@@ -31,6 +31,8 @@ void drive_card_init(drive_card_t *c, const drive_card_hooks_t *hooks, const vd_
 
 // ---- Names ----
 
+#define PETSCII_PI 0xFFu  // for '~', as in GAMENA~1.D64
+
 static char upper(char ch) { return (ch >= 'a' && ch <= 'z') ? (char)(ch - 32) : ch; }
 
 // PETSCII to the name on the card. Shifted letters are letters; what has no
@@ -38,6 +40,9 @@ static char upper(char ch) { return (ch >= 'a' && ch <= 'z') ? (char)(ch - 32) :
 static char from_petscii(uint8_t b) {
     if (b >= 0xC1 && b <= 0xDA) {
         return (char)(b - 0x80);
+    }
+    if (b == PETSCII_PI) {
+        return '~';
     }
     return b < 0x20 || b > 0x7E ? '?' : upper((char)b);
 }
@@ -99,6 +104,17 @@ static bool resolve(drive_card_t *c, const char *name) {
     return true;
 }
 
+// What follows "$/", as a name for resolve(). SD2IEC and CMD drives put a
+// colon before the pattern: "$/:G*", "$/GAMES/:G*".
+static void list_name(char *name) {
+    char *colon = strchr(name, ':');
+    if (colon == name) {
+        memmove(name, name + 1, strlen(name));
+    } else if (colon) {
+        *colon = '/';
+    }
+}
+
 // d64_match() without regard to case; the pattern is in upper case already.
 static bool name_matches(const char *pattern, const char *name) {
     for (;; pattern++, name++) {
@@ -114,17 +130,109 @@ static bool name_matches(const char *pattern, const char *name) {
     }
 }
 
+// ---- The listing of a folder ----
+
+static void put(drive_card_t *c, uint8_t b) { c->list[c->list_len++] = b; }
+
+static void put_text(drive_card_t *c, const char *s) {
+    while (*s) {
+        put(c, (uint8_t)*s++);
+    }
+}
+
+// A BASIC line, as in dos.c: any link, the number, the text, a 0.
+static void put_line(drive_card_t *c, unsigned number) {
+    put(c, 0x01);
+    put(c, 0x01);
+    put(c, (uint8_t)number);
+    put(c, (uint8_t)(number >> 8));
+}
+
+// A name in PETSCII and quotes, at most `max` characters, padded to 16.
+// from_petscii() gives the same name back, or a '?' that matches: so it works
+// after CD:, also as BASIC's LIST shows it. One that is too long is shown by
+// its short name, GAMENA~1.D64, as on SD2IEC, or else cut off with a '*'.
+static void put_name(drive_card_t *c, const char *name, const char *alt, unsigned max, bool pad_inside) {
+    const bool cut = strlen(name) > max;
+    const bool star = cut && !alt[0];
+    if (cut && !star) {
+        name = alt;
+    }
+    unsigned n = 0;
+    put(c, '"');
+    for (; name[n] && n < max - star; n++) {
+        const char ch = upper(name[n]);
+        put(c, ch == '~' ? PETSCII_PI : ch < 0x20 || ch > 0x7E ? '?' : (uint8_t)ch);
+    }
+    if (star) {
+        put(c, '*');
+        n++;
+    }
+    if (!pad_inside) {
+        put(c, '"');
+    }
+    for (; n < 16; n++) {
+        put(c, ' ');
+    }
+    if (pad_inside) {
+        put(c, '"');
+    }
+}
+
+static void list_start(drive_card_t *c) {
+    const char *slash = strrchr(c->path, '/');
+    c->list_len = c->left_out = 0;
+    put(c, 0x01);  // loaded at $0401
+    put(c, 0x04);
+    put_line(c, 0);
+    put(c, 0x12);  // reverse on
+    put_name(c, slash ? slash + 1 : "SD CARD", "", 16, true);
+    put_text(c, " SD 2A");
+    put(c, 0);
+}
+
+// `size` in bytes; a folder has the type DIR, an image PRG, as on SD2IEC.
+static void list_entry(drive_card_t *c, const c64media_entry_t *e, const char *alt) {
+    // The longest line has 4 + 3 + 39 + 6 bytes, the last one 4 + 16 + 3.
+    if (c->list_len + 52u + 23u > DRIVE_CARD_LIST_MAX) {
+        c->left_out++;
+        return;
+    }
+    const unsigned blocks = e->kind == C64MEDIA_DIR ? 0 : (unsigned)((e->size + 253u) / 254u);
+    const unsigned shown = blocks < 65535u ? blocks : 65535u;
+    put_line(c, shown);
+    put_text(c, shown < 10 ? "   " : shown < 100 ? "  " : shown < 1000 ? " " : "");
+    put_name(c, e->name, alt, DRIVE_CARD_NAME_MAX, false);
+    put_text(c, e->kind == C64MEDIA_DIR ? " DIR " : " PRG ");
+    put(c, 0);
+}
+
+// Nothing can be written, so no blocks are free.
+static void list_end(drive_card_t *c) {
+    put_line(c, c->left_out);
+    put_text(c, c->left_out ? "MORE NOT LISTED." : "BLOCKS FREE.");
+    put(c, 0);
+    put(c, 0);  // end of the program
+    put(c, 0);
+}
+
 // ---- Steps ----
 
-// The end of a CD:, with the DOS status.
-static int finish(drive_card_t *c, int status, const vd_image_t **img) {
+static void answer(const drive_card_t *c, dos_answer_t *a) {
+    a->img = c->current;
+    a->list = c->list;
+    a->list_len = c->list_len;
+}
+
+// The end of a request, with the DOS status.
+static int finish(drive_card_t *c, int status, dos_answer_t *a) {
     c64media_image_close(&c->file);
-    if (c->state == DRIVE_CARD_SCAN_DIR) {
+    if (c->state == DRIVE_CARD_SCAN_DIR || c->state == DRIVE_CARD_LIST) {
         c64media_dir_close(&c->dir);
     }
     c->state = DRIVE_CARD_IDLE;
     c->waiting = false;
-    *img = c->current;
+    answer(c, a);
     return status;
 }
 
@@ -168,7 +276,7 @@ static int step(drive_card_t *c) {
         if (!resolve(c, c->path)) {
             return DOS_NOT_FOUND;
         }
-        if (!c->pattern[0]) {
+        if (!c->pattern[0] && c->op == DOS_REQ_CD) {
             c->state = DRIVE_CARD_OPEN;
             return DRIVE_CARD_BUSY;
         }
@@ -176,9 +284,32 @@ static int step(drive_card_t *c) {
         if (r != FR_OK) {
             return file_error(c, r);
         }
-        c->state = DRIVE_CARD_SCAN_DIR;
+        if (c->op == DOS_REQ_LIST) {
+            list_start(c);
+            c->state = DRIVE_CARD_LIST;
+        } else {
+            c->state = DRIVE_CARD_SCAN_DIR;
+        }
         return DRIVE_CARD_BUSY;
     }
+
+    case DRIVE_CARD_LIST:
+        for (unsigned i = 0; i < DRIVE_CARD_SCAN; i++) {
+            c64media_entry_t e;
+            FRESULT r;
+            if (!c64media_dir_next(&c->dir, &e, &r)) {
+                if (r != FR_OK) {
+                    return file_error(c, r);
+                }
+                list_end(c);
+                return DOS_OK;
+            }
+            if ((e.kind == C64MEDIA_DIR || e.kind == C64MEDIA_D64) &&
+                (!c->pattern[0] || name_matches(c->pattern, e.name))) {
+                list_entry(c, &e, c->dir.info.altname);
+            }
+        }
+        return DRIVE_CARD_BUSY;
 
     case DRIVE_CARD_SCAN_DIR:
         for (unsigned i = 0; i < DRIVE_CARD_SCAN; i++) {
@@ -259,15 +390,19 @@ static int step(drive_card_t *c) {
     }
 }
 
-int drive_card_mount(drive_card_t *c, const char *name, bool first, const vd_image_t **img) {
+int drive_card_mount(drive_card_t *c, const dos_request_t *r, bool first, dos_answer_t *a) {
     if (first) {
-        // A file left open by a CD: that found the card busy: opened for
+        // A file left open by a request that found the card busy: opened for
         // reading only, FatFs keeps nothing for it.
         c->file.open = false;
         c->state = DRIVE_CARD_START;
         c->waiting = false;
         memset(c->path, 0, DOS_NAME_MAX);
-        strncpy(c->path, name, DOS_NAME_MAX - 1);
+        strcpy(c->path, r->name);
+        c->op = r->op;
+        if (r->op == DOS_REQ_LIST) {
+            list_name(c->path);
+        }
     }
     if (!c64sd_lock_try()) {  // the other core, or a PC, has the card
         const uint32_t now = c->hooks.now_ms(c->hooks.ctx);
@@ -278,12 +413,12 @@ int drive_card_mount(drive_card_t *c, const char *name, bool first, const vd_ima
         if (now - c->since_ms < DRIVE_CARD_LOCK_MS) {
             return DRIVE_CARD_BUSY;
         }
-        *img = c->current;
+        answer(c, a);
         return DOS_NOT_READY;
     }
     c->waiting = false;
-    const int r = step(c);
-    const int result = r == DRIVE_CARD_BUSY ? r : finish(c, r, img);
+    const int s = step(c);
+    const int result = s == DRIVE_CARD_BUSY ? s : finish(c, s, a);
     c64sd_unlock();
     return result;
 }

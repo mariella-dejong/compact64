@@ -14,6 +14,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "dos.h"
 #include "startup.h"
 
 #ifdef __cplusplus
@@ -29,8 +30,8 @@ int media_hw_i2c(uint8_t addr, const uint8_t *w, size_t wn, uint8_t *r, size_t r
 bool media_hw_motor_on(void);
 void media_hw_log(const char *line);
 
-// The virtual drive's image changer for CD: (drive_card.c).
-int media_drive_mount(const char *name, bool first, const void **img);
+// The virtual drive's work on the SD card (drive_card.c).
+int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a);
 
 typedef struct {
     const char *path;  // folders are made

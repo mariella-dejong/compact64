@@ -260,6 +260,37 @@ void drive_cd(const char *name, Config c, bool card = true) {
     t.end(name);
 }
 
+// LOAD"$/DISKS",8: the folders and images on the card as a BASIC program.
+void drive_list() {
+    Config c;
+    c.drive = &fw_drive;
+    c.u1401 = &fw_u1401_list;
+    static const uint8_t text[] = "x";
+    Media t(c, {{"/DISKS/Side B of the game.d64", image_card_d64, sizeof(image_card_d64)},
+                {"/DISKS/More/x.txt", text, 1}, {"/DISKS/notes.txt", text, 1}});
+    check(t.m.boot(4000), "start-up: state %s, error %d", sv_state_name(t.m.sv.state), t.m.sv.error);
+    t.until(9000, [&] { return t.m.ram(0x0340) && t.m.ram(0x0340) != 0; });
+    check(t.m.ram(0x0340) == 0xA5 && t.m.ram(0x0350) == '0' && t.m.ram(0x0351) == '0', "the listing loads: %02x, %c%c",
+          t.m.ram(0x0340), t.m.ram(0x0350), t.m.ram(0x0351));
+    static const char *const want[] = {"0 \x12\"DISKS           \" SD 2A", "689  \"TEST.D64\"         PRG ",
+                                       "689  \"SIDE B OF THE GAME.D64\" PRG ", "0    \"MORE\"             DIR ",
+                                       "0 BLOCKS FREE."};
+    uint16_t a = 0x0801;
+    for (const char *w : want) {
+        std::string line = std::to_string(t.m.ram(a + 2) | t.m.ram(a + 3) << 8) + " ";
+        check(t.m.ram(a) == 1 && t.m.ram(a + 1) == 1, "a line at %04x", a);
+        for (a += 4; t.m.ram(a) && line.size() < 80; a++) {
+            line += (char)t.m.ram(a);
+        }
+        a++;
+        printf("  %s\n", line.c_str());
+        check(line == w, "'%s', not '%s'", line.c_str(), w);
+    }
+    check(!t.m.ram(a) && !t.m.ram(a + 1) && (t.m.ram(0x0342) | t.m.ram(0x0343) << 8) == a + 2, "the end of the program");
+    check(fw_drive.errors() == 0, "the drive counts %u errors", fw_drive.errors());
+    t.end("media_drive_list");
+}
+
 // The reset button for 5 s: RAM has to come back as after power-on.
 void cold_reset() {
     Media t(Config{});
@@ -623,6 +654,7 @@ void media_scenarios(std::vector<Scenario> &s) {
     s.push_back({"media_drive", "CD: to a .d64 on the SD card, and a LOAD from it", [] { drive_cd("media_drive", Config()); }});
     s.push_back({"media_drive_firmware", "the same with the CIA controllers' firmware",
                  [=] { drive_cd("media_drive_firmware", firmware); }});
+    s.push_back({"media_drive_list", "LOAD\"$/DISKS\",8: the folders and images on the SD card", drive_list});
     s.push_back({"media_drive_reset", "~RESET low for 20 us while the drive is busy with a CD:", drive_reset});
     s.push_back({"fault_no_card", "CD: without a card in the slot", [] { drive_cd("", Config(), false); }});
     s.push_back({"fault_sda_open", "SDA not connected at U1401", no_sda});

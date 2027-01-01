@@ -48,8 +48,9 @@ struct Firmware {
         {FW_CAT(__start_fwbss_, name), FW_CAT(__stop_fwbss_, name)}
 
 // U1401 with the bring-up ROM, the same with BUS_BANK_SOURCE=1, and with
-// programs/memmap.s, programs/serial.s (twice) and programs/os.s in place of the
+// programs/memmap.s, programs/serial.s (several times) and programs/os.s in place of the
 // KERNAL; and with stubs for BASIC and the KERNAL, as a build without ROM images.
-extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_u1401_stubs, fw_cia1, fw_cia2;
+extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_u1401_list,
+    fw_u1401_stubs, fw_cia1, fw_cia2;
 
 #endif

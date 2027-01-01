@@ -327,8 +327,8 @@ static void drive_card_start(void) {
     const drive_card_hooks_t h = {NULL, mount, card_failed, card_generation, drive_card_in, drive_now_ms};
     drive_card_init(&drive_card, &h, NULL);
 }
-int media_drive_mount(const char *name, bool first, const void **img) {
-    return drive_card_mount(&drive_card, name, first, (const vd_image_t **)img);
+int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a) {
+    return drive_card_mount(&drive_card, r, first, a);
 }
 
 void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg, uint32_t prg_len) {

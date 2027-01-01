@@ -52,11 +52,11 @@ static const vd_image_t *volatile image_request;
 static volatile uint32_t image_seq, image_ack;  // drive_set_image()
 static volatile int device_request = -1;
 
-// CD: core 1 asks (mount_seq, with the name), core 0 answers (mount_done,
-// with the image to go on with).
-static char mount_name[DOS_NAME_MAX];
+// CD: and "$/": core 1 asks (mount_seq, with the request), core 0 answers
+// (mount_done, with the image to go on with or the listing).
+static dos_request_t mount_request;
 static volatile uint32_t mount_seq, mount_done;
-static const vd_image_t *volatile mount_img;
+static dos_answer_t mount_answer;
 static volatile uint8_t mount_status;
 static volatile bool mount_posted;  // core 1: asked, no answer yet
 static drive_mounter_t mounter;
@@ -190,21 +190,22 @@ void drive_poll(void) {
     if (seq == mount_done || !mounter) {
         return;
     }
-    __dmb();  // the name, written before mount_seq
+    __dmb();  // the request, written before mount_seq
     if (seq != serving) {
         serving = seq;
         first = true;
     }
-    const vd_image_t *img = nullptr;
-    const int r = mounter(mount_name, first, &img);
+    dos_answer_t a = {};
+    const int r = mounter(&mount_request, first, &a);
     first = false;
     if (r == DRIVE_MOUNT_BUSY) {
         return;  // again in the next pass of the loop
     }
     char line[80];
-    snprintf(line, sizeof(line), "drive cd %s status=%d", mount_name, r);
+    snprintf(line, sizeof(line), "drive %s %s status=%d", mount_request.op == DOS_REQ_LIST ? "list" : "cd",
+             mount_request.name, r);
     sv_hw_log(line);
-    mount_img = img;
+    mount_answer = a;
     mount_status = (uint8_t)r;
     __dmb();
     mount_done = seq;
@@ -300,17 +301,14 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
     }
     if (mount_posted && mount_done == mount_seq) {
         __dmb();
-        // An answer to a CD: from before a bus reset is dropped if a new CD:
-        // waits; core 0 is asked again, with the new name.
-        if (!(*mount_stale && dos.mount_pending)) {
-            dos_mount_done(&dos, mount_img, mount_status);
-        }
+        dos_answer(&dos, &mount_request, *mount_stale, mount_status, &mount_answer);
         mount_posted = false;
         *mount_stale = false;
     }
-    if (dos.mount_pending && !mount_posted) {
-        // dos.img is NULL from here on: core 1 has let go of the old image.
-        memcpy(mount_name, dos.mount_name, sizeof(mount_name));
+    if ((dos.mount_pending || dos.list_pending) && !mount_posted) {
+        // For a CD:, dos.img is NULL from here on: core 1 has let go of the
+        // old image. For a listing, no channel reads the last one any more.
+        (void)dos_request(&dos, &mount_request);
         __dmb();
         mount_posted = true;
         mount_seq = mount_seq + 1;

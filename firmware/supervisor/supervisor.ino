@@ -420,8 +420,8 @@ static drive_card_t drive_card;
 
 static_assert(DRIVE_CARD_BUSY == DRIVE_MOUNT_BUSY, "drive_card.h and drive.h agree");
 
-static int drive_card_step(const char *name, bool first, const vd_image_t **img) {
-    return drive_card_mount(&drive_card, name, first, img);
+static int drive_card_step(const dos_request_t *r, bool first, dos_answer_t *a) {
+    return drive_card_mount(&drive_card, r, first, a);
 }
 
 static uint32_t drive_card_now(void *) {

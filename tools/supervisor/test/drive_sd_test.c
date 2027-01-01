@@ -40,7 +40,7 @@ static uint64_t fed_ns, gap_max_ns;
 static bool serving;
 // handshakes() of drive.cpp: a CD: is with core 0, and it is from before a reset.
 static bool mount_posted, mount_stale;
-static char mount_name[DOS_NAME_MAX];
+static dos_request_t mount_request;
 static unsigned pull_after;  // take the card out after so many steps with data copied (0: never)
 static uint32_t cd_us;       // time of the last CD:, from the request to the answer
 static uint32_t cd_t0;
@@ -103,23 +103,20 @@ static void core0(void) {
     const uint64_t ns0 = slot.ns;
     service();
     launch_card_poll(&lcard, now / 1000u);
-    if (dos.mount_pending && !mount_posted) {
-        memcpy(mount_name, dos.mount_name, sizeof(mount_name));
-        mount_posted = true;
+    if (!mount_posted) {
+        mount_posted = dos_request(&dos, &mount_request);
     }
     if (mount_posted) {
-        const vd_image_t *img = NULL;
+        dos_answer_t a = {0};
         if (!serving) {
             cd_t0 = now;
         }
-        const int r = drive_card_mount(&dc, mount_name, !serving, &img);
+        const int r = drive_card_mount(&dc, &mount_request, !serving, &a);
         steps++;
         serving = r == DRIVE_CARD_BUSY;
         if (!serving) {
             cd_us = now - cd_t0;
-            if (!(mount_stale && dos.mount_pending)) {
-                dos_mount_done(&dos, img, (unsigned)r);
-            }
+            dos_answer(&dos, &mount_request, mount_stale, (unsigned)r, &a);
             mount_posted = mount_stale = false;
         } else if (pull_after && dc.state == DRIVE_CARD_COPY && dc.copied >= pull_after * DRIVE_CARD_CHUNK) {
             pull_after = 0;
@@ -250,6 +247,16 @@ static void make_cards(void) {
                 add_file(n, 0x82, two, sizeof(two));
             }
             put("/full.d64", disk, sizeof(disk));
+            f_mkdir("/Names");
+            put("/Names/under_score~x.d64", disk, sizeof(disk));
+            put("/Names/Na\xC3\xAFve.d64", disk, sizeof(disk));
+            f_mkdir("/Names/A folder with a name that is far too long");
+            f_mkdir("/Many");
+            for (unsigned k = 0; k < 300; k++) {
+                char p[60];
+                snprintf(p, sizeof(p), "/Many/a folder with the number %03u", k);
+                f_mkdir(p);
+            }
         }
         f_unmount("");
         c64sd_disk_attach(NULL);
@@ -455,6 +462,153 @@ static void t_no_card(void) {
     load_ok("SECOND", two, sizeof(two), 0x3000);
 }
 
+// "$/": a folder of the card. want[] has the lines without the header and
+// without BLOCKS FREE.
+static char card_lines[400][56];
+static int card_dir(const char *name) {
+    const int r = k_load(8, name, false);
+    CHECK(r == K_OK, "LOAD\"%s\": error %d", name, r);
+    int n = 0;
+    for (unsigned a = load_start; r == K_OK && n < 400 && (mem[a] || mem[a + 1]); n++) {
+        int k = snprintf(card_lines[n], sizeof(card_lines[n]), "%u ", mem[a + 2] | mem[a + 3] << 8);
+        for (a += 4; mem[a]; a++) {
+            if (k < (int)sizeof(card_lines[n]) - 1) {
+                card_lines[n][k++] = (char)mem[a];
+            }
+        }
+        card_lines[n][k] = '\0';
+        a++;
+    }
+    return n;
+}
+
+static void card_dir_is(const char *name, const char *header, const char *const *want, int count) {
+    const int n = card_dir(name);
+    char first[40];
+    snprintf(first, sizeof(first), "0 \x12\"%-16s\" SD 2A", header);
+    CHECK(n == count + 2 && !strcmp(card_lines[0], first) && !strcmp(card_lines[n - 1], "0 BLOCKS FREE."),
+          "%s: %d lines, \"%s\"", name, n, card_lines[0]);
+    for (int i = 0; i < count && i + 1 < n; i++) {
+        CHECK(!strcmp(card_lines[i + 1], want[i]), "%s: \"%s\", expected \"%s\"", name, card_lines[i + 1], want[i]);
+    }
+    expect_status(8, S_OK);
+}
+
+static void t_card_listing(void) {
+    static const char *const root[] = {
+        "689  \"ONE.D64\"          PRG ",   "689  \"SHORT.D64\"        PRG ", "0    \"EMPTY.D64\"        PRG ",
+        "813  \"LARGE.D64\"        PRG ", "689  \"NOBAM.D64\"        PRG ", "692  \"ERRORS.D64\"       PRG ",
+        "775  \"FORTY.D64\"        PRG ", "809  \"FORTYTWO.D64\"     PRG ", "0    \"GAMES\"            DIR ",
+        "689  \"FULL.D64\"         PRG ", "0    \"NAMES\"            DIR ", "0    \"MANY\"             DIR ",
+    };
+    static const char *const games[] = {"0    \"MORE\"             DIR ", "689  \"OTHER.D64\"        PRG "};
+    static const char *const names[] = {
+        "689  \"UNDER_SCORE\xFFX.D64\" PRG ",
+        "689  \"NA??VE.D64\"       PRG ",
+        "0    \"AFOLDE\xFF" "1\"         DIR ",
+    };
+    start(0);
+    card_dir_is("$/", "SD CARD", root, 12);
+    disk_is("TEST DISK");  // the disk stays, and "$" is the disk's
+    card_dir_is("$/GAMES", "GAMES", games, 2);
+    CHECK(!strcmp(dc.folder, ""), "the folder stays: %s", dc.folder);
+    card_dir_is("$/GAMES/O*", "GAMES", games + 1, 1);
+    card_dir_is("$/GAMES/:O*", "GAMES", games + 1, 1);  // as on SD2IEC
+    card_dir_is("$/:G*", "SD CARD", root + 8, 1);
+    card_dir_is("$/:", "SD CARD", root, 12);
+    card_dir_is("$/Q*", "SD CARD", NULL, 0);
+    cd("GAMES", S_OK);
+    card_dir_is("$/", "GAMES", games, 2);
+    card_dir_is("$/..", "SD CARD", root, 12);
+    card_dir_is("$//NAMES", "NAMES", names, 3);
+    // Every name in a listing works after CD:.
+    cd("/NAMES", S_OK);
+    cd("UNDER_SCORE\xFFX.D64", S_OK);
+    CHECK(!strcmp(dc.image, "/NAMES/UNDER_SCORE~X.D64"), "image %s", dc.image);
+    cd("NA??VE.D64", S_OK);
+    cd("AFOLDE\xFF" "1", S_OK);
+    CHECK(!strcmp(dc.folder, "/NAMES/AFOLDE~1"), "folder %s", dc.folder);
+    card_dir_is("$/", "AFOLDE\xFF" "1", NULL, 0);
+    cd("/GAMES/MORE", S_OK);
+    const int more = card_dir("$/");  // no .prg; the long name by its short one
+    CHECK(more == 4 && strstr(card_lines[1], "\"AGAMEW\xFF" "1.D64\"") && strstr(card_lines[2], "\"ZZ.D64\""),
+          "%d lines, \"%s\"", more, card_lines[1]);
+    cd("AGAMEW\xFF" "1.D64", S_OK);
+    disk_is("LONG NAME");
+    // No such folder, and a file.
+    CHECK(k_load(8, "$/NOWHERE", false) == K_NOT_FOUND, "a folder that is not there");
+    expect_status(8, S_NOT_FOUND);
+    CHECK(k_load(8, "$//ONE.D64", false) == K_NOT_FOUND, "a file");
+    expect_status(8, S_NOT_FOUND);
+    disk_is("LONG NAME");
+    // More than fits: the last line says how many are missing.
+    steps = step_max_us = 0;
+    const int many = card_dir("$//MANY");
+    CHECK(many > 150 && many < 300 && atoi(card_lines[many - 1]) == 300 - (many - 2) &&
+              strstr(card_lines[many - 1], "MORE NOT LISTED."),
+          "%d lines, the last \"%s\"", many, card_lines[many - 1]);
+    CHECK(dc.list_len <= DRIVE_CARD_LIST_MAX, "%u bytes", dc.list_len);
+    printf("    300 folders take %u ms, %d of them fit, %u steps, the longest %u us\n", cd_us / 1000u, many - 2, steps,
+           step_max_us);
+    CHECK(step_max_us < 10000, "a step of core 0 takes %u us", step_max_us);
+    CHECK(iec.stats.frame_errors == 0 && !hung, "frame errors %u, hung %d", (unsigned)iec.stats.frame_errors, hung);
+}
+
+// A listing next to files, CD: and other listings, and the card's errors.
+static void t_card_listing_busy(void) {
+    uint8_t part[8];
+    start(0);
+    // A file stays open and goes on after it.
+    CHECK(openi(8, 2, "GAME", 4) == K_OK, "OPEN 2,8,2,\"GAME\"");
+    for (unsigned round = 0; round < 2; round++) {
+        talk(8);
+        tksa(0x62);
+        for (unsigned i = 0; i < sizeof(part); i++) {
+            part[i] = acptr();
+        }
+        untlk();
+        CHECK(!memcmp(part, game + 8 * round, 8), "GET# %s the listing", round ? "after" : "before");
+        CHECK(card_dir("$/") == 14, "a listing with a file open");
+    }
+    // OPEN alone, then the status: it waits for the card.
+    CHECK(openi(8, 3, "$/GAMES", 7) == K_OK && dos.list_pending, "OPEN 3,8,3,\"$/GAMES\"");
+    expect_status(8, S_OK);
+    CHECK(!dos.list_pending && dos.ch[3].kind == DOS_CH_DIR, "the listing is there");
+    // A second one ends the first, also while it is made; CD: ends both.
+    CHECK(openi(8, 4, "$/", 2) == K_OK && dos.ch[3].kind == DOS_CH_CLOSED, "one listing at a time");
+    CHECK(card_dir("$//GAMES") == 4, "the second one, asked for while the first is made");
+    CHECK(openi(8, 4, "$/", 2) == K_OK && k_command(8, "CD:GAMES/OTHER.D64") == K_OK, "CD: while a listing is made");
+    expect_status(8, S_OK);
+    CHECK(dos.ch[4].kind == DOS_CH_CLOSED, "CD: closes it");
+    disk_is("OTHER DISK");
+    CHECK(k_command(8, "CD:GAMES") == K_OK && card_dir("$/") == 4 && strstr(card_lines[0], "GAMES"), "a listing after CD:");
+    // The card out, then back in.
+    take_out();
+    cpu(100000);
+    CHECK(k_load(8, "$/", false) == K_NOT_FOUND, "no card");
+    expect_status(8, S_NOT_READY);
+    disk_is("OTHER DISK");
+    insert(0);
+    cpu(100000);
+    CHECK(card_dir("$/") == 14, "the root of the card that is in now");
+    slot.error_token = true;
+    CHECK(k_load(8, "$/", false) == K_NOT_FOUND, "a read error");
+    expect_status(8, S_READ);
+    slot.error_token = false;
+    // A card that takes 0.9 s to start: the C64 waits without a timeout.
+    start(0);
+    slot.ready_after = 2200;
+    CHECK(openi(8, 0, "$/", 2) == K_OK, "OPEN");
+    CHECK(k_load(9, "$", false) == K_NOT_PRESENT && dos.list_pending, "the bus goes on");
+    cpu(2000000);
+    CHECK(card_dir("$/") == 14, "the listing of a slow card");
+    CHECK(gap_max_ns < 50000000ull, "the service hook waits at most %u us", (unsigned)(gap_max_ns / 1000u));
+    badlines = true;
+    c64_tv = C64_TV_MIN;
+    CHECK(card_dir("$/") == 14, "with bad lines");
+    CHECK(iec.stats.frame_errors == 0 && !hung, "frame errors %u, hung %d", (unsigned)iec.stats.frame_errors, hung);
+}
+
 // The card pulled out while the image is copied, at several places.
 static void t_pulled(void) {
     static const unsigned at[] = {1, 2, 20, 42};
@@ -545,6 +699,35 @@ static void op_scan(void) {
     (void)k_status(8, s, sizeof(s));
 }
 
+static void op_list(void) { (void)k_load(8, "$//MANY", false); }
+
+// A reset in a listing of the card, and then another one, or a CD:.
+static void t_reset_in_listing(void) {
+    unsigned runs = 0, pending = 0;
+    for (uint32_t after = 500;; after += after < 100000 ? 2999 : 999983) {
+        start(0);
+        core1_away = runs % 2;
+        core0_late = 20000;
+        if (!reset_in(op_list, after, 1000)) {
+            break;
+        }
+        runs++;
+        pending += mount_posted;
+        expect_status(8, "73,COMPACT 64 DOS V0.1,00,00\r");
+        if (runs % 3 == 0) {
+            cd("GAMES/OTHER.D64", S_OK);
+            disk_is("OTHER DISK");
+        } else if (runs % 3 == 1) {
+            disk_is("TEST DISK");
+        }
+        CHECK(card_dir("$//GAMES") == 4 && strstr(card_lines[0], "GAMES"), "another listing: %s", card_lines[0]);
+        CHECK(resets == 1 && !hung && !mount_posted && iec.stats.frame_errors == 0, "%u resets, %u frame errors", resets,
+              (unsigned)iec.stats.frame_errors);
+    }
+    printf("    %u resets, %u with the listing on core 0\n", runs, pending);
+    CHECK(runs > 20 && pending > 5, "%u resets, %u in a listing", runs, pending);
+}
+
 // A reset in a CD: (#99), at each point of the command, the look-up and the
 // copy. Core 0 goes on with
 // the old CD:, the C64 is soon back and wants another disk.
@@ -628,6 +811,9 @@ int main(void) {
         {"patterns", t_patterns},
         {"bad images", t_errors},
         {"no card, other card", t_no_card},
+        {"folders of the card", t_card_listing},
+        {"folders of the card, busy", t_card_listing_busy},
+        {"reset in a listing", t_reset_in_listing},
         {"card pulled out during the copy", t_pulled},
         {"read errors", t_read_errors},
         {"slow and dead cards", t_slow_card},
