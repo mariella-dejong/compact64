@@ -59,7 +59,7 @@ Nothing of this has run on a board yet.
 | `rails-down` | Waits until `PGOOD`, `CAN5V_PROBE` and `9V_PROBE` all read low, and then 100 ms more. After a reset of the supervisor or a short dip, the rails may still be up (#111) | rails off for 100 ms | 11 if they are not off after 1 s |
 | `clock` | Reads the video standard from the SD card (see [Video standard](#video-standard-156)), programs the clock synthesizer for it (PAL by default) with its outputs disabled, waits for the PLL to lock and reads the registers back (Compact64Clock, #156). Two attempts | programmed | 21 |
 | `u301` | Loads the embedded `u301.bin` into U301 over SPI1 (Compact64Ice40, #86): up to three attempts of about 15 ms, each from the reset, then `CDONE` must read high. This comes before the controllers run, so that they never see U301's unconfigured outputs. After a failure `PLA_RESET` stays low, so U301 stays unconfigured | loaded | 31 |
-| `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 100 ms (the first rail missing); 61 |
+| `power-up` | `POWER_ON` high. Waits until `PGOOD`, `CAN+5V` and `+9V` are up and have stayed up for 10 ms. Then `~RESET` must read low, held by Q1301. Then all three `RUN` lines go high together | rails up | 12, 13 or 14 after 500 ms (the first rail missing); 61 |
 | `controllers` | With the rails up and `~RESET` low: waits for U1401, U1501 and U1601 to report ready (#229; U1401 loads its ROM images from the EEPROM first), then the version check (#53), tells the CIA controllers the video standard for their TOD clocks (50 Hz for PAL, 60 Hz for NTSC; #293, one that does not take it is only logged), and the ROM image check (#52) | all passed | 41 to 43 after 2 s; 44 to 46; 51 to 53 |
 | `clock-check` | Enables the clock outputs (`CAN+5V` now powers their buffers), waits 10 ms, then counts `PHI0` and `PHI2` for 10 ms each with `~RESET` still low (#50). `PHI0` must be within 0.5 % of the standard's value (985.249 kHz PAL, 1.022727 MHz NTSC); `PHI2` within 0.5 % of `PHI0`. Then `PLA_ENABLE` goes high, if U301 is configured | counts good | 22 (no `PHI0`: VIC-II), 24 (`PHI0` frequency), 23 (no `PHI2`: 6510) |
 | `reset-wait` | Holds `~RESET` until 500 ms after `POWER_ON`, and at least 100 ms after `PHI0` and `PHI2` were found good | both | |
@@ -105,9 +105,9 @@ They are in `sv_default_config()` in `startup.c`.
 
 | Setting | Value | Why |
 | ------- | ----- | --- |
-| Rails off at boot | within 1 s, then 100 ms more | the input switch turns off with a 4.8 ms time constant, and the rails' output capacitors then discharge into their loads |
+| Rails off at boot | within 1 s, then 100 ms more | the input switch turns off in well under 1 ms (#333), and the rails' output capacitors then discharge into their loads |
 | Controllers ready | 2 s | generous, until #229 gives a figure; U1401 loads 20 KB of ROM images from its EEPROM, about 0.5 s |
-| Rails up | within 100 ms, then 10 ms stable | the input switch turns on with a 2.4 ms time constant, and the LM61440s soft-start in a few ms |
+| Rails up | within 500 ms, then 10 ms stable | the rails need only some 10 ms, but U601 holds the input switch off for up to 280 ms after the 12 V input is good (#333), and the supervisor may already run by then |
 | Clocks to counting | 10 ms | the VIC-II's first cycles |
 | Count window | 10 ms per clock | about 9850 edges at PAL, enough for 0.5 %. The real length is measured and the count scaled to 10 ms, as an interrupt can make it longer |
 | Frequency tolerance | 0.5 % | PAL and NTSC are 3.8 % apart; the crystals are within 0.01 % |

@@ -483,11 +483,35 @@ supervisor.
 - C603 (47 nF) between the gates and `12V_MAIN` does two things. It keeps
   the gates at the source voltage when the adapter is plugged in, so the
   MOSFETs' gate-drain capacitance cannot turn them on briefly. And it slows
-  down switching: the gates move with a time constant of about 2.4 ms when
-  turning on and about 4.8 ms when turning off. It does not control the
+  down switching on: the gates move with a time constant of about 2.4 ms.
+  They turn off much faster, through R608 and D603. It does not control the
   slope of `12V_IN_SW`: in simulation the input capacitors of the rails
   charge in about 0.2 ms with a peak of 3 A to 6 A, which the MOSFETs and
   `12V_MAIN` tolerate (`tools/power`, #113).
+- **Input undervoltage (#333):** U601 (TI TLV803RDBZR, open drain) pulls
+  Q603's gate low when `12V_MAIN` falls below about 9.3 V (8.87 to 9.73 V
+  with all tolerances), and keeps it low for 120 to 280 ms after the input
+  is back above a level some 0.1 V higher. R609 (10k) and R610 (4.02k)
+  divide `12V_MAIN` for it, C606 (10 nF) filters the divider. U601's own
+  supply current through R609 is part of these figures: up to 0.18 V.
+  - **Why:** after an interruption of the input of about 1 to 10 ms, for
+    example by a loose plug, `CAN+5V` came back up to 5.7 ms before `+3V3`
+    in simulation. The VIC-II could then drive the pins of the RP2354Bs
+    above the 3.63 V that they allow while `+3V3` is off.
+  - **Fast switch-off:** R608 (3.3k) and D603 (1N4148W) empty C603 as soon
+    as Q603 turns off, so the rails no longer stay on for the time constant
+    of R605 and C603.
+  - **Result in simulation** (`tools/power`): no rail above the limit in 120
+    runs with nominal parts. With the tolerances at their extremes it still
+    happens in 12 of 200 runs, for at most 0.52 ms.
+  - **Cost:** R608 takes 3.8 mA while the rails are on, the divider 0.9 mA.
+    A dip of the input below about 9 V now switches the computer off. The
+    firmware starts it again by itself. If the dip does not reset the
+    supervisor, it does so only after 10 s of running and at most three
+    times; otherwise it shows a fault until the reset button is pressed.
+  - **To measure on the first board:** the three rails during interruptions
+    of 0.5 to 3 ms at full load, and Q603's gate while U601's own supply
+    collapses, which the model does not cover.
 - A PWR_FLAG on `12V_IN_SW` tells ERC that the MOSFETs drive this net.
 
 **Operation** (12 V input):
@@ -499,7 +523,7 @@ supervisor.
 
 Q603 is fully on at 3.14 V (threshold at most 1.45 V); Q604 and Q605 are
 fully on at -6 V (threshold at most -1.3 V). Q603 draws 60 uA through R604
-and R605, and `POWER_ON` supplies 16 uA.
+and R605 and 3.8 mA through R608, and `POWER_ON` supplies 16 uA.
 
 **Fail-safe default:** the rails stay off unless the supervisor's firmware
 drives `POWER_ON` high.
@@ -749,9 +773,12 @@ U1001 (3V3 buck) ─────────────────────
   drop that is about 0.85 W, far above the 300 mW of its SOT-23-5 package.
   It can carry the whole `+3V3` load only for a short time before its
   thermal shutdown, which is enough: if `+3V3` collapses, the supervisor
-  resets, `POWER_ON` goes low and the input switch turns `+5V` off within
-  about 10 ms to 15 ms (see [Input switch](#input-switch)). Continuously, it
-  can carry only about 100 mA to 150 mA.
+  resets, `POWER_ON` goes low and the input switch turns `+5V` off: C603
+  empties with a time constant of about 0.16 ms (see
+  [Input switch](#input-switch)). Continuously, it can carry only about
+  100 mA to 150 mA, and even then `+3V3` is only about 2.9 V to 3.0 V. That
+  is below the 3.02 V to 3.14 V at which U1305 resets the supervisor, so
+  the rails normally go off in this case too.
 - **`+5V` falls as well:** U1002 goes into dropout, and `+3V3` follows
   `+5V` about 0.5 V below it at light load (dropout plus diode). At 0.8 A
   the gap reaches 1.7 V. In simulation the pins on 5 V nets still stay at
@@ -3543,6 +3570,7 @@ Add an entry here for every change to the design files, newest first.
 
 | Date       | Description                                                   |
 | ---------- | ------------------------------------------------------------- |
+| 2026-12-31 | Added an input undervoltage switch-off to the `Power Supply` sheet (#333): U601 (TLV803RDBZR, C702124) on Q603's gate, with the divider R609 (10k, C25744) and R610 (4.02k, C43251) and C606 (10 nF, C15195) on `12V_MAIN`; R608 (3.3k, C22978) and D603 (1N4148W, C81598) empty C603 when Q603 turns off. Named the nets `Q603_G`, `Q603_D` and `RAIL_SW_GATE` |
 | 2026-12-31 | Added a voltage supervisor on U1301's RUN pin to the `Supervisor and SD card slot` sheet (#332): U1305 (TLV803EA30DBZR, C5218924, new symbol `TLV803_DBZ`) with C1325 (100 nF, C1525). Changed the I2C pull-ups R1306 and R1312 on the same sheet from 4.7k (C25900) to 2.2k (C25879) for the rise time at 400 kHz (#334) |
 | 2026-12-31 | Changed two values on the `SID and internal audio output` sheet from the 6581's to the 8580's, as on Commodore's schematic 250469 rev. B (#352): R1701 (1k from the SID's AUDIO pin to ground) is DNP and excluded from the BOM and the position files, its footprint stays; C1703 and C1706 (`POTX` and `POTY`) from 1.8 nF (C385028) to 2.2 nF C0G (Murata GRM1555C1H222GA01D, C2987940). The PCB does not have this sheet yet and is not changed |
 | 2026-12-31 | Renumbered pads 2 to 5 of J1601's footprint `compact64:DIN-6_Minlenda_MLD-DS-6-03-08_Horizontal` to Commodore's order round the ring (#350). With the datasheet's numbers, GND, ATN, CLK and DATA were on the wrong contacts. The upstream footprint `SERIAL_CON_DIN6` had them right. The schematic does not change; the PCB is not updated |
