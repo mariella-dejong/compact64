@@ -115,7 +115,7 @@ static struct { struct { uint32_t timing; } m[2]; } qmi_regs = {{{3u}, {3u}}};
 #define qmi_hw (&qmi_regs)
 #define QMI_M0_TIMING_CLKDIV_BITS 0xFFu
 #define QMI_M0_TIMING_CLKDIV_LSB 0
-static struct { struct { uint32_t ctrl; } io[48]; } io_bank0_regs;
+static struct { struct { uint32_t ctrl; } io[48]; uint32_t intr[6]; } io_bank0_regs;
 #define io_bank0_hw (&io_bank0_regs)
 #define IO_BANK0_GPIO0_CTRL_OEOVER_BITS 0xC000u
 #define IO_BANK0_GPIO0_CTRL_OEOVER_LSB 14
@@ -148,6 +148,7 @@ static inline void vreg_set_voltage(vreg_voltage v) { vreg_now = v; }
 enum gpio_drive_strength { GPIO_DRIVE_STRENGTH_2MA, GPIO_DRIVE_STRENGTH_4MA, GPIO_DRIVE_STRENGTH_8MA, GPIO_DRIVE_STRENGTH_12MA };
 enum gpio_slew_rate { GPIO_SLEW_RATE_SLOW, GPIO_SLEW_RATE_FAST };
 enum gpio_function_t { GPIO_FUNC_SIO, GPIO_FUNC_PWM, GPIO_FUNC_I2C };
+enum gpio_irq_level { GPIO_IRQ_EDGE_FALL = 4 };  // in intr[], which the machine sets
 enum { GPIO_OVERRIDE_NORMAL, GPIO_OVERRIDE_INVERT, GPIO_OVERRIDE_LOW, GPIO_OVERRIDE_HIGH };
 #define GPIO_OUT true
 #define GPIO_IN false

@@ -294,6 +294,10 @@ bool Machine::sv_reset_fell(bool clear) {
     watch_reset();
     const bool fell = reset_fell;
     reset_fell = fell && !clear;
+    if (fell && clear && cfg.drive) {
+        cfg.drive->reset_latch(false);
+        cfg.drive->reset_taken();
+    }
     return fell;
 }
 
@@ -700,6 +704,12 @@ void Machine::cycle() {
 // The virtual drive in the supervisor, once per cycle: its loop looks at the
 // bus several times in a microsecond.
 void Machine::run_drive() {
+    watch_reset();
+    cfg.drive->reset_latch(reset_fell);
+    if (ns < drive_back) {
+        return;  // its outputs stay as they are
+    }
+    drive_looks += !reset_line();
     rp::Chip *const c = cfg.drive->fw.chip;
     c->time_us = ns / 1000u;
     c->wake_cores();

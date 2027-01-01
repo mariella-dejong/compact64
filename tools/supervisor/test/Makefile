@@ -73,11 +73,11 @@ build/settings_test: settings_test.c $(SV)/settings.c $(SV)/settings.h | build
 build/controllers_test: controllers_test.c $(SV)/controllers.c $(SV)/controllers.h $(SV)/link_bus.h $(U1401)/clear.c $(U1401)/clear.h $(wildcard $(LINK)/*.h) | build
 	$(CC) $(CPPFLAGS) -I$(LINK) $(CFLAGS) -o $@ controllers_test.c $(SV)/controllers.c $(U1401)/clear.c
 
-build/drive_test: drive_test.c $(DRIVE) $(DRIVE:.c=.h) | build
+build/drive_test: drive_test.c $(SV)/drive_reset.h $(DRIVE) $(DRIVE:.c=.h) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)
 
 # drive_test.c is included for its model of the C64; not all of it is used.
-build/drive_sd_test: drive_sd_test.c drive_test.c $(DRIVE) $(DRIVE:.c=.h) $(SV)/drive_card.c $(SV)/drive_card.h \
+build/drive_sd_test: drive_sd_test.c drive_test.c $(SV)/drive_reset.h $(DRIVE) $(DRIVE:.c=.h) $(SV)/drive_card.c $(SV)/drive_card.h \
 		$(SV)/launch_card.c $(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -Wno-unused-function -pthread \
 		-o $@ drive_sd_test.c $(DRIVE) $(SV)/drive_card.c $(SV)/launch_card.c $(SDSRC)

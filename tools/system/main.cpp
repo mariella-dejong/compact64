@@ -331,6 +331,61 @@ static void serial_load(Config c, bool good) {
     save_picture(m, "serial_load");
 }
 
+// A pulse of 20 us on ~RESET from outside, while core 1 is away from its loop
+// for 60 us, as in a call of the DOS (#99): core 1 never sees the line low. The
+// drive resets all the same, once, and the C64 that has started again loads
+// the program from the beginning.
+static void serial_short_reset() {
+    Config c;
+    c.u1401 = &fw_u1401_serial;
+    c.drive = &fw_drive;
+    Machine m(c);
+    m.print_log = verbose;
+    fw_drive.insert(image_d64);
+    check(m.boot(), "start-up: state %s, error %d", sv_state_name(m.sv.state), m.sv.error);
+    const auto until = [&](const std::function<bool()> &done) {
+        for (const uint64_t end = m.cycles + 6000000; m.cycles < end && !done();) {
+            m.run_cycles(1);
+        }
+        return done();
+    };
+    const auto mode = [&](const char *name) { return !strcmp(fw_drive.mode(), name); };
+    const auto pulse = [&](const char *where) {
+        const unsigned resets = fw_drive.resets(), outside = m.sv.ext_resets;
+        printf("  a pulse %s, the drive is '%s'\n", where, fw_drive.mode());
+        m.drive_looks = 0;
+        m.drive_away(60000);
+        m.pulse_reset(20000, 20000);
+        m.run_cycles(70);
+        check(!m.pulse() && m.drive_looks == 0, "core 1 saw ~RESET low %u times", m.drive_looks);
+        check(fw_drive.resets() == resets + 1, "the drive has reset %u times", fw_drive.resets() - resets);
+        check(!fw_drive.file_open() && !mode("talking") && !mode("listening"), "the drive goes on: '%s', %s", fw_drive.mode(),
+              fw_drive.file_open() ? "a file is open" : "no file");
+        // Core 0 takes the edge out of the latch: not another reset.
+        m.run_ms(5);
+        check(m.sv.ext_resets == outside + 1, "core 0 has counted %u resets", (unsigned)(m.sv.ext_resets - outside));
+        check(fw_drive.resets() == resets + 1, "the drive has reset %u times after core 0's look", fw_drive.resets() - resets);
+    };
+    check(until([&] { return mode("listening"); }), "the C64 sends the name");
+    m.run_cycles(700);
+    pulse("in the name of the file");
+    const auto at = [&](unsigned bytes) { return rb16(m, 0x0002) == 0xC000 + bytes && mode("talking"); };
+    for (const unsigned wait : {0u, 150u, 700u}) {  // between two bytes, and in one
+        // 50 first: the pointer is still at 100 from the LOAD before.
+        check(until([&] { return at(50); }) && until([&] { return at(100); }), "100 bytes are loaded");
+        m.run_cycles(wait);
+        check(fw_drive.file_open() && !m.ram(0x0344), "the LOAD is under way");
+        pulse("in the LOAD");
+    }
+    check(until([&] { return m.ram(0x0344) != 0; }), "the program starts");
+    m.run_cycles(40000);
+    check(m.ram(0x0340) == 0xA5, "the load ends well (%02x)", m.ram(0x0340));
+    check(rb16(m, 0x0342) == 0xC000 + sizeof(image_loaded) - 2, "end address %04x", rb16(m, 0x0342));
+    check(fw_drive.errors() == 0, "the drive counts %u errors", fw_drive.errors());
+    check_loaded(m);
+    check_scoreboard(m);
+}
+
 // ---- Start-up -----------------------------------------------------------------------
 
 static void startup_order() {
@@ -608,6 +663,8 @@ static std::vector<Scenario> scenarios() {
                      c.cias = CiaKind::FIRMWARE;
                      serial_load(c, true);
                  }});
+    s.push_back({"serial_short_reset", "~RESET low for 20 us in the middle of a LOAD, which the drive's loop does not see",
+                 serial_short_reset});
     // tools/timing/budget.toml leaves at most 7 clocks (cia-write-char and
     // ram-write-char, #314); U1401 answers after 10.
     s.push_back({"write_end", "7 PIO clocks between ~CHAROM and the last sample of a write", [] {

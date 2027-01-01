@@ -96,6 +96,9 @@ state machine does so. All other scenarios run as if the loader were there.
 - `serial_*`: a 6502 program opens a file on the virtual drive over ATN, CLK
   and DATA, loads it, reads the status, and starts it. The loaded program
   checks its own bytes. Once with the CIA model, once with the CIA firmware.
+  In `serial_short_reset`, `~RESET` goes low for 20 us in the middle of the
+  file name and of the LOAD, while the drive's loop is away as in a call of its
+  DOS: the drive resets once, and the C64 that has started again loads it all.
 - `link_firmware`: the supervisor's place on the I2C bus asks all three
   controllers who they are, and writes and reads a register, while the 6510 and
   the VIC-II use their buses. `link_ntsc` does the same on an NTSC machine.
@@ -103,7 +106,8 @@ state machine does so. All other scenarios run as if the loader were there.
 - `media_*`: a `.prg` on the SD card goes over the I2C link into RAM and
   starts; the launcher is called with the reset button, shows folders and
   starts a program; a `.tap` plays into CIA 1's FLAG; `CD:` on the virtual
-  drive changes to a `.d64` on the card; the reset button held for 5 s clears
+  drive changes to a `.d64` on the card, also after short resets in the
+  middle of a `CD:`; the reset button held for 5 s clears
   RAM; a `~RESET` from outside in the middle of a start leaves the C64 alone,
   also one of 20 us that the supervisor's main loop does not see, and
   one that is held for longer than the start ends it.

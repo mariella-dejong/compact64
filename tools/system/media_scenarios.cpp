@@ -397,6 +397,54 @@ void short_reset() {
     t.end("media_short_reset");
 }
 
+// The same in a CD: on the virtual drive (#99), while core 0 starts the card
+// or copies the image, and while core 1 is away from its loop. The C64 that has
+// started again sends the same CD:, mostly before core 0 is done with the first.
+void drive_reset() {
+    Config c;
+    c.drive = &fw_drive;
+    Media t(c);
+    check(t.m.boot(4000), "start-up: state %s, error %d", sv_state_name(t.m.sv.state), t.m.sv.error);
+    // In each cycle: a step of core 0, as the card's start, lasts longer than
+    // the 1 ms between two looks of until().
+    const unsigned waits[] = {0, 2, 20, 60};  // ms from the C64's TALK for the status
+    const unsigned count = sizeof(waits) / sizeof(waits[0]);
+    unsigned n = 0, looks = 0, resets[count + 1] = {fw_drive.resets()};
+    uint64_t talk = 0, after = 0;
+    const std::function<void()> cycle = t.m.each_cycle;
+    t.m.each_cycle = [&] {
+        cycle();
+        if (after && t.m.ns >= after) {
+            after = talk = 0;
+            looks += t.m.drive_looks;
+            resets[++n] = fw_drive.resets();
+        }
+        const bool pending = !strcmp(fw_drive.mode(), "talking") && !fw_drive.file_open();
+        talk = !pending ? 0 : talk ? talk : t.m.ns;
+        if (n < count && !after && talk && t.m.ns >= talk + waits[n] * 1000000ull) {
+            t.m.drive_looks = 0;
+            t.m.drive_away(60000);
+            t.m.pulse_reset(20000, 20000);
+            after = t.m.ns + 70000;
+        }
+    };
+    check(t.until(9000, [&] { return t.started() || (t.m.ram(0x0340) && t.m.ram(0x0340) != 0xA5); }), "the C64 loads");
+    t.m.each_cycle = cycle;
+    t.m.run_cycles(2 * 312 * 65);
+    check(n == count && looks == 0, "%u pulses, and core 1 saw ~RESET low %u times", n, looks);
+    for (unsigned i = 0; i < count; i++) {
+        check(resets[i + 1] == resets[i] + 1, "pulse %u: the drive has reset %u times", i, resets[i + 1] - resets[i]);
+    }
+    check(fw_drive.resets() == resets[count], "%u more resets of the drive", fw_drive.resets() - resets[count]);
+    check(t.m.sv.ext_resets == count, "core 0 has counted %u resets", (unsigned)t.m.sv.ext_resets);
+    check(t.m.ram(0x0370) == '0' && t.m.ram(0x0371) == '0', "the drive takes the disk: %c%c", t.m.ram(0x0370),
+          t.m.ram(0x0371));
+    check(t.m.ram(0x0340) == 0xA5 && t.m.ram(RESULT) == 0x5A, "the program is loaded whole (%02x, %02x)", t.m.ram(0x0340),
+          t.m.ram(RESULT));
+    check(fw_drive.errors() == 0, "the drive counts %u errors", fw_drive.errors());
+    t.end("media_drive_reset");
+}
+
 // A ~RESET from outside that lasts longer than the soft reset of a program
 // start (#368). The C64 stays on. A short one only delays the program; after a
 // long one the C64 is at READY and nothing starts by itself.
@@ -575,6 +623,7 @@ void media_scenarios(std::vector<Scenario> &s) {
     s.push_back({"media_drive", "CD: to a .d64 on the SD card, and a LOAD from it", [] { drive_cd("media_drive", Config()); }});
     s.push_back({"media_drive_firmware", "the same with the CIA controllers' firmware",
                  [=] { drive_cd("media_drive_firmware", firmware); }});
+    s.push_back({"media_drive_reset", "~RESET low for 20 us while the drive is busy with a CD:", drive_reset});
     s.push_back({"fault_no_card", "CD: without a card in the slot", [] { drive_cd("", Config(), false); }});
     s.push_back({"fault_sda_open", "SDA not connected at U1401", no_sda});
     s.push_back({"fault_i2c_noise", "a wrong bit in every 700th byte on the I2C bus: sent again", [] { noise(700, true); }});

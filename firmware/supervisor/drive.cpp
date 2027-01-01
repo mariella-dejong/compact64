@@ -24,7 +24,9 @@
 #include <string.h>
 
 #include "dos.h"
+#include "drive_reset.h"
 #include "hardware/gpio.h"
+#include "hardware/structs/io_bank0.h"
 #include "hardware/structs/sio.h"
 #include "hardware/sync.h"
 #include "hardware/timer.h"
@@ -62,6 +64,9 @@ static drive_mounter_t mounter;
 // Flash writes (#111): core 0 asks with flash_hold; core 1 answers with
 // flash_held once it runs only code in RAM, with its interrupts off.
 static volatile bool flash_hold, flash_held;
+
+// Edges of ~RESET that core 0 has cleared in the latch (drive_reset.h).
+static volatile uint32_t reset_taken;
 
 // Core 1 to core 0.
 static volatile uint32_t loops, resets;
@@ -226,6 +231,12 @@ bool drive_flash_hold(bool on, uint32_t timeout_ms) {
     return true;
 }
 
+void drive_reset_taken(void) {
+    __dmb();  // the latch is clear before the count goes up
+    reset_taken = reset_taken + 1;
+    __dmb();  // and the count is up before ~RESET is released, if core 0 holds it
+}
+
 void drive_print_status(void) {
     const iec_stats_t s = iec.stats;  // a copy; counters may be a step apart
     hw_printf("drive device=%u mode=%s listener=%d talker=%d atn=%lu rx=%lu tx=%lu eoi_rx=%lu eoi_tx=%lu "
@@ -313,10 +324,17 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
 // for the end of the write.
 void __not_in_flash_func(loop1)() {
     const uint32_t out_mask = (1u << SV_PIN_SER_CLK_IN) | (1u << SV_PIN_SER_DATA_IN);
-    bool in_reset = false, reset_due = false;
+    const uint32_t fell_bit = (uint32_t)GPIO_IRQ_EDGE_FALL << (4u * (SV_PIN_RESET_LINE % 8u));
+    drive_reset_t reset = {0, 0};
+    bool reset_due = false;
     bool mount_stale = false;
     uint32_t irq = 0;
     for (;;) {
+        // In this order, see drive_reset.h.
+        const uint32_t taken = reset_taken;
+        __dmb();
+        const bool latched = (io_bank0_hw->intr[SV_PIN_RESET_LINE / 8u] & fell_bit) != 0;
+        __dmb();
         const uint32_t in = sio_hw->gpio_in;
         const bool hold = flash_hold;
         if (hold != iec.hold_dos) {
@@ -333,10 +351,10 @@ void __not_in_flash_func(loop1)() {
         if (!hold) {
             handshakes(&mount_stale);
         }
-        // ~RESET (GPIO1) resets the drive, as on a 1541.
+        // ~RESET (GPIO1) resets the drive, as on a 1541, also with a pulse
+        // that is over already.
         const bool reset_low = !(in & (1u << SV_PIN_RESET_LINE));
-        if (reset_low && !in_reset) {
-            in_reset = true;
+        if (drive_reset_look(&reset, taken, latched, reset_low)) {
             reset_due = true;
             sio_hw->gpio_clr = out_mask;
         }
@@ -352,11 +370,11 @@ void __not_in_flash_func(loop1)() {
             mount_stale = mount_posted;
             iec_init(&iec, &dos, nullptr);
             iec.stats = keep;
+            continue;  // `in` is from before the reset
         }
         if (reset_low) {
             continue;
         }
-        in_reset = false;
         // A line pulled low reads 0; iec.c wants a 1 for it.
         const uint8_t low = (uint8_t)(((in & (1u << SV_PIN_SER_ATN)) ? 0 : IEC_ATN) |
                                       ((in & (1u << SV_PIN_SER_CLK)) ? 0 : IEC_CLK) |
