@@ -434,6 +434,15 @@ P-channel MOSFET pair, so the switch itself only carries microamps.
   that C601, C602 and the converters' input capacitors charge gently, and
   keeps the gate at the source when the adapter is plugged in with the
   switch off.
+- **After a short dip of the input** C604 does not limit the current: it
+  still holds Q606 and Q607 on when the 12 V returns. In simulation the
+  pair then carries 15 to 25 A for some 10 us with a typical adapter. The
+  worst MOSFET reaches 26.8 A with every tolerance at its extreme, against
+  its 27 A pulse rating, and 80 °C, so the circuit stays as it is (#366,
+  `tools/power`). It relies on C602 being an electrolytic capacitor with
+  about 1 ohm of series resistance: do not replace it with a polymer type.
+  In the layout, give Q606 and Q607 equal trace lengths and copper, and
+  Q601 and Q602 too, so that they share the current.
 - **ESD:** the switch sits in the case on a cable. R607 is on the gate side
   of J602, so a discharge into the cable reaches the gate only through
   100k, where C604 absorbs it. D602 and C605 sit before the switch, so the
