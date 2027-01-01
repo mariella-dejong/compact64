@@ -86,5 +86,7 @@ void c64sd_disk_card(c64sd_blockdev_t *dev, c64sd_card_t *card) {
     dev->read = card_read;
     dev->write = card_write;
     dev->blocks = card_blocks;
-    dev->write_protected = false;
+    // The CSD's PERM_WRITE_PROTECT and TMP_WRITE_PROTECT: cards that are worn out
+    // may set the first one by themselves.
+    dev->write_protected = (card->csd[14] & 0x30u) != 0;
 }
