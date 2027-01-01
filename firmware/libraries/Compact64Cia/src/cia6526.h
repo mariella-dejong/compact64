@@ -66,6 +66,16 @@ typedef enum {
     CIA_MODEL_8521 = 1,  // "new" CIA (6526A), as on later C64C boards
 } cia_model_t;
 
+// The "timer B bug" that most 6526s have: a read of ICR in the cycle that sets
+// timer B's flag loses the flag, but not its interrupt. 1 gives it to
+// CIA_MODEL_6526; the 8521 never has it. Off by default, as the newer chips do
+// without it and a program that polls ICR can miss timer B (tools/cia/README.md).
+// For the whole build, and the same in the bench exerciser as in the
+// controller: DEFS=CIA_TIMER_B_BUG=1 firmware/build.sh ...
+#ifndef CIA_TIMER_B_BUG
+#define CIA_TIMER_B_BUG 0
+#endif
+
 typedef struct {
     uint16_t counter;
     uint16_t latch;
@@ -92,7 +102,7 @@ typedef struct {
     // Interrupts.
     uint8_t icr;       // pending sources, bits 0 to 4
     uint8_t imr;       // mask
-    bool icr_read;     // ICR is read in this cycle
+    bool icr_read;     // ICR is read in this cycle (for CIA_TIMER_B_BUG)
     bool irq_pipe;     // bit 7 is set in the next cycle
     bool irq_out;      // ICR bit 7: an enabled interrupt is pending
     bool irq_prev;     // bit 7 at the end of the previous cycle

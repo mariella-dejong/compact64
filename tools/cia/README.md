@@ -37,6 +37,10 @@ screen output, `-k` answers the test's "press a key" after an error so that
 it reports every mismatch, `-t` traces CIA 1 accesses with their cycle
 numbers to stderr, and `-8521` runs the new CIA revision.
 
+`unit`, `lorenz` and `core` run twice: built as the firmware is by default, and
+with the timer B bug of most 6526s (`CIA_TIMER_B_BUG=1`, see
+[below](#the-timer-b-bug)).
+
 ### Two models
 
 `cia6526.c` is written to be read: one step of the chip after the other. The
@@ -81,15 +85,19 @@ pass:
 - **Time of day and serial output (#362):** compared with test programs whose
   expected results were made on real chips, see below.
 - **Timers and their interrupts (#378):** all of VICE's `ciavarious`,
-  `cia-timer` and `CIA-AcountsB` programs pass, for old and new chips. Of
-  `dd0dtest`, six tests fail for the old chips and three for the new ones, see
+  `cia-timer` and `CIA-AcountsB` programs that compare results pass for new
+  chips. For old chips they all pass with `CIA_TIMER_B_BUG=1`; in the default
+  build, which leaves out that fault of the old chips, `ciavarious` 3, 3a, 4
+  and 8 and `cia-timer-oldcias` fail, as expected. Of `dd0dtest`, six tests
+  fail for the old chips and three for the new ones, with either setting, see
   below.
 - **8521 (`CIA_MODEL_8521`): experimental.** The boards use the 6526. The
-  model differs in two things: the interrupt comes one cycle earlier, and
-  there is no timer B bug (below). VICE's programs for the new chips confirm
-  both (`irqdelay`, `icr-test`, `ciavarious`, `cia-timer`, the serial port's
-  `sp-test` and `cia-sdr-icr` tables). The Lorenz suite's tables are for the
-  6526, so 11 of 18 pass, as expected.
+  model differs in one thing: the interrupt comes one cycle earlier. It also
+  never has the timer B bug (below), whatever the build option says. VICE's
+  programs for the new chips confirm both (`irqdelay`, `icr-test`,
+  `ciavarious`, `cia-timer`, the serial port's `sp-test` and `cia-sdr-icr`
+  tables). The Lorenz suite's tables are for the 6526, so 11 of 18 pass, as
+  expected.
 
 ### References
 
@@ -129,8 +137,8 @@ Not known, for want of a measurement on a real chip:
 
 ### Timers and interrupts
 
-Two faults of the model showed in VICE's programs; both are corrected, and
-tested in `test/unit.c`:
+Two differences from the chips showed in VICE's programs. `test/unit.c`
+tests both:
 
 - **Timer B counting timer A's underflows:** whether an underflow counts is
   settled by CRB in the cycle of the underflow. A write to CRB in the next
@@ -138,20 +146,40 @@ tested in `test/unit.c`:
   J, and `CIA-AcountsB`). The programs show this for a start of timer B. That
   a stop, a change of the mode and the level of `CNT` behave alike is an
   assumption, which fits the structure of the chip.
-- **The "timer B bug" of the 6526:** a read of ICR in the cycle that sets
-  timer B's flag loses the flag, but the interrupt still comes. ICR then reads
-  `$80`. Timer A has no such fault, nor has the 8521.
+- **The "timer B bug" of the 6526** was missing. It is now a build option, off
+  by default, see the next section.
 
-The timer B bug was found on real machines: George Hug (The Transactor,
-February 1989, page 62) saw it in five of six C128s and two of three C64s, and
-it went with the chip when that was swapped. VICE's `ciavarious` and
-`cia-timer` tables, from real chips, have it for the 6526 and not for the
-6526A and the 8521. So most 6526s have it, but not all. The model has it in
-the 6526 setting, as programs had to run with it. It can cost a program that
-polls ICR a byte, for instance in RS-232 transfers in both directions at once;
-the 8521 setting is without it.
+#### The timer B bug
 
-What stays different from the chips, as it would make the passes of the
+On most 6526s a read of ICR in the cycle that sets timer B's flag loses the
+flag, but the interrupt still comes. ICR then reads `$80`. Timer A has no such
+fault.
+
+It was found on real machines: George Hug (The Transactor, February 1989, page
+62) saw it in five of six C128s and two of three C64s, and it went with the
+chip when that was swapped. VICE's `ciavarious` and `cia-timer` tables, from
+real chips, have it for the 6526 and not for the 6526A and the 8521.
+
+The controllers do without it, as the newer chips do: a program meant for every
+C64 cannot rely on it, and it can cost a program that polls ICR a byte, for
+instance in RS-232 transfers in both directions at once. Everything else, with
+the cycle in which the interrupt comes, stays that of the chosen model, the
+6526 by default.
+
+`CIA_TIMER_B_BUG=1` gives it to the 6526 setting, to compare with an old chip or
+its tables. It is fixed when the firmware is built, so that the default build
+has no work for it in the bus loop:
+
+```sh
+DEFS=CIA_TIMER_B_BUG=1 FREQ=300 firmware/build.sh cia1
+```
+
+On the bench, build the exerciser with the same setting: its model gives the
+expected values.
+
+#### What stays different
+
+The model does not follow the chips here, as that would make the passes of the
 controllers' bus loop longer. Only accesses to ICR in two cycles in a row show
 it, as `INC $DD0D,X` makes them, or on the 8521 a read in the cycle in which an
 interrupt arises. `dd0dtest` tests just that:

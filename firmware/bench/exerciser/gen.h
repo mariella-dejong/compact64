@@ -90,7 +90,7 @@ typedef struct {
     int32_t cia_flag;     // cycles between ~FLAG pulses, 0 for none
     int32_t cia_serial;   // percent of batches in which the exerciser drives CNT and SP; else the CIA may
     int32_t cia_cnt;      // ... cycles between CNT edges in them, 0 for random
-    int32_t cia_model;    // 0: 6526, 1: 8521 (set the DUT to the same)
+    int32_t cia_model;    // 0: 6526, 1: 8521 (set the DUT to the same; CIA_TIMER_B_BUG too)
     int32_t cia_cpu;      // 1: 6510 traffic from a 6502 core (cia_cpu.c); 0: random accesses (stress)
     int32_t cia_cpu_pct;  // 6510 traffic: percent of memory operands aimed at the CIA
     int32_t cia_rdy;      // 6510 traffic: 1 for badline and sprite RDY stalls

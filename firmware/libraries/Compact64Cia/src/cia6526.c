@@ -491,9 +491,10 @@ void cia_clock(cia_t *cia) {
     }
     cia->irq_prev = cia->irq_out;
 
-    // The "timer B bug" of the 6526: a read of ICR in the cycle that sets
-    // timer B's flag loses it, but not its interrupt: ICR is 0x80 then.
-    if (cia->icr_read && cia->tb.underflow && cia->model == CIA_MODEL_6526) {
+    // The "timer B bug" of the 6526, if built with it: a read of ICR in the
+    // cycle that sets timer B's flag loses it, but not its interrupt: ICR is
+    // 0x80 then.
+    if (CIA_TIMER_B_BUG && cia->icr_read && cia->tb.underflow && cia->model == CIA_MODEL_6526) {
         cia->icr &= (uint8_t)~CIA_INT_TB;
     }
     cia->icr_read = false;

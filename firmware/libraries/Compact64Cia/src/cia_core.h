@@ -63,7 +63,7 @@ typedef struct {
 // More bits in pipes: what the next clock has to do besides the timers.
 #define CIA_CORE_P_IRQ 0x200u     // ICR bit 7 is set
 #define CIA_CORE_P_CHECK 0x400u   // a source or the mask changed: may start the interrupt
-#define CIA_CORE_P_ICR_READ 0x04000000u  // ICR is read in this cycle
+#define CIA_CORE_P_ICR_READ 0x04000000u  // ICR is read in this cycle (only with CIA_TIMER_B_BUG)
 // Serial output (cia_core_serial_out()), T_* in cia6526.c. T_COUNTED is DONE
 // for the eighth bit and FELL, for which the clock has nothing to do, before.
 #define CIA_CORE_P_TX_WRITTEN 0x100u  // SDR was written
@@ -151,7 +151,7 @@ CIA_INLINE uint32_t cia_core_load_b(uint32_t counters, uint32_t latches) {
 CIA_INLINE unsigned cia_core_read_effects(cia_core_t *k, cia_t *cia, unsigned reg) {
     if (reg == CIA_ICR) {
         k->ctrl &= ~CIA_CORE_ICR(0xFF);
-        k->pipes = (k->pipes & ~CIA_CORE_P_IRQ) | CIA_CORE_P_ICR_READ;
+        k->pipes = (k->pipes & ~CIA_CORE_P_IRQ) | (CIA_TIMER_B_BUG ? CIA_CORE_P_ICR_READ : 0);
     } else if (reg == CIA_TOD10 || reg == CIA_TODHR) {
         cia_read_effects(cia, reg);
         return CIA_CORE_TOD;
@@ -401,7 +401,7 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, uint32_t step) {
         c = cia_core_load_b(c, k->latches);
         n = (n & ~CIA_CORE_B(CIA_P_COUNT3)) | CIA_CORE_B(CIA_P_RELOAD);
         k->toggles ^= CIA_CORE_B(CIA_P_RELOAD);
-        if (__builtin_expect((p & CIA_CORE_P_ICR_READ) && !k->irq_now, 0)) {
+        if (CIA_TIMER_B_BUG && __builtin_expect((p & CIA_CORE_P_ICR_READ) && !k->irq_now, 0)) {
             // The "timer B bug" of the 6526: the interrupt, without the flag.
             if (k->mask & CIA_CORE_ICR(CIA_INT_TB)) {
                 n |= CIA_CORE_P_IRQ;

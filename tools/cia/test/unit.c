@@ -594,6 +594,13 @@ static int clocks_to_flag(cia_t *c, unsigned reg, uint8_t latch) {
     return n;
 }
 
+// The Makefile builds this file twice: as the firmware is by default, which
+// must be without the timer B bug, and with it. WANT_TIMER_B_BUG is what the
+// model has to do, so that a wrong default fails too.
+#ifndef WANT_TIMER_B_BUG
+#define WANT_TIMER_B_BUG 0
+#endif
+
 // Reads of ICR around the cycle in which a timer's flag is set.
 static void test_icr_read(void) {
     for (int model = 0; model < 2; model++) {
@@ -623,9 +630,10 @@ static void test_icr_read(void) {
                     const uint8_t later = cia_peek(&c, CIA_ICR);
                     const uint8_t ir = masked ? 0 : 0x80;
                     if (at < 0) {
-                        // The 6526 loses timer B's flag, but not its
-                        // interrupt, to a read in the cycle that sets it.
-                        const bool lost = old && b && at == -1;
+                        // With the timer B bug the 6526 loses timer B's flag,
+                        // but not its interrupt, to a read in the cycle that
+                        // sets it.
+                        const bool lost = WANT_TIMER_B_BUG && old && b && at == -1;
                         CHECK_EQ(v, 0);
                         CHECK_EQ(later, (lost ? 0 : bit) | ir);
                         CHECK_EQ(irq, !masked);
@@ -690,6 +698,7 @@ int main(void) {
     test_timer_basics();
     test_icr_read();
     test_cascade_write();
-    printf("unit: %d of %d checks passed\n", checks - failures, checks);
+    printf("unit, timer B bug %s: %d of %d checks passed\n", WANT_TIMER_B_BUG ? "on" : "off", checks - failures,
+           checks);
     return failures ? 1 : 0;
 }

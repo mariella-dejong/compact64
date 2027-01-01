@@ -524,7 +524,7 @@ the firmware is; a released line is checked after `cia_settle`.
 | `cia_flag` | 97 | Cycles between `~FLAG` pulses, 0 for none |
 | `cia_serial` | 50 | Percent of batches in which the exerciser drives `CNT` and `SP` |
 | `cia_cnt` | 0 | Cycles between `CNT` edges in them, 0 for random |
-| `cia_model` | 0 | 0: 6526, 1: 8521; set the DUT to the same |
+| `cia_model` | 0 | 0: 6526, 1: 8521; set the DUT to the same. The timer B bug of old 6526s is no parameter but a build option, off by default: build the exerciser and the DUT with the same `CIA_TIMER_B_BUG` ([`tools/cia`](../../tools/cia/README.md#the-timer-b-bug)) |
 | `cia_keys_lo`, `cia_keys_hi` | 0, 0 | CIA 1 with `cia_ports 1`: the keys pressed in the controller's matrix (its `keys` command), bit 8 * column + row; columns 0 to 3 in `_lo`, 4 to 7 in `_hi` |
 | `cia_pins` | 0 | `cia_ports 1`: percent of cycles in which a port line on GPIO32 to GPIO39 is pulled low or let go; 0 keeps the pulls for the whole batch |
 | `cia_pin_at` | -1 | ... ns before `PHI2` rises at which it changes, -1 for a random time in the cycle |
