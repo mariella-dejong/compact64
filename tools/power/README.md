@@ -117,10 +117,10 @@ gate of Q603. That path is in the model.
 
 | Option | Parts |
 | ------ | ----- |
-| `now` | the schematic as it is |
+| `now` | the schematic before #332 and #333 |
 | `sv` | TLV803EA30 on +3V3 pulls RUN of U1301 low (#332) |
 | `sv-fix` | also 4.7k from Q603's drain to 12V_MAIN and a 1N4148W to the gates of Q604 and Q605 (option 2 of #333) |
-| `sv-12v` | as `sv-fix` with 3.3k, and a TLV803R behind 10k and 4.02k (10 nF) on 12V_MAIN, whose output pulls the gate of Q603 low |
+| `sv-12v` | the schematic now: as `sv-fix` with 3.3k, and a TLV803R behind 10k and 4.02k (10 nF) on 12V_MAIN, whose output pulls the gate of Q603 low |
 
 Runs in which a 5 V rail exceeded the limit, and the worst CAN+5V. "Extremes" are
 interruptions of 0.5 to 3 ms with two thirds of the values at an end of their
