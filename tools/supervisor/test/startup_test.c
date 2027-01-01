@@ -531,9 +531,18 @@ static void test_rail_does_not_come_up(void) {
     start();
     CHECK(run_until(SV_FAULT, 3000), "state %s", sv_state_name(sv.state));
     CHECK(sv.error == SV_ERR_9V, "error %d", sv.error);
-    CHECK(b.last_low[SV_OUT_POWER_ON] - b.first_high[SV_OUT_POWER_ON] <= 101, "off after the 100 ms timeout: %lu",
+    CHECK(b.last_low[SV_OUT_POWER_ON] - b.first_high[SV_OUT_POWER_ON] <= 501, "off after the 500 ms timeout: %lu",
           (unsigned long)(b.last_low[SV_OUT_POWER_ON] - b.first_high[SV_OUT_POWER_ON]));
     safe_off("+9V");
+}
+
+// U601 holds the input switch off for up to 280 ms after the 12 V input is
+// good (#333), and the supervisor may be up long before that.
+static void test_rails_late(void) {
+    board_reset();
+    b.rail_up_ms = 400;
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "late rails still start: %s", sv_state_name(sv.state));
 }
 
 static void test_pgood_lost(void) {
@@ -1650,6 +1659,7 @@ int main(int argc, char **argv) {
         {"no 6510", test_no_cpu},
         {"PHI0 frequency", test_phi0_frequency},
         {"rail does not come up", test_rail_does_not_come_up},
+        {"rails late", test_rails_late},
         {"rail lost while running", test_pgood_lost},
         {"rail watch without the main loop", test_rail_watch_without_main_loop},
         {"rail glitch", test_rail_glitch},

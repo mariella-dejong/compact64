@@ -489,9 +489,11 @@ supervisor.
   charge in about 0.2 ms with a peak of 3 A to 6 A, which the MOSFETs and
   `12V_MAIN` tolerate (`tools/power`, #113).
 - **Input undervoltage (#333):** U601 (TI TLV803RDBZR, open drain) pulls
-  Q603's gate low when `12V_MAIN` falls below 8.87 to 9.55 V, and keeps it
-  low for at least 120 ms after the input is back. R609 (10k) and R610
-  (4.02k) divide `12V_MAIN` for it, C606 (10 nF) filters the divider.
+  Q603's gate low when `12V_MAIN` falls below about 9.3 V (8.87 to 9.73 V
+  with all tolerances), and keeps it low for 120 to 280 ms after the input
+  is back above a level some 0.1 V higher. R609 (10k) and R610 (4.02k)
+  divide `12V_MAIN` for it, C606 (10 nF) filters the divider. U601's own
+  supply current through R609 is part of these figures: up to 0.18 V.
   - **Why:** after an interruption of the input of about 1 to 10 ms, for
     example by a loose plug, `CAN+5V` came back up to 5.7 ms before `+3V3`
     in simulation. The VIC-II could then drive the pins of the RP2354Bs
@@ -501,9 +503,12 @@ supervisor.
     of R605 and C603.
   - **Result in simulation** (`tools/power`): no rail above the limit in 120
     runs with nominal parts. With the tolerances at their extremes it still
-    happens in 13 of 200 runs, for at most 0.54 ms.
+    happens in 12 of 200 runs, for at most 0.52 ms.
   - **Cost:** R608 takes 3.8 mA while the rails are on, the divider 0.9 mA.
-    A dip of the input below about 9 V now restarts the computer.
+    A dip of the input below about 9 V now switches the computer off. The
+    firmware starts it again by itself. If the dip does not reset the
+    supervisor, it does so only after 10 s of running and at most three
+    times; otherwise it shows a fault until the reset button is pressed.
   - **To measure on the first board:** the three rails during interruptions
     of 0.5 to 3 ms at full load, and Q603's gate while U601's own supply
     collapses, which the model does not cover.
@@ -768,9 +773,12 @@ U1001 (3V3 buck) ─────────────────────
   drop that is about 0.85 W, far above the 300 mW of its SOT-23-5 package.
   It can carry the whole `+3V3` load only for a short time before its
   thermal shutdown, which is enough: if `+3V3` collapses, the supervisor
-  resets, `POWER_ON` goes low and the input switch turns `+5V` off within
-  about 10 ms to 15 ms (see [Input switch](#input-switch)). Continuously, it
-  can carry only about 100 mA to 150 mA.
+  resets, `POWER_ON` goes low and the input switch turns `+5V` off: C603
+  empties with a time constant of about 0.16 ms (see
+  [Input switch](#input-switch)). Continuously, it can carry only about
+  100 mA to 150 mA, and even then `+3V3` is only about 2.9 V to 3.0 V. That
+  is below the 3.02 V to 3.14 V at which U1305 resets the supervisor, so
+  the rails normally go off in this case too.
 - **`+5V` falls as well:** U1002 goes into dropout, and `+3V3` follows
   `+5V` about 0.5 V below it at light load (dropout plus diode). At 0.8 A
   the gap reaches 1.7 V. In simulation the pins on 5 V nets still stay at

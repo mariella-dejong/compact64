@@ -58,7 +58,7 @@ void sv_default_config(sv_config_t *cfg) {
         .rails_down_timeout_ms = 1000,
         .rails_down_settle_ms = 100,
         .controllers_timeout_ms = 2000,
-        .rails_up_timeout_ms = 100,
+        .rails_up_timeout_ms = 500,
         .rails_settle_ms = 10,
         .clock_start_ms = 10,
         .count_window_us = 10000,

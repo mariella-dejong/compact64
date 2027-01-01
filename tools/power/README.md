@@ -127,7 +127,7 @@ range:
 | Case | Runs | `now` | `sv` | `sv-fix` | `sv-12v` |
 | ---- | ---: | ---: | ---: | ---: | ---: |
 | Interruption of 0.5 to 20 ms | 120 | 71: 7.8 ms, +1.67 V | 69: 7.7 ms, +1.69 V | 18: 1.6 ms, +1.40 V | **0**: -0.22 V |
-| Interruption, extremes | 200 | 119: 8.2 ms, +1.73 V | 138: 8.1 ms, +1.61 V | 64: 2.0 ms, +1.49 V | 13: 0.54 ms, +1.36 V |
+| Interruption, extremes | 200 | 119: 8.2 ms, +1.73 V | 138: 8.1 ms, +1.61 V | 64: 2.0 ms, +1.49 V | 12: 0.52 ms, +1.36 V |
 | U1001 fails | 40 | 40: whole run, +1.37 V | 39: 12.8 ms, +1.37 V | 39: 1.6 ms, +1.37 V | 39: 1.3 ms, +1.37 V |
 | 12 V input shorted | 40 | 39: 0.51 ms, +1.37 V | 40: 0.50 ms | 40: 0.50 ms | 40: 0.50 ms |
 | Case switch off, adapter unplugged, `POWER_ON` low, plug-in and `POWER_ON` | 160 | 0: -0.27 V | 0: -0.25 V | 0: -0.22 V | 0: -0.22 V |
@@ -142,10 +142,10 @@ for 14 ms (`sv`), 2.6 ms (`sv-fix`) and 2.3 ms (`sv-12v`).
 - **`sv-fix` is better but not good enough:** +3V3 falls only when 12V_MAIN is
   already below about 4 V. If the input returns in the 0.5 ms after that, CAN+5V
   comes up without +3V3.
-- **`sv-12v` removes the exposure except in stacked extremes.** All 13 of those have
+- **`sv-12v` removes the exposure except in stacked extremes.** All 12 of those have
   +5V loaded with 1.6 to 2 A, most of them also 10 uF for C801 (#279) and a CAN+5V
   load of 60 mA. Another 240 extreme corners, not kept in `run.py`, gave 9 exposures of
-  at most 1.3 ms. The second detector acts at 8.9 to 9.55 V on 12V_MAIN, before +3V3
+  at most 1.3 ms. The second detector acts at 8.9 to 9.73 V on 12V_MAIN, before +3V3
   starts to fall, and then holds the switch off for at least 120 ms, longer than any
   soft start. 12V_MAIN stays above 10.7 V while the rails switch on, so it does not
   trip there.
@@ -258,4 +258,4 @@ mV. Spikes above 5 MHz depend on the layout and are not included.
 6. RUN of U1301 and +3V3 with the adapter pulled while the rails are off: RUN low
    between 3.02 and 3.14 V.
 7. With the second detector fitted: the gate of Q603 low when 12V_MAIN falls below
-   8.9 to 9.55 V, and no trip at `POWER_ON`.
+   8.9 to 9.73 V, and no trip at `POWER_ON`.

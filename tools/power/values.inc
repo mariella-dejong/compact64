@@ -7,6 +7,7 @@
 .param c603=4.7e-08
 .param c604=4.7e-08
 .param c605=2.2e-07
+.param c606=1e-08
 .param c701=1e-05
 .param c702=1e-05
 .param c703=2.2e-07
@@ -67,6 +68,9 @@
 .param r605=100000
 .param r606=100000
 .param r607=100000
+.param r608=3300
+.param r609=10000
+.param r610=4020
 .param r701=33000
 .param r702=120000
 .param r703=30000
@@ -92,6 +96,6 @@
 .param ctot_main=7.744e-05
 .param ctot_insw=3.054e-05
 .param ctot_5v=0.0002023
-.param ctot_3v3=0.0001236
+.param ctot_3v3=0.0001237
 .param ctot_can5v=2.05e-05
 .param ctot_9v=3.22e-05
