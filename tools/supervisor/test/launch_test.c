@@ -1924,7 +1924,7 @@ static void external_reset(uint32_t ms) {
 }
 
 // What a run is doing when the reset comes.
-typedef enum { AT_SENDING, AT_SENT, AT_COMMIT, AT_COPIED, AT_TAPE } run_point_t;
+typedef enum { AT_SENDING, AT_SENT, AT_COMMIT, AT_COPIED, AT_TAPE, AT_OWN_RESET } run_point_t;
 
 static void external_reset_at(bool is_tape, run_point_t at, uint32_t ms) {
     static const char *const names[] = {"sending", "sent", "commit", "copied", "tape"};
@@ -2006,6 +2006,92 @@ static void test_external_reset(void) {
     CHECK(run_until_state(LAUNCH_SERVE, 10000) && m.resets == 1, "then the launcher starts: %s \"%s\"",
           launch_state_name(l.state), l.error_text);
     keys_reset();
+    (void)sv_tape_eject(&tape);
+}
+
+// The reset button, pressed for `ms` (100: a short press; 2500: the launcher
+// follows), or `reset` over USB (0), while a run is under way (#405). `hidden`:
+// pressed and released within a wait for the card.
+static void user_reset_at(bool is_tape, run_point_t at, uint32_t ms, bool hidden) {
+    static const char *const names[] = {"sending", "sent", "commit", "copied", "tape", "in its own reset"};
+    static uint8_t before[65536], big[40000];
+    char what[80];
+    snprintf(what, sizeof(what), "%s, %s, pressed for %u ms%s", is_tape ? "tape" : "program", names[at], ms,
+             hidden ? ", hidden" : "");
+    model_reset();
+    service_reset();
+    tape_service();
+    m.editor = false;
+    if (is_tape) {
+        CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now), "%s: run", what);
+    } else {
+        memset(big, 0xA9, sizeof(big));
+        big[0] = 0x01;
+        big[1] = 0x08;
+        CHECK(launch_run_mem(&l, big, sizeof(big), false, now), "%s: run", what);
+    }
+    if (at == AT_OWN_RESET) {
+        main_ms(3);
+        CHECK((l.state == LAUNCH_RESET || l.state == LAUNCH_SENT) && !m.running, "%s: in its own reset", what);
+    } else if (at == AT_SENDING) {
+        main_ms(40);
+        CHECK(l.state == LAUNCH_RESET && m.running, "%s: still sending", what);
+    } else {
+        CHECK(run_until_state(at == AT_SENT ? LAUNCH_SENT : at == AT_TAPE ? LAUNCH_TAPE : LAUNCH_COMMIT, 10000), "%s: reached", what);
+        for (unsigned i = 0; at == AT_COPIED && m.state != UL_STATE_COMMITTED && i < 1000; i++) {
+            main_ms(1);
+        }
+    }
+    // What c64_step() does at the press.
+    launch_user_reset(&l);
+    launch_c64_stopped(&l);
+    sv_tape_c64_stopped(&tape);
+    reset_now();
+    m.ram[0xC6] = 0;
+    const unsigned raws = m.raw_commits, commits = m.commits, resets = m.resets;
+    memcpy(before, m.ram, sizeof(before));
+    if (!hidden) {
+        hold_button(ms, UINT32_MAX);
+    }
+    main_ms(30);
+    CHECK(!strcmp(l.error_text, "RESET BEFORE LOAD") || ms >= 2000, "%s: \"%s\"", what, l.error_text);
+    m.editor = true;
+    if (ms >= 2000) {
+        settle();
+        CHECK(l.state == LAUNCH_SERVE && m.resets == resets + 1, "%s: the launcher runs: %s \"%s\"", what,
+              launch_state_name(l.state), l.error_text);
+    } else {
+        CHECK(l.state == LAUNCH_IDLE, "%s: %s", what, launch_state_name(l.state));
+        CHECK(m.state == (at == AT_TAPE ? UL_STATE_COMMITTED : UL_STATE_IDLE), "%s: U1401 has nothing left: %u", what, m.state);
+        main_ms(6000);
+        CHECK(m.ready && m.commits == commits && m.raw_commits == raws && m.resets == resets,
+              "%s: at READY, nothing written, no other reset", what);
+        CHECK(!memcmp(before, m.ram, sizeof(before)), "%s: RAM is untouched", what);
+    }
+    CHECK(m.plays == 0 && !m.sense, "%s: no PLAY", what);
+}
+
+static void test_user_reset(void) {
+    static const uint32_t lengths[] = {0, 100, 2500};
+    for (unsigned i = 0; i < 4; i++) {
+        const uint32_t ms = i < 3 ? lengths[i] : 0;
+        for (run_point_t at = AT_SENDING; at <= AT_COMMIT; at++) {
+            user_reset_at(false, at, ms, i == 3);
+        }
+        user_reset_at(false, AT_OWN_RESET, ms, i == 3);
+        for (run_point_t at = AT_COMMIT; at <= AT_OWN_RESET; at++) {
+            user_reset_at(true, at, ms, i == 3);
+        }
+    }
+    // A press before a run, and the run's own reset, cancel nothing.
+    model_reset();
+    service_reset();
+    launch_user_reset(&l);
+    static const uint8_t prg[] = {0x01, 0x08, 0xA9};
+    CHECK(launch_run_mem(&l, prg, sizeof(prg), false, now), "run");
+    launch_c64_stopped(&l);
+    CHECK(run_until_state(LAUNCH_COMMIT, 3000) && run_until_state(LAUNCH_IDLE, 10000) && !l.error_text[0] && m.commits == 1,
+          "a run after a press: %s \"%s\"", launch_state_name(l.state), l.error_text);
     (void)sv_tape_eject(&tape);
 }
 
@@ -2420,7 +2506,7 @@ int main(int argc, char **argv) {
         {"hotkey", test_hotkey},     {"USB keyboard hotkey", test_usb_hotkey}, {"swap key", test_swap_key}, {"both hotkeys", test_both_hotkeys},
         {"card", test_card},         {"tape entries", test_tape},
         {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"external reset", test_external_reset},
-        {"short external reset", test_short_external_reset}, {"~RESET held from outside", test_reset_held},
+        {"reset button during a run", test_user_reset}, {"short external reset", test_short_external_reset}, {"~RESET held from outside", test_reset_held},
         {"the disk of a program", test_disk}, {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

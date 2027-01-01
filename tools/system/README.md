@@ -124,7 +124,9 @@ state machine does so. All other scenarios run as if the loader were there.
   starts without it if the card is pulled out; in `media_drive_save*` a program saves
   a file to an image on the card and loads it again, also after a reset, with a
   reset while the file goes to the card, and with the card pulled out during the
-  SAVE, and the scenario then reads the image on the card; the reset button held for 5 s clears RAM; a `~RESET` from outside
+  SAVE, and the scenario then reads the image on the card; the reset button held for 5 s
+  clears RAM; a short press in the middle of a start ends it
+  (`media_button_cancels`); a `~RESET` from outside
   in the middle of a start leaves the C64 alone, also one of 20 us that the
   supervisor's main loop does not see, and one that is held for longer than the
   start ends it.

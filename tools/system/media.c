@@ -228,6 +228,7 @@ static void put_tape(const uint8_t *prg, uint32_t len) {
 // ---- The launcher service (launch_hw.cpp, tape_hw.cpp, supervisor.ino) ---------------------
 
 static launch_t lnch;
+static uint32_t presses;
 
 static int link_write(void *ctx, uint8_t addr, const uint8_t *buf, size_t len) {
     (void)ctx;
@@ -468,6 +469,7 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
     cfg.swap_disk = swap_key ? swap_disk : NULL;
     cfg.insert_disk = insert_request ? insert_disk : NULL;
     launch_init(&lnch, &cfg);
+    presses = sv->presses;
     romw_start();
     drive_card_start();
 }
@@ -487,6 +489,10 @@ uint32_t media_card_read(const char *path, uint8_t *buf, uint32_t size) {
 }
 
 void media_loop(uint32_t now) {
+    if (sv->presses != presses) {  // c64_step()
+        presses = sv->presses;
+        launch_user_reset(&lnch);
+    }
     if (!sv_c64_running(sv)) {  // c64_step()
         if (sv->state == SV_RUNNING) {
             launch_external_reset(&lnch);
