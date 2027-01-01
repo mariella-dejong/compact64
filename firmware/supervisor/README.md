@@ -488,6 +488,38 @@ The files are the whole new set. An image without a file is not in the EEPROM
 afterwards, even if it was before; U1401 then uses the one in its firmware, if
 that has one (see ROM images above).
 
+**Which KERNAL (#359).** Take the third revision, 901227-03, for PAL and for
+NTSC. The supervisor does not compare the KERNAL with the video standard,
+because no Commodore revision below is made for one standard and fails on the
+other:
+
+| KERNAL | `PEEK(65408)` | CRC-32 | PAL and NTSC |
+| ------ | ------------- | ------ | ------------ |
+| 901227-03 | 3 | `dbe3e7c7` | both: it finds out which VIC-II there is at every reset |
+| 901227-02 | 0 | `a5c687b3` | both, in the same way. Characters that a program pokes into a cleared screen are invisible |
+| 251104-04 (SX-64) | 67 | `2c5965d4` | both, based on 901227-03, but without the Datasette |
+| 901227-01 | 170 | `dce782fa` | starts on both, exact on neither, see below |
+
+The first revision, 901227-01, has one set of timer values, for a clock of
+1 MHz that no C64 has:
+
+- **Clock:** `TI` and `TI$`, the cursor and the keyboard repeat are 1.5 % slow
+  on PAL (53 s in an hour) and 2.3 % fast on NTSC (82 s in an hour).
+- **RS-232:** the baud rates are off by the same 1.5 % and 2.3 %.
+- **PAL/NTSC flag:** it leaves the flag at `$02A6` at 0, which means NTSC in
+  the later ones. A program that reads the flag takes a PAL board for NTSC.
+
+The picture does not depend on the KERNAL's revision. The 64C's ROM 251913-01
+(16 KB) is BASIC in the first 8 KB and 901227-03 in the second: split it into
+`basic.bin` and `kernal.bin`. Other KERNALs are not refused either; whether
+one fits PAL or NTSC is in its own documentation. All of this is from
+published sources, not from a run on a board: the
+[KERNAL sources](https://github.com/mist64/cbmsrc), the
+[funet archive](https://www.nic.funet.fi/pub/cbm/firmware/computers/c64/index-t.html)
+and *Mapping the Commodore 64*; the CRC-32 values are those in the lists of
+[MAME](https://github.com/mamedev/mame/blob/master/src/mame/commodore/c64.cpp)
+and TOSEC.
+
 1. The files are read and checked: the size, not one byte throughout (an
    empty chip), and a KERNAL whose reset vector points into the KERNAL. If one
    is wrong, the command says so and the C64 goes on running.
