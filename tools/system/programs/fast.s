@@ -17,7 +17,9 @@
 ;   4. Loads the first file of the disk with the ID D2, sets OUTCOME to $A5, and starts it.
 ;
 ; TRIES counts the sectors that had to be read again. OUTCOME $F1: the pattern did not
-; come back; $F2: it could not be written.
+; come back; $F2: it could not be written; $F3: CLK and DATA were not what the drive's gate
+; should make of ATN; $F4: the drive has not seen every edge of ATN. SENDING is not 0 while the
+; drive only listens, or while the lines are its gate's.
 
 .setcpu "6502"
 
@@ -52,6 +54,7 @@ OUTCOME = $0340
 STEP    = $0341
 MOVES   = $0342
 TRIES   = $0343
+SENDING = $0345
 
 .segment "CODE"
 
@@ -82,6 +85,7 @@ reset:  sei
         sta STEP
         sta MOVES
         sta TRIES
+        sta SENDING
         lda #$0B                ; the picture off: no bad lines
         sta $D011
         lda #$08
@@ -116,6 +120,8 @@ reset:  sei
         lda #$04                ; a reset leaves the head where it is: to the stop
         jsr command
         jsr take
+        jsr gate
+        bne fail
         jsr load
         inc STEP
 
@@ -176,6 +182,8 @@ good:   inc STEP
         jsr load
         lda #$1B
         sta $D011
+        lda #FREE               ; the last byte has left CLK low
+        sta PRA
         lda #$A5
         sta OUTCOME
         jmp (START)
@@ -289,10 +297,73 @@ pattern:
         stx DATA+258
         rts
 
+; The gate in the drive pulls DATA low while ATN is low and ATNA 0, or ATN high and ATNA
+; 1, whatever its processor is doing. Z: it does, and the drive has counted the edges.
+gate:   lda #$05
+        jsr command
+        jsr take
+        lda #FREE
+        sta PRA
+        jsr pause
+        inc SENDING
+        lda #$C0                ; CLK and DATA with ATN high
+        ldx #$40                ; ... and low
+        jsr pulses
+        bne @wrong
+        lda #$40
+        ldx #$C0
+        jsr pulses
+        bne @wrong
+        dec SENDING
+        jsr take
+        cmp #2 * PULSES
+        beq @end
+        lda #$F4
+        rts
+@wrong: lda #$F3
+@end:   rts
+
+PULSES  = 20
+pulses: sta PAIR
+        stx PAIR+1
+        ldx #PULSES
+@pulse: lda #FREE | $08
+        sta PRA
+        nop
+        nop
+        lda PRA
+        and #$C0
+        cmp PAIR+1
+        bne @end
+        jsr pause
+        lda #FREE
+        sta PRA
+        nop
+        nop
+        lda PRA
+        and #$C0
+        cmp PAIR
+        bne @end
+        jsr pause
+        dex
+        bne @pulse
+        lda #CLKLOW             ; the drive goes on
+        sta PRA
+        jsr pause
+        jsr pause
+        lda #FREE
+        sta PRA
+        ldx #$05                ; it may be late
+:       jsr pause
+        dex
+        bne :-
+@end:   rts
+
 ; BLOCK to TRACK, SECTOR. Z: done.
 save:   jsr encode
         lda #$02
         jsr command
+        inc SENDING
         ldx #$00
 :       stx X0
         lda RAW,x
@@ -307,6 +378,7 @@ save:   jsr encode
         inx
         cpx #325-256
         bne :-
+        dec SENDING
         jsr take
         cmp #$00
         rts
@@ -316,6 +388,7 @@ save:   jsr encode
 ; A: the command.
 command:
         pha
+        inc SENDING
         lda #CLKLOW
         sta PRA
         jsr pause
@@ -346,6 +419,7 @@ command:
         inx
         cpx #$05
         bne :-
+        dec SENDING
         rts
 
 send:   sta BYTE

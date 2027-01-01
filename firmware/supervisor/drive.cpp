@@ -85,9 +85,9 @@ static volatile uint32_t reset_taken;
 // Core 1 to core 0.
 static volatile uint32_t loops, resets;
 
-// The emulated 1541 (#408, drive_1541.h). Core 0 sets want_1541, core 1 follows with
-// runs_1541. number_1541: its device number, 0 if it is off. The ROM's place also
-// serves drive_bench(), which needs 11 KB and runs only without the 1541.
+// The emulated 1541 (#408, drive_1541.h). When it runs: drive_mode.h. number_1541: its
+// device number, 0 if it is off. The ROM's place also serves drive_bench(), which needs
+// 11 KB and runs only without the 1541.
 static union {
     uint8_t rom[0x4000];
     struct {
@@ -96,7 +96,10 @@ static union {
     } bench;
 } shared;
 static bool have_1541;
-static volatile bool want_1541, runs_1541;
+static drive_mode_link_t mode_link;
+static uint32_t disk_mode;  // core 0: mode_link.runs when the mounter last answered for a disk
+// Core 1: a disk was asked for and is not in yet. Set before insert_taken and swap_taken.
+static volatile bool changes_disk;
 static volatile uint8_t number_1541;
 
 // ---- Demo disk: sectors made on the fly, nothing stored ----
@@ -178,16 +181,21 @@ const vd_image_t *drive_demo_image(void) { return &demo_image; }
 
 void drive_set_1541(const drive_1541_disk_t *disk) { have_1541 = d41_init(disk); }
 
-bool drive_run_1541(const uint8_t *rom) {
-    if (want_1541 != runs_1541 || (rom && !have_1541)) {
-        return false;
+drive_mode_link_t *drive_mode_link(void) { return &mode_link; }
+
+bool drive_has_1541(void) { return have_1541; }
+
+bool __not_in_flash_func(drive_runs_1541)(void) { return mode_link.runs & 1u; }
+
+bool drive_changes_disk(void) {
+    if (insert_seq != insert_taken || swap_seq != swap_taken) {
+        return true;
     }
-    __dmb();  // the ROM
-    want_1541 = rom != nullptr;
-    return true;
+    __dmb();
+    return changes_disk;
 }
 
-bool drive_runs_1541(void) { return runs_1541; }
+bool drive_disk_answered(void) { return disk_mode == mode_link.runs; }
 
 uint8_t *drive_rom_buffer(void) { return shared.rom; }
 
@@ -195,7 +203,7 @@ uint8_t __not_in_flash_func(drive_1541_number)(uint8_t device) {
     return device == 0 || (device >= 8 && device <= 11) ? device : 8;
 }
 
-static unsigned device_number(void) { return runs_1541 ? number_1541 : dos.device; }
+static unsigned device_number(void) { return drive_runs_1541() ? number_1541 : dos.device; }
 
 void drive_init(uint8_t device) {
     // Inputs without pulls: the bus has its own 1k pull-ups. GPIO11 and
@@ -258,7 +266,7 @@ bool drive_busy(void) { return dos.busy; }
 void drive_poll(void) {
     // As the LED of a 1541, which BASIC leaves to tell that a SAVE has failed.
     const uint8_t code = dos.status_code;
-    if (runs_1541) {
+    if (drive_runs_1541()) {
         card_steps += d41_status().led;  // its own LED, which its ROM also uses for errors
     } else if (code >= DOS_READ_ERROR && code != DOS_VERSION && dos.device && time_us_32() % ERROR_BLINK_US < ERROR_LIGHT_US) {
         card_steps++;
@@ -314,6 +322,9 @@ void drive_poll(void) {
     if (line[0]) {
         sv_hw_log(line);
     }
+    if (mount_request.op != DOS_REQ_WRITE && mount_request.op != DOS_REQ_LIST) {
+        disk_mode = mode_link.runs;  // that stays while a request is under way
+    }
     mount_answer = a;
     mount_status = (uint8_t)r;
     __dmb();
@@ -367,7 +378,7 @@ static void print_1541(void) {
 }
 
 void drive_print_status(void) {
-    if (runs_1541) {
+    if (drive_runs_1541()) {
         print_1541();
         return;
     }
@@ -385,8 +396,8 @@ void drive_print_status(void) {
 // bus step, and the longest DOS calls, the OPEN of "$" and of a file, on
 // scratch copies over the demo disk. Core 1's own figure is gap_max_us.
 void drive_bench(void) {
-    if (runs_1541 || want_1541) {
-        hw_printf("error drive: the 1541 is on (drive mode dos)\n");
+    if (!drive_mode_free(&mode_link)) {
+        hw_printf("error drive: the 1541 is on, or about to be (drive mode dos)\n");
         return;
     }
     dos_t &d = shared.bench.d;
@@ -445,11 +456,15 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
     }
     const uint32_t nseq = insert_seq;
     if (nseq != insert_taken && iec_idle(&iec, time_us_32(), 0) && dos_insert(&dos)) {
+        changes_disk = true;
+        __dmb();
         insert_taken = nseq;  // also while an answer from before the reset is on its way
     }
     const uint32_t sseq = swap_seq;
     if (sseq != swap_taken && !mount_posted && iec_idle(&iec, time_us_32(), 0) &&
         dos_swap(&dos, iec_idle(&iec, time_us_32(), DRIVE_SWAP_QUIET_US))) {
+        changes_disk = true;
+        __dmb();
         swap_taken = sseq;  // the rest is as for a CD:
     }
     if (!mount_posted && dos_request(&dos, &mount_request)) {
@@ -460,6 +475,8 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
         mount_posted = true;
         mount_seq = mount_seq + 1;
     }
+    // (busy: an insert may wait for the end of a change to the disk.)
+    changes_disk = mount_posted || dos.mount_pending || dos.busy;
 }
 
 // ~RESET: true once for each reset, see drive_reset.h. *in: the pins.
@@ -500,8 +517,11 @@ static change_t __not_in_flash_func(change_step)(change_t phase, bool writing) {
             return CHANGE_NONE;
         }
         const uint32_t iseq = insert_seq, sseq = swap_seq;
-        if (iseq != insert_taken) {
+        if (iseq != insert_taken || sseq != swap_taken) {
+            changes_disk = true;
             __dmb();
+        }
+        if (iseq != insert_taken) {
             const bool starts = insert_starts;
             insert_taken = iseq;
             op = DOS_REQ_INSERT;
@@ -564,6 +584,7 @@ static change_t __not_in_flash_func(change_step)(change_t phase, bool writing) {
 static void __not_in_flash_func(loop_1541)(drive_reset_t *reset) {
     change_t change = CHANGE_NONE;
     bool stopped = true;  // and resets when it goes on
+    drive_mode_quiet_t quiet = {false, 0};
     for (;;) {
         if (flash_hold) {
             const uint32_t irq = save_and_disable_interrupts();
@@ -594,7 +615,11 @@ static void __not_in_flash_func(loop_1541)(drive_reset_t *reset) {
         }
         const bool writing = !stopped && d41_writing();
         change = change_step(change, writing);
-        if (!want_1541 && change == CHANGE_NONE && !mount_posted && !writing) {
+        changes_disk = change != CHANGE_NONE || mount_posted;
+        if (!drive_mode_unwanted(&mode_link)) {
+            quiet.counts = false;
+        } else if (drive_mode_may_stop(&mode_link, &quiet, time_us_32(), (uint8_t)((~in >> SV_PIN_SER_ATN) & 7u),
+                                       writing || change != CHANGE_NONE || mount_posted, d41_unsaved(), d41_motor(), stopped)) {
             return;
         }
         const bool reset_low = !(in & (1u << SV_PIN_RESET_LINE));
@@ -613,15 +638,32 @@ static void __not_in_flash_func(loop_1541)(drive_reset_t *reset) {
     }
 }
 
+// What the 1541 waits for. A LOAD lets go of the bus between its OPEN and its TALK, but
+// its file is open then.
+static drive_waits_t dos_waits() {
+    if (mount_posted || dos.busy || dos.mount_pending || dos.list_pending) {
+        return DRIVE_WAITS_DISK;
+    }
+    if (!iec_idle(&iec, time_us_32(), 0)) {
+        return DRIVE_WAITS_BUS;
+    }
+    if (dos_file_open(&dos, true) || (dos_file_open(&dos, false) && !iec_idle(&iec, time_us_32(), DRIVE_SWAP_QUIET_US))) {
+        return DRIVE_WAITS_FILE;
+    }
+    return DRIVE_WAITS_NOT;
+}
+
 // The DOS has nothing to do, and no transfer is under way: the 1541 can take over.
 static void __not_in_flash_func(change_over)(drive_reset_t *reset) {
-    if (mount_posted || dos.busy || dos.mount_pending || dos.list_pending || !iec_idle(&iec, time_us_32(), 0)) {
+    const drive_waits_t waits = dos_waits();
+    mode_link.waits = (uint8_t)waits;
+    if (waits != DRIVE_WAITS_NOT) {
         return;
     }
     dos_forget_files(&dos);
     number_1541 = drive_1541_number(dos.device);
     d41_begin(shared.rom);
-    runs_1541 = true;
+    drive_mode_changed(&mode_link, true);
     loop_1541(reset);
     d41_end();
     dos_reset(&dos, drive_demo_image(), dos.device);
@@ -629,8 +671,7 @@ static void __not_in_flash_func(change_over)(drive_reset_t *reset) {
     const iec_stats_t keep = iec.stats;
     iec_init(&iec, &dos, nullptr);
     iec.stats = keep;
-    __dmb();
-    runs_1541 = false;
+    drive_mode_changed(&mode_link, false);
 }
 
 // While core 0 writes the flash (flash_hold), this loop goes on from RAM
@@ -662,9 +703,10 @@ void __not_in_flash_func(loop1)() {
         if (!hold) {
             handshakes(&mount_stale);
         }
-        if (want_1541 && !hold && !fell && !reset_due) {
+        if (!hold && !fell && !reset_due && drive_mode_wanted(&mode_link)) {
+            const uint32_t runs = mode_link.runs;
             change_over(&reset);
-            if (!want_1541) {
+            if (mode_link.runs != runs) {
                 continue;  // `in` is old
             }
         }

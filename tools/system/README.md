@@ -133,11 +133,19 @@ state machine does so. All other scenarios run as if the loader were there.
 - `media_drive_1541*`: the emulated 1541 (#408) with a fast loader of our own. The supervisor's
   `drive_1541.cpp` and the model in `Compact64Drive` are the real sources. The drive
   runs the test ROM of `tools/drive1541`, put on the card as `/roms/1541.bin`; the C64 runs
-  `programs/fast.s` in place of the KERNAL. Both sides count cycles. The C64 loads a file, writes
+  `programs/fast.s` in place of the KERNAL. Both sides count cycles. The C64 first moves ATN
+  and compares DATA with what the drive's ATN gate should make of it, for both states of ATNA, and the
+  drive counts the edges. Then it loads a file, writes
   a sector and reads it back, gets another disk and starts its program, and the
-  scenario then compares the whole image on the card. The variants add `~RESET` low for 20 us in
-  the middle of a transfer while core 1 is away, a start as from the launcher, a flash write that stops core 1,
-  a core 1 that falls behind for 2 us again and again, and the CIA controllers' firmware.
+  scenario compares the whole image on the card. The variants:
+  - `_reset`: `~RESET` low for 20 us in the middle of a transfer while core 1 is away; and at the end
+    `drive mode dos`, which waits for the motor until another reset;
+  - `_late`: core 1 is away for 20 to 150 us again and again while the C64 sends and while it moves
+    ATN: outputs come late, but every bit has to be right;
+  - `_hold`: a flash write that stops core 1, and `drive mode dos` during a transfer, which is not cut;
+  - `_launch`: a start as from the launcher;
+  - `_firmware`: the CIA controllers' firmware.
+
   The cores and state machines still take no time here, except that the 1541's sampling runs once per
   microsecond, so these scenarios do not say whether core 1 is fast enough:
   `firmware/bench/drive-speed` does.

@@ -171,14 +171,24 @@ bool dos_insert(dos_t *dos) {
     return true;
 }
 
+bool dos_file_open(const dos_t *dos, bool writing) {
+    if (writing) {
+        return writers(dos) != 0;
+    }
+    for (unsigned i = 0; i < 16; i++) {
+        if (dos->ch[i].kind != DOS_CH_CLOSED && dos->ch[i].kind != DOS_CH_GONE) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool dos_swap(dos_t *dos, bool quiet) {
     if (!dos->can_mount || dos->mount_pending || dos->list_pending || dos->busy || writers(dos)) {
         return false;
     }
-    for (unsigned i = 0; i < 16 && !quiet; i++) {
-        if (dos->ch[i].kind != DOS_CH_CLOSED && dos->ch[i].kind != DOS_CH_GONE) {
-            return false;
-        }
+    if (!quiet && dos_file_open(dos, false)) {
+        return false;
     }
     let_go(dos, DOS_REQ_SWAP);
     return true;

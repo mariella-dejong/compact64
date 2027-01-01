@@ -253,7 +253,7 @@ SD := $(LIB)/Compact64Sd/src
 TAPE := $(LIB)/Compact64Tape/src
 SWD := $(LIB)/Compact64Swd/src
 SWDTEST := ../swd/test
-MEDIASRC := $(addprefix $(FW)/supervisor/,drive_card.c drive_card_raw.c drive_rom.c disk_queue.c disk_write.c d64.c launch.c launch_card.c u1401_load.c tape.c rom_write.c) \
+MEDIASRC := $(addprefix $(FW)/supervisor/,drive_card.c drive_card_raw.c drive_rom.c drive_mode.c disk_queue.c disk_write.c d64.c launch.c launch_card.c u1401_load.c tape.c rom_write.c) \
             $(FW)/supervisor/firmware_write.c $(SWD)/c64swd.c $(SWD)/c64swd_flash.c $(FW)/swd-flash/flash.c \
             $(SWDTEST)/target.c $(TAPE)/c64tape.c \
             $(addprefix $(SD)/,c64img.c c64media.c c64sd_lock.c c64sd_disk.c c64sd_card.c c64sd_detect.c fatfs/ff.c \

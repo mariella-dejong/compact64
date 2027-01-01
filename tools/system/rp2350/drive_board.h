@@ -22,9 +22,11 @@ struct DriveBoard {
     bool (*swap)();  // drive_swap()
     void (*insert_disk)();  // drive_insert()
     void (*change_disk)();  // drive_change()
-    // The emulated 1541: its disk, before start(), and drive_run_1541() etc.
+    // The emulated 1541: its disk, before start(), and what drive_mode.h needs.
     void (*set_1541)(const drive_1541_disk_t *disk);
-    bool (*run_1541)(const uint8_t *rom);
+    drive_mode_link_t *(*mode_link)();
+    bool (*changes_disk)();
+    bool (*disk_answered)();
     bool (*runs_1541)();
     uint8_t *(*rom_buffer)();
     d41_status_t (*status_1541)();

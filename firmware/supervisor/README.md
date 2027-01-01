@@ -426,7 +426,8 @@ is built to lose power at any moment.
   the answer is then `ok later=state-or-power`. While a tape plays in the
   virtual Datasette, the write also waits for a moment that does not
   disturb it, and the answer is `ok later=tape` (see [Virtual
-  Datasette](#virtual-datasette-100)). A flash error answers `ok
+  Datasette](#virtual-datasette-100)), and while the emulated 1541 ends its work
+  before a change of `drive mode` it waits for that (`ok later=drive`). A flash error answers `ok
   not-saved=flash-error`.
 - **What a write stops:** while the flash erases or programs, nothing may
   run from it.
@@ -1468,7 +1469,7 @@ What else depends on the clock:
 
 **What it takes:** PIO1 with two state machines and 4 instructions, one DMA channel, and in RAM 16 KB for
 the ROM, 11 KB for the drive and its disk, and about 12 KB of code. The benchmark of the DOS mode shares the
-place of the ROM, so it is refused while the emulation runs. About 40 KB stay free, 8 KB of them core 1's stack.
+place of the ROM, so it is refused while the emulation runs. About 39 KB stay free, 8 KB of them core 1's stack.
 
 #### What it does as a device
 
@@ -1480,7 +1481,7 @@ place of the ROM, so it is refused while the emulation runs. About 40 KB stay fr
 - **No image** is a drive without a disk.
 - **Flash writes** of core 0 (settings) stop the whole drive, and it goes on where it was. A transfer at that moment fails.
 - **Device number:** 8 to 11, as with the jumpers of a 1541. For another number it is 8, and an event line says so.
-- **`drive mode`** changes when the bus is idle, and not while sectors wait for the card.
+- **`drive mode`** may have to wait ([below](#the-mode-and-the-rom)).
   The image comes again from the card, as the two modes keep it differently, so the card has to be in.
 - **LED:** the activity LED shows the drive's own.
 - **A fault on core 1** lets go of the bus.
@@ -1490,7 +1491,21 @@ place of the ROM, so it is refused while the emulation runs. About 40 KB stay fr
 `drive mode 1541` chooses the emulation, `drive mode dos` the DOS above (the default).
 The choice is kept in flash. When the ROM is missing or wrong,
 the drive stays with its own DOS and an event line says why, once after power-on
-and after the command. `drive` shows both (`runs=dos set=1541`).
+and after the command. `drive` shows both (`runs=dos set=1541`), and after `waits:` why they
+still differ.
+
+The change happens when the drive has nothing to do (`drive_mode.c`):
+
+| To | It waits until |
+| -- | -------------- |
+| the 1541 | the DOS has no work on the card, no file is open for writing, and none for reading or the bus has been quiet for 1 s |
+| the DOS | the motor is off, all sectors are on the card, and ATN, CLK and DATA have been high for 0.5 s |
+
+After 10 s an event line says what it waits for. A fast loader that stays in the drive may
+keep the motor on or a line low for good. Resetting the C64 then lets the change happen at once; only
+sectors that the card does not have yet still count. To give those up, put in another disk.
+Until the change has happened, the other `drive mode` calls it off. While the 1541 has to end its
+work, settings are written to the flash later (`ok later=drive`), as that would stop the drive in the middle of it.
 
 The ROM is not part of this project. Put it on the card, beside the
 [C64's ROM images](#rom-images-from-the-sd-card-52):
@@ -1512,6 +1527,7 @@ yours is meant to be an original one, the file is damaged.
 
 | Event line `drive mode 1541: ...` | What to do |
 | --------------------------------- | ---------- |
+| `waits, the drive's motor runs; a reset of the C64 ends that` (also `drive mode dos: ...`) | wait, or reset the C64 |
 | `the ROM is good (/roms/1541.bin)` | |
 | `WARNING: /roms/1541.bin is modified or damaged: checksum $12, not $C0; used anyway` | nothing for a modified ROM, else another file |
 | `no ROM on the SD card: /roms/1541.bin (16384 bytes) is missing`, `/roms/1541-e000.bin is missing` | copy the file |

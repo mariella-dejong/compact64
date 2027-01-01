@@ -37,6 +37,8 @@ bool DISK_FAST(disk_queue_far)(const disk_queue_t *q) {
     return (uint16_t)(q->seq - GET(q->done)) >= DISK_QUEUE_FAR;
 }
 
+bool DISK_FAST(disk_queue_empty)(const disk_queue_t *q) { return GET(q->done) == q->seq; }
+
 bool DISK_FAST(disk_queue_put)(disk_queue_t *q, unsigned index, uint8_t *sector, const uint8_t *buf) {
     const uint16_t done = GET(q->done);
     uint16_t n = (uint16_t)(q->seq + 1u);

@@ -57,8 +57,7 @@
 //
 // ---- The emulated 1541 (#408) ----
 //
-// Not connected yet: nothing calls drive_card_raw(). The emulation has no files,
-// it writes single sectors, at any time. Core 1 puts them into data[]
+// The emulation has no files, it writes single sectors, at any time. Core 1 puts them into data[]
 // (drive_card_write_sector()), which takes effect there at once, and
 // drive_card_save() brings them to the card, by the same rules as above. What
 // differs:
@@ -257,6 +256,8 @@ void drive_card_write_sector(void *ctx, unsigned track, unsigned sector, const u
 uint8_t drive_card_sector_error(void *ctx, unsigned track, unsigned sector);
 // The write protect sensor.
 bool drive_card_protected(const drive_card_t *c);
+// Everything that core 1 has written is on the card.
+bool drive_card_all_saved(const drive_card_t *c);
 
 #ifdef __cplusplus
 }

@@ -49,6 +49,9 @@ typedef struct {
 void disk_queue_reset(disk_queue_t *q);
 
 // ---- Core 1, runs from RAM ----
+
+// Nothing waits. (Core 0 asks with disk_queue_any().)
+bool disk_queue_empty(const disk_queue_t *q);
 // Copies the 256 bytes to `sector` (4-byte aligned, in the image) and notes
 // them. `index` as of d64_index(). False: refused, nothing was changed.
 bool disk_queue_put(disk_queue_t *q, unsigned index, uint8_t *sector, const uint8_t *buf);

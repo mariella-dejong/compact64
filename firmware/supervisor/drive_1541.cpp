@@ -250,4 +250,8 @@ void __not_in_flash_func(d41_cover)(bool covered) {
 
 bool __not_in_flash_func(d41_writing)(void) { return model.disk.writing; }
 
+bool __not_in_flash_func(d41_motor)(void) { return model.disk.motor; }
+
+bool __not_in_flash_func(d41_unsaved)(void) { return source.unsaved(source.ctx); }
+
 #endif

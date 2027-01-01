@@ -19,6 +19,7 @@
 #include <stdint.h>
 
 #include "d64.h"
+#include "drive_mode.h"
 #include "iec.h"
 
 // Rules for the image source (#96), which runs on core 0:
@@ -46,21 +47,29 @@ typedef struct {
     void (*write_sector)(void *ctx, unsigned track, unsigned sector, const uint8_t *buf256);
     uint8_t (*error)(void *ctx, unsigned track, unsigned sector);
     bool (*is_protected)(void *ctx);
+    bool (*unsaved)(void *ctx);  // some of what was written is not on the card yet
 } drive_1541_disk_t;
 // Core 0, before drive_init().
 void drive_set_1541(const drive_1541_disk_t *disk);
 
-// Core 0: the emulated 1541 instead of the DOS of dos.c, or the DOS again. Core 1
-// changes over between two transfers, when no request of its own is under way;
-// drive_runs_1541() then says so. Either begins as after a reset and without a disk from
-// the card: call drive_insert() for one. rom: $C000 to $FFFF, drive_rom_buffer(), or
-// NULL for the DOS. False: the last change is not done yet, or there is nothing to
-// run it on (drive_1541.h).
-bool drive_run_1541(const uint8_t *rom);
+// The emulated 1541 instead of the DOS of dos.c, or the DOS again: drive_mode.h, with
+// this as its link and with drive_has_1541() for `possible`. Core 1 changes over
+//   - to the 1541 when the DOS has no request under way, no file open for writing, and
+//     none for reading or the bus quiet for DRIVE_SWAP_QUIET_US;
+//   - to the DOS when the 1541's motor is off, all it wrote is on the card, and the bus
+//     has had all lines high for DRIVE_MODE_QUIET_US. After a reset of the C64 only the card counts.
+// Either begins as after a reset and without a disk from the card.
+drive_mode_link_t *drive_mode_link(void);
+bool drive_has_1541(void);
 bool drive_runs_1541(void);
-// 16 KB for the ROM. Only while drive_runs_1541() is false and no change is waiting
-// may core 0 write to it.
+// 16 KB for the ROM. Core 0 may write to it while drive_mode_free().
 uint8_t *drive_rom_buffer(void);
+// Core 0: a disk is on its way into the drive, or asked for (drive_insert(),
+// drive_change(), drive_swap() or CD:).
+bool drive_changes_disk(void);
+// Core 0: the mounter has answered for a disk since core 1 last changed over, so the
+// drive has what the mounter says.
+bool drive_disk_answered(void);
 // The number that the 1541 has for a setting of 4 to 30: its jumpers allow 8 to 11,
 // so it is 8 for all others.
 uint8_t drive_1541_number(uint8_t device);

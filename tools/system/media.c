@@ -381,22 +381,17 @@ uint32_t media_firmware_written(void) { return fwrite_job.written; }
 
 static drive_card_t drive_card;
 const char *media_drive_disk(void) { return drive_card.image; }
-static bool (*swap_key)(void);
-static void (*insert_request)(void);
-static bool (*emulated)(void);
-void media_set_drive(bool (*swap)(void), void (*insert)(void), bool (*runs_1541)(void)) {
-    emulated = runs_1541;
-    swap_key = swap;
-    insert_request = insert;
-}
+static media_drive_t drive;
+void media_set_drive(const media_drive_t *d) { drive = *d; }
+static bool emulated(void) { return drive.mode_link && (drive.mode_link()->runs & 1u); }
 static void insert_disk(void *ctx, const char *path) {  // lnch_insert_disk()
     (void)ctx;
     drive_card_insert(&drive_card, path);
-    insert_request();
+    drive.insert();
 }
 static bool swap_disk(void *ctx) {
     (void)ctx;
-    return swap_key();
+    return drive.swap();
 }
 static bool drive_card_in(void *ctx) {
     (void)ctx;
@@ -412,30 +407,62 @@ static bool drive_may_write(void *ctx) {
 }
 static const drive_card_hooks_t drive_hooks = {NULL, mount, card_failed, card_generation, drive_card_in,
                                                drive_now_ms, log_line, drive_may_write};
-static void drive_card_start(void) {
-    drive_card_init(&drive_card, &drive_hooks, NULL);
-}
 static bool drive_protected(void *ctx) {
     (void)ctx;
     return drive_card_protected(&drive_card);
 }
+static bool drive_unsaved(void *ctx) {
+    (void)ctx;
+    return !drive_card_all_saved(&drive_card);
+}
 const drive_1541_disk_t *media_drive_disk_1541(void) {
     static const drive_1541_disk_t d = {&drive_card, drive_card_sector, drive_card_write_sector, drive_card_sector_error,
-                                        drive_protected};
+                                        drive_protected, drive_unsaved};
     return &d;
 }
-const char *media_drive_rom(uint8_t *to) {
-    static char text[DRIVE_ROM_TEXT];
+static drive_mode_t drive_mode;
+static bool load_rom(void *ctx) {
+    (void)ctx;
+    char text[DRIVE_ROM_TEXT];
     in_command = true;
-    const drive_rom_t r = drive_rom_load(&drive_hooks, to, text, sizeof(text));
+    const drive_rom_t r = drive_rom_load(&drive_hooks, drive.rom_buffer(), text, sizeof(text));
     in_command = false;
-    return r == DRIVE_ROM_OK ? NULL : text;
+    log_line(NULL, text);
+    return r == DRIVE_ROM_OK;
 }
+static bool changes_disk(void *ctx) {
+    (void)ctx;
+    return drive.changes_disk();
+}
+static bool disk_answered(void *ctx) {
+    (void)ctx;
+    return drive.disk_answered();
+}
+static drive_disk_kind_t disk_kind(void *ctx) {
+    (void)ctx;
+    return !drive_card.current ? DRIVE_DISK_NONE : drive_card.raw.on ? DRIVE_DISK_1541 : DRIVE_DISK_DOS;
+}
+static void insert_again(void *ctx, bool emulates) {
+    (void)ctx;
+    drive_card_insert(&drive_card, drive_card.image);
+    (emulates ? drive.insert : drive.change)();
+}
+static void no_disk(void *ctx) { (void)ctx; }
+static void drive_card_start(void) {
+    drive_card_init(&drive_card, &drive_hooks, NULL);
+    static const drive_mode_hooks_t hooks = {NULL,      load_rom,     changes_disk, disk_answered,
+                                             disk_kind, insert_again, no_disk,      log_line};
+    if (drive.mode_link) {
+        drive_mode_init(&drive_mode, &hooks, drive.mode_link(), true, false);
+    }
+}
+void media_drive_mode(bool emulate) { drive_mode_set(&drive_mode, emulate); }
+const char *media_drive_waits(void) { return drive_mode_waiting(&drive_mode); }
 void media_drive_image(const char *path) { drive_card_insert(&drive_card, path); }
 unsigned media_drive_unsaved(void) { return drive_card_unsaved(&drive_card); }
 int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a) {
     if (first) {
-        drive_card_raw(&drive_card, emulated && emulated());
+        drive_card_raw(&drive_card, emulated());
     }
     return drive_card_mount(&drive_card, r, first, a);
 }
@@ -501,8 +528,8 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
     cfg.launcher_load = LAUNCHER_LOAD;
     cfg.tape_insert = tape_insert;
     cfg.tape_play = tape_play;
-    cfg.swap_disk = swap_key ? swap_disk : NULL;
-    cfg.insert_disk = insert_request ? insert_disk : NULL;
+    cfg.swap_disk = drive.swap ? swap_disk : NULL;
+    cfg.insert_disk = drive.insert ? insert_disk : NULL;
     launch_init(&lnch, &cfg);
     presses = sv->presses;
     romw_start();
@@ -547,6 +574,9 @@ void media_loop(uint32_t now) {
         fw_step(&fwrite_job, now);
     }
     (void)drive_card_save(&drive_card);
+    if (drive.mode_link) {
+        drive_mode_step(&drive_mode, now, sv_c64_running(sv));
+    }
     sv_tape_poll(&tape);
     if (t.deck.state == C64TAPE_PLAYING && !sv_c64_on(sv)) {
         sv_tape_stop(&tape);

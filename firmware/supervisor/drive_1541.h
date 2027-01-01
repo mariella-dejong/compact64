@@ -77,6 +77,9 @@ void d41_insert(bool in);
 void d41_cover(bool covered);
 // The head is writing.
 bool d41_writing(void);
+bool d41_motor(void);
+// Some of what it has written is not on the card.
+bool d41_unsaved(void);
 
 #endif
 
