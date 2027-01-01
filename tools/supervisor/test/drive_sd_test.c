@@ -10,7 +10,11 @@
 // The two cores: tick() calls the bus code every microsecond, as core 1
 // does. core0() is the main loop of core 0: a pass every 1 ms, plus the
 // time that the card needed in the last one, at the card's SPI clock. The
-// handshake between the cores in drive.cpp is not part of this test.
+// handshake between the cores is a copy of the one in drive.cpp, which the
+// system simulation runs itself (tools/system, media_drive_reset).
+
+#define _POSIX_C_SOURCE 200809L  // pthread barriers
+#include <pthread.h>
 
 #define DRIVE_TEST_NO_MAIN
 #include "drive_test.c"
@@ -34,6 +38,9 @@ static const vd_image_t *first_disk = &image;  // as the demo disk
 static uint32_t core0_next, step_max_us, steps;
 static uint64_t fed_ns, gap_max_ns;
 static bool serving;
+// handshakes() of drive.cpp: a CD: is with core 0, and it is from before a reset.
+static bool mount_posted, mount_stale;
+static char mount_name[DOS_NAME_MAX];
 static unsigned pull_after;  // take the card out after so many steps with data copied (0: never)
 static uint32_t cd_us;       // time of the last CD:, from the request to the answer
 static uint32_t cd_t0;
@@ -87,6 +94,8 @@ static void insert(unsigned i) {
     in_slot = true;
 }
 
+static void reset_in_cd(void) { mount_stale = mount_posted; }
+
 static void core0(void) {
     if ((int32_t)(now - core0_next) < 0) {
         return;
@@ -94,17 +103,24 @@ static void core0(void) {
     const uint64_t ns0 = slot.ns;
     service();
     launch_card_poll(&lcard, now / 1000u);
-    if (dos.mount_pending) {
+    if (dos.mount_pending && !mount_posted) {
+        memcpy(mount_name, dos.mount_name, sizeof(mount_name));
+        mount_posted = true;
+    }
+    if (mount_posted) {
         const vd_image_t *img = NULL;
         if (!serving) {
             cd_t0 = now;
         }
-        const int r = drive_card_mount(&dc, dos.mount_name, !serving, &img);
+        const int r = drive_card_mount(&dc, mount_name, !serving, &img);
         steps++;
         serving = r == DRIVE_CARD_BUSY;
         if (!serving) {
             cd_us = now - cd_t0;
-            dos_mount_done(&dos, img, (unsigned)r);
+            if (!(mount_stale && dos.mount_pending)) {
+                dos_mount_done(&dos, img, (unsigned)r);
+            }
+            mount_posted = mount_stale = false;
         } else if (pull_after && dc.state == DRIVE_CARD_COPY && dc.copied >= pull_after * DRIVE_CARD_CHUNK) {
             pull_after = 0;
             take_out();
@@ -258,7 +274,8 @@ static void start(int card) {
     const drive_card_hooks_t hooks = {NULL, h_mount, h_failed, h_generation, h_in, h_now};
     drive_card_init(&dc, &hooks, first_disk);
     dos.can_mount = true;
-    serving = false;
+    serving = mount_posted = mount_stale = false;
+    reset_hook = reset_in_cd;
     pull_after = 0;
     core0_next = now;
     step_max_us = steps = 0;
@@ -517,6 +534,89 @@ static void t_sd_badlines(void) {
     load_ok("GAME", game, sizeof(game), 0xC000);
 }
 
+static void op_cd(void) {
+    char s[64];
+    (void)k_command(8, "CD:ONE.D64");
+    (void)k_status(8, s, sizeof(s));
+}
+static void op_scan(void) {
+    char s[64];
+    (void)k_command(8, "CD:GAMES/MORE/Z*");  // behind 40 other files
+    (void)k_status(8, s, sizeof(s));
+}
+
+// A reset in a CD: (#99), at each point of the command, the look-up and the
+// copy. Core 0 goes on with
+// the old CD:, the C64 is soon back and wants another disk.
+static void t_reset_in_cd(void) {
+    void (*const ops[])(void) = {op_cd, op_scan};
+    unsigned runs = 0, pending = 0;
+    for (unsigned k = 0; k < 2; k++) {
+        for (uint32_t after = 500;; after += 7919) {
+            start(0);
+            cd("GAMES/OTHER.D64", S_OK);
+            core1_away = runs % 2;
+            core0_late = 20000;
+            if (!reset_in(ops[k], after, 1000)) {
+                break;
+            }
+            runs++;
+            CHECK(resets == 1 && dos.device == 8, "%u resets", resets);
+            expect_status(8, "73,COMPACT 64 DOS V0.1,00,00\r");
+            pending += mount_posted;
+            if (runs % 3 == 0) {  // no new CD:, but time for the old one
+                cpu(300000);
+                static char lines[60][40];
+                CHECK(k_load(8, "$", false) == K_OK && listing(lines, 60) > 1, "a disk after the old CD:, at %u us", after);
+            }
+            cd("FULL.D64", S_OK);
+            disk_is("FULL");
+            load_ok("FILE 3", two, sizeof(two), 0x3000);
+            CHECK(resets == 1 && !hung && !mount_posted && iec.stats.frame_errors == 0, "%u resets, %u frame errors", resets,
+                  (unsigned)iec.stats.frame_errors);
+        }
+    }
+    printf("    %u resets, %u with the CD: on core 0\n", runs, pending);
+    CHECK(runs > 20 && pending > 5, "%u resets, %u in a CD:", runs, pending);
+}
+
+// The card's lock held by someone else (a PC on USB) while the CD: waits for
+// it, and the C64 is reset meanwhile.
+static pthread_barrier_t held;
+static void *hold_card(void *arg) {
+    (void)arg;
+    c64sd_lock();
+    pthread_barrier_wait(&held);  // held from here ...
+    pthread_barrier_wait(&held);  // ... to here
+    c64sd_unlock();
+    return NULL;
+}
+
+static void t_reset_card_busy(void) {
+    static const unsigned held_ms[] = {100, 1000, 2500};  // the CD: gives up after DRIVE_CARD_LOCK_MS
+    for (unsigned i = 0; i < 3; i++) {
+        start(0);
+        cd("GAMES/OTHER.D64", S_OK);
+        pthread_t t;
+        pthread_barrier_init(&held, NULL, 2);
+        CHECK(pthread_create(&t, NULL, hold_card, NULL) == 0, "a thread");
+        pthread_barrier_wait(&held);
+        core1_away = true;
+        core0_late = 20000;
+        CHECK(reset_in(op_cd, 100000, 1000), "a reset while the CD: waits");
+        CHECK(mount_posted && resets == 1, "the CD: waits for the card, %u resets", resets);
+        expect_status(8, "73,COMPACT 64 DOS V0.1,00,00\r");
+        cpu(1000u * held_ms[i]);
+        pthread_barrier_wait(&held);
+        pthread_join(t, NULL);
+        pthread_barrier_destroy(&held);
+        cd("FULL.D64", S_OK);
+        disk_is("FULL");
+        load_ok("FILE 3", two, sizeof(two), 0x3000);
+        CHECK(!hung && !mount_posted, "a wait hung");
+    }
+}
+
 int main(void) {
     static const struct {
         const char *name;
@@ -532,6 +632,8 @@ int main(void) {
         {"read errors", t_read_errors},
         {"slow and dead cards", t_slow_card},
         {"bad lines", t_sd_badlines},
+        {"reset in a CD:", t_reset_in_cd},
+        {"reset while the card is busy", t_reset_card_busy},
     };
     make_disk();
     make_cards();

@@ -138,6 +138,10 @@ struct Machine {
         pulse_end = pulse_begin + ns_long;
         pulse_looks = 0;
     }
+    // Core 1 of the supervisor is away from its loop for `ns_long`, as in a
+    // call of the drive's DOS: `gap_max_us` was 78 to 93 us on the bench (#239).
+    void drive_away(uint64_t ns_long) { drive_back = ns + ns_long; }
+    unsigned drive_looks = 0;  // ... and how often it saw ~RESET low
     bool pulse() const { return ns >= pulse_begin && ns < pulse_end; }
     mutable unsigned pulse_looks = 0;
     bool ext_clk_low = false, ext_data_low = false;  // the serial bus, pulled by another device
@@ -206,7 +210,7 @@ struct Machine {
     bool rails() const { return out[SV_OUT_POWER_ON] && ns - t_power > 5000000u; }
     bool clocks() const { return rails() && synth_on; }
     bool reset_line() const { return !out[SV_OUT_RESET_HOLD] && !ext_reset && !pulse() && rails(); }
-    uint64_t pulse_begin = 0, pulse_end = 0;
+    uint64_t pulse_begin = 0, pulse_end = 0, drive_back = 0;
     // The latch of GPIO1's falling edge, brought up to date in every cycle.
     bool reset_was = false, reset_fell = false;
     void watch_reset() {

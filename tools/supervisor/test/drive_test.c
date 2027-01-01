@@ -11,6 +11,7 @@
 // supervisor's core 1 loop calls it. The disk is a .d64 image in memory,
 // built by the test.
 
+#include <setjmp.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 
 #include "d64.h"
 #include "dos.h"
+#include "drive_reset.h"
 #include "iec.h"
 
 static int failures, checks;
@@ -256,12 +258,60 @@ static unsigned hold_every_us, hold_us;
 // What drive_sd_test.c does once per microsecond (core 0 with the SD card).
 static void (*tick_hook)(void);
 
+// ~RESET (drive.cpp and sv_hw_reset_fell()): a pulse from outside that resets
+// the C64, wherever its code is (longjmp), and the two cores' view of it. Core
+// 1 is away from its loop around the pulse, as in a call of the DOS, or not.
+#define PULSE_US 20u
+static uint32_t reset_at;            // the pulse begins; 0: none
+static uint32_t core0_late;          // ... and core 0 clears the latch this much later
+static bool core1_away;
+static jmp_buf c64_reset;
+static uint32_t pulse_t, core0_at;   // 0: not now
+static bool pulse_low, latched;
+static uint32_t taken;
+static drive_reset_t reset_look;
+static unsigned resets, looks_low;
+static void (*reset_hook)(void);     // the handshake for CD:, drive_sd_test.c
+
+static void reset_cores(void) {
+    if (pulse_low && now - pulse_t >= PULSE_US) {
+        pulse_low = false;
+    }
+    if (core0_at && now == core0_at) {
+        core0_at = 0;
+        latched = false;
+        taken++;
+    }
+}
+
+// Core 1's look at ~RESET; true: nothing else in this pass.
+static bool reset_core1(void) {
+    looks_low += pulse_low;
+    if (drive_reset_look(&reset_look, taken, latched, pulse_low)) {
+        const iec_stats_t keep = iec.stats;
+        const bool can_mount = dos.can_mount;
+        resets++;
+        dos_reset(&dos, dos.img, dos.device);
+        dos.can_mount = can_mount;
+        iec_init(&iec, &dos, &timing);
+        iec.stats = keep;
+        dev = 0;
+        if (reset_hook) {
+            reset_hook();
+        }
+        return true;
+    }
+    return pulse_low;
+}
+
 static void tick(void) {
     now++;
+    reset_cores();
+    const bool away = core1_away && reset_at && now - (reset_at - PULSE_US) < 3 * PULSE_US;
     if (hold_every_us) {
         iec.hold_dos = now % hold_every_us < hold_us;
     }
-    if (now % dev_poll == 0) {
+    if (now % dev_poll == 0 && !away && !reset_core1()) {
         const uint8_t before = dev;
         dev = iec_step(&iec, now, bus());
         if ((before & IEC_CLK) && !(dev & IEC_CLK)) {
@@ -310,6 +360,12 @@ static void tick(void) {
         atn_wait = false;
     }
     prev_bus = l;
+    if (reset_at && now == reset_at) {
+        pulse_t = now;
+        pulse_low = latched = true;
+        core0_at = now + core0_late;
+        longjmp(c64_reset, 1);
+    }
 }
 
 static bool stalled(void) { return badlines && (now + dma_phase) % 504u < 40u; }
@@ -728,6 +784,8 @@ static void setup(uint8_t device) {
     dma_phase = 0;
     c64_tv = C64_TV_KERNAL;
     abort_bits = 8;
+    reset_at = core0_at = 0;
+    pulse_low = latched = core1_away = false;
     make_disk();
     power_on(device);
     meas_reset();
@@ -1207,6 +1265,123 @@ static void t_call_gap(void) {
     CHECK(limit >= 10, "calls %u us apart are the limit; 10 us expected", limit);
 }
 
+// Runs `op` of the C64 and resets the C64 `after` us from its start. The CIA's
+// pins are inputs until the C64 has started again, boot_us later, and U1602
+// pulls all three lines low for them. False: `op` was over before.
+static bool reset_in(void (*op)(void), uint32_t after, unsigned boot_us) {
+    reset_at = now + after;
+    resets = looks_low = 0;
+    if (!setjmp(c64_reset)) {
+        op();
+        reset_at = 0;
+        return false;
+    }
+    c64 = IEC_ATN | IEC_CLK | IEC_DATA;
+    abort_bits = 8;
+    c3po = r2d2 = hung = meas_bits = false;
+    cpu(boot_us);
+    c64 = 0;
+    cpu(100);
+    reset_at = 0;
+    return true;
+}
+
+static void op_load(void) { (void)k_load(8, "TWO", true); }
+static void op_directory(void) { (void)k_load(8, "$", false); }
+static void op_save(void) { (void)k_save(8, "NEW", 0x1000, 0x1020); }
+static void op_command(void) { (void)k_command(8, "XYZ"); }
+static void op_status(void) {
+    char s[64];
+    (void)k_status(8, s, sizeof(s));
+}
+static void op_open(void) {
+    for (uint8_t sa = 2; sa < 15; sa++) {
+        (void)openi(8, sa, "GAME,P,R", 8);
+    }
+}
+static void op_other(void) { (void)k_load(9, "$", false); }
+
+// A reset of the C64 at many points, which core 1 sees as a level or only by the
+// latch (#99): the drive is as after power-on when the C64 comes back, also if
+// that is after 1 ms, and core 0 clears the latch in the middle of the next
+// transfer. Before the reset LOAD"*" means TINY, after it the first file.
+static void t_reset(void) {
+    static const struct {
+        const char *name;
+        void (*op)(void);
+    } ops[] = {{"LOAD", op_load},       {"LOAD\"$\"", op_directory}, {"SAVE", op_save},  {"a command", op_command},
+               {"the status", op_status}, {"13 files", op_open},      {"device 9", op_other}};
+    static const uint32_t late[] = {1, 30, 1500, 5000, 20000};
+    for (unsigned away = 0; away < 2; away++) {
+        for (unsigned i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+            unsigned runs = 0, bad = 0;
+            for (uint32_t after = 50;; after += after < 30000 ? 433 : 20011) {
+                setup(8);
+                (void)k_load(8, "TINY", true);
+                core1_away = away;
+                core0_late = late[runs % 5];
+                if (!reset_in(ops[i].op, after, 1000)) {
+                    break;
+                }
+                runs++;
+                const unsigned errors = iec.stats.frame_errors;
+                const unsigned at_once = resets;
+                const bool seen = looks_low != 0;
+                char s[64];
+                int r = k_status(8, s, sizeof(s));
+                const bool status = r == K_OK && !strcmp(s, "73,COMPACT 64 DOS V0.1,00,00\r");
+                r = k_load(8, "*", true);
+                const bool first = r == K_OK && loaded(hello, sizeof(hello), 0x0801);
+                if (at_once != 1 || resets != 1 || seen == (away != 0) || !status || !first ||
+                    iec.stats.frame_errors != errors) {
+                    if (!bad++) {
+                        printf("    %s, reset after %u us: %u then %u resets, seen %d, status \"%.20s\", LOAD %d\n",
+                               ops[i].name, (unsigned)after, at_once, resets, seen, s, first);
+                    }
+                }
+            }
+            CHECK(runs > 5 && bad == 0, "%s, %s: %u of %u resets are not as after power-on", ops[i].name,
+                  away ? "only the latch" : "the level", bad, runs);
+        }
+    }
+}
+
+// Each order of what the two cores and the line do (drive_reset.h): one reset,
+// whatever falls between which accesses. Positions count the accesses of
+// core 1, three in a pass; an event at p is seen by the accesses from p on.
+static void t_reset_order(void) {
+    enum { PASSES = 8, N = 3 * PASSES };
+    unsigned runs = 0, bad = 0;
+    for (int own = 0; own < 2; own++) {  // the supervisor's own pulse: cleared and counted while low
+        for (int fall = 0; fall < N - 9; fall++) {
+            for (int rise = fall; rise < N - 9; rise++) {
+                for (int clear = fall; clear <= (own ? rise : N - 9); clear++) {
+                    // Core 0 counts at once: in less than a pass of core 1.
+                    for (int count = clear; count <= (own && rise < clear + 3 ? rise : clear + 3); count++) {
+                        drive_reset_t r = {0xFFFFFFFFu, 0};  // the count wraps
+                        uint32_t t = 0;
+                        bool l = false;
+                        unsigned n = 0;
+                        for (int p = 0; p < N; p++) {
+                            if (p % 3 == 0) {
+                                t = 0xFFFFFFFFu + (p >= count);
+                            } else if (p % 3 == 1) {
+                                l = p >= fall && p < clear;
+                            } else {
+                                n += drive_reset_look(&r, t, l, p >= fall && p < rise);
+                            }
+                        }
+                        runs++;
+                        bad += n != 1;
+                    }
+                }
+            }
+        }
+    }
+    CHECK(bad == 0, "%u of %u orders do not give one reset", bad, runs);
+    printf("    %u orders\n", runs);
+}
+
 #ifndef DRIVE_TEST_NO_MAIN  // drive_sd_test.c includes this file for its C64
 int main(int argc, char **argv) {
     verbose = argc > 1 && !strcmp(argv[1], "-v");
@@ -1227,6 +1402,8 @@ int main(int argc, char **argv) {
         {"frame acknowledge", t_frame_ack},
         {"DOS held for a flash write", t_flash_hold},
         {"SAVE on a read-only image", t_save},
+        {"reset at many points", t_reset},
+        {"reset, each order of the two cores", t_reset_order},
         {"timing", t_timing},
         {"bad lines", t_badlines},
         {"short bits fail", t_short_bits},

@@ -80,6 +80,10 @@ uint32_t drive_activity(void);
 // pauses, holding CLK or DATA, until drive_flash_hold(false, 0).
 bool drive_flash_hold(bool on, uint32_t timeout_ms);
 
+// Core 0, each time it has cleared the latch of ~RESET's falling edge
+// (sv_hw_reset_fell()): core 1 reads the same latch, see drive_reset.h.
+void drive_reset_taken(void);
+
 // Prints the `drive bench` line: the time of a bus step and of the DOS's
 // longest calls, measured on core 0.
 void drive_bench(void);
