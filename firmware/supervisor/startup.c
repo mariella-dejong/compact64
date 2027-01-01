@@ -232,6 +232,12 @@ void sv_watch_tick(sv_t *sv) {
 }
 
 static void fault(sv_t *sv, sv_error_t error, uint32_t now) {
+    // A check that failed because a rail has just dropped (#111): the code is the
+    // rail's, not that of a chip without its supply.
+    if (sv->rails_on) {
+        const sv_error_t rail = sv->watch.tripped != SV_ERR_NONE ? sv->watch.tripped : rail_missing();
+        error = rail != SV_ERR_NONE ? rail : error;
+    }
     shut_down(sv);
     sv->service = false;
     sv->program = 0;

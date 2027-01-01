@@ -29,6 +29,8 @@ typedef struct {
     // Rails: up rail_up_ms after POWER_ON rises, down rail_down_ms after it falls.
     uint32_t t_power_change;
     uint32_t rail_up_ms, rail_down_ms;
+    uint32_t rail_stays[3];  // after a reset of the supervisor: up this much longer, each on its own
+    unsigned rail_noise;     // ... and reads high now and then for so many ms more
     bool rail_dead[3];      // PGOOD, CAN+5V, +9V never come up
     bool rail_stuck_on;     // all rails on regardless of POWER_ON (J1307)
     bool rail_lost[3];      // drops now
@@ -139,6 +141,11 @@ static bool rail(unsigned i) {
         return false;
     }
     const uint32_t dt = b.now - b.t_power_change;
+    if (!b.out[SV_OUT_POWER_ON] && b.t_power_change != 0 && dt >= b.rail_down_ms &&
+        (dt < b.rail_down_ms + b.rail_stays[i] ||
+         (dt < b.rail_down_ms + b.rail_stays[i] + b.rail_noise && (dt + i) % 7 == 0))) {
+        return true;
+    }
     return b.out[SV_OUT_POWER_ON] ? dt >= b.rail_up_ms : dt < b.rail_down_ms && b.t_power_change != 0;
 }
 
@@ -1182,6 +1189,96 @@ static void test_rails_still_up_at_boot(void) {
           (unsigned long)(b.first_high[SV_OUT_POWER_ON] - t_boot));
 }
 
+// The input fails for a moment (#111), and the supervisor starts again, at every
+// millisecond of a start-up and of the run after it, with the rails partly up:
+// each falls when it likes. The clock synthesizer keeps its supply and its
+// outputs. The new start-up may switch on only from rails that were all off for
+// 100 ms, with the synthesizer and U301 set up again.
+static void test_reset_with_rails_partly_up(void) {
+    static const struct {
+        uint32_t stays[3];
+        unsigned noise;
+        bool stuck;
+    } falls[] = {{{0, 0, 0}, 0, false},     {{300, 0, 0}, 0, false}, {{0, 300, 0}, 0, false}, {{0, 0, 300}, 0, false},
+                 {{700, 20, 350}, 0, false}, {{30, 60, 90}, 200, false}, {{0, 0, 1500}, 0, true}};
+    unsigned bad = 0, on = 0;
+    for (unsigned k = 0; k < sizeof(falls) / sizeof(falls[0]); k++) {
+        for (uint32_t at = 1; at < 900; at++) {
+            board_reset();
+            start();
+            run(at);
+            // The supervisor is in reset: no pin is driven. U1305 holds it for 130 ms at least.
+            const bool was_on = b.out[SV_OUT_POWER_ON];
+            on += was_on;
+            memcpy(b.rail_stays, falls[k].stays, sizeof(b.rail_stays));
+            b.rail_noise = falls[k].noise;
+            for (unsigned i = 0; i < SV_OUT_COUNT; i++) {
+                b.out[i] = false;
+            }
+            if (was_on) {
+                b.t_power_change = b.now;
+            }
+            b.cdone = false;
+            b.now += 130;
+            b.first_high[SV_OUT_POWER_ON] = NEVER;
+            b.clock_calls = 0;
+            b.t_u301 = NEVER;
+            start();
+            uint32_t t_rail = b.now;  // one last read on
+            bool clocks = false;
+            while (b.first_high[SV_OUT_POWER_ON] == NEVER && sv.state != SV_FAULT && b.now < 10000) {
+                if (rail(0) || rail(1) || rail(2)) {
+                    t_rail = b.now;
+                }
+                step_ms();
+                clocks |= b.clocks_on;
+            }
+            if (was_on && falls[k].stuck) {
+                bad += sv.state != SV_FAULT || sv.error != SV_ERR_RAILS_STUCK_ON || b.out[SV_OUT_POWER_ON];
+                continue;
+            }
+            const bool order = b.first_high[SV_OUT_POWER_ON] != NEVER && b.first_high[SV_OUT_POWER_ON] - t_rail >= 100 &&
+                               b.clock_calls == 1 && b.t_u301 != NEVER && !clocks;
+            if ((!order || !run_until(SV_RUNNING, 3000)) && bad++ < 5) {
+                printf("    rails %u, reset after %lu ms: %s error %d, on %lu ms after the last rail was\n", k,
+                       (unsigned long)at, sv_state_name(sv.state), sv.error,
+                       (unsigned long)(b.first_high[SV_OUT_POWER_ON] - t_rail));
+            }
+        }
+    }
+    CHECK(bad == 0, "%u start-ups went wrong", bad);
+    CHECK(on > 1000, "the rails were on in %u of them", on);
+}
+
+// The same, but the supervisor lives on, and one rail drops for 2 ms: after
+// each, everything is off with that rail's code, or the C64 runs.
+static void test_dip_at_every_step(void) {
+    unsigned faults = 0, runs = 0;
+    for (unsigned r = 0; r < 3; r++) {
+        for (uint32_t at = 1; at < 900; at++) {
+            board_reset();
+            start();
+            run(at);
+            b.rail_lost[r] = true;
+            run(2);
+            b.rail_lost[r] = false;
+            run(1);  // the step that finds what the rail watch has done
+            (void)run_until(SV_RUNNING, 3000);
+            if (sv.state == SV_RUNNING) {
+                runs++;
+                CHECK(rail(0) && rail(1) && rail(2) && b.clocks_on && b.out[SV_OUT_PLA_ENABLE], "%lu: runs half",
+                      (unsigned long)at);
+            } else {
+                faults++;
+                CHECK(sv.state == SV_FAULT && sv.error == (sv_error_t)(SV_ERR_PGOOD + r), "%lu: %s error %d",
+                      (unsigned long)at, sv_state_name(sv.state), sv.error);
+                safe_off("dip in the start-up");
+            }
+        }
+    }
+    CHECK(faults > 1000 && runs > 100, "%u faults, %u runs", faults, runs);
+}
+
 // ---- Bring-up options (#256) ----
 
 static void test_bringup_defaults(void) {
@@ -2012,6 +2109,8 @@ int main(int argc, char **argv) {
         {"~RESET held from outside: commands", test_reset_held_and_commands},
         {"rails stuck on", test_rails_stuck_on},
         {"rails still up at boot", test_rails_still_up_at_boot},
+        {"a reset at every step, with rails partly up", test_reset_with_rails_partly_up},
+        {"a dip at every step", test_dip_at_every_step},
         {"controllers, ROM and versions", test_controllers},
         {"off for the USB drive", test_off},
         {"video standard from the SD card", test_standard_from_card},
