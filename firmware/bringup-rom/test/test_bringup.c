@@ -63,7 +63,7 @@ typedef struct {
     bool ntsc;
     uint16_t ram_lo, ram_hi;   // RAM bits stuck at 0 in this range
     uint8_t ram_mask;
-    bool alias_a13;            // RAM address line A13 stuck low
+    uint16_t alias;            // RAM address lines stuck low
     uint16_t col_addr;         // a colour RAM cell with a stuck bit
     uint8_t col_mask;
     uint8_t vic_reg, vic_mask; // a VIC-II register bit stuck at 0
@@ -73,6 +73,14 @@ typedef struct {
     bool raster_dead;
     bool bank_swap;            // VA14 and VA15 swapped
     bool char_all_banks;       // ~VA14 stuck high at U301: character ROM in banks 1 and 3 too
+    bool char_no_bank;         // ... stuck low: character ROM in no bank
+    uint8_t bank_low, bank_high; // ~VA14 (1) and ~VA15 (2) stuck at U1401
+    // Lines that only the VIC-II's fetches use: address bits as U1401 sees
+    // them, A12 and A13 as U301 sees them, and the data that come back. Stuck
+    // low, stuck high, and two exchanged (both bits set, or 0).
+    uint16_t va_low, va_high, va_swap;
+    uint16_t u301_low, u301_high, u301_swap;
+    uint8_t vd_low, vd_high, vd_swap;
     bool cia1_missing, cia2_missing;
     bool tod_dead;
     sid_kind_t sid;
@@ -121,39 +129,57 @@ static unsigned raster(void) {
 static unsigned vic_bank(void) {
     unsigned pa = cia_pa_out(&cia2) & 3u;
     if (F.bank_swap) pa = ((pa & 1u) << 1) | (pa >> 1);
+    pa = (pa & ~(unsigned)F.bank_low) | F.bank_high;
     return 3u - pa;
 }
 
-// The VIC-II's view of memory in its bank: the character ROM at $1000 in
-// banks 0 and 2.
-static uint8_t vic_mem(unsigned bank, unsigned a) {
-    a &= 0x3FFF;
-    if ((!(bank & 1u) || F.char_all_banks) && (a & 0x3000) == 0x1000) return charrom[a & 0x0FFF];
-    return ram[bank * 0x4000u + a];
+// The bank as U301 sees it: only the exchange at CIA 2 reaches it.
+static unsigned vic_bank_u301(void) {
+    unsigned pa = cia_pa_out(&cia2) & 3u;
+    if (F.bank_swap) pa = ((pa & 1u) << 1) | (pa >> 1);
+    return 3u - pa;
 }
 
-// Sprite 0 against the characters under it.
-static bool collision(void) {
-    if (!(vic[0x15] & 1)) return false;
+static unsigned wrong(unsigned v, unsigned low, unsigned high, unsigned swap) {
+    v = (v & ~low) | high;
+    const unsigned two = v & swap;
+    return two && two != swap ? v ^ swap : v;
+}
+
+// The VIC-II's view of memory in its bank: the character ROM at $1000 in
+// banks 0 and 2. U301 selects it, U1401 answers.
+static uint8_t vic_mem(unsigned bank, unsigned a) {
+    a &= 0x3FFF;
+    const unsigned at_u301 = wrong(a, F.u301_low, F.u301_high, F.u301_swap);
+    const bool rom = !F.char_no_bank && (!(vic_bank_u301() & 1u) || F.char_all_banks) && (at_u301 & 0x3000) == 0x1000;
+    a = wrong(a, F.va_low, F.va_high, F.va_swap);
+    const uint8_t d = rom ? charrom[a & 0x0FFF] : ram[bank * 0x4000u + a];
+    return (uint8_t)wrong(d, F.vd_low, F.vd_high, F.vd_swap);
+}
+
+// The sprites, a bit each, that touch the characters under them.
+static uint8_t collisions(void) {
     const unsigned bank = vic_bank();
     const unsigned screen = ((vic[0x18] >> 4) & 15u) * 0x400u;
     const unsigned chars = ((vic[0x18] >> 1) & 7u) * 0x800u;
-    const unsigned ptr = vic_mem(bank, screen + 0x3F8);
-    bool solid = false;
-    for (unsigned i = 0; i < 63; i++) solid |= vic_mem(bank, ptr * 64u + i) != 0;
-    if (!solid) return false;
-    const int x = vic[0] | ((vic[0x10] & 1) << 8), y = vic[1];
-    for (int px = x; px < x + 24; px++) {
-        const int col = (px - 24) / 8;
-        if (px < 24 || col > 39) continue;
-        for (int ln = y + 1; ln <= y + 21; ln++) {
-            const int row = (ln - 51) / 8;
-            if (ln < 51 || row > 24) continue;
-            const unsigned code = vic_mem(bank, screen + (unsigned)row * 40u + (unsigned)col);
-            if (vic_mem(bank, chars + code * 8u + (unsigned)((ln - 51) % 8)) & (0x80 >> ((px - 24) % 8))) return true;
+    uint8_t hit = 0;
+    for (unsigned n = 0; n < 8; n++) {
+        if (!(vic[0x15] & (1u << n))) continue;
+        const unsigned ptr = vic_mem(bank, screen + 0x3F8 + n);
+        const int x = vic[2 * n] | (((vic[0x10] >> n) & 1) << 8), y = vic[2 * n + 1];
+        for (unsigned i = 0; i < 63; i++) {
+            const uint8_t bits = vic_mem(bank, ptr * 64u + i);
+            const int ln = y + 1 + (int)(i / 3);
+            if (!bits || ln < 51 || ln > 250) continue;
+            for (int b = 0; b < 8; b++) {
+                const int px = x + (int)(i % 3) * 8 + b - 24;
+                if (!(bits & (0x80 >> b)) || px < 0 || px > 319) continue;
+                const unsigned code = vic_mem(bank, screen + (unsigned)((ln - 51) / 8 * 40 + px / 8));
+                if (vic_mem(bank, chars + code * 8u + (unsigned)((ln - 51) % 8)) & (0x80 >> (px % 8))) hit |= (uint8_t)(1u << n);
+            }
         }
     }
-    return false;
+    return hit;
 }
 
 static uint8_t vic_read(unsigned r) {
@@ -166,7 +192,7 @@ static uint8_t vic_read(unsigned r) {
     case 0x19: return 0x70;
     case 0x1A: return vic[r] | 0xF0;
     case 0x1E: return 0;
-    case 0x1F: return collision() ? 1 : 0;
+    case 0x1F: return collisions();
     default: break;
     }
     if (r >= 0x20 && r <= 0x2E) return (vic[r] | 0xF0) | (r == F.vic_set_reg ? F.vic_set_mask : 0);
@@ -227,8 +253,7 @@ static void sid_write(unsigned r, uint8_t v) {
 }
 
 static uint16_t ram_addr(uint16_t a) {
-    if (F.alias_a13) a &= (uint16_t)~0x2000;
-    return a;
+    return (uint16_t)(a & ~F.alias);
 }
 
 static uint8_t ram_read(uint16_t a) {
@@ -435,7 +460,8 @@ static bool screen_has(const char *text) {
 }
 
 static const char *const names[] = {"ZP", "RAM", "COLOR", "KERNAL", "CHAR", "BASIC", "VIC", "RASTER", "BANK",
-                                    "CIA1", "CIA2", "IRQ", "NMI", "TOD1", "TOD2", "SID", "PORTS", "CASS"};
+                                    "CIA1", "CIA2", "IRQ", "NMI", "TOD1", "TOD2", "SID", "PORTS", "CASS",
+                                    "VADDR"};
 
 // Every test passes except those in `fail` (bit n: test n), which fail, and
 // those in `skip`, which are skipped. BASIC and the cassette keys have no
@@ -457,7 +483,7 @@ static void run_good(const char *what) {
     machine_reset();
     check(run_tests(40000000), "%s: done within 40 M cycles (at %llu)", what, (unsigned long long)cycle);
     check(RB(RB_STATE) == BRINGUP_STATE_DONE, "%s: state done", what);
-    check(RB(RB_VERSION) == BRINGUP_RB_VERSION_1, "%s: version", what);
+    check(RB(RB_VERSION) == BRINGUP_RB_VERSION_2, "%s: version", what);
 }
 
 static void test_good(bool ntsc) {
@@ -532,7 +558,9 @@ static void test_faults(void) {
     const fault_case_t cases[] = {
         {"RAM bit 3 stuck in $8000-$8FFF", {.ram_lo = 0x8000, .ram_hi = 0x8FFF, .ram_mask = 0x08}, BIT(RAM), 0},
         {"RAM bit 0 stuck under the KERNAL", {.ram_lo = 0xF000, .ram_hi = 0xF0FF, .ram_mask = 0x01}, BIT(RAM), 0},
-        {"RAM address line A13 stuck", {.alias_a13 = true}, BIT(RAM), 0},
+        {"RAM address line A11 stuck", {.alias = 0x0800}, BIT(RAM), BIT(VADDR) | BIT(BANK)},
+        {"RAM address line A12 stuck", {.alias = 0x1000}, BIT(RAM), BIT(VADDR) | BIT(BANK)},
+        {"RAM address line A13 stuck", {.alias = 0x2000}, BIT(RAM), BIT(VADDR) | BIT(BANK)},
         {"colour RAM bit 2 stuck", {.col_addr = 0xD9A5, .col_mask = 0x04}, BIT(COLOR), 0},
         {"VIC-II register bit stuck", {.vic_reg = 0x05, .vic_mask = 0x08}, BIT(VIC), 0},
         {"border colour bit 0 stuck at 1", {.vic_set_reg = 0x20, .vic_set_mask = 0x01}, BIT(VIC), 0},
@@ -541,6 +569,7 @@ static void test_faults(void) {
         {"raster counter dead", {.raster_dead = true}, BIT(RASTER), 0},
         {"VA14 and VA15 swapped", {.bank_swap = true}, BIT(BANK), 0},
         {"~VA14 stuck high at U301", {.char_all_banks = true}, BIT(BANK), 0},
+        {"~VA14 stuck low at U301", {.char_no_bank = true}, BIT(BANK) | BIT(VADDR), 0},
         // The floating bus reads $FF: the port lines look idle.
         {"no CIA 1", {.cia1_missing = true}, BIT(CIA1) | BIT(IRQ) | BIT(TOD1), 0},
         {"no CIA 2", {.cia2_missing = true}, BIT(CIA2) | BIT(NMI) | BIT(TOD2), BIT(BANK)},
@@ -548,8 +577,8 @@ static void test_faults(void) {
         {"control port line stuck", {.pb_stuck = 0x01}, BIT(PORTS), 0},
         {"ROM image damaged", {.kernal_bad = true}, BIT(KERNAL), 0},
         {"character ROM damaged", {.char_bad = true}, BIT(CHAR), 0},
-        {"character ROM bytes swapped", {.char_swap = true}, BIT(CHAR) | BIT(BANK), 0},
-        {"character ROM missing (zeros)", {.char_zero = true}, BIT(CHAR) | BIT(BANK), 0},
+        {"character ROM bytes swapped", {.char_swap = true}, BIT(CHAR) | BIT(BANK) | BIT(VADDR), 0},
+        {"character ROM missing (zeros)", {.char_zero = true}, BIT(CHAR) | BIT(BANK) | BIT(VADDR), 0},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         F = cases[i].f;
@@ -574,13 +603,13 @@ static void test_faults(void) {
     check(strstr(screen_row(3), "FAIL") && strstr(screen_row(3), "08"), "stuck bit: RAM row '%s'", screen_row(3));
     // A13 stuck: found by the address line test, the full test skipped.
     memset(&F, 0, sizeof(F));
-    F.alias_a13 = true;
+    F.alias = 0x2000;
     machine_reset();
     run_tests(40000000);
     check((RB(RB_RAM_ALINES) | RB(RB_RAM_ALINES + 1) << 8) == 0x2000, "A13 stuck: address lines %02x%02x",
           RB(RB_RAM_ALINES + 1), RB(RB_RAM_ALINES));
     check(RB(RB_RAM_HIGH_SKIPPED) == 1, "A13 stuck: full test skipped");
-    check(strstr(screen_row(3), "FAIL LINES 2000") != NULL, "A13 stuck: RAM row '%s'", screen_row(3));
+    check(strstr(screen_row(3), "FAIL LINE 2000") != NULL, "A13 stuck: RAM row '%s'", screen_row(3));
     // ~IRQ held low: the handler masks IRQs after 32 entries, the test fails.
     memset(&F, 0, sizeof(F));
     F.irq_stuck = true;
@@ -595,6 +624,75 @@ static void test_faults(void) {
     machine_reset();
     run_tests(40000000);
     check(RB(RB_RAM_HIGH_SKIPPED) == 1 && STATUS(T_RAM) == BRINGUP_ST_FAIL, "bad $C800: high part skipped");
+}
+
+// Each line that the VIC-II's fetches use, stuck low, stuck high and exchanged
+// with the next one (#398).
+static void vic_line(const char *what, unsigned n, uint32_t fail) {
+    machine_reset();
+    const bool done = run_tests(80000000);
+    check(done && RB(RB_STATE) == BRINGUP_STATE_DONE, "%s %u: done (state %u)", what, n, RB(RB_STATE));
+    for (unsigned t = 0; t < BRINGUP_T_COUNT; t++)
+        if (fail & (1u << t))
+            check(ram[BRINGUP_RB_STATUS + t] == BRINGUP_ST_FAIL, "%s %u: %s does not see it", what, n, names[t]);
+    const unsigned got = RB(RB_VLINES) | RB(RB_VLINES + 1) << 8;
+    if (fail & BIT(VADDR)) {
+        char text[24];
+        snprintf(text, sizeof(text), "FAIL LINE %04X", got);
+        check(strstr(screen_row(20), text) != NULL, "%s %u: row '%s', expected %s", what, n, screen_row(20), text);
+    }
+}
+
+static void test_vic_lines(void) {
+    for (unsigned n = 0; n < 14; n++) {
+        const uint16_t bit = (uint16_t)(1u << n);
+        const uint32_t fail = BIT(VADDR) | (n >= 12 ? BIT(BANK) : 0);
+        memset(&F, 0, sizeof(F));
+        F.va_low = bit;
+        vic_line("VIC-II address low", n, fail);
+        memset(&F, 0, sizeof(F));
+        F.va_high = bit;
+        vic_line("VIC-II address high", n, fail);
+        if (n < 13) {
+            memset(&F, 0, sizeof(F));
+            F.va_swap = (uint16_t)(3u << n);
+            vic_line("VIC-II address exchanged from", n, n == 12 ? fail : BIT(VADDR));
+        }
+    }
+    for (unsigned n = 0; n < 8; n++) {
+        memset(&F, 0, sizeof(F));
+        F.vd_low = (uint8_t)(1u << n);
+        vic_line("VIC-II data low", n, BIT(VADDR));
+        memset(&F, 0, sizeof(F));
+        F.vd_high = (uint8_t)(1u << n);
+        vic_line("VIC-II data high", n, BIT(VADDR));
+        if (n < 7) {
+            memset(&F, 0, sizeof(F));
+            F.vd_swap = (uint8_t)(3u << n);
+            vic_line("VIC-II data exchanged from", n, BIT(VADDR));
+        }
+    }
+    // A12 and A13 at U301, which selects the character ROM with them.
+    for (unsigned n = 12; n < 14; n++) {
+        memset(&F, 0, sizeof(F));
+        F.u301_low = (uint16_t)(1u << n);
+        vic_line("U301 address low", n, BIT(BANK));
+        memset(&F, 0, sizeof(F));
+        F.u301_high = (uint16_t)(1u << n);
+        vic_line("U301 address high", n, BIT(BANK));
+    }
+    memset(&F, 0, sizeof(F));
+    F.u301_swap = 0x3000;
+    vic_line("U301 address exchanged from", 12, BIT(BANK));
+    // ~VA14 and ~VA15 at U1401.
+    for (unsigned n = 0; n < 2; n++) {
+        memset(&F, 0, sizeof(F));
+        F.bank_low = (uint8_t)(1u << n);
+        vic_line("bank line low", 14 + n, BIT(BANK));
+        memset(&F, 0, sizeof(F));
+        F.bank_high = (uint8_t)(1u << n);
+        vic_line("bank line high", 14 + n, BIT(BANK));
+    }
 }
 
 // The SID test (#372) with broken SIDs, and without one, whatever is left on
@@ -754,6 +852,7 @@ int main(void) {
     test_good(false);
     test_good(true);
     test_faults();
+    test_vic_lines();
     test_sid();
     test_zero_page();
     test_loops();

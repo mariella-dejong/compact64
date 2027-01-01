@@ -86,7 +86,19 @@ usable yet:
    with `$05` and `$0A`, so each of their four bits is 0 once and 1 once.
 7. **Raster lines:** the highest raster line gives the lines per frame: 312
    (PAL), 263 or 262 (NTSC). Until this works, waits are timed delays.
-8. **CIA 1 and CIA 2:**
+8. **The VIC-II's address lines** (#398), in bank 0, and so without CIA 2:
+   - **How:** eight sprites lie over a dash, one raster line high, in the bottom
+     row. Their pointers differ in one bit each, and with it in one address
+     line, A6 to A13. One of their eight data blocks at a time is solid: only
+     its sprite may touch the dash. Then all have the same pointer, and lie
+     so that one byte of each, 2^n, is on the dash, which does the same for
+     A0 to A5.
+   - **What it covers:** each line from A0 to A13 in the VIC-II's fetches, and
+     D0 to D7 on the way back, because the pointers come over them: stuck,
+     open, or exchanged with another line.
+   - **Skipped** when the RAM test found a bad address line, and so are the
+     banks: their screens could overwrite the zero page.
+9. **CIA 1 and CIA 2:**
    - **Timers:** timers A and B count, and set their interrupt flag on an
      underflow.
    - **Ports:** both data direction registers read back.
@@ -100,17 +112,21 @@ usable yet:
      press RESTORE while the tests run: in the RAM test under the ROMs the
      CPU would take the NMI vector from RAM that holds a test pattern, and
      crash.
-9. **VIC-II banks:**
+10. **VIC-II banks:**
    - **Set-up:** each bank b has a screen at +$0800 with one solid character
-     in row 0, column 10 b, and a solid sprite. Banks 1 and 3 have no
-     character ROM, so they get a character set in RAM. Their character is
-     solid there and blank in the character ROM: if the ROM answers in
-     these banks (`~VA14` stuck high at U301), the test fails.
+     in row 0, column 10 b, and a solid sprite at +$3040. Banks 1 and 3 have
+     no character ROM, so they get a character set in RAM at +$1000. Their
+     character is solid there and blank in the character ROM: if the ROM
+     answers in these banks (`~VA14` stuck high at U301), the test fails.
+   - **A12 and A13 (`VA4`, `VA5`):** the screen has both 0, the sprite both
+     1, in all four banks (#398). With one of them wrong at U1401, or at
+     U301, which selects the character ROM with them, the VIC-II gets a blank
+     sprite, screen or character.
    - **Check:** sprite 0 is put over each of the four columns in each bank.
      The sprite-to-background collision register shows where the VIC-II saw
      the character, which tests the bank lines through CIA 2 (`~VA14`,
      `~VA15`) and U1401's VIC-II side.
-10. **SID**, with the method of the launcher's test (#50, #372):
+11. **SID**, with the method of the launcher's test (#50, #372):
     - **Why not just changing values:** without a SID nobody drives the data
       bus in a read, and what is left on it can change from read to read.
     - **`OSC3` has to follow a pattern:** at frequency 0 and phase 0 the
@@ -122,22 +138,24 @@ usable yet:
     - **Silent:** the volume is 0, and voice 3 is off the output. The tone
       after the tests is the sound to listen for. The test leaves all
       registers of the SID 0.
-11. **Control ports:** CIA 1 ports A and B, all inputs, must read `$FF` with
+12. **Control ports:** CIA 1 ports A and B, all inputs, must read `$FF` with
     nothing pressed. The cassette key sense (`$01` bit 4) is shown.
 
 Then it shows the results. Each row has a label, a status (PASS in green,
 FAIL in red, SKIP in yellow, `----` for a value that is only reported) and
-details. The details are the first bad address and bits (or `LINES` and the
+details. The details are the first bad address and bits (or `LINE` and the
 bad address lines, when the address line test failed), the sums, the
 lines, the bank matrix (`1248` when right), the CIA flags, the counts, the
 SID's values (`20 00 FF` when right: the number of right `OSC3` values in
-hex, `ENV3` before and after the gate) and the port values. An empty SID
+hex, `ENV3` before and after the gate), the port values, and for the VIC-II's
+address lines `LINE` with bit n for a wrong result with An changed (that is
+mostly more than the one line that is bad). An empty SID
 socket that always reads `$FF` gives `11 FF FF`, one that reads `$00` gives
 `0F 00 00`. Below them come the 16 colours, eight sprites on the bottom
 row (below the hint on row 23) and a 0.3 s tone of 440 Hz. Fire on control
 port 2 then opens the menu of scope loops.
 
-On the 8565 at 985 kHz the tests take about 8.3 s, most of it the RAM test.
+On the 8565 at 985 kHz the tests take about 9.0 s, most of it the RAM test.
 
 ## Result block
 
@@ -147,10 +165,38 @@ At `$0200` in RAM, `RB_SIZE` bytes, for a debug probe (U1401's copy of RAM,
 | Address | Field |
 | ------- | ----- |
 | `$0200` | `BRUP` |
-| `$0204` | Version, 1 |
+| `$0204` | Version, 2 |
 | `$0205` | State: 1 running, 2 done, 3 halted (zero page or stack) |
 | `$0208` | One status per test, `T_*` in `results.inc`: 0 none, 1 pass, 2 fail, 3 skipped |
 | `$0220` | The details, as listed in `results.inc` |
+| `$0250` | From version 2 on: the result of the address line test |
+
+## The lines between the VIC-II and U1401
+
+What a line fault does (#398). "Test" means that the ROM reports FAIL. The
+host test injects every case of the first four rows, and the simulation of the
+whole computer (`tools/system`) those marked with *.
+
+| Line | Stuck low or high | Exchanged with its neighbour |
+| ---- | ----------------- | ---------------------------- |
+| A0 to A7 from latch U508 (`VA0` to `VA7`), A8 to A11 from the VIC-II | Test: VIC-II address (* A6, A11) | Test: VIC-II address |
+| `VA4`, `VA5` (A12, A13) at U1401 | Test: VIC-II address, banks (* all four) | Test: both (*) |
+| `VA4`, `VA5` at U301 | Test: banks | Test: banks (*) |
+| `~VA14`, `~VA15` at U1401 | Test: banks (* high) | Test: banks (*) |
+| D0 to D7 at the VIC-II | Test: VIC-II address | Test: VIC-II address (* D0, D1). The register test does not see this, because a register reads back what was written |
+| `COLORD0` to `COLORD3` | **Screen only:** each colour is there twice among the 16 bars (* `COLORD0` low, `COLORD3` high) | **Screen only:** the bars are in the wrong order (* all four reversed) |
+
+**Not covered:**
+
+- **The colours that the VIC-II gets.** No register tells the 6510 which colour
+  was fetched. Compare the 16 bars with the order black, white, red, cyan,
+  purple, green, blue, yellow, orange, brown, light red, dark grey, grey, light
+  green, light blue, light grey.
+- **Lines between other parts than these**, such as `AEC` at U1401
+  (`tools/system`, "A fault that it does not see").
+- **Two faults at once** can hide each other.
+- **Timing**: a line that is right but late at times fails only if it is late
+  while a test looks.
 
 ## Scope loops
 
@@ -191,7 +237,8 @@ C64:
 
 - RAM with the 6510 port's banking and the ROMs;
 - colour RAM with open upper bits;
-- a VIC-II with registers, a raster counter, banks and the sprite collision;
+- a VIC-II with registers, a raster counter, banks and the collisions of its
+  eight sprites with the characters;
 - a SID with `OSC3` (noise and pulse) and `ENV3` of voice 3;
 - both CIAs from the 6526 model of the CIA controllers.
 
@@ -205,7 +252,9 @@ right tests as failed:
 - a VIC-II register bit, and colour register bits stuck at 1;
 - `~IRQ` held low;
 - a dead raster counter;
-- swapped bank lines, and the character ROM in all four banks;
+- swapped bank lines, and the character ROM in all four banks or in none;
+- every line between the VIC-II and U1401, as in the table above, but for the
+  colours;
 - no CIA 1, no CIA 2, no TOD clock;
 - a SID whose `ENV3` stays 0 or `$FF`, with a data line stuck low, or that no
   write reaches;

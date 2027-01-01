@@ -13,8 +13,8 @@
 ;      border flashes red and the program stops.
 ;   4. RAM $0200 to $FFFF; the part under the ROMs and I/O from a copy of
 ;      the test at $C000.
-;   5. Colour RAM, checksums, VIC-II registers and raster lines, CIA 1 and
-;      CIA 2 (timers, ports, TOD, IRQ, NMI), the VIC-II banks, the SID, the
+;   5. Colour RAM, checksums, VIC-II registers, raster lines and address
+;      lines, CIA 1 and CIA 2 (timers, ports, TOD, IRQ, NMI), the VIC-II banks, the SID, the
 ;      control ports.
 ;   6. The results on the screen and in the result block at $0200; then a
 ;      menu of scope loops with fire on control port 2.
@@ -205,7 +205,7 @@ zp_fail:
         sta RB_MAGIC+2
         lda #'P'
         sta RB_MAGIC+3
-        lda #RB_VERSION_1
+        lda #RB_VERSION_2
         sta RB_VERSION
         lda #ST_FAIL
         sta RB_STATUS+T_ZP
@@ -472,7 +472,7 @@ results_init:
         sta RB_MAGIC+2
         lda #'P'
         sta RB_MAGIC+3
-        lda #RB_VERSION_1
+        lda #RB_VERSION_2
         sta RB_VERSION
         lda #STATE_RUNNING
         sta RB_STATE
@@ -794,10 +794,10 @@ raster_test:
         sta RASTOK
         ldx #T_RASTER
         jsr set_pass
-        jmp cia_tests
+        jmp vaddr_test
 @fail:  ldx #T_RASTER
         jsr set_fail
-        jmp cia_tests
+        jmp vaddr_test
 
 ; Carry set on a timeout (about 0.8 s).
 raster_wait_set:
@@ -861,6 +861,142 @@ wait_frames:
         dec T3
         bne @f
         rts
+
+; --- The VIC-II's address lines ---------------------------------------------
+
+; A0 to A13 of the VIC-II's fetches, one at a time (#398), in bank 0 and so
+; without CIA 2. All eight sprites lie over one cell with a dash, which is one
+; raster line high, and the sprite-to-background collision register has a bit
+; for each. The RAM they can see is blank but for the bytes under test:
+;
+;   A6 to A13: sprite n has the pointer VA_PTR with bit n changed, so its data
+;   lie at VA_BASE with A(n+6) changed. One of these blocks at a time is solid:
+;   only its sprite may collide. The pointers come over D0 to D7, so
+;   these lines are tested as well.
+;   A0 to A5: all have the pointer VA_PTR, and sprite n lies so that its byte
+;   2^n is the one on the dash. One byte at a time is solid. Sprites 6 and 7
+;   show bytes 0 and 3, which stay blank.
+;
+; A line that is stuck, open or exchanged with another one brings a blank byte
+; where the solid one should be. RB_VLINES gets bit n for a wrong result with
+; An changed. That does not name the line: most faults also bring wrong
+; pointers, codes or dots of the dash, and so more than one wrong result.
+VA_BASE = $2C00         ; no address in the character ROM ($1000 to $1FFF)
+VA_PTR  = VA_BASE / 64
+VA_CELL = SCREEN + 24 * 40 + 18
+
+vaddr_test:
+        lda RB_RAM_ALINES
+        ora RB_RAM_ALINES+1
+        beq @go
+        ldx #T_VADDR            ; $0800 may be the zero page here
+        jsr set_skip
+        jmp cia_tests
+@go:    lda #$00
+        sta PTR
+        ldx #$08
+        stx PTR+1
+        jsr fill_pages
+        ldx #$20
+        stx PTR+1
+        jsr fill_pages
+        lda #'-'
+        sta VA_CELL
+        ldx #$07
+@spr:   txa
+        asl
+        tay
+        lda va_x,x
+        sta VIC+$00,y
+        lda va_y,x
+        sta VIC+$01,y
+        lda bits8,x
+        eor #VA_PTR
+        sta SCREEN+$03F8,x
+        dex
+        bpl @spr
+        lda #$FF
+        sta VIC+$15
+        ldx #$07                ; A6 to A13
+@hi:    lda SCREEN+$03F8,x      ; the block: pointer x 64
+        lsr
+        sta PTR+1
+        lda #$00
+        ror
+        lsr PTR+1
+        ror
+        sta PTR
+        lda #$FF
+        jsr fill_block
+        jsr collisions
+        cmp bits8,x
+        beq @hok
+        txa
+        clc
+        adc #$06
+        jsr vline_mark
+@hok:   lda #$00
+        jsr fill_block
+        dex
+        bpl @hi
+        lda #VA_PTR
+        ldx #$07
+@ptr:   sta SCREEN+$03F8,x
+        dex
+        bpl @ptr
+        ldx #$05                ; A0 to A5
+@lo:    ldy bits8,x
+        lda #$FF
+        sta VA_BASE,y
+        jsr collisions
+        cmp bits8,x
+        beq @lok
+        txa
+        jsr vline_mark
+@lok:   ldy bits8,x
+        lda #$00
+        sta VA_BASE,y
+        dex
+        bpl @lo
+        lda #' '
+        sta VA_CELL
+        jsr vic_init
+        ldx #T_VADDR
+        lda RB_VLINES
+        ora RB_VLINES+1
+        bne @f
+        jsr set_pass
+        jmp cia_tests
+@f:     jsr set_fail
+        jmp cia_tests
+
+; The sprites that touch the background in one whole frame, in A. Keeps X, Y.
+collisions:
+        jsr wait_frame
+        lda VIC+$1F             ; clears it
+        jsr wait_frame
+        lda VIC+$1F
+        rts
+
+; Sets bit A of RB_VLINES. Keeps X.
+vline_mark:
+        tay
+        cpy #$08
+        bcs @hi
+        lda bits8,y
+        ora RB_VLINES
+        sta RB_VLINES
+        rts
+@hi:    lda bits8-8,y
+        ora RB_VLINES+1
+        sta RB_VLINES+1
+        rts
+
+; The dash is in column 18, sprite coordinate 168, on raster line 246, and a
+; sprite at Y starts on line Y + 1: byte 3 r + c is there at X = 168 - 8 c and
+; Y = 245 - r.
+va_x:   .byte 160, 152, 160, 152, 160, 152, 168, 168   ; bytes 1, 2, 4, 8, 16, 32, 0, 3
+va_y:   .byte 245, 245, 244, 243, 240, 235, 245, 244
 
 ; --- CIAs ------------------------------------------------------------------
 
@@ -1108,23 +1244,32 @@ nmi_test:
 ; --- VIC-II banks ----------------------------------------------------------
 
 ; Each bank b gets a screen at +$0800 with one solid character, in row 0
-; and column 10 b, a solid sprite 0 (pointer 13, data at +$0340), and for
-; banks 1 and 3, which have no character ROM, a character set at +$1000
-; in RAM. Their character is solid in that set and blank in the character
-; ROM, so that a character ROM that answers there is noticed (#317). For
-; every bank, sprite 0 is put over each of the four columns;
+; and column 10 b, a solid sprite 0 (data at +$3040), and a character set at
+; +$1000 in RAM. In banks 1 and 3, which have no character ROM, its character
+; 1 is solid, and blank in the character ROM, so that a character ROM that
+; answers there is noticed (#317). Banks 0 and 2 use the character ROM, and
+; the set in RAM under it stays blank, for a U301 that selects RAM there.
+; The sprite's data have A12 and A13 = 1 (#398), the screen has both 0. With
+; one of them wrong, the sprite comes from +$1040 or +$2040, which are blank in
+; RAM and in the character ROM. For every bank, sprite 0 is put over each of
+; the four columns;
 ; the sprite-to-background collision register tells where the VIC-II saw
 ; the character. RB_BANKS+b gets bit p for column 10 p: 1, 2, 4, 8 when
 ; the bank lines are right.
 bank_test:
         lda RB_STATUS+T_CIA2
         cmp #ST_PASS
+        bne @skip
+        lda RB_RAM_ALINES        ; $0800 or $1000 may be the zero page here
+        ora RB_RAM_ALINES+1
         beq @go
-        ldx #T_BANK
+@skip:  ldx #T_BANK
         jsr set_skip
         jmp sid_test
 @go:    jsr print
         .byte 2, 0, "TESTING VIC-II BANKS...", 0
+        lda #$33                ; writes to $D000 go to RAM
+        sta $01
         ldx #$00
 @prep:  stx BNK
         txa
@@ -1142,6 +1287,12 @@ bank_test:
         lda #$20
         ldx #$04
         jsr fill_pages
+        lda T2                  ; the character set in RAM
+        ora #$10
+        sta PTR+1
+        lda #$00
+        ldx #$08
+        jsr fill_pages
         lda T2
         ora #$08
         sta PTR+1
@@ -1155,30 +1306,23 @@ bank_test:
         lda #$F8
         sta PTR
         ldy #$00
-        lda #13
+        lda #BANK_SPRITE
         sta (PTR),y
-        lda T2
-        ora #$03
-        sta PTR+1
         lda #$40
         sta PTR
-        ldy #63
+        lda T2
+        ora #$20
+        sta PTR+1
+        lda #$00
+        jsr fill_block
+        lda T2
+        ora #$30
+        sta PTR+1
         lda #$FF
-@spr:   sta (PTR),y
-        dey
-        bpl @spr
+        jsr fill_block
         lda BNK
         and #$01
         beq @next
-        lda #$33                ; writes to $D000 go to RAM
-        sta $01
-        lda T2
-        ora #$10
-        sta PTR+1
-        lda #$00
-        sta PTR
-        ldx #$08
-        jsr fill_pages
         lda T2
         ora #$10                ; character 1
         sta PTR+1
@@ -1189,8 +1333,6 @@ bank_test:
 @glyph: sta (PTR),y
         dey
         bpl @glyph
-        lda #$37
-        sta $01
 @next:  ldx BNK
         inx
         cpx #$04
@@ -1198,6 +1340,8 @@ bank_test:
         jmp @prep
 
 @sprite:
+        lda #$37
+        sta $01
         lda #50
         sta VIC+$01
         lda #$01
@@ -1260,6 +1404,16 @@ bank_test:
 @f:     ldx #T_BANK
         jsr set_fail
         jmp sid_test
+
+; 64 bytes from PTR with A.
+fill_block:
+        ldy #63
+@b:     sta (PTR),y
+        dey
+        bpl @b
+        rts
+
+BANK_SPRITE = $3040 / 64
 
 ; X pages from PTR with A.
 fill_pages:
@@ -1437,28 +1591,28 @@ call_ptr2:
         jmp (PTR2)
 
 ; Rows of the result screen: test, label, detail routine.
-ROWS = 18
+ROWS = 19
 
 row_test:
         .byte T_ZP, T_RAM, T_COLOR, T_KERNAL, T_CHAR, T_BASIC, T_VIC, T_RASTER
         .byte T_BANK, T_CIA1, T_CIA2, T_IRQ, T_NMI, T_TOD1, T_TOD2, T_SID
-        .byte T_PORTS, T_CASS
+        .byte T_PORTS, T_CASS, T_VADDR
 row_label_lo:
         .lobytes l_zp, l_ram, l_col, l_kernal, l_char, l_basic, l_vic, l_raster
         .lobytes l_bank, l_cia1, l_cia2, l_irq, l_nmi, l_tod1, l_tod2, l_sid
-        .lobytes l_ports, l_cass
+        .lobytes l_ports, l_cass, l_vaddr
 row_label_hi:
         .hibytes l_zp, l_ram, l_col, l_kernal, l_char, l_basic, l_vic, l_raster
         .hibytes l_bank, l_cia1, l_cia2, l_irq, l_nmi, l_tod1, l_tod2, l_sid
-        .hibytes l_ports, l_cass
+        .hibytes l_ports, l_cass, l_vaddr
 row_detail_lo:
         .lobytes d_zp, d_ram, d_col, d_kernal, d_char, d_basic, d_vic, d_raster
         .lobytes d_bank, d_cia1, d_cia2, d_irq, d_nmi, d_tod1, d_tod2, d_sid
-        .lobytes d_ports, d_cass
+        .lobytes d_ports, d_cass, d_vaddr
 row_detail_hi:
         .hibytes d_zp, d_ram, d_col, d_kernal, d_char, d_basic, d_vic, d_raster
         .hibytes d_bank, d_cia1, d_cia2, d_irq, d_nmi, d_tod1, d_tod2, d_sid
-        .hibytes d_ports, d_cass
+        .hibytes d_ports, d_cass, d_vaddr
 
 l_zp:     .byte "ZERO PAGE, STACK", 0
 l_ram:    .byte "RAM", 0
@@ -1478,6 +1632,7 @@ l_tod2:   .byte "CIA 2 TOD", 0
 l_sid:    .byte "SID", 0
 l_ports:  .byte "CONTROL PORTS", 0
 l_cass:   .byte "CASSETTE KEYS", 0
+l_vaddr:  .byte "VIC-II ADDRESS", 0
 
 d_zp:     lda RB_ZP_RETRY         ; an NMI during the test, or RAM that fails at times
           beq @o
@@ -1488,7 +1643,7 @@ d_ram:    lda RB_RAM_ALINES       ; an address line: no byte was tested
           ora RB_RAM_ALINES+1
           beq @e
           jsr text
-          .byte "LINES ", 0
+          .byte "LINE ", 0
           lda RB_RAM_ALINES
           ldx RB_RAM_ALINES+1
           jmp print_word
@@ -1595,6 +1750,16 @@ d_cass:   lda RB_PORT01
 @p:       jsr text
           .byte "PRESSED", 0
           rts
+
+d_vaddr:  lda RB_VLINES
+          ora RB_VLINES+1
+          beq @o
+          jsr text
+          .byte "LINE ", 0
+          lda RB_VLINES
+          ldx RB_VLINES+1
+          jmp print_word
+@o:       rts
 
 ; The 16 colours in row 21, two cells each.
 colour_bars:
@@ -2120,7 +2285,7 @@ ram_range_ram:
 
 ; $FFF0: ID, version, then the checksums that build.py fills in.
         .byte "BRUP"
-        .byte RB_VERSION_1
+        .byte RB_VERSION_2
         .byte 0
 INFO_KSUM:
         .word 0                 ; $FFF6: checksum of $E000 to $FFF5

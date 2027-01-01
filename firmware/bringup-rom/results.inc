@@ -8,7 +8,7 @@
 
 RB              = $0200
 RB_MAGIC        = RB + $00      ; "BRUP"
-RB_VERSION      = RB + $04      ; RB_VERSION_1
+RB_VERSION      = RB + $04      ; RB_VERSION_2
 RB_STATE        = RB + $05      ; STATE_*
 RB_STATUS       = RB + $08      ; one byte per test, T_*
 RB_RAM_ADDR     = RB + $20      ; 2 bytes: first bad RAM address
@@ -44,13 +44,15 @@ RB_ZP_ADDR      = RB + $4A      ; 2 bytes: zero page test, the bad address
 RB_ZP_BITS      = RB + $4C
 RB_ZP_RETRY     = RB + $4D      ; 1: the zero page test failed once, then passed
 RB_RAM_ALINES   = RB + $4E      ; 2 bytes: bit n for a bad address line An (no full RAM test then)
-RB_SIZE         = $50
+; From version 2 on:
+RB_VLINES       = RB + $50      ; 2 bytes: bit n for a wrong fetch of the VIC-II with An changed
+RB_SIZE         = $52
 
 ; A scope loop requested before reset: RB_MODE = n (1 to 14), RB_MODE + 1 =
 ; n EOR $FF. Cleared when taken.
 RB_MODE         = $02FE
 
-RB_VERSION_1    = 1
+RB_VERSION_2    = 2
 
 STATE_NONE      = 0
 STATE_RUNNING   = 1
@@ -80,4 +82,5 @@ T_TOD2          = 14
 T_SID           = 15
 T_PORTS         = 16
 T_CASS          = 17            ; reported only
-T_COUNT         = 18
+T_VADDR         = 18            ; from version 2 on
+T_COUNT         = 19
