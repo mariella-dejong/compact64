@@ -111,6 +111,11 @@ void iec_init(iec_t *d, dos_t *dos, const iec_timing_t *t);
 // a margin of about 10 us for late calls.
 uint8_t iec_step(iec_t *d, uint32_t now, uint8_t low);
 
+// Nothing is under way on the bus for this device, and nothing has been for
+// at least `us`: the time to change the disk. A talker that has sent its last
+// byte counts too, as the KERNAL sends no UNTALK after FILE NOT FOUND.
+bool iec_idle(const iec_t *d, uint32_t now, uint32_t us);
+
 const char *iec_mode_name(iec_mode_t mode);
 
 #ifdef __cplusplus

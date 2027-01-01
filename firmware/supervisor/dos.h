@@ -30,16 +30,37 @@ typedef enum {
     DOS_CH_FILE,
     DOS_CH_DIR,
     DOS_CH_WAIT,  // opened while a CD: was pending: opened once it is done
+    DOS_CH_LIST,  // "$/": core 0 makes the listing, then DOS_CH_DIR
+    DOS_CH_GONE,  // a file that was open when the user changed the disk
 } dos_ch_kind_t;
 
 typedef struct {
     dos_ch_kind_t kind;
     d64_file_t file;  // DOS_CH_FILE
-    uint16_t pos;     // DOS_CH_DIR: next byte of the listing
+    const uint8_t *list;  // DOS_CH_DIR: the listing, dos_t.dir or core 0's
+    uint16_t list_len;
+    uint16_t pos;     // ... its next byte
     char name[DOS_NAME_MAX];  // DOS_CH_WAIT: the name it was opened with
 } dos_channel_t;
 
 typedef enum { DOS_LISTEN_NONE, DOS_LISTEN_OPEN, DOS_LISTEN_DATA } dos_listen_t;
+
+// What the DOS cannot do itself, as it needs the SD card (core 0): CD:name,
+// the listing of a folder of the card ("$/name"), and the next disk of a set
+// (dos_swap(), without a name).
+typedef enum { DOS_REQ_CD, DOS_REQ_LIST, DOS_REQ_SWAP } dos_req_op_t;
+
+typedef struct {
+    dos_req_op_t op;
+    char name[DOS_NAME_MAX];  // what follows "CD:" or "$/"
+} dos_request_t;
+
+typedef struct {
+    const vd_image_t *img;  // DOS_REQ_CD and _SWAP: the image to go on with
+    const char *disk;       // its path on the card, "" for none; for the log
+    const uint8_t *list;    // DOS_REQ_LIST: a BASIC program. It must stay as
+    uint16_t list_len;      // it is until the next DOS_REQ_LIST
+} dos_answer_t;
 
 typedef struct {
     const vd_image_t *img;  // NULL: no disk ("74,DRIVE NOT READY")
@@ -66,6 +87,12 @@ typedef struct {
     bool can_mount;      // an image changer is there; otherwise CD: is a syntax error
     bool mount_pending;
     char mount_name[DOS_NAME_MAX];
+    bool mount_swap;     // mount_pending is for dos_swap(), not for a CD:
+    bool cd_next;        // ... and a CD: came meanwhile: it is next
+    // "$/name": the same for a listing. The disk and its open files stay.
+    bool list_pending;
+    uint8_t list_sa;  // the channel that gets it, if it is still open then
+    char list_name[DOS_NAME_MAX];
 } dos_t;
 
 typedef enum {
@@ -83,6 +110,21 @@ void dos_set_image(dos_t *dos, const vd_image_t *img);
 // meanwhile are opened now. Also valid when nothing is pending any more
 // (a bus reset came in between): it then only sets the image.
 void dos_mount_done(dos_t *dos, const vd_image_t *img, unsigned status);
+// The user changes the disk, as by hand in a real drive: the bus layer calls
+// it when the bus is idle. False: not now, as a file is open and `quiet` (the
+// bus has been idle for long) is not set, or core 0 is busy. True: the image is
+// let go of and mount_pending set, as for CD:. With the new disk, a file that
+// was open can no longer be read: "29,DISK ID MISMATCH", as on a 1541. The
+// status is not touched: the program did not ask for anything. If there is no
+// new disk and the old image comes back, everything goes on as before.
+bool dos_swap(dos_t *dos, bool quiet);
+// The answer to list_pending; without one it does nothing.
+void dos_list_done(dos_t *dos, const uint8_t *list, uint16_t len, unsigned status);
+// Both through one slot: the next request for core 0, false if there is none.
+// The caller passes on one at a time, and its answer before the next. `stale`:
+// the DOS was reset since the request.
+bool dos_request(const dos_t *dos, dos_request_t *r);
+void dos_answer(dos_t *dos, const dos_request_t *r, bool stale, unsigned status, const dos_answer_t *a);
 
 // The bus layer, in the order it sees them. Under LISTEN: a secondary
 // address with OPEN (0xF0), data (0x60) or CLOSE (0xE0), then the data
@@ -101,6 +143,7 @@ enum {
     DOS_OK = 0,
     DOS_READ_ERROR = 20,
     DOS_WRITE_PROTECT = 26,
+    DOS_ID_MISMATCH = 29,
     DOS_SYNTAX = 31,
     DOS_SYNTAX_NAME = 34,
     DOS_NOT_FOUND = 62,

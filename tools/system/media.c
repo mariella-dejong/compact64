@@ -365,6 +365,13 @@ const char *media_firmware_result(void) { return fwrite_job.result; }
 uint32_t media_firmware_written(void) { return fwrite_job.written; }
 
 static drive_card_t drive_card;
+const char *media_drive_disk(void) { return drive_card.image; }
+static bool (*swap_key)(void);
+void media_swap_key(bool (*swap)(void)) { swap_key = swap; }
+static bool swap_disk(void *ctx) {
+    (void)ctx;
+    return swap_key();
+}
 static bool drive_card_in(void *ctx) {
     (void)ctx;
     return card_in();
@@ -377,8 +384,8 @@ static void drive_card_start(void) {
     const drive_card_hooks_t h = {NULL, mount, card_failed, card_generation, drive_card_in, drive_now_ms};
     drive_card_init(&drive_card, &h, NULL);
 }
-int media_drive_mount(const char *name, bool first, const void **img) {
-    return drive_card_mount(&drive_card, name, first, (const vd_image_t **)img);
+int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a) {
+    return drive_card_mount(&drive_card, r, first, a);
 }
 
 void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg, uint32_t prg_len) {
@@ -442,6 +449,7 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
     cfg.launcher_load = LAUNCHER_LOAD;
     cfg.tape_insert = tape_insert;
     cfg.tape_play = tape_play;
+    cfg.swap_disk = swap_key ? swap_disk : NULL;
     launch_init(&lnch, &cfg);
     romw_start();
     drive_card_start();

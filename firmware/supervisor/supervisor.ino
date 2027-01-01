@@ -41,7 +41,8 @@
 // disk drive on the serial bus (#99, drive.cpp, on core 1), with .d64
 // images from the SD card (drive_card.c, `CD:name` from the C64) and the
 // commands `drive` (its counters), `drive <4-30>` (device number),
-// `drive off` and `drive bench` (timing of its code).
+// `drive off`, `drive swap` (the next disk of a game on several disks, as
+// Alt + F11 on the USB keyboard) and `drive bench` (timing of its code).
 //
 // `roms write [folder]` writes the C64's ROM images from the SD card into
 // U1401's EEPROM (#52, rom_write.c), `roms` says how it went.
@@ -221,6 +222,12 @@ static const char *lnch_tape_play(void *) {
     return sv_tape_play(tape_hw());
 }
 
+#if SV_DRIVE
+static bool lnch_swap_disk(void *) {
+    return drive_swap();
+}
+#endif
+
 static void launch_setup() {
     launch_config_t cfg;
     launch_default_config(&cfg);
@@ -241,6 +248,9 @@ static void launch_setup() {
         cfg.tape_insert = lnch_tape_insert;
         cfg.tape_play = lnch_tape_play;
     }
+#if SV_DRIVE
+    cfg.swap_disk = lnch_swap_disk;
+#endif
     launch_init(&lnch, &cfg);
 }
 
@@ -420,8 +430,8 @@ static drive_card_t drive_card;
 
 static_assert(DRIVE_CARD_BUSY == DRIVE_MOUNT_BUSY, "drive_card.h and drive.h agree");
 
-static int drive_card_step(const char *name, bool first, const vd_image_t **img) {
-    return drive_card_mount(&drive_card, name, first, img);
+static int drive_card_step(const dos_request_t *r, bool first, dos_answer_t *a) {
+    return drive_card_mount(&drive_card, r, first, a);
 }
 
 static uint32_t drive_card_now(void *) {
@@ -720,6 +730,12 @@ static void handle_command(const char *line) {
     } else if (!strcmp(line, "drive")) {
         drive_print_status();
         print_drive_card();
+    } else if (!strcmp(line, "drive swap")) {
+        if (drive_swap()) {
+            hw_printf("ok\n");  // the event line tells which disk it is
+        } else {
+            hw_printf("error drive: the last swap still waits for a file to be closed\n");
+        }
     } else if (!strcmp(line, "drive bench")) {
         drive_bench();
     } else if (!strcmp(line, "drive off")) {
@@ -733,7 +749,7 @@ static void handle_command(const char *line) {
             settings.drive_device = (uint8_t)n;
             save_settings();
         } else {
-            hw_printf("error drive: device 4 to 30, or off\n");
+            hw_printf("error drive: device 4 to 30, off, swap or bench\n");
         }
 #endif
     } else {

@@ -13,6 +13,12 @@
 ;   CLOSE, then the drive's status message into MESSAGE. The end address goes
 ;   to ENDING, the outcome to RESULT ($A5 good, else the step that failed),
 ;   and the program starts with JMP to its load address.
+;   With -D CHANGE it first sends CD: for another disk on the SD card. With
+;   -D LISTING it loads the listing of a folder of the card to $0801 instead,
+;   as LOAD"$/DISKS",8 does, and stops.
+;   With -D CHANGE -D SWAP it is a game on two disks: it loads TEST from disk 1,
+;   sets STEP to 1, wipes what it has loaded, sets STEP to 2 and asks for the
+;   file PART2 until the user has put in disk 2. TRIES counts that.
 
 .setcpu "6502"
 
@@ -27,8 +33,11 @@ BYTE    = $04
 EOI     = $05                   ; to send: bit 7; received: bit 7
 COUNT   = $06
 START   = $08
+PART    = $0A                   ; -D SWAP: the file's name, its offset from `name`
 RESULT  = $0340
 ENDING  = $0342
+STEP    = $0341
+TRIES   = $0346
 MESSAGE = $0350
 CD_MESSAGE = $0370
 
@@ -103,12 +112,71 @@ reset:  sei
         bpl @keep
 .endif
 
-        ; OPEN 1,8,0,"TEST"
-        lda #$28                ; LISTEN 8
+.ifdef SWAP
+        lda #$00
+        sta STEP
+        sta TRIES
+        sta PART
+        jsr open
+        jsr load
+        inc STEP                ; "insert disk 2": 20 ms to look at RAM
+        ldx #$00
+@look:  jsr ms
+        inx
+        cpx #20
+        bne @look
+        lda START
+        sta PTR
+        lda START+1
+        sta PTR+1
+        ldx #$04
+        ldy #$00
+        tya
+@wipe:  sta (PTR),y
+        iny
+        bne @wipe
+        inc PTR+1
+        dex
+        bne @wipe
+        inc STEP
+        lda #part2 - name
+        sta PART
+@again: inc TRIES
+        jsr open
+        jsr status
+        lda MESSAGE
+        cmp #'0'                ; 00, OK, or 62, FILE NOT FOUND
+        bne @again
+.else
+        jsr open                ; OPEN 1,8,0,"TEST"
+.endif
+        jsr load
+        jsr status
+        lda #$A5
+        sta RESULT
+.ifdef LISTING
+@stop:  jmp @stop
+.else
+        jmp (START)
+.endif
+
+open:   lda #$28                ; LISTEN 8
         jsr command
         lda #$F0                ; OPEN channel 0
         jsr second
         ldy #$00
+.ifdef SWAP
+        ldy PART                ; "TEST", or "PART2" behind it
+        beq @name
+@part2: lda name,y
+        cpy #part2_end - name - 1
+        ror EOI
+        jsr send
+        iny
+        cpy #part2_end - name
+        bne @part2
+        jmp unlisten
+.endif
 @name:  lda name,y
         cpy #name_end - name - 1
         ror EOI                 ; carry: the last one, with EOI
@@ -116,10 +184,10 @@ reset:  sei
         iny
         cpy #name_end - name
         bne @name
-        jsr unlisten
+        jmp unlisten
 
-        ; The file
-        lda #$48                ; TALK 8
+        ; The file, and CLOSE
+load:   lda #$48                ; TALK 8
         jsr command
         lda #$60                ; channel 0
         jsr talk_second
@@ -131,6 +199,12 @@ reset:  sei
         sta START+1
         lda EOI
         bmi nofile
+.ifdef LISTING
+        lda #<$0801             ; LOAD without ,1
+        sta PTR
+        lda #>$0801
+        sta PTR+1
+.endif
 @load:  jsr receive
         ldy #$00
         sta (PTR),y
@@ -148,12 +222,7 @@ reset:  sei
         jsr command
         lda #$E0                ; CLOSE channel 0
         jsr second
-        jsr unlisten
-
-        jsr status
-        lda #$A5
-        sta RESULT
-        jmp (START)
+        jmp unlisten
 
 nofile: jsr untalk
         jsr status
@@ -329,11 +398,25 @@ receive:
         rts
 
 .ifdef CHANGE
+.ifdef SWAP
+cd:     .byte "CD:DISKS/GAME1.D64"
+.else
 cd:     .byte "CD:DISKS/TEST.D64"
+.endif
 cd_end:
 .endif
+.ifdef LISTING
+name:   .byte "$/DISKS"
+.else
 name:   .byte "TEST"
+.endif
+.ifdef SWAP
 name_end:
+part2:  .byte "PART2"
+part2_end:
+.else
+name_end:
+.endif
 
 rti_:   rti
 

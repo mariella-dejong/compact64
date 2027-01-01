@@ -58,5 +58,12 @@ static bool set_keys(uint64_t keys) { return board_set_keys(keys); }
 static bool set_keys(uint64_t) { return false; }
 #endif
 
+static void set_event(uint8_t bits) {
+    rp::cur = &chip;
+    link_set_event(bits);
+    rp::cur = nullptr;
+}
+
 FW_VARIABLES(FW_NAME);
-extern const Firmware FW_NAME = {&chip, start, nullptr, set_keys, nullptr, nullptr, nullptr, i2c_step, FW_SECTIONS(FW_NAME)};
+extern const Firmware FW_NAME = {&chip, start, nullptr, set_keys, nullptr, nullptr, nullptr, i2c_step, FW_SECTIONS(FW_NAME),
+                                 set_event};

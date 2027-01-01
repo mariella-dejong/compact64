@@ -18,6 +18,8 @@ static const char *status_text(unsigned code) {
         return "READ ERROR";
     case DOS_WRITE_PROTECT:
         return "WRITE PROTECT ON";
+    case DOS_ID_MISMATCH:
+        return "DISK ID MISMATCH";
     case DOS_SYNTAX:
     case DOS_SYNTAX_NAME:
         return "SYNTAX ERROR";
@@ -72,17 +74,105 @@ void dos_set_image(dos_t *dos, const vd_image_t *img) {
 }
 
 static void open_file(dos_t *dos, uint8_t sa, char *name);
+static void open_waiting(dos_t *dos);
+
+bool dos_swap(dos_t *dos, bool quiet) {
+    if (!dos->can_mount || dos->mount_pending || dos->list_pending) {
+        return false;
+    }
+    for (unsigned i = 0; i < 16 && !quiet; i++) {
+        if (dos->ch[i].kind != DOS_CH_CLOSED && dos->ch[i].kind != DOS_CH_GONE) {
+            return false;
+        }
+    }
+    dos->img = NULL;  // files that are open wait, see dos_peek()
+    dos->mount_name[0] = '\0';
+    dos->mount_swap = dos->mount_pending = true;
+    return true;
+}
+
+// The answer to dos_swap().
+static void swap_done(dos_t *dos, const vd_image_t *img, unsigned status) {
+    dos->mount_swap = false;
+    if (dos->cd_next) {  // the program wants a disk of its own choice
+        dos->cd_next = false;
+        return;  // mount_pending stays, now for mount_name
+    }
+    dos->mount_pending = false;
+    dos->img = img;
+    if (status == DOS_OK || !img) {  // not the disk from before
+        dos->last_file[0] = '\0';
+        for (unsigned i = 0; i < 16; i++) {
+            if (dos->ch[i].kind == DOS_CH_FILE) {
+                dos->ch[i].kind = DOS_CH_GONE;
+            }
+        }
+    }
+    open_waiting(dos);
+}
 
 void dos_mount_done(dos_t *dos, const vd_image_t *img, unsigned status) {
+    if (dos->mount_swap) {
+        swap_done(dos, img, status);
+        return;
+    }
     const bool was_pending = dos->mount_pending;
     dos->mount_pending = false;
     dos->img = img;
     dos->last_file[0] = '\0';
     if (!was_pending) {
-        close_all(dos);
+        for (unsigned i = 0; i < 16; i++) {  // a listing of the card goes on
+            if (dos->ch[i].kind == DOS_CH_FILE) {
+                dos->ch[i].kind = DOS_CH_CLOSED;
+            }
+        }
         return;
     }
     dos_set_status(dos, status);
+    open_waiting(dos);
+}
+
+void dos_list_done(dos_t *dos, const uint8_t *list, uint16_t len, unsigned status) {
+    if (!dos->list_pending) {
+        return;
+    }
+    dos->list_pending = false;
+    dos_channel_t *ch = &dos->ch[dos->list_sa];
+    if (ch->kind == DOS_CH_LIST) {  // not closed meanwhile
+        ch->kind = status == DOS_OK ? DOS_CH_DIR : DOS_CH_CLOSED;
+        ch->list = list;
+        ch->list_len = len;
+        ch->pos = 0;
+        dos_set_status(dos, status);
+    }
+    if (!dos->mount_pending) {
+        open_waiting(dos);
+    }
+}
+
+bool dos_request(const dos_t *dos, dos_request_t *r) {
+    if (!dos->mount_pending && !dos->list_pending) {
+        return false;
+    }
+    r->op = !dos->mount_pending ? DOS_REQ_LIST : dos->mount_swap ? DOS_REQ_SWAP : DOS_REQ_CD;
+    memcpy(r->name, dos->mount_pending ? dos->mount_name : dos->list_name, sizeof(r->name));
+    return true;
+}
+
+void dos_answer(dos_t *dos, const dos_request_t *r, bool stale, unsigned status, const dos_answer_t *a) {
+    if (r->op == DOS_REQ_LIST) {
+        if (!stale) {
+            dos_list_done(dos, a->list, a->list_len, status);
+        }
+    } else if (!(stale && dos->mount_pending)) {
+        // An answer to a CD: from before a reset is dropped if a new CD:
+        // waits; it is asked for next, with the new name.
+        dos_mount_done(dos, a->img, status);
+    }
+}
+
+// The channels opened while core 0 was busy.
+static void open_waiting(dos_t *dos) {
     for (unsigned sa = 0; sa < 15; sa++) {
         if (dos->ch[sa].kind == DOS_CH_WAIT) {
             char name[DOS_NAME_MAX];
@@ -201,18 +291,34 @@ static void command(dos_t *dos, char *cmd) {
     } else if (starts(cmd, "CD:") || starts(cmd, "CD/")) {  // SD2IEC: change the image
         if (!dos->can_mount) {
             dos_set_status(dos, DOS_SYNTAX);
-        } else if (!dos->mount_pending) {  // a second CD: meanwhile is ignored
+        } else if (!dos->mount_pending || (dos->mount_swap && !dos->cd_next)) {  // a second CD: meanwhile is ignored
             // Let go of the image now: from here on nothing on this side
             // reads it, so the mounter may reuse its memory.
             close_all(dos);
             dos->img = NULL;
             strncpy(dos->mount_name, cmd + 3, sizeof(dos->mount_name) - 1);
             dos->mount_name[sizeof(dos->mount_name) - 1] = '\0';
+            dos->cd_next = dos->mount_swap;
             dos->mount_pending = true;
         }
     } else {
         dos_set_status(dos, DOS_SYNTAX);
     }
+}
+
+// "$/", "$/GAMES", "$/G*": a folder of the SD card, by core 0.
+static void open_list(dos_t *dos, uint8_t sa, const char *name) {
+    // Core 0 writes the new listing over the last one.
+    for (unsigned i = 0; i < 16; i++) {
+        if (dos->ch[i].kind == DOS_CH_DIR && dos->ch[i].list != dos->dir) {
+            dos->ch[i].kind = DOS_CH_CLOSED;
+        }
+    }
+    dos->ch[sa].kind = DOS_CH_LIST;
+    dos->list_sa = sa;
+    strncpy(dos->list_name, name, sizeof(dos->list_name) - 1);
+    dos->list_name[sizeof(dos->list_name) - 1] = '\0';
+    dos->list_pending = true;
 }
 
 static void open_file(dos_t *dos, uint8_t sa, char *name) {
@@ -222,10 +328,15 @@ static void open_file(dos_t *dos, uint8_t sa, char *name) {
         command(dos, name);
         return;
     }
-    if (dos->mount_pending) {  // LOAD"*" straight after CD:
+    const bool card = name[0] == '$' && name[1] == '/' && dos->can_mount;
+    if (dos->mount_pending || (card && dos->list_pending)) {  // LOAD"*" straight after CD:
         ch->kind = DOS_CH_WAIT;
         strncpy(ch->name, name, sizeof(ch->name) - 1);
         ch->name[sizeof(ch->name) - 1] = '\0';
+        return;
+    }
+    if (card) {  // also without a disk in the drive
+        open_list(dos, sa, name + 2);
         return;
     }
     if (!dos->img) {
@@ -243,6 +354,8 @@ static void open_file(dos_t *dos, uint8_t sa, char *name) {
             return;
         }
         ch->kind = DOS_CH_DIR;
+        ch->list = dos->dir;
+        ch->list_len = dos->dir_len;
         ch->pos = 0;
         dos_set_status(dos, DOS_OK);
         return;
@@ -367,8 +480,9 @@ void dos_unlisten(dos_t *dos) {
 
 dos_out_t dos_peek(dos_t *dos, uint8_t sa, uint8_t *byte, bool *eoi) {
     sa &= 0x0F;
-    if (dos->mount_pending && (sa == 15 || dos->ch[sa].kind == DOS_CH_WAIT)) {
-        return DOS_PENDING;  // the status of CD:, or a file on the new image
+    const dos_ch_kind_t kind = dos->ch[sa].kind;
+    if (kind == DOS_CH_WAIT || kind == DOS_CH_LIST || (sa == 15 && (dos->mount_pending || dos->list_pending))) {
+        return DOS_PENDING;  // core 0 is at it, and its status is not there yet
     }
     if (sa == 15) {
         if (dos->status_pos >= dos->status_len) {
@@ -380,14 +494,21 @@ dos_out_t dos_peek(dos_t *dos, uint8_t sa, uint8_t *byte, bool *eoi) {
     }
     dos_channel_t *ch = &dos->ch[sa];
     if (ch->kind == DOS_CH_DIR) {
-        if (ch->pos >= dos->dir_len) {
+        if (ch->pos >= ch->list_len) {
             return DOS_NONE;
         }
-        *byte = dos->dir[ch->pos];
-        *eoi = ch->pos + 1 == dos->dir_len;
+        *byte = ch->list[ch->pos];
+        *eoi = ch->pos + 1 == ch->list_len;
         return DOS_READY;
     }
+    if (ch->kind == DOS_CH_GONE) {
+        dos_set_status(dos, DOS_ID_MISMATCH);
+        return DOS_NONE;
+    }
     if (ch->kind == DOS_CH_FILE) {
+        if (dos->mount_pending) {
+            return DOS_PENDING;  // dos_swap(): maybe the disk stays
+        }
         return d64_file_peek(&ch->file, byte, eoi) > 0 ? DOS_READY : DOS_NONE;
     }
     return DOS_NONE;
