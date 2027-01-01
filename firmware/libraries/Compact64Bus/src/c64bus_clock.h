@@ -44,12 +44,23 @@
 
 #define C64BUS_CORE_VOLTAGE()                                                                \
     static_assert(C64BUS_VREG <= VREG_VOLTAGE_1_30, "core voltage above 1.30 V");            \
-    static void __not_in_flash_func(c64bus_flash_timing)(uint32_t div, uint32_t rxdelay) {   \
-        /* Runs from RAM: no XIP fetch while the timing changes. */                          \
+    static void __no_inline_not_in_flash_func(c64bus_flash_timing)(uint32_t div, uint32_t rxdelay) { \
+        /* Runs from RAM, so never inline. RXDELAY may only change while the QMI is idle: read the flash */ \
+        /* past the cache, so that no transfer is left, and wait until its chip select */    \
+        /* is released (COOLDOWN: 64 clocks per step, 3 at most). The read after the */      \
+        /* write makes sure that the new divider acts before the clock goes up. */           \
+        const volatile uint32_t *flash = (const volatile uint32_t *)XIP_NOCACHE_NOALLOC_BASE; \
+        (void)*flash;                                                                        \
+        __dsb();                                                                             \
+        for (uint32_t i = 0; i < 300; i++) {                                                 \
+            __asm volatile("nop");                                                           \
+        }                                                                                    \
         uint32_t t = qmi_hw->m[0].timing;                                                    \
         t &= ~(QMI_M0_TIMING_CLKDIV_BITS | QMI_M0_TIMING_RXDELAY_BITS);                      \
         t |= (div << QMI_M0_TIMING_CLKDIV_LSB) | (rxdelay << QMI_M0_TIMING_RXDELAY_LSB);     \
         qmi_hw->m[0].timing = t;                                                             \
+        __dsb();                                                                             \
+        (void)*flash;                                                                        \
         __dsb();                                                                             \
         __isb();                                                                             \
     }                                                                                        \
