@@ -388,8 +388,8 @@ these that there is:
 
 No card, no file, no `video` line, another value, a file over 4 KB or a card
 that cannot be read all lead to the setting in flash. The log says which
-standard is used and why (`video standard=PAL from flash: no SD card`), and
-`status` shows `standard`, where it is from (`standard_from=card` or `flash`)
+standard is used and why (`video standard=PAL from flash: no SD card, or it
+does not start`), and `status` shows `standard`, where it is from (`standard_from=card` or `flash`)
 and the setting in flash (`standard_flash`).
 
 A card that is changed counts from the next start-up on (`restart` or power),
@@ -419,6 +419,8 @@ To go back, eject the drive on the PC, then press the reset button or send
   is lost.
 - **A card without a file system** is offered too, so that the PC can format
   it. A card that is changed while the PC has it is offered again.
+- **A card that does not start** is tried once. `usb off` and `usb on`, the
+  USB cable out and in, or the card out and in try again.
 - **During a `roms write` or `firmware write`** the answer to `usb on` is
   `error busy`. While the PC has the card, everything that reads it (`run`,
   `roms write`, `firmware write`) fails and leaves the card with the PC.

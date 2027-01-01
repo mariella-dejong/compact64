@@ -63,6 +63,9 @@ static void take(usb_card_t *u) {
 
 void usb_card_step(usb_card_t *u, bool offer, bool attached) {
     launch_card_t *const c = u->card;
+    if (!offer || !attached) {
+        u->failed = false;  // the next `usb on`, or the cable, tries again
+    }
     if (!c->card_in()) {
         u->failed = false;
         if (c->lent) {

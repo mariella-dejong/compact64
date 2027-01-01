@@ -191,6 +191,19 @@ static void test_card(void) {
     setup();
     loop_ms(100, true, true);
     CHECK(pc_has(), "another card");
+    // The same card works at the next attempt: after `usb off` and `usb on`,
+    // or with the cable out and in.
+    for (int cable = 0; cable < 2; cable++) {
+        setup();
+        slot.never_ready = true;
+        loop_ms(100, true, true);
+        slot.never_ready = false;
+        loop_ms(100, true, true);
+        CHECK(!pc_has(), "not by itself");
+        loop_ms(5, cable, !cable);
+        loop_ms(3000, true, true);
+        CHECK(pc_has() && pc_ready(), "tried again after %s", cable ? "the cable" : "usb off");
+    }
     // One without a file system: the PC can format it.
     setup();
     memset(slot.mem, 0, 512u * 64u);
