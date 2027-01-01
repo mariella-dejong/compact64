@@ -29,6 +29,14 @@
 // pattern in its last part picks the entries. The folder and the disk stay.
 // Each name in the listing works as it is after CD:, see put_name().
 
+//
+// The next disk of a set (DOS_REQ_SWAP), for a game on several disks: the
+// .d64 files of the same folder whose names differ from that of the disk in
+// the drive only in numbers, and in letters from A to H that stand alone or at
+// the end: "GAME (DISK 1).D64" and "GAME (DISK 2).D64", "GAME1A" and "GAME1B".
+// They are taken in the order of the numbers and letters, and after the last
+// one the first one again. Without another one the disk stays (62).
+
 #ifndef DRIVE_CARD_H
 #define DRIVE_CARD_H
 
@@ -69,6 +77,7 @@ typedef enum {
     DRIVE_CARD_OPEN,
     DRIVE_CARD_COPY,
     DRIVE_CARD_LIST,
+    DRIVE_CARD_NEXT,
 } drive_card_state_t;
 
 typedef struct {
@@ -84,6 +93,12 @@ typedef struct {
     char path[DRIVE_CARD_PATH_MAX];    // what is being looked up
     char pattern[DOS_NAME_MAX];        // the last part, when it is a pattern
     char image[DRIVE_CARD_PATH_MAX];   // path of the image in data[], "" for none
+    // The image that was copied into data[] last, or was to be: if that
+    // failed, the swap tries it again, with the card back in.
+    char wanted[DRIVE_CARD_PATH_MAX];
+    // While the next disk is looked for: names in the folder of the one in the
+    // drive, its own, the next one, and the first of the set.
+    char from[DRIVE_CARD_PATH_MAX], next[DRIVE_CARD_PATH_MAX], lowest[DRIVE_CARD_PATH_MAX];
     c64media_dir_t dir;
     c64media_image_t file;
     uint32_t size, copied;      // bytes of sectors: without the error table
@@ -96,12 +111,12 @@ typedef struct {
 // `start` is the disk in the drive until the first CD: (the demo disk).
 void drive_card_init(drive_card_t *c, const drive_card_hooks_t *hooks, const vd_image_t *start);
 
-// One step of CD:name or "$/name", as drive_mounter_t of drive.h: `first` on
+// One step of CD:name, "$/name" or the next disk, as drive_mounter_t of drive.h: `first` on
 // the first call for a request. Returns DRIVE_CARD_BUSY until it is done,
 // then the DOS status, with the disk to go on with and the listing in *a:
 //   00  the new image, the folder was changed, or the listing;
 //   20  the card gave a read error;
-//   62  no such file or folder;
+//   62  no such file or folder, or no other disk of the set;
 //   64  not a .d64 file;
 //   71  a .d64 file with a wrong size or without a valid BAM;
 //   74  no card, not one that can be read, or it was taken out.

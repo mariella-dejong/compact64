@@ -219,7 +219,7 @@ static void test_neighbours(void) {
 #define LCTRL 0x01u
 #define LGUI 0x08u
 #define F12 0x45u
-#define F11 0x44u
+#define F10 0x43u
 #define KEY_A 0x04u
 
 static bool rep(launch_hotkey_t *h, uint8_t mods, uint8_t k0, uint8_t k1) {
@@ -250,7 +250,7 @@ static void test_hotkey(void) {
     rep(&h, 0, 0, 0);
     CHECK(!rep(&h, LCTRL, F12, 0), "Ctrl + F12 does not fire");
     CHECK(!rep(&h, LGUI, F12, 0), "GUI + F12 does not fire");
-    CHECK(!rep(&h, LALT, F11, 0), "Alt + F11 does not fire");
+    CHECK(!rep(&h, LALT, F10, 0), "Alt + F10 does not fire");  // F11: test_swap_key()
     rep(&h, 0, 0, 0);
     CHECK(rep(&h, LALT | LCTRL, KEY_A, F12), "with Ctrl and another key down too: fires");
     rep(&h, 0, 0, 0);
@@ -289,6 +289,36 @@ static void test_hotkey(void) {
     launch_hotkey_unplug(&h);
     CHECK(!h.down, "up after the unplug");
     CHECK(rep(&h, LALT, F12, 0), "held while plugged in again: fires once");
+}
+
+// Alt + F11 (#99), by the same rule, next to Alt + F12.
+static void test_swap_key(void) {
+    printf("swap key\n");
+    _Static_assert(LAUNCH_HOTKEY_LAUNCHER == LINK_EVENT_HOTKEY && LAUNCH_HOTKEY_SWAP == LINK_EVENT_SWAP,
+                   "launch_hotkey.h and c64link.h agree");
+    launch_hotkey_t h;
+    launch_hotkey_init(&h);
+    const uint8_t f11[8] = {0, 0, 0x44}, alt_f11[8] = {0x04, 0, 0x44}, altgr_f11[8] = {0x40, 0, 0x04, 0x44},
+                  both[8] = {0x04, 0, 0x44, 0x45}, f12[8] = {0x04, 0, 0x45}, phantom[8] = {0x04, 0, 1, 1, 1, 1, 1, 1},
+                  none[8] = {0};
+    CHECK(launch_hotkey_report(&h, f11, 8) == 0, "F11 alone");
+    CHECK(launch_hotkey_report(&h, alt_f11, 8) == LAUNCH_HOTKEY_SWAP, "Alt + F11");
+    CHECK(launch_hotkey_report(&h, alt_f11, 8) == 0, "held: once");
+    CHECK(launch_hotkey_report(&h, phantom, 8) == 0 && launch_hotkey_report(&h, alt_f11, 8) == 0, "still held");
+    CHECK(launch_hotkey_report(&h, both, 8) == LAUNCH_HOTKEY_LAUNCHER, "F12 as well: only that one is new");
+    CHECK(launch_hotkey_report(&h, f12, 8) == 0 && launch_hotkey_report(&h, both, 8) == LAUNCH_HOTKEY_SWAP,
+          "F11 let go and pressed again");
+    CHECK(launch_hotkey_report(&h, none, 8) == 0 && launch_hotkey_report(&h, altgr_f11, 8) == LAUNCH_HOTKEY_SWAP,
+          "right Alt + F11, next to another key");
+    launch_hotkey_unplug(&h);
+    CHECK(launch_hotkey_report(&h, both, 8) == (LAUNCH_HOTKEY_SWAP | LAUNCH_HOTKEY_LAUNCHER), "both in one report");
+    CHECK(h.presses == 6, "%u presses", (unsigned)h.presses);
+    link_set_event(LINK_EVENT_SWAP);
+    CHECK(read_reg(LINK_REG_EVENTS) == LINK_EVENT_SWAP, "its bit in EVENTS");
+    write_reg(LINK_REG_EVENTS, LINK_EVENT_HOTKEY);
+    CHECK(read_reg(LINK_REG_EVENTS) == LINK_EVENT_SWAP, "stays when the other one is cleared");
+    write_reg(LINK_REG_EVENTS, LINK_EVENT_SWAP);
+    CHECK(read_reg(LINK_REG_EVENTS) == 0, "cleared");
 }
 
 // Two keyboards on a hub: each instance has its own state.
@@ -350,6 +380,7 @@ int main(void) {
     test_events();
     test_neighbours();
     test_hotkey();
+    test_swap_key();
     test_instances();
     test_end_to_end();
     printf("%d checks, %d failed\n", checks, failures);

@@ -17,6 +17,7 @@ struct DriveBoard {
     // before start().
     void (*poll)();
     void (*set_mounter)(int (*fn)(const dos_request_t *r, bool first, dos_answer_t *a));
+    bool (*swap)();  // drive_swap()
     // ~RESET's falling edge: the latch that both cores read, and core 0's
     // word that it has cleared it.
     void (*reset_latch)(bool fell);

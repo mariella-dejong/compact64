@@ -18,6 +18,8 @@ static const char *status_text(unsigned code) {
         return "READ ERROR";
     case DOS_WRITE_PROTECT:
         return "WRITE PROTECT ON";
+    case DOS_ID_MISMATCH:
+        return "DISK ID MISMATCH";
     case DOS_SYNTAX:
     case DOS_SYNTAX_NAME:
         return "SYNTAX ERROR";
@@ -74,7 +76,46 @@ void dos_set_image(dos_t *dos, const vd_image_t *img) {
 static void open_file(dos_t *dos, uint8_t sa, char *name);
 static void open_waiting(dos_t *dos);
 
+bool dos_swap(dos_t *dos, bool quiet) {
+    if (!dos->can_mount || dos->mount_pending || dos->list_pending) {
+        return false;
+    }
+    for (unsigned i = 0; i < 16 && !quiet; i++) {
+        if (dos->ch[i].kind != DOS_CH_CLOSED && dos->ch[i].kind != DOS_CH_GONE) {
+            return false;
+        }
+    }
+    dos->img = NULL;  // files that are open wait, see dos_peek()
+    dos->mount_name[0] = '\0';
+    dos->mount_swap = dos->mount_pending = true;
+    return true;
+}
+
+// The answer to dos_swap().
+static void swap_done(dos_t *dos, const vd_image_t *img, unsigned status) {
+    dos->mount_swap = false;
+    if (dos->cd_next) {  // the program wants a disk of its own choice
+        dos->cd_next = false;
+        return;  // mount_pending stays, now for mount_name
+    }
+    dos->mount_pending = false;
+    dos->img = img;
+    if (status == DOS_OK || !img) {  // not the disk from before
+        dos->last_file[0] = '\0';
+        for (unsigned i = 0; i < 16; i++) {
+            if (dos->ch[i].kind == DOS_CH_FILE) {
+                dos->ch[i].kind = DOS_CH_GONE;
+            }
+        }
+    }
+    open_waiting(dos);
+}
+
 void dos_mount_done(dos_t *dos, const vd_image_t *img, unsigned status) {
+    if (dos->mount_swap) {
+        swap_done(dos, img, status);
+        return;
+    }
     const bool was_pending = dos->mount_pending;
     dos->mount_pending = false;
     dos->img = img;
@@ -113,7 +154,7 @@ bool dos_request(const dos_t *dos, dos_request_t *r) {
     if (!dos->mount_pending && !dos->list_pending) {
         return false;
     }
-    r->op = dos->mount_pending ? DOS_REQ_CD : DOS_REQ_LIST;
+    r->op = !dos->mount_pending ? DOS_REQ_LIST : dos->mount_swap ? DOS_REQ_SWAP : DOS_REQ_CD;
     memcpy(r->name, dos->mount_pending ? dos->mount_name : dos->list_name, sizeof(r->name));
     return true;
 }
@@ -250,13 +291,14 @@ static void command(dos_t *dos, char *cmd) {
     } else if (starts(cmd, "CD:") || starts(cmd, "CD/")) {  // SD2IEC: change the image
         if (!dos->can_mount) {
             dos_set_status(dos, DOS_SYNTAX);
-        } else if (!dos->mount_pending) {  // a second CD: meanwhile is ignored
+        } else if (!dos->mount_pending || (dos->mount_swap && !dos->cd_next)) {  // a second CD: meanwhile is ignored
             // Let go of the image now: from here on nothing on this side
             // reads it, so the mounter may reuse its memory.
             close_all(dos);
             dos->img = NULL;
             strncpy(dos->mount_name, cmd + 3, sizeof(dos->mount_name) - 1);
             dos->mount_name[sizeof(dos->mount_name) - 1] = '\0';
+            dos->cd_next = dos->mount_swap;
             dos->mount_pending = true;
         }
     } else {
@@ -459,7 +501,14 @@ dos_out_t dos_peek(dos_t *dos, uint8_t sa, uint8_t *byte, bool *eoi) {
         *eoi = ch->pos + 1 == ch->list_len;
         return DOS_READY;
     }
+    if (ch->kind == DOS_CH_GONE) {
+        dos_set_status(dos, DOS_ID_MISMATCH);
+        return DOS_NONE;
+    }
     if (ch->kind == DOS_CH_FILE) {
+        if (dos->mount_pending) {
+            return DOS_PENDING;  // dos_swap(): maybe the disk stays
+        }
         return d64_file_peek(&ch->file, byte, eoi) > 0 ? DOS_READY : DOS_NONE;
     }
     return DOS_NONE;

@@ -130,6 +130,88 @@ static bool name_matches(const char *pattern, const char *name) {
     }
 }
 
+// ---- The disks of a set ----
+
+static bool is_digit(char ch) { return ch >= '0' && ch <= '9'; }
+static bool is_letter(char ch) { return upper(ch) >= 'A' && upper(ch) <= 'Z'; }
+
+// The letter of a side or a disk at s[i]: "SIDE B", "DISK1A", and "GAMEB" at
+// the end of the name.
+static bool is_side(const char *s, size_t i) {
+    return upper(s[i]) >= 'A' && upper(s[i]) <= 'H' && !is_letter(s[i + 1]) &&
+           (i == 0 || !is_letter(s[i - 1]) || (s[i + 1] == '.' && !strchr(&s[i + 2], '.')));
+}
+
+// The number at *s, and *s behind it.
+static uint32_t number(const char **s) {
+    uint32_t n = 0;
+    for (; is_digit(**s); (*s)++) {
+        n = n < 100000000u ? 10u * n + (uint32_t)(**s - '0') : n;
+    }
+    return n;
+}
+
+// False if a and b are not disks of the same set; else *order is below 0, 0 or
+// above 0 as a comes before b, is the same name, or comes after it.
+static bool set_order(const char *a, const char *b, int *order) {
+    const char *p = a, *q = b;
+    *order = 0;
+    for (;;) {
+        int d = 0;
+        if (is_digit(*p) && is_digit(*q)) {
+            const char *const p0 = p, *const q0 = q;
+            const uint32_t m = number(&p), n = number(&q);
+            d = m != n ? (m < n ? -1 : 1) : (int)(p - p0) - (int)(q - q0);  // 1, then 01
+        } else {
+            if (upper(*p) != upper(*q)) {
+                if (!*p || !*q || !is_side(a, (size_t)(p - a)) || !is_side(b, (size_t)(q - b))) {
+                    return false;
+                }
+                d = upper(*p) < upper(*q) ? -1 : 1;
+            } else if (!*p) {
+                return true;
+            }
+            p++;
+            q++;
+        }
+        if (!*order) {
+            *order = d;
+        }
+    }
+}
+
+static bool same_name(const char *a, const char *b) {
+    while (*a && upper(*a) == upper(*b)) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+// The folder of the disk in the drive, to look for the next one. It is read
+// twice: first for the disk's full name (from[]), as CD: may have had the
+// short one, which f_stat() gives back as it is.
+static FRESULT next_start(drive_card_t *c) {
+    strcpy(c->path, c->wanted);
+    c->from[0] = c->next[0] = c->lowest[0] = '\0';
+    path_up(c->path);
+    return c64media_dir_open(&c->dir, c->path[0] ? c->path : "/", false);
+}
+
+static void next_entry(drive_card_t *c, const char *name) {
+    int order;
+    if (strlen(name) >= sizeof(c->next) || !set_order(c->from, name, &order)) {
+        return;
+    }
+    int o;
+    if (order < 0 && (!c->next[0] || (set_order(name, c->next, &o) && o < 0))) {
+        strcpy(c->next, name);
+    }
+    if (order > 0 && (!c->lowest[0] || (set_order(name, c->lowest, &o) && o < 0))) {
+        strcpy(c->lowest, name);
+    }
+}
+
 // ---- The listing of a folder ----
 
 static void put(drive_card_t *c, uint8_t b) { c->list[c->list_len++] = b; }
@@ -220,6 +302,7 @@ static void list_end(drive_card_t *c) {
 
 static void answer(const drive_card_t *c, dos_answer_t *a) {
     a->img = c->current;
+    a->disk = c->image;
     a->list = c->list;
     a->list_len = c->list_len;
 }
@@ -227,7 +310,8 @@ static void answer(const drive_card_t *c, dos_answer_t *a) {
 // The end of a request, with the DOS status.
 static int finish(drive_card_t *c, int status, dos_answer_t *a) {
     c64media_image_close(&c->file);
-    if (c->state == DRIVE_CARD_SCAN_DIR || c->state == DRIVE_CARD_LIST) {
+    if (c->state == DRIVE_CARD_SCAN_DIR || c->state == DRIVE_CARD_LIST ||
+        c->state == DRIVE_CARD_NEXT) {
         c64media_dir_close(&c->dir);
     }
     c->state = DRIVE_CARD_IDLE;
@@ -252,6 +336,20 @@ static int file_error(drive_card_t *c, FRESULT r) {
     return in ? DOS_READ_ERROR : DOS_NOT_READY;
 }
 
+// The end of the folder: BUSY with path[] set to the next disk, or to read it
+// again, or the status.
+static int next_end(drive_card_t *c, bool named) {
+    c64media_dir_close(&c->dir);
+    c->state = DRIVE_CARD_OPEN;
+    if (named) {
+        const FRESULT r = c64media_dir_open(&c->dir, c->path[0] ? c->path : "/", false);
+        c->state = DRIVE_CARD_NEXT;
+        return r == FR_OK ? DRIVE_CARD_BUSY : file_error(c, r);
+    }
+    const char *name = c->next[0] ? c->next : c->lowest;
+    return name[0] && path_add(c->path, name, strlen(name)) ? DRIVE_CARD_BUSY : DOS_NOT_FOUND;
+}
+
 static int image_error(drive_card_t *c, c64img_status_t s) {
     if (c->file.fres != FR_OK) {
         return file_error(c, c->file.fres);
@@ -272,6 +370,22 @@ static int step(drive_card_t *c) {
         if (g != c->generation) {  // another card: from its root
             c->generation = g;
             c->folder[0] = '\0';
+        }
+        if (c->op == DOS_REQ_SWAP) {
+            if (!c->wanted[0]) {
+                return DOS_NOT_FOUND;  // no disk from the card yet
+            }
+            if (!c->current) {
+                strcpy(c->path, c->wanted);
+                c->state = DRIVE_CARD_OPEN;
+                return DRIVE_CARD_BUSY;
+            }
+            const FRESULT n = next_start(c);
+            if (n != FR_OK) {
+                return file_error(c, n);
+            }
+            c->state = DRIVE_CARD_NEXT;
+            return DRIVE_CARD_BUSY;
         }
         if (!resolve(c, c->path)) {
             return DOS_NOT_FOUND;
@@ -329,6 +443,31 @@ static int step(drive_card_t *c) {
         }
         return DRIVE_CARD_BUSY;
 
+    case DRIVE_CARD_NEXT:
+        for (unsigned i = 0; i < DRIVE_CARD_SCAN; i++) {
+            c64media_entry_t e;
+            FRESULT r;
+            if (!c64media_dir_next(&c->dir, &e, &r)) {
+                if (r != FR_OK) {
+                    return file_error(c, r);
+                }
+                return next_end(c, false);
+            }
+            if (e.kind != C64MEDIA_D64) {
+                continue;
+            }
+            if (c->from[0]) {
+                next_entry(c, e.name);
+            } else {
+                const char *own = strrchr(c->wanted, '/') + 1;
+                if ((same_name(own, e.name) || same_name(own, c->dir.info.altname)) && strlen(e.name) < sizeof(c->from)) {
+                    strcpy(c->from, e.name);
+                    return next_end(c, true);
+                }
+            }
+        }
+        return DRIVE_CARD_BUSY;
+
     case DRIVE_CARD_OPEN: {
         bool folder = c->path[0] == '\0';
         if (!folder) {
@@ -358,6 +497,7 @@ static int step(drive_card_t *c) {
         }
         // From here on the old image is gone (core 1 let go of it at CD:).
         c->current = NULL;
+        strcpy(c->wanted, c->path);
         c->image[0] = '\0';
         c->size = c->file.d64.sectors * 256u;
         c->copied = 0;

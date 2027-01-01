@@ -94,18 +94,45 @@ static void insert(unsigned i) {
     in_slot = true;
 }
 
-static void reset_in_cd(void) { mount_stale = mount_posted; }
+// drive_swap(), and its part in handshakes() of drive.cpp.
+static unsigned swap_seq, swap_taken;
+static uint32_t swap_at, swap_took;  // when core 1 took the last one
+static bool swap_disk(void) {
+    if (swap_seq != swap_taken) {
+        return false;
+    }
+    swap_seq++;
+    swap_at = now;
+    return true;
+}
+static void handshakes(void) {
+    if (swap_seq != swap_taken && !mount_posted && iec_idle(&iec, now, 0) && dos_swap(&dos, iec_idle(&iec, now, 1000000))) {
+        swap_taken = swap_seq;
+        swap_took = now;
+    }
+    if (!mount_posted) {  // in the same pass: a reset cannot come in between
+        mount_posted = dos_request(&dos, &mount_request);
+    }
+}
 
+static void reset_in_cd(void) {
+    mount_stale = mount_posted;
+    swap_taken = swap_seq;
+}
+
+static uint32_t press_at;  // press the swap key then; 0: no
 static void core0(void) {
+    if (press_at && now >= press_at) {
+        press_at = 0;
+        CHECK(swap_disk(), "a press of the swap key");
+    }
+    handshakes();
     if ((int32_t)(now - core0_next) < 0) {
         return;
     }
     const uint64_t ns0 = slot.ns;
     service();
     launch_card_poll(&lcard, now / 1000u);
-    if (!mount_posted) {
-        mount_posted = dos_request(&dos, &mount_request);
-    }
     if (mount_posted) {
         dos_answer_t a = {0};
         if (!serving) {
@@ -251,6 +278,24 @@ static void make_cards(void) {
             put("/Names/under_score~x.d64", disk, sizeof(disk));
             put("/Names/Na\xC3\xAFve.d64", disk, sizeof(disk));
             f_mkdir("/Names/A folder with a name that is far too long");
+            // Games on several disks, among others, not in order.
+            f_mkdir("/Sets");
+            static const char *const sets[] = {
+                "Quest (Disk 10).d64", "Quest (Disk 2).d64", "Zork.d64",           "QUEST (DISK 1).D64",
+                "Quest (Disk 2 of.d64", "Duo side B.d64",    "Duo Side A.d64",     "Duo Side C.prg",
+                "Flip1b.d64",          "Flip2a.d64",         "Flip1a.d64",         "GAMEB.D64",
+                "GAMEA.D64",           "GAMEZ.D64",          "Bad 1.d64",          "Bad 2.d64",
+            };
+            for (unsigned k = 0; k < sizeof(sets) / sizeof(sets[0]); k++) {
+                char id[3], p[60];
+                snprintf(id, sizeof(id), "%02u", k);
+                format(sets[k][0] == 'D' ? sets[k] : "SWAP", id);
+                add_file("HELLO", 0x82, hello, sizeof(hello));
+                add_file(k == 1 ? "PART TWO" : k == 3 ? "PART ONE" : "PART", 0x82, k == 1 ? exact : game,
+                         k == 1 ? sizeof(exact) : sizeof(game));
+                snprintf(p, sizeof(p), "/Sets/%s", sets[k]);
+                put(p, disk, !strcmp(sets[k], "Bad 2.d64") ? 1000 : sizeof(disk));
+            }
             f_mkdir("/Many");
             for (unsigned k = 0; k < 300; k++) {
                 char p[60];
@@ -282,6 +327,7 @@ static void start(int card) {
     drive_card_init(&dc, &hooks, first_disk);
     dos.can_mount = true;
     serving = mount_posted = mount_stale = false;
+    swap_seq = swap_taken = press_at = 0;
     reset_hook = reset_in_cd;
     pull_after = 0;
     core0_next = now;
@@ -462,6 +508,8 @@ static void t_no_card(void) {
     load_ok("SECOND", two, sizeof(two), 0x3000);
 }
 
+static void op_cd_none(void) { cpu(1000000); }
+
 // "$/": a folder of the card. want[] has the lines without the header and
 // without BLOCKS FREE.
 static char card_lines[400][56];
@@ -499,7 +547,8 @@ static void t_card_listing(void) {
         "689  \"ONE.D64\"          PRG ",   "689  \"SHORT.D64\"        PRG ", "0    \"EMPTY.D64\"        PRG ",
         "813  \"LARGE.D64\"        PRG ", "689  \"NOBAM.D64\"        PRG ", "692  \"ERRORS.D64\"       PRG ",
         "775  \"FORTY.D64\"        PRG ", "809  \"FORTYTWO.D64\"     PRG ", "0    \"GAMES\"            DIR ",
-        "689  \"FULL.D64\"         PRG ", "0    \"NAMES\"            DIR ", "0    \"MANY\"             DIR ",
+        "689  \"FULL.D64\"         PRG ", "0    \"NAMES\"            DIR ", "0    \"SETS\"             DIR ",
+        "0    \"MANY\"             DIR ",
     };
     static const char *const games[] = {"0    \"MORE\"             DIR ", "689  \"OTHER.D64\"        PRG "};
     static const char *const names[] = {
@@ -508,18 +557,18 @@ static void t_card_listing(void) {
         "0    \"AFOLDE\xFF" "1\"         DIR ",
     };
     start(0);
-    card_dir_is("$/", "SD CARD", root, 12);
+    card_dir_is("$/", "SD CARD", root, 13);
     disk_is("TEST DISK");  // the disk stays, and "$" is the disk's
     card_dir_is("$/GAMES", "GAMES", games, 2);
     CHECK(!strcmp(dc.folder, ""), "the folder stays: %s", dc.folder);
     card_dir_is("$/GAMES/O*", "GAMES", games + 1, 1);
     card_dir_is("$/GAMES/:O*", "GAMES", games + 1, 1);  // as on SD2IEC
     card_dir_is("$/:G*", "SD CARD", root + 8, 1);
-    card_dir_is("$/:", "SD CARD", root, 12);
+    card_dir_is("$/:", "SD CARD", root, 13);
     card_dir_is("$/Q*", "SD CARD", NULL, 0);
     cd("GAMES", S_OK);
     card_dir_is("$/", "GAMES", games, 2);
-    card_dir_is("$/..", "SD CARD", root, 12);
+    card_dir_is("$/..", "SD CARD", root, 13);
     card_dir_is("$//NAMES", "NAMES", names, 3);
     // Every name in a listing works after CD:.
     cd("/NAMES", S_OK);
@@ -568,7 +617,7 @@ static void t_card_listing_busy(void) {
         }
         untlk();
         CHECK(!memcmp(part, game + 8 * round, 8), "GET# %s the listing", round ? "after" : "before");
-        CHECK(card_dir("$/") == 14, "a listing with a file open");
+        CHECK(card_dir("$/") == 15, "a listing with a file open");
     }
     // OPEN alone, then the status: it waits for the card.
     CHECK(openi(8, 3, "$/GAMES", 7) == K_OK && dos.list_pending, "OPEN 3,8,3,\"$/GAMES\"");
@@ -590,7 +639,7 @@ static void t_card_listing_busy(void) {
     disk_is("OTHER DISK");
     insert(0);
     cpu(100000);
-    CHECK(card_dir("$/") == 14, "the root of the card that is in now");
+    CHECK(card_dir("$/") == 15, "the root of the card that is in now");
     slot.error_token = true;
     CHECK(k_load(8, "$/", false) == K_NOT_FOUND, "a read error");
     expect_status(8, S_READ);
@@ -601,12 +650,222 @@ static void t_card_listing_busy(void) {
     CHECK(openi(8, 0, "$/", 2) == K_OK, "OPEN");
     CHECK(k_load(9, "$", false) == K_NOT_PRESENT && dos.list_pending, "the bus goes on");
     cpu(2000000);
-    CHECK(card_dir("$/") == 14, "the listing of a slow card");
+    CHECK(card_dir("$/") == 15, "the listing of a slow card");
     CHECK(gap_max_ns < 50000000ull, "the service hook waits at most %u us", (unsigned)(gap_max_ns / 1000u));
     badlines = true;
     c64_tv = C64_TV_MIN;
-    CHECK(card_dir("$/") == 14, "with bad lines");
+    CHECK(card_dir("$/") == 15, "with bad lines");
     CHECK(iec.stats.frame_errors == 0 && !hung, "frame errors %u, hung %d", (unsigned)iec.stats.frame_errors, hung);
+}
+
+static void swapped(const char *image) {
+    for (unsigned i = 0; i < 3000 && (swap_seq != swap_taken || dos.mount_pending); i++) {
+        cpu(1000);
+    }
+    CHECK(swap_seq == swap_taken && !dos.mount_pending, "the swap ends");
+    CHECK(!strcmp(dc.image, image) && dc.current && dos.img == dc.current, "swapped to \"%s\", expected \"%s\"", dc.image,
+          image);
+}
+static void swap_to(const char *image) {
+    CHECK(swap_disk(), "a press");
+    swapped(image);
+}
+
+// The next disk of a set: which one it is.
+static void t_swap_sets(void) {
+    start(0);
+    // No disk from the card yet: the one in the drive stays.
+    swap_to("");
+    disk_is("TEST DISK");
+    cd("SETS/QUEST (DISK 1).D64", S_OK);
+    swap_to("/SETS/Quest (Disk 2).d64");
+    CHECK(!strcmp(dc.folder, ""), "the folder stays");
+    swap_to("/SETS/Quest (Disk 10).d64");  // by the number, not the text
+    swap_to("/SETS/QUEST (DISK 1).D64");   // and the first one again
+    cd("/SETS/DUO SIDE A.D64", S_OK);
+    swap_to("/SETS/Duo side B.d64");
+    swap_to("/SETS/Duo Side A.d64");  // C is a .prg
+    cd("/SETS/FLIP1A.D64", S_OK);
+    swap_to("/SETS/Flip1b.d64");
+    swap_to("/SETS/Flip2a.d64");
+    swap_to("/SETS/Flip1a.d64");
+    cd("/SETS/GAMEA.D64", S_OK);
+    swap_to("/SETS/GAMEB.D64");
+    swap_to("/SETS/GAMEA.D64");  // Z is no side
+    cd("/SETS/QUEST(\xFF" "1.D64", S_OK);  // the short name of disk 10
+    swap_to("/SETS/QUEST (DISK 1).D64");
+    // A disk without others, and a damaged one: the old disk stays, and the
+    // status is not touched.
+    cd("/SETS/ZORK.D64", S_OK);
+    swap_to("/SETS/ZORK.D64");
+    cd("/SETS/BAD 1.D64", S_OK);
+    swap_to("/SETS/BAD 1.D64");
+    expect_status(8, S_OK);
+    load_ok("PART", game, sizeof(game), 0xC000);
+    cd("/ONE.D64", S_OK);  // in the root
+    swap_to("/ONE.D64");
+    disk_is("TEST DISK");
+    CHECK(step_max_us < 20000, "a step of core 0 takes %u us", step_max_us);
+}
+
+// What a program sees: it loads from disk 1, waits for disk 2, loads from it.
+static void t_swap_program(void) {
+    start(0);
+    cd("SETS/QUEST (DISK 1).D64", S_OK);
+    load_ok("PART ONE", game, sizeof(game), 0xC000);
+    CHECK(k_load(8, "PART TWO", true) == K_NOT_FOUND, "disk 2 is not in");
+    expect_status(8, S_NOT_FOUND);
+    // At the prompt: the FILE NOT FOUND has left no UNTALK on the bus.
+    CHECK(k_load(8, "PART TWO", true) == K_NOT_FOUND, "disk 2 is still not in");
+    swap_to("/SETS/Quest (Disk 2).d64");
+    printf("    a swap takes %u ms\n", (now - swap_took) / 1000u);
+    expect_status(8, S_NOT_FOUND);  // of the last access, as on a real drive
+    static char lines[60][40];
+    CHECK(k_load(8, "$", false) == K_OK && listing(lines, 60) == 4 && strstr(lines[0], "01 2A"), "the new ID: %s", lines[0]);
+    load_ok("PART TWO", exact, sizeof(exact), 0x2000);
+    // LOAD"*" is the first file again, not the last one of the old disk.
+    swap_to("/SETS/Quest (Disk 10).d64");
+    load_ok("*", hello, sizeof(hello), 0x0801);
+    // The program asks again and again, and the key comes at any moment of it.
+    unsigned tries = 0;
+    for (uint32_t at = 0; at < 120000; at += 7919) {
+        cd("/SETS/QUEST (DISK 1).D64", S_OK);
+        press_at = now + 1000 + at;
+        int r;
+        do {
+            r = k_load(8, "PART TWO", true);
+            tries++;
+        } while (r == K_NOT_FOUND && tries < 1000);
+        CHECK(r == K_OK && loaded(exact, sizeof(exact), 0x2000), "a key after %u us: error %d", at, r);
+        expect_status(8, S_OK);
+    }
+    CHECK(iec.stats.frame_errors == 0 && !hung, "frame errors %u, hung %d", (unsigned)iec.stats.frame_errors, hung);
+}
+
+// The key in the middle of a transfer: it waits, and nothing is torn.
+static void t_swap_busy(void) {
+    unsigned n = 0;
+    for (uint32_t at = 1000; at < 6200000; at += 611953, n++) {
+        start(0);
+        cd("SETS/QUEST (DISK 1).D64", S_OK);
+        press_at = now + at;
+        load_ok("PART ONE", game, sizeof(game), 0xC000);
+        swapped("/SETS/Quest (Disk 2).d64");
+        load_ok("PART TWO", exact, sizeof(exact), 0x2000);
+    }
+    // A second press while the first one waits is refused, one during the
+    // copy counts.
+    start(0);
+    cd("SETS/QUEST (DISK 1).D64", S_OK);
+    CHECK(openi(8, 2, "PART ONE", 8) == K_OK, "OPEN 2");
+    CHECK(swap_disk() && !swap_disk(), "two presses with a file open");
+    cpu(100000);
+    CHECK(swap_seq != swap_taken, "it waits");
+    clsei(8, 2);
+    cpu(10000);
+    CHECK(swap_seq == swap_taken && dos.mount_pending && swap_disk(), "another press during the copy");
+    swapped("/SETS/Quest (Disk 10).d64");
+
+    // A file that stays open: GET# from it every 0.9 s keeps the disk; after
+    // 1 s without any, the disk is changed, and the file ends with 29.
+    start(0);
+    cd("SETS/QUEST (DISK 1).D64", S_OK);
+    CHECK(openi(8, 2, "PART ONE", 8) == K_OK, "OPEN 2");
+    CHECK(swap_disk(), "a press");
+    for (unsigned i = 0; i < 4; i++) {
+        talk(8);
+        tksa(0x62);
+        const uint8_t b = acptr();
+        untlk();
+        CHECK(b == game[i], "GET# while a swap waits");
+        cpu(900000);
+    }
+    CHECK(swap_seq != swap_taken, "it waits");
+    swapped("/SETS/Quest (Disk 2).d64");
+    for (unsigned i = 0; i < 2; i++) {
+        st = 0;
+        talk(8);
+        tksa(0x62);
+        (void)acptr();
+        CHECK(st & 0x02, "GET# from a file of the old disk: ST %02x", st);
+        untlk();
+        expect_status(8, "29,DISK ID MISMATCH,00,00\r");
+    }
+    load_ok("PART TWO", exact, sizeof(exact), 0x2000);
+    clsei(8, 2);
+    CHECK(openi(8, 2, "HELLO", 5) == K_OK && dos.ch[2].kind == DOS_CH_FILE, "the channel can be used again");
+
+    // No next disk: an open file goes on.
+    start(0);
+    cd("SETS/ZORK.D64", S_OK);
+    CHECK(openi(8, 2, "PART", 4) == K_OK && swap_disk(), "OPEN 2 and a press");
+    cpu(1100000);
+    CHECK(swap_seq == swap_taken, "the swap is over");
+    talk(8);
+    tksa(0x62);
+    CHECK(acptr() == game[0], "the file goes on");
+    untlk();
+
+    // CD: while a swap is under way: the program's disk wins, in any phase.
+    for (uint32_t at = 0; at < 130000; at += 9973) {
+        start(0);
+        cd("SETS/QUEST (DISK 1).D64", S_OK);
+        CHECK(swap_disk(), "a press");
+        cpu(at + 1);
+        cd("/GAMES/OTHER.D64", S_OK);
+        disk_is("OTHER DISK");
+        CHECK(k_command(8, "CD:/ONE.D64") == K_OK && swap_disk(), "CD:, then a press");
+        load_ok("*", hello, sizeof(hello), 0x0801);
+        swapped("/ONE.D64");
+    }
+    CHECK(iec.stats.frame_errors == 0 && !hung, "frame errors %u, hung %d", (unsigned)iec.stats.frame_errors, hung);
+}
+
+// The card out, and a reset.
+static void t_swap_card(void) {
+    start(0);
+    cd("SETS/QUEST (DISK 1).D64", S_OK);
+    take_out();
+    cpu(100000);
+    swap_to("/SETS/QUEST (DISK 1).D64");  // no card: the disk stays
+    load_ok("PART ONE", game, sizeof(game), 0xC000);
+    insert(1);  // a card without that folder
+    cpu(100000);
+    swap_to("/SETS/QUEST (DISK 1).D64");
+    insert(0);
+    cpu(100000);
+    lcard.removed = true;  // as the card detect says it
+    swap_to("/SETS/Quest (Disk 2).d64");
+    // Out in the middle of the copy: no disk. With the card back, the next
+    // press puts in the one that failed.
+    pull_after = 5;
+    CHECK(swap_disk(), "a press");
+    cpu(300000);
+    CHECK(pull_after == 0 && !dos.img && !dos.mount_pending, "no disk");
+    CHECK(k_load(8, "*", true) == K_NOT_FOUND, "LOAD without a disk");
+    expect_status(8, S_NOT_READY);
+    insert(0);
+    cpu(100000);
+    swap_to("/SETS/Quest (Disk 10).d64");
+    // A reset while a swap waits for a file: the disk stays.
+    CHECK(openi(8, 2, "HELLO", 5) == K_OK && swap_disk(), "a press with a file open");
+    (void)reset_in(op_cd_none, 1000, 1000);
+    cpu(1500000);
+    CHECK(!strcmp(dc.image, "/SETS/Quest (Disk 10).d64") && swap_seq == swap_taken, "the swap is dropped: %s", dc.image);
+    // A reset in the middle of a swap: it goes on, and the drive works.
+    for (uint32_t at = 1; at < 130000; at += 9973) {
+        start(0);
+        cd("SETS/QUEST (DISK 1).D64", S_OK);
+        CHECK(swap_disk(), "a press");
+        cpu(5);
+        (void)reset_in(op_cd_none, at, 1000);
+        expect_status(8, "73,COMPACT 64 DOS V0.1,00,00\r");
+        cpu(200000);
+        disk_is("SWAP");
+        CHECK(!strcmp(dc.image, "/SETS/Quest (Disk 2).d64"), "the disk: %s", dc.image);
+        swap_to("/SETS/Quest (Disk 10).d64");
+        CHECK(!hung && !mount_posted, "a wait hung");
+    }
 }
 
 // The card pulled out while the image is copied, at several places.
@@ -813,6 +1072,10 @@ int main(void) {
         {"no card, other card", t_no_card},
         {"folders of the card", t_card_listing},
         {"folders of the card, busy", t_card_listing_busy},
+        {"swap: the disks of a set", t_swap_sets},
+        {"swap: a program on two disks", t_swap_program},
+        {"swap: transfers, open files, CD:", t_swap_busy},
+        {"swap: the card out, resets", t_swap_card},
         {"reset in a listing", t_reset_in_listing},
         {"card pulled out during the copy", t_pulled},
         {"read errors", t_read_errors},

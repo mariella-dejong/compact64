@@ -16,6 +16,9 @@
 ;   With -D CHANGE it first sends CD: for another disk on the SD card. With
 ;   -D LISTING it loads the listing of a folder of the card to $0801 instead,
 ;   as LOAD"$/DISKS",8 does, and stops.
+;   With -D CHANGE -D SWAP it is a game on two disks: it loads TEST from disk 1,
+;   sets STEP to 1, wipes what it has loaded, sets STEP to 2 and asks for the
+;   file PART2 until the user has put in disk 2. TRIES counts that.
 
 .setcpu "6502"
 
@@ -30,8 +33,11 @@ BYTE    = $04
 EOI     = $05                   ; to send: bit 7; received: bit 7
 COUNT   = $06
 START   = $08
+PART    = $0A                   ; -D SWAP: the file's name, its offset from `name`
 RESULT  = $0340
 ENDING  = $0342
+STEP    = $0341
+TRIES   = $0346
 MESSAGE = $0350
 CD_MESSAGE = $0370
 
@@ -106,7 +112,44 @@ reset:  sei
         bpl @keep
 .endif
 
+.ifdef SWAP
+        lda #$00
+        sta STEP
+        sta TRIES
+        sta PART
+        jsr open
+        jsr load
+        inc STEP                ; "insert disk 2": 20 ms to look at RAM
+        ldx #$00
+@look:  jsr ms
+        inx
+        cpx #20
+        bne @look
+        lda START
+        sta PTR
+        lda START+1
+        sta PTR+1
+        ldx #$04
+        ldy #$00
+        tya
+@wipe:  sta (PTR),y
+        iny
+        bne @wipe
+        inc PTR+1
+        dex
+        bne @wipe
+        inc STEP
+        lda #part2 - name
+        sta PART
+@again: inc TRIES
+        jsr open
+        jsr status
+        lda MESSAGE
+        cmp #'0'                ; 00, OK, or 62, FILE NOT FOUND
+        bne @again
+.else
         jsr open                ; OPEN 1,8,0,"TEST"
+.endif
         jsr load
         jsr status
         lda #$A5
@@ -122,6 +165,18 @@ open:   lda #$28                ; LISTEN 8
         lda #$F0                ; OPEN channel 0
         jsr second
         ldy #$00
+.ifdef SWAP
+        ldy PART                ; "TEST", or "PART2" behind it
+        beq @name
+@part2: lda name,y
+        cpy #part2_end - name - 1
+        ror EOI
+        jsr send
+        iny
+        cpy #part2_end - name
+        bne @part2
+        jmp unlisten
+.endif
 @name:  lda name,y
         cpy #name_end - name - 1
         ror EOI                 ; carry: the last one, with EOI
@@ -343,7 +398,11 @@ receive:
         rts
 
 .ifdef CHANGE
+.ifdef SWAP
+cd:     .byte "CD:DISKS/GAME1.D64"
+.else
 cd:     .byte "CD:DISKS/TEST.D64"
+.endif
 cd_end:
 .endif
 .ifdef LISTING
@@ -351,7 +410,13 @@ name:   .byte "$/DISKS"
 .else
 name:   .byte "TEST"
 .endif
+.ifdef SWAP
 name_end:
+part2:  .byte "PART2"
+part2_end:
+.else
+name_end:
+.endif
 
 rti_:   rti
 

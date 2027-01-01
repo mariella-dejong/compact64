@@ -69,10 +69,21 @@ void drive_poll(void);
 // until the first CD:.
 const vd_image_t *drive_demo_image(void);
 
+// Core 0: the next disk of a set into the drive (the swap key, `drive swap`),
+// see drive_card.h. Core 1 first ends what it is doing: a disk that is being
+// read stays until the file is closed, or the bus has been quiet for
+// DRIVE_SWAP_QUIET_US. Then it goes on as a CD:. False: the last one still
+// waits for that, or there is no mounter. A reset of the C64 ends the wait, and
+// the disk stays.
+#define DRIVE_SWAP_QUIET_US 1000000u
+bool drive_swap(void);
+
 // Device number 4 to 30, or 0 to switch the drive off (no answer on the bus).
 void drive_set_device(uint8_t device);
 
-// Bytes moved so far, for the ACT LED (sv_hw_activity()).
+// A number that changes with each byte moved and each step of work on the SD
+// card, and for 0.5 s after the disk was swapped: for the ACT LED
+// (sv_hw_activity()).
 uint32_t drive_activity(void);
 
 // Core 0, around a flash erase or program (#111): with `on`, asks core 1 to

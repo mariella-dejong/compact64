@@ -59,6 +59,7 @@ struct Media {
     static Config with_os(Config c) {
         if (c.drive) {
             fw_drive.set_mounter(media_drive_mount);
+            media_swap_key(fw_drive.swap);
         }
         if (c.u1401 == &fw_u1401) {
             c.u1401 = c.drive ? &fw_u1401_cd : &fw_u1401_os;
@@ -289,6 +290,53 @@ void drive_list() {
     check(!t.m.ram(a) && !t.m.ram(a + 1) && (t.m.ram(0x0342) | t.m.ram(0x0343) << 8) == a + 2, "the end of the program");
     check(fw_drive.errors() == 0, "the drive counts %u errors", fw_drive.errors());
     t.end("media_drive_list");
+}
+
+// A game on two disks: it loads from the first one, asks for the second one,
+// and the user presses the swap key. `event`: the key as CIA 1's firmware
+// reports it over the link, otherwise `drive swap` on the serial console.
+// `early`: in the middle of the first LOAD, which has to come to its end.
+void drive_swap_disks(const char *name, Config c, bool event, bool early) {
+    c.drive = &fw_drive;
+    c.u1401 = &fw_u1401_swap;
+    enum { STEP = 0x0341, TRIES = 0x0346 };
+    Media t(c, {{"/DISKS/Game1.d64", image_card_d64, sizeof(image_card_d64)},
+                {"/DISKS/Game2.d64", image_disk2_d64, sizeof(image_disk2_d64)}});
+    const auto press = [&] {
+        if (event) {
+            fw_cia1.set_event(0x02);
+        } else {
+            check(fw_drive.swap(), "the drive takes the swap");
+        }
+    };
+    check(t.m.boot(4000), "start-up: state %s, error %d", sv_state_name(t.m.sv.state), t.m.sv.error);
+    if (early) {
+        check(t.until(4000, [&] { return !strcmp(media_drive_disk(), "/DISKS/GAME1.D64"); }), "disk 1: %s", media_drive_disk());
+        t.m.run_ms(300);
+        check(!strcmp(fw_drive.mode(), "talking") && fw_drive.file_open() && !t.m.ram(STEP), "in the LOAD: %s", fw_drive.mode());
+        press();
+    }
+    check(t.until(9000, [&] { return t.m.ram(STEP) != 0 || t.m.ram(0x0340); }) && t.m.ram(STEP) == 1,
+          "the first part is loaded: %02x", t.m.ram(0x0340));
+    const unsigned at = image_part[0] | image_part[1] << 8;
+    unsigned wrong = 0;
+    for (unsigned i = 2; i < sizeof(image_part); i++) {
+        wrong += t.m.ram((uint16_t)(at + i - 2)) != image_part[i];
+    }
+    check(!wrong, "%u wrong bytes in the first part", wrong);
+    if (!early) {
+        check(t.until(4000, [&] { return t.m.ram(TRIES) >= 3; }), "the game asks for disk 2");
+        check(t.m.ram(0x0350) == '6' && !strcmp(media_drive_disk(), "/DISKS/GAME1.D64"), "it is not in yet");
+        press();
+    }
+    check(t.until(9000, [&] { return t.started() || (t.m.ram(0x0340) && t.m.ram(0x0340) != 0xA5); }), "the second part starts");
+    t.m.run_cycles(2 * 312 * 65);
+    printf("  %u tries, disk %s, result %02x\n", t.m.ram(TRIES), media_drive_disk(), t.m.ram(0x0340));
+    check(!strcmp(media_drive_disk(), "/DISKS/Game2.d64"), "disk 2 is in the drive");
+    check(t.m.ram(0x0340) == 0xA5 && t.m.ram(RESULT) == 0x5A, "the second part is loaded whole (%02x, %02x)", t.m.ram(0x0340),
+          t.m.ram(RESULT));
+    check(fw_drive.errors() == 0, "the drive counts %u errors", fw_drive.errors());
+    t.end(name);
 }
 
 // The reset button for 5 s: RAM has to come back as after power-on.
@@ -655,6 +703,12 @@ void media_scenarios(std::vector<Scenario> &s) {
     s.push_back({"media_drive_firmware", "the same with the CIA controllers' firmware",
                  [=] { drive_cd("media_drive_firmware", firmware); }});
     s.push_back({"media_drive_list", "LOAD\"$/DISKS\",8: the folders and images on the SD card", drive_list});
+    s.push_back({"media_drive_swap", "a game on two disks, and `drive swap` when it asks for the second one",
+                 [] { drive_swap_disks("media_drive_swap", Config(), false, false); }});
+    s.push_back({"media_drive_swap_early", "the same in the middle of the LOAD from the first one",
+                 [] { drive_swap_disks("media_drive_swap_early", Config(), false, true); }});
+    s.push_back({"media_drive_swap_firmware", "with the CIA controllers' firmware, and the swap key from CIA 1",
+                 [=] { drive_swap_disks("media_drive_swap_firmware", firmware, true, false); }});
     s.push_back({"media_drive_reset", "~RESET low for 20 us while the drive is busy with a CD:", drive_reset});
     s.push_back({"fault_no_card", "CD: without a card in the slot", [] { drive_cd("", Config(), false); }});
     s.push_back({"fault_sda_open", "SDA not connected at U1401", no_sda});

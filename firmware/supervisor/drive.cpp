@@ -61,6 +61,12 @@ static volatile uint8_t mount_status;
 static volatile bool mount_posted;  // core 1: asked, no answer yet
 static drive_mounter_t mounter;
 
+// drive_swap(): core 0 counts up, core 1 follows once it has let go of the disk.
+static volatile uint32_t swap_seq, swap_taken;
+#define SWAP_LIGHT_US 500000u  // ACT after a swap
+static uint32_t card_steps, swap_done_us;  // core 0
+static bool swap_light;
+
 // Flash writes (#111): core 0 asks with flash_hold; core 1 answers with
 // flash_held once it runs only code in RAM, with its interrupts off.
 static volatile bool flash_hold, flash_held;
@@ -183,7 +189,19 @@ bool drive_set_image(const vd_image_t *img, uint32_t timeout_ms) {
 
 void drive_set_mounter(drive_mounter_t fn) { mounter = fn; }
 
+bool drive_swap(void) {
+    if (!mounter || swap_seq != swap_taken) {
+        return false;
+    }
+    swap_seq = swap_seq + 1;
+    return true;
+}
+
 void drive_poll(void) {
+    if (swap_light) {
+        card_steps++;
+        swap_light = time_us_32() - swap_done_us < SWAP_LIGHT_US;
+    }
     static uint32_t serving;
     static bool first;
     const uint32_t seq = mount_seq;
@@ -198,12 +216,19 @@ void drive_poll(void) {
     dos_answer_t a = {};
     const int r = mounter(&mount_request, first, &a);
     first = false;
+    card_steps++;
     if (r == DRIVE_MOUNT_BUSY) {
         return;  // again in the next pass of the loop
     }
-    char line[80];
-    snprintf(line, sizeof(line), "drive %s %s status=%d", mount_request.op == DOS_REQ_LIST ? "list" : "cd",
-             mount_request.name, r);
+    char line[120];
+    if (mount_request.op == DOS_REQ_SWAP) {
+        snprintf(line, sizeof(line), "drive swap status=%d disk=%s", r, a.disk);
+        swap_light = r == DOS_OK;
+        swap_done_us = time_us_32();
+    } else {
+        snprintf(line, sizeof(line), "drive %s %s status=%d", mount_request.op == DOS_REQ_LIST ? "list" : "cd",
+                 mount_request.name, r);
+    }
     sv_hw_log(line);
     mount_answer = a;
     mount_status = (uint8_t)r;
@@ -213,7 +238,7 @@ void drive_poll(void) {
 
 void drive_set_device(uint8_t device) { device_request = device; }
 
-uint32_t drive_activity(void) { return iec.stats.rx + iec.stats.tx; }
+uint32_t drive_activity(void) { return iec.stats.rx + iec.stats.tx + card_steps; }
 
 bool drive_flash_hold(bool on, uint32_t timeout_ms) {
     flash_hold = on;
@@ -241,11 +266,12 @@ void drive_reset_taken(void) {
 void drive_print_status(void) {
     const iec_stats_t s = iec.stats;  // a copy; counters may be a step apart
     hw_printf("drive device=%u mode=%s listener=%d talker=%d atn=%lu rx=%lu tx=%lu eoi_rx=%lu eoi_tx=%lu "
-              "frame_errors=%lu aborts=%lu resets=%lu loops=%lu gap_max_us=%lu cd=%s\n",
+              "frame_errors=%lu aborts=%lu resets=%lu loops=%lu gap_max_us=%lu cd=%s swap=%s\n",
               (unsigned)dos.device, iec_mode_name(iec.mode), (int)iec.listener, (int)iec.talker,
               (unsigned long)s.atn, (unsigned long)s.rx, (unsigned long)s.tx, (unsigned long)s.eoi_rx,
               (unsigned long)s.eoi_tx, (unsigned long)s.frame_errors, (unsigned long)s.aborts, (unsigned long)resets,
-              (unsigned long)loops, (unsigned long)s.gap_max_us, mount_posted ? "pending" : "idle");
+              (unsigned long)loops, (unsigned long)s.gap_max_us, mount_posted ? "pending" : "idle",
+              swap_seq != swap_taken ? "waiting" : "idle");
 }
 
 // Timing on core 0, for the CPU budget (README.md, Virtual drive): an idle
@@ -304,6 +330,11 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
         dos_answer(&dos, &mount_request, *mount_stale, mount_status, &mount_answer);
         mount_posted = false;
         *mount_stale = false;
+    }
+    const uint32_t sseq = swap_seq;
+    if (sseq != swap_taken && !mount_posted && iec_idle(&iec, time_us_32(), 0) &&
+        dos_swap(&dos, iec_idle(&iec, time_us_32(), DRIVE_SWAP_QUIET_US))) {
+        swap_taken = sseq;  // the rest is as for a CD:
     }
     if ((dos.mount_pending || dos.list_pending) && !mount_posted) {
         // For a CD:, dos.img is NULL from here on: core 1 has let go of the
@@ -366,6 +397,7 @@ void __not_in_flash_func(loop1)() {
             dos_reset(&dos, dos.img, dos.device);
             dos.can_mount = mounter != nullptr;
             mount_stale = mount_posted;
+            swap_taken = swap_seq;  // a swap that still waits is dropped
             iec_init(&iec, &dos, nullptr);
             iec.stats = keep;
             continue;  // `in` is from before the reset

@@ -315,6 +315,13 @@ const char *media_roms_state(void) { return rw_state_name(&romw); }
 const char *media_roms_result(void) { return romw.result; }
 
 static drive_card_t drive_card;
+const char *media_drive_disk(void) { return drive_card.image; }
+static bool (*swap_key)(void);
+void media_swap_key(bool (*swap)(void)) { swap_key = swap; }
+static bool swap_disk(void *ctx) {
+    (void)ctx;
+    return swap_key();
+}
 static bool drive_card_in(void *ctx) {
     (void)ctx;
     return card_in();
@@ -392,6 +399,7 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
     cfg.launcher_load = LAUNCHER_LOAD;
     cfg.tape_insert = tape_insert;
     cfg.tape_play = tape_play;
+    cfg.swap_disk = swap_key ? swap_disk : NULL;
     launch_init(&lnch, &cfg);
     romw_start();
     drive_card_start();
