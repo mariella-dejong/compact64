@@ -30,11 +30,12 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `iec.c`, `iec.h` | Virtual drive: the device side of the serial bus, in plain C |
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
+| `disk_write.c`, `disk_write.h` | Virtual drive: what a `SAVE` or a command changes on a `.d64` image, and in which order, in plain C |
 | `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
 | `drive_reset.h` | Virtual drive: finds a reset of the C64 from the level of `~RESET`, the latch of its falling edge and core 0's count, in plain C |
 | `usb_card.c`, `usb_card.h` | The SD card as a USB drive for a PC (#96), in plain C |
 | `video_card.c`, `video_card.h` | The video standard from the SD card's settings file (#156), in plain C |
-| `drive_card.c`, `drive_card.h` | Virtual drive: `CD:name`, `.d64` images from the SD card, in plain C |
+| `drive_card.c`, `drive_card.h` | Virtual drive: `CD:name`, `.d64` images from the SD card and writing to them, in plain C |
 | `launch_card.c`, `launch_card.h` | Starts, mounts and unmounts the SD card, in plain C |
 | `sd_hw.cpp`, `sd_hw.h` | The one SD card on the board, for its users: the launcher service and the virtual drive |
 
@@ -142,7 +143,9 @@ They are in `sv_default_config()` in `startup.c`.
 state it shows activity: on for at least 100 ms after each byte of the
 virtual drive (#99) and each step of its work on the SD card, for 0.5 s after
 a disk swap, later also other SD card access (#96), and while a cold reset
-clears the RAM. During a LOAD it stays on.
+clears the RAM. During a LOAD it stays on. While the virtual drive has an error
+message that nobody has read (a status from 20 on, but 73), ACT blinks at 2 Hz, as
+the LED of a 1541 does. ERR is for faults of the board only.
 
 **Error code:** ERR flashes the first digit, pauses 1 s, flashes the second
 digit, then pauses 2 s, and repeats. A flash is 0.25 s on and 0.25 s off.
@@ -446,7 +449,10 @@ is built to lose power at any moment.
   - The USB drive (#96) stops for the write: its interrupt reads and writes
     the card only between two writes to the flash, and the PC waits.
 - **Later writers:**
-  - the SD card (#96): write to a temporary file and rename it;
+  - the SD card (#96): a writer that makes or replaces files there should write
+    a temporary file and rename it. The virtual drive does not need that: it
+    writes inside an image, in an order that a cut cannot harm (see
+    [Saving](#saving));
   - firmware updates (#53) and U301's configuration (#86): keep the old
     image until the new one is verified, check versions at the next
     start-up and retry.
@@ -992,13 +998,13 @@ against a model of the C64.
   `00, OK,00,00`. At power-on and after a reset of the drive:
   `73,COMPACT 64 DOS V0.1,00,00`. `62,FILE NOT FOUND,00,00`,
   `31,SYNTAX ERROR,00,00`, `74,DRIVE NOT READY,00,00` (no image) and
-  `26,WRITE PROTECT ON,00,00`. Commands: `I`, `UI` or `UJ` (reset),
+  `26,WRITE PROTECT ON,00,00`, and those of [Saving](#saving). Commands: `S`,
+  `R`, `V`, `N` (see there), `I`, `UI` or `UJ` (reset),
   `U0>` + `CHR$(n)` (device number 4 to 30), `CD:name` (another
   image or folder on the SD card, see
   [Images from the SD card](#images-from-the-sd-card)).
-- **Read-only for now:** SAVE and writing to a file give `26,WRITE
-  PROTECT ON`; the data is taken and dropped, so the C64 does not hang.
-  Writing is a later step.
+- **Writing:** SAVE, `PRINT#` to files, and the commands that change a disk,
+  for images from the SD card. See [Saving](#saving).
 - **Device number:** 8 by default, kept in the settings in flash. The USB
   command `drive <n>` changes and stores it, `drive off` switches the drive
   off: it then does not answer at all, as a drive that is switched off.
@@ -1077,8 +1083,8 @@ and the directory listing (up to 19 sectors) when the C64 sends UNLISTEN,
 and a sector at the end of each 254 bytes of a file. That holds if the
 image's `read_sector` returns within about 100 us, which an image in RAM
 does: a `.d64` is 171 KB, and the RP2354B has 520 KB. So the SD card code
-(#96) copies the image into RAM when it mounts it, and writes it back
-later, once there is writing.
+(#96) copies the image into RAM when it mounts it. What a `SAVE` changes goes to
+the card by core 0, see [Saving](#saving).
 
 The bus loop (`loop1()` and the bus layer in `iec.c`) runs from RAM, not
 from flash: core 0's code and data share the XIP cache, and a miss costs
@@ -1099,7 +1105,7 @@ running as well.
 ### Image source
 
 `d64.h` defines the image as a `vd_image_t` with a `read_sector` function
-(and, for later, `write_sector`). The drive starts with a demo disk made on
+and a `write_sector` function (NULL if it is read-only). The drive starts with a demo disk made on
 the fly: `COMPACT 64 DEMO` with one program, `HELLO`
 (`10 PRINT"HELLO FROM COMPACT 64"`). It stays until the first `CD:` that
 puts in an image from the SD card, or a program is started from one.
@@ -1117,6 +1123,8 @@ The rules between the cores are in `drive.h`:
   The image and the files opened on it stay. Core 0 writes that buffer only
   for the next `$/`, and core 1 closes the channel that reads it before it
   asks. One request is under way at a time; a second one waits.
+- **Writing:** while core 0 has a job that changes the disk, core 1 leaves the image
+  alone. At other times core 1 may write into its free sectors.
 - **`CD:name`:** the DOS lets go of the image at once, so that nothing on
   core 1 reads it any more, and asks core 0 with a sequence number.
   `drive_poll()` in core 0's main loop calls the mounter (`drive_card.c`),
@@ -1134,7 +1142,7 @@ The rules between the cores are in `drive.h`:
 ### Images from the SD card
 
 `drive_card.c` is the mounter: it reads `.d64` images through Compact64Sd
-(#96) into RAM, and core 1 only reads the copy.
+(#96) into RAM, and core 1 only uses the copy.
 
 | Command | What it does |
 | ------- | ------------ |
@@ -1187,7 +1195,7 @@ files and the current folder stay.
   are more, the last line says how many (`111 MORE NOT LISTED.`); a pattern
   shows them.
 - **Errors:** the same status as `CD:` gives, and `FILE NOT FOUND` for the LOAD.
-- **Blocks free** is 0, as nothing can be written.
+- **Blocks free** is 0: the free space of the card does not fit there.
 
 #### Swapping disks
 
@@ -1215,7 +1223,7 @@ about 0.11 s.
   is pressed. Sets with other names need `CD:`.
 - **During a transfer** the swap waits: until no file is open, or, as some
   programs leave files open, until the bus has been quiet for 1 s. So a LOAD
-  always comes to its end. Another press while one waits is ignored; during the
+  always comes to its end. A file that is open for writing always holds it up. Another press while one waits is ignored; during the
   copy it counts, so two presses go two disks further.
 - **What the program sees:** nothing at the moment of the swap, and the new
   disk at its next access: the directory, the disk name and the ID come from
@@ -1246,7 +1254,7 @@ about 0.11 s.
   disk is in the drive, see "The disk of a program" in
   [Launcher](#launcher-and-direct-ram-load-97).
 
-#### Status
+#### Status of `CD:`
 
 The status on the command channel:
 
@@ -1261,7 +1269,7 @@ The status on the command channel:
 | `20,READ ERROR` | the card is in but gives errors | none if it was during the copy, else as before |
 
 - **One image in RAM:** images have 35, 40 or 42 tracks, with or without an
-  error table (which is ignored), so the buffer has 205,312 bytes. Two do
+  error table (which only matters for writing), so the buffer has 205,312 bytes. Two do
   not fit next to the launcher (#97) and the rest. A new image is opened
   and checked while the old one is still there; the copy then overwrites
   the old one. If the copy fails, the drive has no disk until the next
@@ -1281,7 +1289,118 @@ The status on the command channel:
 - **Stacks:** with the drive, each core has 8 KB (`core1_separate_stack` in
   `drive.cpp`), as FatFs needs about 2.9 KB on core 0.
 
-`drive` also prints the disk, the folder and whether the card is mounted.
+`drive` also prints the disk, the folder and whether the card is mounted, and how
+many files were `saved` and `lost` since power-on.
+
+### Saving
+
+`SAVE"NAME",8` and files opened for writing go into the `.d64` image on the SD
+card, in the same file. Nothing has to be switched on, and nothing is written
+back later: when the CLOSE at the end of a `SAVE` is over, the file is on the
+card, or the status tells why not. This has run in the host tests and in the
+simulation of the computer, on models of the SD card, and not on a board yet.
+
+| From BASIC | What it does |
+| ---------- | ------------ |
+| `SAVE"NAME",8` | a new PRG file |
+| `SAVE"@:NAME",8` | the same, and replaces a file with this name |
+| `OPEN 2,8,2,"NAME,S,W"` | a new file for `PRINT#`; `S`, `P` or `U`. `"@:NAME,S,W"` replaces one |
+| `OPEN 2,8,2,"NAME,S,A"` | goes on at the end of a file |
+| `OPEN 15,8,15,"S:NAME"` | deletes files; patterns and several names, `"S:OLD*,TEST"`, work |
+| `"R:NEW=OLD"` | renames a file |
+| `"V"` | makes the BAM again from the files, and removes files without an end |
+| `"N:NAME,ID"`, `"N:NAME"` | empties the disk; without an ID it keeps the old one. The contents of the sectors stay on the card, as nothing is formatted |
+
+The sectors of a file lie as a 1541 lays them out (from the track next to 18
+outwards, 10 apart, the directory 3 apart). A file that gets no data has one
+carriage return, as on a 1541. Names are cut to 16 characters.
+
+**Not there:** relative files (`64`), `C` (copy, `31`), commands that write
+sectors or drive memory (`U2`, `B-W`, `B-A`, `M-W`, `31`), files on tracks above 35, and
+images other than `.d64`. An image of 40 or 42 tracks can be written on tracks 1 to 35;
+what is above stays as it is.
+
+**Look at the status after a `SAVE`.** As with a 1541, BASIC does not show an
+error of the drive. ACT blinks at 2 Hz until the status is read or the next command
+is good.
+
+| Status | Why | What to do |
+| ------ | --- | ---------- |
+| `25,WRITE ERROR` | the card did not take the data, or did not keep it: each block is read back | `I`, then save again; then another card |
+| `26,WRITE PROTECT ON` | the demo disk; a file with the read-only attribute; a card that protects itself (microSD cards have no switch); an image whose error table marks bad sectors; a locked file; `V` on a GEOS disk | |
+| `29,DISK ID MISMATCH` | the image on the card is not the one in the drive any more: changed on a PC, or another card | `I` reads the image again |
+| `30` to `34,SYNTAX ERROR` | the command, its length (`32`), a pattern in a new name (`33`), no name (`34`) | |
+| `60,WRITE FILE OPEN` | the file is open already; also for reading a file without an end (`*PRG` in the directory), as on a 1541 | `V` removes such a file; `,M` after the name reads it |
+| `61,FILE NOT OPEN` | data for a channel without a file for writing | |
+| `63,FILE EXISTS` | | `@:`, or another name |
+| `64,FILE TYPE MISMATCH` | the file there has another type | |
+| `70,NO CHANNEL` | a second append at the same time | |
+| `71,DIR ERROR` | the image is damaged: see below | `V`, or a PC |
+| `72,DISK FULL` | no free sector, or 144 files. A file that does not fit is not kept in part | |
+| `74,DRIVE NOT READY` | no card, or taken out during the write | put it in, `I`, save again |
+
+If a file cannot be written, the drive lets go of the bus at the first byte, as a
+1541 does, and `ST` is then negative.
+
+#### What a loss of power can do
+
+Nothing is on the card before the CLOSE. Then the blocks go to the card one
+after the other, in an order in which each step leaves a disk that works: the
+data into free sectors, the BAM with these sectors taken, the directory entry, and
+then the BAM without the sectors of a file that was replaced. The blocks go
+straight into the place that the image has on the card. So the card's file
+system is not written at all, neither the FAT nor the file's size or date
+(which therefore does not change), and cannot be damaged by a cut.
+
+| What happens | The file that was being saved | The other files |
+| ------------ | ----------------------------- | --------------- |
+| Power or card gone before the CLOSE | not there; with `@:` the old one; an append is missing | as before |
+| ... during the CLOSE | whole or not there; with `@:` the old one or the new one, whole; an append is whole or missing | as before. Sectors can be marked as taken that no file has: `V` frees them. After an append the directory can show too few blocks |
+| ... during `S` with several files | some are deleted and some not | as before |
+| ... during `N` | | the old disk, or an empty one that needs `V` |
+| The C64 is reset or switched off before the CLOSE, or the program never closes the file | not there; with `@:` the old one. A 1541 leaves a file marked `*` | as before |
+| ... during the CLOSE | the write goes on and the file is there. If it fails, the status says so after the reset | as before |
+| `CD:`, `UI`, `UJ`, `N`, `drive off`, `drive <n>`, or a program from the launcher before the CLOSE | not there, as after a reset | as before |
+| ... during the CLOSE | the write ends first, then the rest happens | as before |
+| The swap key with a file open for writing | the swap waits for the CLOSE | as before |
+| `usb on` during the CLOSE | the PC gets the card after the write | as before |
+
+This counts on a card that writes a block of 512 bytes whole or not at all, and that
+keeps what it has given back once. Cards are not obliged to that: one that
+loses power in a write can damage that block and others next to it, and no
+order of writing helps then. The BAM shares its block with sector 20 of track 17.
+Copies of images that matter belong on a PC.
+
+After an error the drive shows the disk as it was before the change, while the
+card may have the new one. So the drive compares the image in RAM with the one on
+the card before it writes again (29 if they differ, apart from free sectors),
+and `I` reads it from the card.
+
+**Damaged images:** before each change the drive follows the chains of all files and
+compares them with the BAM. If a chain leaves the disk, runs in a circle or into another
+file, or a sector of a file is free in the BAM, the status is `71`, and nothing is
+written. `V` repairs only a wrong BAM and files without an end. Loading from such an
+image works as before.
+
+**While the drive writes, the bus stands still,** also for other devices, as the C64 waits
+with DATA held low. ATN is still answered. In the host test, with a card that answers at
+once, a `SAVE` of 1200 bytes takes 0.8 s, nearly all of it on the bus.
+
+#### How it works
+
+- **Core 1 (`dos.c`)** takes the data and puts it into free sectors of the image in
+  RAM, where nothing refers to it. Everything else is a job for core 0
+  (`DOS_REQ_WRITE`): the OPEN, the CLOSE and the commands. During a job core 1 does not
+  use the image, and holds DATA until the answer is there. So it never computes for longer
+  than one sector takes, and ATN is answered in time.
+- **Core 0 (`drive_card.c`)** asks `disk_write.c` what to write, writes it in steps of at
+  most 4 blocks, and changes the directory and the BAM in RAM when all of it is on the card.
+  The main loop goes on between the steps. While a rail is low, or within 1 s of it, no step
+  starts (`sv_flash_write_allowed()`).
+- **`disk_write.c`** has no hardware and no file system: from an image and a job it makes a
+  list of sectors, in order.
+- **The comparison with the card** is needed once after the card was out, a PC had it, or a write
+  failed. Then the first write takes about as long as a `CD:`.
 
 ### Host test
 
@@ -1337,9 +1456,25 @@ a listing and during the copy. It has a copy of a part of the handshake between
 the cores; the one in `drive.cpp` itself runs in the simulation of the whole
 computer (`tools/system`: `media_drive*`, `media_launch_disk*`, `serial_*`).
 
-Images from the SD card have not run on a board yet.
+`drive_save_test.c` is about [Saving](#saving). After each change it reads the image on
+the card with a check of its own, which shares no code with the firmware: the chains, the
+BAM, the block counts, and the contents of all files.
 
-Fast loaders and writing are not there yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
+- **From the C64,** over the bus: SAVE and LOAD, all statuses in the table, append, several
+  files at a time, the commands, the layout of a file and of a full directory, a full disk,
+  protected images; the card pulled out after each block of a write, a card that gives
+  errors or forgets the data, an image that was changed on a PC; a reset at many points of a SAVE; `CD:`,
+  the swap key, `drive off` and the launcher in the middle of one.
+- **Without the bus:** 60 images with 150 random changes each. In one of three the supply or the card
+  goes after a random number of blocks; the files are then the old or the new ones. Eight
+  changes are also stopped after each single block. No block outside the image's file changes.
+  Writes are only allowed in three of five steps, as if a rail dropped again and again.
+- **3000 damaged images:** each change ends and stays within the image. Where the files themselves
+  were whole and only the BAM was wrong, the others keep their contents.
+
+Images from the SD card have not run on a board yet, neither loading nor saving.
+
+Fast loaders are not there yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
 
 ## WeAct board
 

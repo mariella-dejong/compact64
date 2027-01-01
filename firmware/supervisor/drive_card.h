@@ -9,7 +9,20 @@
 // CD:name goes on in steps, one per drive_card_mount() call, so that the
 // main loop goes on in between: start the card, look the name up, open and
 // check the image, then copy it into RAM, DRIVE_CARD_CHUNK bytes per step.
-// Core 1 reads only the copy, never the card.
+// Core 1 uses only the copy, never the card.
+//
+// Writing (DOS_REQ_WRITE): disk_write.h says which sectors, and in which order;
+// here they go to the card, DRIVE_CARD_WRITES blocks per step. They go straight
+// into the place that the .d64 file has on the card: a SAVE changes nothing of
+// the file system, neither the file's size nor its date nor the FAT, so a loss
+// of power during it cannot damage the file system. Each block is read back, as
+// worn-out cards take data without an error and do not keep it. The copy in RAM
+// gets the new directory only when all of it is on the card.
+//
+// Before that, the card must have the disk that is in RAM: the same file with
+// the same size and, if the card was out, a PC had it, or the last write failed,
+// the same contents, sector by sector (but for the free ones). If not, nothing
+// is written (29). The command I then reads the image again (DOS_REQ_RELOAD).
 //
 // There is room for one image. A new one is checked (type, size, BAM)
 // before the copy starts, so a wrong name, a missing card or a damaged file
@@ -61,6 +74,7 @@ extern "C" {
 #define DRIVE_CARD_SCAN 8u        // folder entries looked at in one step
 #define DRIVE_CARD_LIST_MAX 8192u  // a listing: about 200 entries
 #define DRIVE_CARD_NAME_MAX 37u   // of a name in it: what fits into CD:
+#define DRIVE_CARD_WRITES 4u      // blocks of 512 bytes written in one step
 #define DRIVE_CARD_LOCK_MS 2000u  // how long a step may find the card busy
 
 #define DRIVE_CARD_BUSY (-1)  // DRIVE_MOUNT_BUSY of drive.h
@@ -74,6 +88,7 @@ typedef struct {
     bool (*card_in)(void *ctx);            // the card detect switch
     uint32_t (*now_ms)(void *ctx);
     void (*log)(void *ctx, const char *line);  // an event line, or NULL
+    bool (*may_write)(void *ctx);  // false: not now, as the supply drops; or NULL
 } drive_card_hooks_t;
 
 typedef enum {
@@ -84,6 +99,9 @@ typedef enum {
     DRIVE_CARD_COPY,
     DRIVE_CARD_LIST,
     DRIVE_CARD_NEXT,
+    DRIVE_CARD_COMPARE,  // the card with data[]
+    DRIVE_CARD_PLAN,     // the next round of the job
+    DRIVE_CARD_WRITE,    // ... to the card
 } drive_card_state_t;
 
 typedef struct {
@@ -113,10 +131,17 @@ typedef struct {
     c64media_dir_t dir;
     c64media_image_t file;
     uint32_t size, copied;      // bytes of sectors: without the error table
+    uint32_t file_size;         // of the image in data[], with the error table
+    // The card had the same as data[] when it was card number `same_as`.
+    bool same;
+    uint32_t same_as;
+    disk_job_t *job;            // DOS_REQ_WRITE
+    unsigned pos;               // the next sector to compare or write
+    disk_change_t change;
     uint16_t list_len;
     uint16_t left_out;          // entries that did not fit into list[]
     uint8_t list[DRIVE_CARD_LIST_MAX];  // read by core 1 until the next "$/"
-    uint8_t data[D64_MAX_SECTORS * 256u];
+    uint8_t data[D64_MAX_SECTORS * 256u];  // core 1 writes into free sectors only
 } drive_card_t;
 
 // `start` is the disk in the drive until the first CD: (the demo disk).
@@ -135,6 +160,11 @@ void drive_card_insert(drive_card_t *c, const char *path);
 //   64  not a .d64 file;
 //   71  a .d64 file with a wrong size or without a valid BAM;
 //   74  no card, not one that can be read, or it was taken out.
+// For a job (DOS_REQ_WRITE), besides the status of disk_plan():
+//   25  the card did not take the data, or did not keep it;
+//   26  the demo disk, a file or a card that is read-only, or an image whose error table
+//       marks bad sectors: a write would not be what a 1541 does;
+//   29  the image on the card is gone, or is not the one in RAM any more.
 int drive_card_mount(drive_card_t *c, const dos_request_t *r, bool first, dos_answer_t *a);
 
 #ifdef __cplusplus

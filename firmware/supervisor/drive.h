@@ -33,6 +33,9 @@
 //     it: after drive_set_image() returned true with another image, or once
 //     the mounter has been called for a CD: (core 1 let go of the old
 //     image before it asked). Only then may core 0 free or overwrite it.
+//   - While core 0 has a DOS_REQ_WRITE, core 1 neither reads nor writes the
+//     image (dos_t.busy), and core 0 may change it. At other times core 1 may
+//     write into sectors that are free on the disk.
 
 // Core 0, in setup() after hw_init(): the bus inputs, the image, the
 // device number (from the settings, #111), and core 1's start.
@@ -65,6 +68,9 @@ void drive_set_mounter(drive_mounter_t fn);
 // Core 0, once per pass of the main loop: runs the mounter for a CD: or "$/"
 // that core 1 asked for, and hands the result back to it.
 void drive_poll(void);
+// Core 0: a change to the disk is on its way to the card, so the card cannot go
+// to a PC yet.
+bool drive_busy(void);
 // The built-in demo disk: one BASIC program, "HELLO". The disk in the drive
 // until the first CD:.
 const vd_image_t *drive_demo_image(void);
@@ -87,11 +93,12 @@ void drive_insert(void);
 #define DRIVE_LAUNCH_DEVICE 8u
 
 // Device number 4 to 30, or 0 to switch the drive off (no answer on the bus).
+// A file that is open for writing is lost, one that is being closed is not.
 void drive_set_device(uint8_t device);
 
 // A number that changes with each byte moved and each step of work on the SD
-// card, and for 0.5 s after the disk was swapped: for the ACT LED
-// (sv_hw_activity()).
+// card, for 0.5 s after the disk was swapped, and twice a second while the DOS
+// has an error message: for the ACT LED (sv_hw_activity()).
 uint32_t drive_activity(void);
 
 // Core 0, around a flash erase or program (#111): with `on`, asks core 1 to

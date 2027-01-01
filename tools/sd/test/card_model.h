@@ -53,6 +53,9 @@ typedef struct {
     bool read_ahead;         // after a CMD18 past the end: data bytes, then OUT_OF_RANGE on CMD12
     unsigned corrupt_writes; // reject this many next written blocks as if their CRC were wrong
     bool write_error;        // answer every written block with a write error (0x0D)
+    bool forgets;            // take written blocks without an error, and do not keep them
+    bool read_only;          // PERM_WRITE_PROTECT in the CSD
+    unsigned dies_at;        // no answer any more once so many blocks are written (0: never)
     // Statistics
     unsigned cmd24, cmd25, blocks_written, cmd17, cmd18;
     // Bus
@@ -125,6 +128,7 @@ static void model_csd(const card_model_t *m, uint8_t *csd) {
         csd[9] = 0x03;   // C_SIZE_MULT bits 2..1
         csd[10] = 0x80;  // C_SIZE_MULT bit 0
     }
+    csd[14] = m->read_only ? 0x20 : 0;
     csd[15] = (uint8_t)((c64sd_crc7(csd, 15) << 1) | 1);
 }
 
@@ -310,9 +314,13 @@ static void model_write_byte(card_model_t *m, uint8_t in) {
         model_put(m, 0x0d);
         return;
     }
-    memcpy(m->mem + 512u * m->write_lba, m->wbuf, 512);
+    if (!m->forgets) {
+        memcpy(m->mem + 512u * m->write_lba, m->wbuf, 512);
+    }
     m->write_lba++;
-    m->blocks_written++;
+    if (++m->blocks_written == m->dies_at) {
+        m->kind = MODEL_NONE;
+    }
     model_put(m, 0x05);
     for (unsigned i = 0; i < 4; i++) {
         model_put(m, 0x00);  // busy while it programs

@@ -53,7 +53,7 @@ static void service(void) {
     fed_ns = slot.ns;
 }
 
-static bool slot_in(void) { return in_slot; }
+static bool slot_in(void) { return in_slot && slot.kind != MODEL_NONE; }
 
 static FRESULT h_mount(void *ctx) {
     (void)ctx;
@@ -72,7 +72,7 @@ static uint32_t h_generation(void *ctx) {
 
 static bool h_in(void *ctx) {
     (void)ctx;
-    return in_slot;
+    return slot_in();
 }
 
 static uint32_t h_now(void *ctx) {
@@ -349,7 +349,7 @@ static void start(int card) {
         insert((unsigned)card);
     }
     launch_card_init(&lcard, &bus, slot_in, service);
-    const drive_card_hooks_t hooks = {NULL, h_mount, h_failed, h_generation, h_in, h_now, h_log};
+    const drive_card_hooks_t hooks = {NULL, h_mount, h_failed, h_generation, h_in, h_now, h_log, NULL};
     drive_card_init(&dc, &hooks, first_disk);
     dos.can_mount = true;
     serving = mount_posted = mount_stale = false;
@@ -1291,6 +1291,7 @@ static void t_reset_card_busy(void) {
     }
 }
 
+#ifndef DRIVE_SD_TEST_NO_MAIN  // drive_save_test.c includes this file
 int main(void) {
     static const struct {
         const char *name;
@@ -1331,3 +1332,4 @@ int main(void) {
     printf("drive_sd_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
+#endif

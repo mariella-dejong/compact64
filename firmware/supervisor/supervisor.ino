@@ -165,7 +165,12 @@ static void usb_setup() {  // after Serial.begin()
 }
 
 static void usb_step() {
-    usb_card_step(&usb_card, sv.state == SV_OFF && !sv_start_waiting(&sv), c64msc_usb_attached());
+#if SV_DRIVE
+    const bool saving = drive_busy();  // a SAVE comes to its end first
+#else
+    const bool saving = false;
+#endif
+    usb_card_step(&usb_card, sv.state == SV_OFF && !sv_start_waiting(&sv) && !saving, c64msc_usb_attached());
     sv_keep_off(&sv, usb_card_keeps_off(&usb_card));
 }
 
@@ -446,9 +451,14 @@ static uint32_t drive_card_now(void *) {
     return millis();
 }
 
+// As for the settings in flash: nothing is written while a rail drops.
+static bool drive_may_write(void *) {
+    return sv_flash_write_allowed(&sv);
+}
+
 static void drive_setup() {
     static const drive_card_hooks_t hooks = {nullptr,       sd_hw_mount,    sd_hw_card_failed, sd_hw_card_generation,
-                                             sd_hw_card_in, drive_card_now, lnch_log};
+                                             sd_hw_card_in, drive_card_now, lnch_log, drive_may_write};
     drive_card_init(&drive_card, &hooks, drive_demo_image());
     drive_set_mounter(drive_card_step);
     drive_init(settings.drive_device);  // starts core 1
