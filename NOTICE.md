@@ -127,7 +127,8 @@ traffic against a CIA controller under test.
 - **m6502.h** from the [chips](https://github.com/floooh/chips) project:
   Copyright (c) 2018 Andre Weissflog, licensed under the zlib licence
   ([`LICENSES/Zlib.txt`](LICENSES/Zlib.txt)). Unmodified; the licence notice
-  is in the file.
+  is in the file. The host tests of the 1541 model
+  ([`tools/drive1541/test`](tools/drive1541/test)) use it, too.
 - **C64 Emulator Test Suite 2.15** by Wolfgang Lorenz
   (<https://6502.org/tools/emu/>): "Public Domain, no Copyright". Only the
   CIA programs, their sources and their descriptions are included,
