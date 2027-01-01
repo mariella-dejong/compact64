@@ -35,7 +35,9 @@
 // the drive only in numbers, and in letters from A to H that stand alone or at
 // the end: "GAME (DISK 1).D64" and "GAME (DISK 2).D64", "GAME1A" and "GAME1B".
 // They are taken in the order of the numbers and letters, and after the last
-// one the first one again. Without another one the disk stays (62).
+// one the first one again. Without another one the disk stays (62). One that
+// is damaged or cannot be read is logged and left out, at most once around the
+// set; if no other one is good, the disk stays (71 or 20).
 
 #ifndef DRIVE_CARD_H
 #define DRIVE_CARD_H
@@ -68,6 +70,7 @@ typedef struct {
     uint32_t (*card_generation)(void *ctx);  // changes when the card does
     bool (*card_in)(void *ctx);            // the card detect switch
     uint32_t (*now_ms)(void *ctx);
+    void (*log)(void *ctx, const char *line);  // an event line, or NULL
 } drive_card_hooks_t;
 
 typedef enum {
@@ -97,8 +100,12 @@ typedef struct {
     // failed, the swap tries it again, with the card back in.
     char wanted[DRIVE_CARD_PATH_MAX];
     // While the next disk is looked for: names in the folder of the one in the
-    // drive, its own, the next one, and the first of the set.
-    char from[DRIVE_CARD_PATH_MAX], next[DRIVE_CARD_PATH_MAX], lowest[DRIVE_CARD_PATH_MAX];
+    // drive, its own, the one to go on from (its own, or the last one left
+    // out), the next one, and the first of the set.
+    char from[DRIVE_CARD_PATH_MAX], at[DRIVE_CARD_PATH_MAX];
+    char next[DRIVE_CARD_PATH_MAX], lowest[DRIVE_CARD_PATH_MAX];
+    uint32_t others, skipped;   // disks of the set to choose from; left out so far
+    int skip_status;            // why the last one was, 0 if none
     c64media_dir_t dir;
     c64media_image_t file;
     uint32_t size, copied;      // bytes of sectors: without the error table

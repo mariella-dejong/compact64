@@ -439,8 +439,8 @@ static uint32_t drive_card_now(void *) {
 }
 
 static void drive_setup() {
-    static const drive_card_hooks_t hooks = {nullptr,       sd_hw_mount,    sd_hw_card_failed,
-                                             sd_hw_card_generation, sd_hw_card_in, drive_card_now};
+    static const drive_card_hooks_t hooks = {nullptr,       sd_hw_mount,    sd_hw_card_failed, sd_hw_card_generation,
+                                             sd_hw_card_in, drive_card_now, lnch_log};
     drive_card_init(&drive_card, &hooks, drive_demo_image());
     drive_set_mounter(drive_card_step);
     drive_init(settings.drive_device);  // starts core 1
