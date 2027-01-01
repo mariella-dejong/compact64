@@ -23,6 +23,7 @@ controller's bench build. Both print `key=value` lines
   bench.py keys --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --sets 50 --batches 20
   bench.py restore --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1
   bench.py pins --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 500 --set cia_cpu_pct=100
+  bench.py hold --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --set cia_cpu_pct=100
   bench.py drive --mode cia --ex /dev/ttyACM0 --dut /dev/ttyACM1 --batches 1000 --speeds 40,60,100,110
   bench.py u301 --ex /dev/ttyACM0 --csv u301.csv
   bench.py u301 --ex /dev/ttyACM0 --only timing --inputs n_cas --count 0
@@ -494,6 +495,60 @@ def cmd_pins(args):
     ex.command("set cia_pins 0")
     write_csv(args.csv, rows)
     return 0 if all(r["valid"] and not r["errors"] for r in rows) else 1
+
+
+# `hold`: the DUT's `watch` settings, and whether core 0 must stay on the pins.
+HOLD_WATCH = (("1000000 1000000", "leaves every second, as the board build before #385", False),
+              ("1000 1000000", "leaves every ms", False),
+              ("1000000 1000000 stay", "checks PHI2 every second and stays, as the board build", True))
+
+
+def cmd_hold(args):
+    """Core 0 and the port pins while PHI2 runs for longer than a second
+    (#385): the exerciser plays one batch again and again with port lines that
+    change, as `pins`, with pauses too short for the DUT to see, and the DUT
+    leaves the pins every second, every millisecond, or not at all. Prints
+    the late reads and the DUT's `away` (the most clocks between two looks at
+    the pins; only in a build with DEFS=CIA_BUS_AWAY=1). Fails if there are
+    errors, or `away` is above --max-away, in the setting that stays."""
+    if args.mode != "cia" or not args.dut:
+        sys.exit("bench.py hold: --mode cia with --dut only")
+    ex, dut = prepare(args)
+    ex.command(f"set cia_pins {args.percent}")
+    ex.command(f"set cia_pin_at {args.at}")
+    ex.command(f"set speed {args.speed}")
+    rows = []
+    good = True
+    for watch, what, stays in HOLD_WATCH:
+        answer = fields(dut.command(f"watch {watch}", until=("watch",))[-1])
+        if "stay" not in answer:
+            sys.exit("bench.py hold: the DUT's firmware has no `watch ... stay` (#385)")
+        row = {"watch": watch, "valid": 1, "rounds": 0, "reads": 0, "late": 0, "errors": 0, "max_gap_us": 0, "away": 0}
+        for seed in range(args.seed_run, args.seed_run + args.seeds):
+            dut.command("clear")
+            lines = ex.command(f"hold {args.ms} {seed}")
+            stats = fields(dut.command("stats", until=("stats",))[-1])
+            held = next(f for f in map(fields, lines) if f["_"] == "hold")
+            last = next(f for f in map(fields, lines) if f["_"] == "result")
+            row["valid"] &= int(held["valid"]) & valid(last)
+            for k in ("rounds", "reads", "late"):
+                row[k] += int(held[k])
+            row["errors"] += int(last["errors"])
+            row["max_gap_us"] = max(row["max_gap_us"], int(held["max_gap_us"]))
+            row["away"] = max(row["away"], int(stats["away"]))
+        rows.append(row)
+        ok = bool(row["valid"] and row["reads"])
+        if stays:
+            ok = ok and not row["late"] and not row["errors"] and 0 < row["away"] <= args.max_away
+        good = good and ok
+        print(f"watch {watch:<21} valid={row['valid']} late={row['late']}/{row['reads']} errors={row['errors']} "
+              f"away={row['away']} max_gap_us={row['max_gap_us']}  {what}{'' if ok else '  FAIL'}", flush=True)
+    dut.command("watch 1000000 1000000", until=("watch",))
+    ex.command("set cia_pins 0")
+    if not any(r["away"] for r in rows):
+        print("away: not measured, the DUT needs a build with DEFS=CIA_BUS_AWAY=1")
+    write_csv(args.csv, rows)
+    return 0 if good else 1
 
 
 def cmd_restore(args):
@@ -984,6 +1039,14 @@ def main():
     dp.add_argument("--percent", type=int, default=100, help="cia_drive: percent of batches with the drive")
     dp.add_argument("--seed-run", type=int, default=1, help="first batch seed: every step plays the same traffic")
     dp.add_argument("--show", type=int, default=3, help="failures to print per step")
+    hp = sub.add_parser("hold", parents=[common])
+    hp.add_argument("--ms", type=int, default=3500, help="length of a run; the DUT checks PHI2 once a second")
+    hp.add_argument("--seeds", type=int, default=5, help="batches to hold, one after the other")
+    hp.add_argument("--seed-run", type=int, default=1, help="first batch seed")
+    hp.add_argument("--speed", type=int, default=100, help="percent; the DUT takes 800 to 1400 cycles per ms")
+    hp.add_argument("--at", type=int, default=400, help="cia_pin_at: ns before PHI2 rises, -1 random")
+    hp.add_argument("--percent", type=int, default=50, help="cia_pins: percent of cycles with a change")
+    hp.add_argument("--max-away", type=int, default=300, help="most clocks away from the pins when core 0 stays")
     rp = sub.add_parser("restore", parents=[common])
     rp.add_argument("--presses", type=int, default=20)
     tp = sub.add_parser("trace", parents=[common])
@@ -1014,7 +1077,7 @@ def main():
     args = ap.parse_args()
     handler = {"info": cmd_info, "run": cmd_run, "sweep": cmd_sweep, "shmoo": cmd_shmoo, "cal": cmd_cal,
                "trace": cmd_trace, "timings": cmd_timings, "speeds": cmd_speeds,
-               "outputs": cmd_outputs, "tod": cmd_tod, "keys": cmd_keys, "restore": cmd_restore,
+               "outputs": cmd_outputs, "tod": cmd_tod, "keys": cmd_keys, "restore": cmd_restore, "hold": cmd_hold,
                "pins": cmd_pins, "drive": cmd_drive, "u301": cmd_u301}
     return handler[args.cmd](args) or 0
 

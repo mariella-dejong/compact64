@@ -17,6 +17,7 @@
 #   make handover only how core 1 takes up CIA 1's keys (handover.c, #290)
 #   make restore  only RESTORE's pulse (restore.c)
 #   make clock    only that a build below 300 MHz is an error (#386)
+#   make watch    only when core 0 leaves the port pins (watch.c, #385)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
@@ -32,7 +33,7 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive gate usbhost keyboard restore handover clock
+all: unit lorenz core busrules matrix drive gate usbhost keyboard restore handover watch clock
 
 # usage: $(call compiles,<-D options>): cia/build_check.h with them.
 compiles = $(CC) -I../../../firmware/libraries/Compact64Link/src $(1) -fsyntax-only -x c $(FW)/build_check.h
@@ -134,10 +135,17 @@ build/handover: handover.c $(wildcard $(CIA)/*.c $(CIA)/*.h bus_stubs/*.h bus_st
 	$(CC) -c $(HO_FLAGS) -Dcia_bus_levels=test_levels -o build/ho_board_cia1.o $(FW)/board_cia1.c
 	$(CC) $(HO_FLAGS) -o $@ handover.c build/ho_board_cia1.o $(CIA)/cia_core.c $(CIA)/cia6526.c $(CIA)/cia_matrix.c
 
+watch: build/watch
+	./build/watch
+
+# watch.c includes cia_bus.c, too, with the hooks as the firmware has them.
+build/watch: watch.c $(wildcard $(CIA)/*.c $(CIA)/*.h bus_stubs/*.h bus_stubs/*/*.h bus_stubs/*/*/*.h) | build
+	$(CC) $(HO_FLAGS) -DCIA_WATCH_HOOK=1 -Wno-clobbered -o $@ watch.c $(CIA)/cia_core.c $(CIA)/cia6526.c
+
 build:
 	mkdir -p build
 
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive gate usbhost keyboard restore handover clock clean
+.PHONY: all unit lorenz core busrules matrix drive gate usbhost keyboard restore handover watch clock clean

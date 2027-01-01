@@ -201,6 +201,7 @@ synchronizer.
 | `mark on\|off` | GPIO45 high during each batch, for a logic analyser; off by default |
 | `mode u1401\|cia\|u301` | Bus and checks for U1401 (the default), a CIA controller (see [CIA mode](#cia-mode)) or U301 (see [U301 mode](#u301-mode)); `trace` and `cal` work in U1401 mode only |
 | `pulse <gpio> [ms]` | CIA mode: prints `armed`, waits up to `ms` (default 1000) for a low pulse on the pin, and prints its length (`pulse low_ns=`) |
+| `hold [ms] [seed]` | CIA mode: one batch again and again for `ms` (default 2500), as one long run of `PHI2` (#385). Prints `hold` with the rounds, the reads of PRA and PRB in all of them (`reads`, `late`) and the longest pause between two (`max_gap_us`; `valid=0` from 50 us on, when the DUT takes the bus for standing still), then the report of the last round |
 | `pull <hex>` | CIA mode: holds the port lines in the mask (bit n for GPIOn) low, `pull 0` lets go |
 | `dut <line>` | CIA mode: sends the line to the DUT's console UART (GPIO43, from PIO2) and prints its answer (GPIO42), for a DUT whose USB port is a host; see CIA 1's USB host below |
 | `i2c <khz> [addr [gap_us [regs\|bulk]]]` | The supervisor's side of the link (#229), on the exerciser's core 1, so it runs during batches: I2C0 on GPIO40 and GPIO41 to the DUT's target at `addr` (default 0x41). `regs`: write SCRATCH, read registers 0x00 to 0x0F; `bulk`: 256-byte writes to SINK, its counters read every 16. `i2c 0` stops, `i2c` alone prints the counters, the times of the writes and reads (min/avg/max us) and the bus at the last timeout (`to_sda`, `to_scl`, and I2C0's status and raw interrupt registers), `i2c clear` clears them |
@@ -425,9 +426,10 @@ the C64 undriven until `PHI2` has run steadily for 50 ms, and releases them
 again 2 ms after it stops. It counts core 1's passes, one per cycle, in
 windows of 1 ms: 800 to 1400 per ms, at most 32 per ms from one window to
 the next. It counts with `~RESET` low too, so that it can open before the
-6510 starts. While the gate is open, the watcher returns once a second for a
-check of the rate, so that noise or a wrong clock on `PHI2`, which look to
-the watcher as if `PHI2` ran, close the gate too. Only the pads' output
+6510 starts. While the gate is open, the watcher checks the rate once a
+second, so that noise or a wrong clock on `PHI2`, which look to
+the watcher as if `PHI2` ran, close the gate too. It does so without leaving
+the port pins (#385, see "Core 0 stays on the pins" below). Only the pads' output
 enable overrides change, so the bus loop and the watcher keep their timing.
 The bench build starts with the gate open,
 because the bench stops `PHI2` between batches. On the bench, the command
@@ -442,7 +444,7 @@ opens**, although `PHI0` and `~CAS` run. To test a CIA's pins without one,
 with the rails up, force it with a debug probe: `gate_mode` is the word at
 `cia_board` + 0x10 (`arm-none-eabi-nm cia.ino.elf | grep cia_board` gives the
 address). In OpenOCD, `mww <address + 0x10> 1` opens the gate, 2 closes it and
-0 goes back to automatic; the firmware takes it within a second. Or build with
+0 goes back to automatic; the firmware takes it within about a second. Or build with
 `DEFS=CIA_GATE_MODE=1`. Never with the rails off: the controller would then
 feed the unpowered chips.
 
@@ -595,6 +597,7 @@ tools/bench/bench.py keys --mode cia --ex <port> --dut <port> --sets 100 --batch
 tools/bench/bench.py restore --mode cia --ex <port> --dut <port>
 tools/bench/bench.py pins --mode cia --ex <port> --dut <port> --batches 500 --set cia_cpu_pct=100
 tools/bench/bench.py drive --mode cia --ex <port> --dut <port> --batches 1000 --speeds 40,60,100,110
+tools/bench/bench.py hold --mode cia --ex <port> --dut <port> --set cia_cpu_pct=100
 ```
 
 `speeds` runs the batches at each speed and prints the errors of each check
@@ -712,9 +715,11 @@ two looks at the pins), at 100 % on CIA 2, 150 batches of `bench.py pins`:
 | `watch 100 1000000`: return every 100 us while `PHI2` runs | 969 | 3 of 2,647 |
 | `watch 1000000 1000000`: the bench default | 67 | 0 of 2,647 |
 
-Now the watcher returns while `PHI2` runs only when `run_us` is not 0: 1 s
-on the bench, so that the serial commands are still answered, and never on
-a board. `cia_bus_poll()` and `cia_bus_tod_edge()` run from SCRATCH_Y, the
+Since then the watcher returns while `PHI2` runs only when `run_us` is not 0:
+1 s on the bench, so that the serial commands are still answered. The board
+build had no limit at first. With the driver gate (#276) it got the same 1 s,
+for the gate's check of the rate, and so left the pins once a second while the
+C64 ran, until #385 (below). `cia_bus_poll()` and `cia_bus_tod_edge()` run from SCRATCH_Y, the
 poll every second while `PHI2` runs (`cia_bus_poll_run_us`), and the watcher
 blinks the heartbeat (`cia_board_t.heartbeat_hi`). Results at 300 MHz and
 1.20 V:
@@ -736,6 +741,41 @@ late reads in about 11,600 at 110 % and 1 at 100 %. It now does it in four steps
 looks at the pins between them. Since then `pins` finds no late read at 40,
 100 and 110 % on either controller, and `drive` none at 40, 100, 110 and
 120 %.
+
+**The board build stays, too (#385):** every second, the watcher of the board
+build now calls a check (`cia_bus_watch_stay`, `gate_stay()` in
+[`cia/board_watch.h`](../cia/board_watch.h)) instead of returning. It compares
+the passes since the last check with the gate's limits, 800 to 1400 per ms, and
+looks whether a debug probe has written another `gate_mode`. If all is well,
+core 0 stays. Otherwise it returns, and the gate closes at once. So a wrong rate
+closes the gate within about a second, as before; if the rate goes wrong in the
+middle of a second whose mean is still plausible, the next check finds it.
+`PHI2` standing still ends the watch after 50 us, as before.
+
+- The check runs in the high half of `PHI2`, as the hooks, from RAM. It takes
+  about 140 clocks (0.5 us) once a second, counted by hand in the disassembly,
+  not measured. Every other look at the pins has the same instructions as
+  before.
+- Interrupts are held for as long as core 0 is in the watcher. So on a board no
+  interrupt (USB serial, timers) runs on core 0 while `PHI2` runs, and **the
+  console of a board build answers only while `PHI2` stands still** (before
+  #385, once a second). `watch 1000000`, sent before `PHI2` starts, brings that
+  back.
+- What core 0 serves from the watcher still takes it away from the pins: the
+  supervisor's link and the USB host (measured below), a key's way into the
+  matrix, and RESTORE. A new video standard from the supervisor
+  (`take_settings()`) runs from flash; the supervisor sends it at the start.
+- With the USB host, core 0 returns every 0.1 s until the host has started,
+  about 0.2 s after `PHI2`.
+
+On the bench, `watch RUN_US POLL_US stay` does the same as the board build.
+`PHI2` has to run for longer than a second to show the difference, so the
+exerciser's `hold` plays one batch again and again with pauses of a few
+microseconds, and `bench.py hold` compares three settings: leaving every second
+(the board build before #385), every millisecond, and staying. It needs a DUT
+built with `DEFS=CIA_BUS_AWAY=1`. `away` shows each return. Once a second is too
+rare for late reads to show it reliably; every millisecond should give some.
+None of this has run on the bench yet.
 
 **Output timing:** measured with `outputs` (the command above) at 300 MHz,
 1.20 V and 100 % PAL, in ns after the fall of `PHI2` that ends the cycle of

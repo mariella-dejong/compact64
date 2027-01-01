@@ -103,6 +103,8 @@ mapping: positional by default, symbolic after Scroll Lock.
   (`cia/board_watch.h`). When the rails go down again, the driver gate of #276
   turns it off. On the bench, the console's `usb on` does it, as the port is
   on the PC there.
+- Once the host runs, core 0 serves it from the port pin watcher, which it does
+  not leave while `PHI2` runs (#385).
 - The keyboard's LEDs do not show Shift Lock or the mapping yet.
 
 **USB errors.** TinyUSB answers some errors on the bus, such as a wrong data

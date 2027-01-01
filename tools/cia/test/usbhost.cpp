@@ -33,6 +33,7 @@
 #include "board.h"
 #include "watch_hook.h"
 #define BENCH 0  // the board build
+static uint32_t millis(void);
 #include "board_watch.h"
 
 // ---- The model --------------------------------------------------------------
@@ -117,6 +118,7 @@ uint32_t time_us_32(void) {
     now_us += irqs_off ? 1 : nmi_low ? 0 : flash_us;
     return t;
 }
+static uint32_t millis(void) { return now_us / 1000; }
 uint32_t save_and_disable_interrupts(void) {
     const bool was = irqs_off;
     irqs_off = true;
@@ -648,29 +650,42 @@ static void test_restore(void) {
 const cia_board_t board = {};
 static uint32_t phi2_rate, passes;  // cycles per ms
 uint32_t cia_bus_passes(void) { return passes; }
+// With PHI2 it goes on for as long as cia_bus_watch_stay says so (#385);
+// on_stay then gets the number of times so far and may change the model.
+bool (*volatile cia_bus_watch_stay)(void);
+static void (*on_stay)(unsigned n);
 void cia_bus_watch_ports(const cia_board_t *, uint32_t idle_us, uint32_t run_us) {
-    const uint32_t us = phi2_rate ? (run_us ? run_us : 1000000) : idle_us;
-    passes += (uint32_t)((uint64_t)us * phi2_rate / 1000);
-    now_us += us + 3;
+    for (unsigned n = 1;; n++) {
+        const uint32_t us = phi2_rate ? (run_us ? run_us : 1000000) : idle_us;
+        passes += (uint32_t)((uint64_t)us * phi2_rate / 1000);
+        now_us += us + 3;
+        if (!phi2_rate || !run_us || !cia_bus_watch_stay) {
+            return;
+        }
+        irqs_off = true;
+        const bool stay = cia_bus_watch_stay();
+        irqs_off = false;
+        if (!stay) {
+            return;
+        }
+        if (on_stay) {
+            on_stay(n);
+        }
+    }
 }
+uint32_t cia_bus_hold_lo, cia_bus_hold_hi;
+const uint32_t board_gate_lo = 1, board_gate_hi = 0;
+static bool held = true;
+void cia_bus_hold(bool on) { held = on; }
 
 // loop() of the board build in cia.ino: the watcher with the gate's limits,
-// then gate_poll(). The gate's state goes from one call to the next. gate_mode
-// is cia_board's: 0 automatic, 1 open.
-static cia_gate_t gate;
-static const cia_gate_config_t gate_config = cia_gate_default_config();
-static uint32_t gate_passes, gate_start;
-static void board_loop(uint32_t gate_mode) {
+// then gate_poll(). The gate's state goes from one call to the next.
+static void board_loop(void) {
     uint32_t idle_us, run_us;
-    watch_limits(gate_mode, gate_mode == 1 || gate.open, 0, &idle_us, &run_us);
+    watch_limits(0, false, &idle_us, &run_us);
     board_watch(&board, idle_us, run_us);
-    const uint32_t us = now_us - gate_start;
-    if (us < CIA_GATE_WINDOW_US) {
-        return;
-    }
-    cia_gate_step(&gate, &gate_config, passes - gate_passes, us);
-    gate_passes = passes;
-    gate_start = now_us;
+    gate_poll();
+    check(held == !cia_board.gate_open, "the pins follow the gate", 0);
 }
 
 // Runs loop() with PHI2 at `rate` until the gate is `open`; the time, at most 1 s.
@@ -678,7 +693,7 @@ static uint32_t gate_time(uint32_t rate, bool open) {
     phi2_rate = rate;
     const uint32_t t0 = now_us;
     while (now_us - t0 < 1000000 && gate.open != open) {
-        board_loop(0);
+        board_loop();
     }
     return now_us - t0;
 }
@@ -778,8 +793,10 @@ static int restart_fails(void) {
     gate_time(985, true);
     check(gate.open, "the driver gate opens", 0);
     const uint32_t t0 = now_us;
-    board_loop(0);
-    check(now_us - t0 >= GATE_CHECK_US && !usb_en, "the watcher goes on", now_us - t0);
+    on_stay = [](unsigned n) { phi2_rate = n < 5 ? 985 : 0; };
+    board_loop();
+    on_stay = nullptr;
+    check(now_us - t0 >= 5 * GATE_CHECK_US && !usb_en, "the watcher goes on", now_us - t0);
     return failures != before;
 }
 
@@ -1106,10 +1123,13 @@ static void test_overcurrent(void) {
 // In a process of its own: the short is there when the host starts first.
 static int overcurrent_at_start(void) {
     const int before = failures;
+    gate_config = cia_gate_default_config();
+    gate_passes = passes;
+    gate_start_us = now_us;
     shorted = true;
     gate_time(985, true);
     while (!usb_host_running()) {
-        board_loop(0);
+        board_loop();
     }
     check(usb_en, "the port is tried", 0);
     tries(true, 3, 2000000);
@@ -1144,38 +1164,121 @@ static int bench_board(void) {
 // only on windows of at most CIA_GATE_WINDOW_MAX_US, the start looks at PHI2
 // for PHI2_LOOK_US.
 static void test_start(void) {
+    gate_config = cia_gate_default_config();
     gate_passes = passes;
-    gate_start = now_us;
+    gate_start_us = now_us;
     // Without PHI2 the 5 V rails may be off: no USB_EN. Nor with noise on it.
     // Neither with the gate forced open.
     static const uint32_t NOT_PHI2[] = {0, 3, 300, 5000, 100000};
     for (uint32_t mode = 0; mode < 2; mode++) {
+        cia_board.gate_mode = mode;
         for (const uint32_t rate : NOT_PHI2) {
             phi2_rate = rate;
             for (const uint32_t t0 = now_us; now_us - t0 < 1000000;) {
-                board_loop(mode);
+                board_loop();
                 check(!usb_en && !usb_host_running() && !usb.initialised, "the host waits for PHI2", rate);
                 check(!gate.open, "and so does the gate", rate);
             }
         }
     }
+    cia_board.gate_mode = 0;
+    phi2_rate = 0;
+    board_loop();
+    check(!cia_board.gate_open, "no longer forced open", 0);
     const uint32_t opened = gate_time(985, true);
     check(gate.open && opened >= CIA_GATE_ON_MS * 1000 && opened < CIA_GATE_ON_MS * 1000 + 10000,
           "the gate opens after its time with PHI2", opened);
     const uint32_t t0 = now_us;
     while (now_us - t0 < 1000000 && !usb_host_running()) {
-        board_loop(0);
+        board_loop();
     }
     // The window in which it looks at the rate may have begun without PHI2.
     check(opened + (now_us - t0) < 2 * PHI2_LOOK_US + 10000, "the host starts with PHI2", now_us - t0);
     check(usb_en && usb_host_running() && usb.initialised, "the port is on", 0);
+    // While PHI2 runs, core 0 does not come back (#385): two and a half hours,
+    // in which the timer and the count of the cycles wrap.
+    static uint32_t passes0, now0, hours_rate;
+    passes0 = passes;
+    now0 = now_us;
+    static uint32_t uptime;
+    uptime = cia_board.uptime_ms;
+    on_stay = [](unsigned n) {
+        static uint32_t now_wraps, passes_wraps;
+        now_wraps += now_us < now0;
+        passes_wraps += passes < passes0;
+        now0 = now_us;
+        passes0 = passes;
+        check(!irqs_off && gate.open && cia_board.gate_open, "the gate stays open", n);
+        check(cia_board.phi2_per_ms == phi2_rate, "the probe sees the rate", cia_board.phi2_per_ms);
+        // The limits, too.
+        static const uint16_t rates[] = {985, 1023, 1084, 801, 1400};
+        phi2_rate = n < 9000 ? rates[n / 1000 % 5] : 0;
+        hours_rate = n;
+        if (n == 9000) {
+            check(now_wraps >= 2 && passes_wraps >= 2, "both counters wrapped", now_wraps + passes_wraps);
+            const uint32_t up = cia_board.uptime_ms - uptime;
+            check(up >= 9000000 && up <= 9001000, "the uptime goes on", up);
+        }
+    };
     const uint32_t t1 = now_us;
-    board_loop(0);
-    check(now_us - t1 >= GATE_CHECK_US, "and the watcher returns only for the gate's check", now_us - t1);
-    for (unsigned i = 0; i < 10; i++) {
-        board_loop(0);
-    }
+    board_loop();
+    check(hours_rate == 9000, "the watcher does not return while PHI2 runs", hours_rate);
     check(gate.open && gate.opens == 1 && !gate.closes, "the gate stays open", gate.closes);
+    check(now_us - t1 - (uint32_t)(9000 * 1000004ull) < CIA_GATE_WINDOW_US + 100, "by the timer", now_us - t1);
+
+    // PHI2 goes on at a wrong rate: the gate closes at the first check.
+    static uint32_t wrong, t_wrong;
+    static const uint32_t WRONG[] = {30, 790, 1410, 2000, 100000};
+    for (const uint32_t rate : WRONG) {
+        gate_time(985, true);
+        wrong = rate;
+        on_stay = [](unsigned n) {
+            if (n == 3) {
+                phi2_rate = wrong;
+                t_wrong = now_us;
+            }
+            check(n <= 3, "a wrong rate ends the stay", wrong);
+        };
+        board_loop();
+        check(phi2_rate == wrong && !gate.open && !cia_board.gate_open, "a wrong rate closes the gate", rate);
+        check(now_us - t_wrong < GATE_CHECK_US + 100, "within a second", now_us - t_wrong);
+    }
+
+    // A debug probe writes gate_mode: taken at the next check.
+    gate_time(985, true);
+    static uint32_t probe;
+    for (probe = 2; probe != ~0u; probe--) {
+        on_stay = [](unsigned n) {
+            if (n == 2) {
+                cia_board.gate_mode = probe;
+            }
+            check(n <= 2, "a new mode ends the stay", probe);
+        };
+        // From automatic, and back to it.
+        for (unsigned i = 0; cia_board.gate_mode != probe && i < 5; i++) {
+            board_loop();
+        }
+        check(cia_board.gate_open == (probe != 2), "the gate does what the probe says", probe);
+        // Written between gate_poll() and the watcher: also taken.
+        const uint32_t t = now_us;
+        cia_board.gate_mode = probe == 2 ? 1 : 2;
+        on_stay = [](unsigned) { check(false, "a mode not taken yet ends the stay", probe); };
+        board_loop();
+        check(cia_board.gate_open == (probe == 2) && now_us - t < GATE_CHECK_US + 100, "and then, too", probe);
+        cia_board.gate_mode = probe;
+        board_loop();
+        check(cia_board.gate_open == (probe != 2), "and back", probe);
+    }
+    check(cia_board.gate_mode == 0 && gate.open, "automatic again", 0);
+
+    // The console's `watch` and `rekey`, and the bench: leaves after run_us.
+    uint32_t idle_us, run_us;
+    watch_limits(5000, false, &idle_us, &run_us);
+    check(run_us == 5000 && !cia_bus_watch_stay, "`watch 5000` leaves", run_us);
+    watch_limits(5000, true, &idle_us, &run_us);
+    check(run_us == 5000 && cia_bus_watch_stay == gate_stay, "`watch 5000 1000000 stay` stays", run_us);
+    on_stay = nullptr;
+    gate_time(985, true);
     // The rails go down and come up again, with the host on.
     const uint32_t closed = gate_time(0, false);
     check(!gate.open && closed < 5000, "the gate closes when PHI2 stops", closed);

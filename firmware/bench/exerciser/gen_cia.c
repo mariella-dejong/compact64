@@ -47,6 +47,7 @@
 #include <c64bus_bench.h>
 #include <c64cia_pins.h>
 #include <cia6526.h>
+#include <pico/time.h>
 
 #define CB(g) (1ull << (g))
 #define CM_A (0xFull << CIA_GPIO_A0)
@@ -761,4 +762,66 @@ void ex_cia_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *st) {
         }
     }
     ex_cia_go_idle();
+}
+
+// The few reads to compare between two rounds: all of a round's samples would
+// take too long.
+#define HOLD_READS 256u
+static uint16_t hold_reads[HOLD_READS];
+
+bool ex_cia_hold(uint32_t ms, uint32_t seed, ex_hold_t *h, ex_stats_t *st) {
+    ex_lists_t l;
+    uint64_t first, pulls;
+    ex_run_result_t res;
+    memset(h, 0, sizeof(*h));
+    const uint32_t cycles = build_cia_batch(seed, &l, &first, &pulls);
+    if (full || cycles < (uint32_t)p->cycles) {
+        ex_cia_go_idle();
+        return false;
+    }
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < n_recs && n < HOLD_READS; i++) {
+        if (recs[i].check == CK_CIA_PORT && recs[i].mask_d) {
+            hold_reads[n++] = (uint16_t)i;
+        }
+    }
+    const float ks = 100.0f / (float)p->speed;
+    const uint32_t round_us = (uint32_t)((float)(cycles + RESET_CYCLES) * 2.0f * (float)p->half_ns * ks / 1000.0f);
+    ex_set_pulls(pulls);
+    ex_set_dyn(dyn_gpios, first, w1_pp);
+    ex_set_serial(serial_driven);
+    const uint64_t t0 = time_us_64(), end = t0 + (uint64_t)ms * 1000u;
+    uint64_t start = t0;
+    for (;;) {
+        ex_run(&l, first, &res);
+        h->rounds++;
+        if (res.timeout || res.tx_stall || res.rx_stall) {
+            h->bad++;
+        } else {
+            for (uint32_t k = 0; k < n; k++) {
+                const rec_t *const r = &recs[hold_reads[k]];
+                h->late += ((ex_rx0[hold_reads[k]] ^ r->exp_d) & r->mask_d) != 0;
+            }
+            h->reads += n;
+        }
+        const uint64_t now = time_us_64();
+        if (now >= end) {
+            h->run_us = (uint32_t)(now - t0);
+            break;
+        }
+        // From one start to the next, less the time with PHI2.
+        const uint32_t gap = (uint32_t)(now - start) > round_us ? (uint32_t)(now - start) - round_us : 0;
+        h->max_gap_us = gap > h->max_gap_us ? gap : h->max_gap_us;
+        start = now;
+    }
+    st->batches = 1;
+    st->cycles = cycles;
+    st->tx_stall = res.tx_stall;
+    st->rx_stall = res.rx_stall;
+    st->timeout = res.timeout;
+    if (!res.timeout && !res.tx_stall && !res.rx_stall) {
+        check_cia_batch(seed, st);
+    }
+    ex_cia_go_idle();
+    return true;
 }

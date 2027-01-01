@@ -8,6 +8,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static int checks, failures;
 
@@ -259,6 +260,37 @@ int main(void) {
         for (unsigned i = 0; i < 10; i++) {
             CHECK(!cia_gate_step(&g, &cfg, 985248, 1000000u) && !g.open, "long windows do not open it");
         }
+    }
+
+    // The watcher's own check of a long window (#385): yes where
+    // cia_gate_step() would skip it, with the same rate and count, and no,
+    // without a change, where that closes the gate. At the limits, to the
+    // cycle, and for random windows.
+    {
+        cia_gate_t open, a, b;
+        cia_gate_init(&open);
+        phase = 0;
+        run(&open, 985248, 100000, 1000, 0);
+        unsigned yes = 0, no = 0;
+        for (unsigned i = 0; i < 200000; i++) {
+            const uint32_t us = i % 4 == 0 ? 1000000 : CIA_GATE_WINDOW_MAX_US + 1 + next() % 2500000;
+            const uint32_t limit = (uint32_t)((uint64_t)us * (i & 1 ? cfg.min_rate : cfg.max_rate) / 1000);
+            const uint32_t cycles = i % 3 == 0   ? limit - 2000 + next() % 4000
+                                    : i % 3 == 1 ? limit - 3 + next() % 6
+                                                 : next() % (3 * us);
+            a = b = open;
+            const bool keep = cia_gate_keep(&a, &cfg, cycles, us);
+            const bool closes = cia_gate_step(&b, &cfg, cycles, us);
+            yes += keep;
+            no += !keep;
+            CHECK(keep == !closes, "%u cycles in %u us: keep %d, closes %d", cycles, us, keep, closes);
+            CHECK(!memcmp(&a, keep ? &b : &open, sizeof(a)), "%u cycles in %u us: the gate's state", cycles, us);
+        }
+        CHECK(yes > 40000 && no > 40000, "both answers: %u, %u", yes, no);
+        a = open;
+        CHECK(!cia_gate_keep(&a, &cfg, 0, 0) && !cia_gate_keep(&a, &cfg, 0, 1000000u) &&
+                  !cia_gate_keep(&a, &cfg, 0xFFFFFFFFu, 1000000u) && !memcmp(&a, &open, sizeof(a)),
+              "no time, no PHI2, a count near 2^32");
     }
 
     // Long windows with the gate closed. A wrong rate starts the 50 ms again;

@@ -262,11 +262,19 @@ void cia_bus_run(cia_t *cia, const cia_board_t *board) __attribute__((noreturn))
 // cia_bus_poll(), and blinks the heartbeat. While PHI2 runs it does not
 // return, and interrupts wait, so that core 0 is never away when a port line
 // changes; only after `run_us` microseconds if that is not 0 (the bench, so
-// that its serial commands are answered even if PHI2 never stops). While
+// that its serial commands are answered even if PHI2 never stops), and not
+// even then if cia_bus_watch_stay says so. While
 // the bus stands still it returns after `us` microseconds, or earlier when
 // an interrupt is pending. A read of PRA or PRB shows the pins as they were
 // at the last look.
 void cia_bus_watch_ports(const cia_board_t *board, uint32_t us, uint32_t run_us);
+
+// Core 0: 0, or what cia_bus_watch_ports() calls after run_us with PHI2
+// running, before it returns (#385): true keeps it in the watcher for run_us
+// more. The port pins wait for it, so it comes only in the high half of PHI2,
+// as the hooks below, and must be short and not in flash. Interrupts are held.
+// The board build checks PHI2's rate with it (firmware/cia/board_watch.h).
+extern bool (*volatile cia_bus_watch_stay)(void);
 
 // Core 0, in a build with CIA_WATCH_HOOK 1 (the supervisor's link, #229, and
 // CIA 1 with the USB host, #228):

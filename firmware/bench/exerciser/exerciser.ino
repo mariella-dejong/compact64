@@ -541,6 +541,25 @@ static void run(uint32_t batches, uint32_t seed) {
     Serial.println("end");
 }
 
+// CIA mode: one batch again and again for `ms`, without a pause that the
+// controller would see (#385), then the report of its last round.
+static void hold(uint32_t ms, uint32_t seed) {
+    ex_stats_t st;
+    ex_hold_t h;
+    memset(&st, 0, sizeof(st));
+    ex_failure_count = 0;
+    if (!ex_cia_hold(ms, seed, &h, &st)) {
+        Serial.println("error the batch does not fit");
+        return;
+    }
+    Serial.printf("hold run_us=%lu rounds=%lu bad=%lu reads=%lu late=%lu max_gap_us=%lu valid=%u\n",
+                  (unsigned long)h.run_us, (unsigned long)h.rounds, (unsigned long)h.bad, (unsigned long)h.reads,
+                  (unsigned long)h.late, (unsigned long)h.max_gap_us,
+                  !h.bad && h.max_gap_us < EX_HOLD_MAX_GAP_US ? 1u : 0u);
+    report(st, seed);
+    Serial.println("end");
+}
+
 // One batch with the trace on: the run report, then a `trace` line per
 // sample in the first `cycles` cycles.
 static void trace(uint32_t cycles, uint32_t step, uint32_t phase, uint32_t seed) {
@@ -697,6 +716,8 @@ static void handle_command(char *line) {
         const uint32_t seed = argc > 2 ? strtoul(argv[2], nullptr, 0) : next_seed;
         next_seed = seed + batches;
         run(batches, seed);
+    } else if (!strcmp(cmd, "hold") && !u301_on && ex_engine_cia()) {
+        hold(argc > 1 ? strtoul(argv[1], nullptr, 0) : 2500, argc > 2 ? strtoul(argv[2], nullptr, 0) : 1);
     } else if (!strcmp(cmd, "trace") && !ex_engine_cia()) {
         const uint32_t cycles = argc > 1 ? strtoul(argv[1], nullptr, 0) : 4;
         const uint32_t step = argc > 2 ? strtoul(argv[2], nullptr, 0) : 6;
@@ -717,7 +738,8 @@ static void handle_command(char *line) {
         Serial.println("error commands: info get set <name> <value> pal ntsc fill [seed] "
                        "run [batches] [seed] trace [cycles] [step] [phase] [seed] cal <out> <in> <from> <to> [reps] "
                        "mark on|off mode u1401|cia|u301 pulse <gpio> [ms] pull <hex> dut <line> i2c [khz [addr [gap_us [regs|bulk]]]|clear|w addr reg bytes|r addr reg n] u301 ... "
-                       "(trace and cal: u1401 only; pulse, pull and dut: cia only; u301: u301 only)");
+                       "hold [ms] [seed] "
+                       "(trace and cal: u1401 only; hold, pulse, pull and dut: cia only; u301: u301 only)");
     }
 }
 
