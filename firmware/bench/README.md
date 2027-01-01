@@ -1410,3 +1410,14 @@ before the record, so as with `DS_NO_RECORD`:
 The model alone takes 96 clocks per cycle in a loop of the test ROM while
 interrupts by ATN are allowed, 78 when not. A late look does no harm by itself,
 as the bus is recorded; a late output does.
+
+With the record, 250 MHz, the same board and day, `run 6` (54 sectors read, 6
+written) for both versions:
+
+| Version | Wrong sectors | Clocks per drive cycle, reading / writing | The model alone in the waiting loop, with / without interrupts by ATN | Late outputs |
+| - | - | - | - | - |
+| record | 0 | 88 / 90 | 57 / 46 | 1 of 84,298, 2 us |
+| `DS_NO_RECORD` | 0 | 80 / 106 | 102 / 79 | 1 of 84,298, 1 us |
+
+All of these ran at the RP2350's default core voltage; `supervisor-drive` sets
+1.20 V.
