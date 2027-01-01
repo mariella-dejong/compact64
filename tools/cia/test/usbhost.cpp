@@ -12,6 +12,9 @@
 // stop the firmware, the hook must release the keys and start the stack
 // again. The linker's --wrap leads both to usb_host.cpp, as in the firmware.
 //
+// The same after two faults that raise no error: a keyboard that stops
+// answering, and too much current at the port (USB_FLT).
+//
 // And RESTORE (#92): from a keyboard's reports to the pulse on ~NMI, in
 // steps of 1 us, as the watcher calls the hook. The hook and the pulse are
 // the firmware's own code (watch_hook.h, board_restore.c), with the pin in
@@ -72,6 +75,28 @@ static struct {
     uint8_t instance, keys[8];
     uint32_t work_us;     // what the task takes for a report
 } usb;
+
+// How the keyboard answers once it is mounted. Like TinyUSB's driver, the
+// model says nothing about a poll of the keyboard's endpoint without an
+// answer, other than the controller's timeout interrupt.
+static enum {
+    KB_WORKS,
+    KB_STALLS,   // answers the request with a STALL
+    KB_NAKS,     // its program hangs: its USB hardware goes on sending NAKs
+    KB_DEAD,     // no answer to anything
+} kb;
+static bool poll_timeouts;  // the controller raises a timeout for a poll without an answer
+static struct {
+    bool active, done;    // a request goes on; it has ended
+    uint32_t due;
+    xfer_result_t result;
+    tuh_xfer_t xfer;
+    unsigned requests;
+} ctl;
+
+// The port's current: too much whenever the power is on.
+static bool shorted, flt_stuck;
+#define FLT_US 10000u  // U1502 reports it after this time
 
 // What outlives a device, and what an error leaves behind.
 static bool stack_on;         // between tusb_init() and tusb_deinit()
@@ -168,6 +193,7 @@ bool tusb_init(uint8_t, const tusb_rhport_init_t *) {
     stack_on = usb_irq_on = true;
     sim_usb = {};
     usb.initialised = true;
+    ctl.active = ctl.done = false;
     usb.event = usb.enumerating = usb.timed = usb.transfer = usb.report = false;
     return true;
 }
@@ -200,13 +226,57 @@ void gpio_put(unsigned gpio, bool on) {
         }
         usb_en = on;
         t_power = now_us;
+        if (on) {
+            kb = KB_WORKS;
+        }
         if (on && stack_on && usb.attached) {
             sim_usb.ints |= 1;
         }
     }
 }
 
+uint32_t sim_in_hi(void) {
+    const bool low = flt_stuck || (shorted && usb_en && now_us - t_power >= FLT_US);
+    return low ? ~(1u << (CIA1_GPIO_USB_FLT - 32)) : ~0u;
+}
+
+#define INT_CONTROL 2u  // in ints: a request has ended
+
+// TinyUSB takes one request at a time, none while it enumerates, and tries a
+// failed one four times.
+bool tuh_control_xfer(tuh_xfer_t *xfer) {
+    if (xfer->setup->bmRequestType != 0x80 || xfer->setup->bRequest != TUSB_REQ_GET_STATUS ||
+        xfer->setup->wLength != 2 || !xfer->buffer || !xfer->complete_cb) {
+        wrong_writes++;
+    }
+    if (ctl.active || usb.enumerating || !usb.mounts) {
+        return false;
+    }
+    ctl.requests++;
+    ctl.active = true;
+    ctl.xfer = *xfer;
+    ctl.due = now_us + (kb == KB_DEAD ? 4 : 3) * 1000u;
+    ctl.result = kb == KB_DEAD ? XFER_RESULT_FAILED : kb == KB_STALLS ? XFER_RESULT_STALLED : XFER_RESULT_SUCCESS;
+    return true;
+}
+bool tuh_edpt_abort_xfer(uint8_t, uint8_t ep_addr) {
+    if (ep_addr || !ctl.active) {
+        wrong_writes++;
+    }
+    ctl.active = ctl.done = false;
+    return true;
+}
+
 static void controller(void) {
+    if (ctl.active && !ctl.done && kb != KB_NAKS && (int32_t)(now_us - ctl.due) >= 0) {
+        ctl.done = true;
+        sim_usb.ints |= INT_CONTROL;
+    }
+    static uint32_t t_poll;
+    if (kb == KB_DEAD && poll_timeouts && usb_en && stack_on && now_us - t_poll >= 8000) {
+        t_poll = now_us;
+        sim_usb.ints |= USB_INTS_ERROR_RX_TIMEOUT_BITS;
+    }
     if (usb.transfer && (int32_t)(now_us - usb.due) >= 0) {
         usb.transfer = false;
         sim_usb.ints |= 1;
@@ -222,7 +292,7 @@ static void controller(void) {
 }
 
 void hcd_int_handler(uint8_t, bool) {
-    if (sim_usb.ints & ~USB_INTF_ERROR_DATA_SEQ_BITS) {
+    if (sim_usb.ints & ~(USB_INTF_ERROR_DATA_SEQ_BITS | USB_INTS_ERROR_RX_TIMEOUT_BITS | INT_CONTROL)) {
         usb.event = true;
     }
     if (fail == FAIL_IRQ_PANIC) {
@@ -239,7 +309,7 @@ void hcd_int_handler(uint8_t, bool) {
 
 bool tuh_task_event_ready(void) {
     usb.ready_calls++;
-    return usb.event || (usb.timed && (int32_t)(now_us - usb.due) >= 0);
+    return usb.event || ctl.done || (usb.timed && (int32_t)(now_us - usb.due) >= 0);
 }
 
 static void start_step(void) {
@@ -264,6 +334,11 @@ void tuh_task_ext(uint32_t, bool) {
             __assert_func("hcd_rp2040.c", 563, "hcd_edpt_open", "int_idx < USB_HOST_INTERRUPT_ENDPOINTS");
         }
         panic("buf_ctrl @ 0x%lX already available", 0x50100080ul);
+    }
+    if (ctl.done) {
+        ctl.active = ctl.done = false;
+        ctl.xfer.result = ctl.result;
+        ctl.xfer.complete_cb(&ctl.xfer);
     }
     if (usb.timed && (int32_t)(now_us - usb.due) >= 0) {
         usb.timed = false;
@@ -419,6 +494,9 @@ static void check(bool ok, const char *what, uint32_t arg) {
 
 static void reset(void) {
     // usb_host.cpp stays started: only the device and the stack start over.
+    tuh_hid_umount_cb(1, 0);
+    memset(&ctl, 0, sizeof(ctl));
+    kb = KB_WORKS;
     memset(&usb, 0, sizeof(usb));
     memset(&sim_nvic, 0, sizeof(sim_nvic));
     memset(&sim_usb, 0, sizeof(sim_usb));
@@ -448,6 +526,7 @@ static void nmi_check(unsigned pulses, const char *what) {
 
 static void test_restore(void) {
     reset();
+    tuh_hid_mount_cb(1, 0, nullptr, 0);
     bus_runs_fine(5000);
     usb.work_us = 60;  // longer than the pulse, and must not be in it
     nmi_clear();
@@ -769,6 +848,296 @@ static void test_errors(void) {
     check(in_child([] { fail = FAIL_INIT; return restart_fails(); }) == 0, "the stack does not come up", 0);
 }
 
+// ---- Faults that raise no error -----------------------------------------------
+
+// Core 0 stays with the port pins, or PHI2 stands still.
+static void run_for(bool phi2, uint32_t us) { phi2 ? bus_runs(us) : bus_idle(us, true); }
+
+// Until `done`, at most `most` us: the time.
+static uint32_t until(bool phi2, bool (*done)(void), uint32_t most) {
+    const uint32_t t0 = now_us;
+    while (!done() && now_us - t0 < most) {
+        run_for(phi2, 1000);
+    }
+    return now_us - t0;
+}
+
+static void plug_in(void) {
+    reset();
+    shorted = flt_stuck = false;
+    run_for(true, 2000000);
+    attach();
+    run_for(true, 2000000);
+    check(usb.mounts == 1 && usb_en, "a keyboard is attached", usb.mounts);
+}
+
+// The keyboard is unplugged.
+static void unplug(void) {
+    usb.attached = usb.enumerating = usb.timed = usb.transfer = false;
+    ctl.active = ctl.done = false;
+    if (stack_on && usb.mounts) {
+        tuh_hid_umount_cb(1, usb.instance);
+    }
+    usb.mounts = 0;
+}
+
+static bool port_is_off(void) { return !usb_en; }
+static bool port_is_on(void) { return usb_en; }
+
+static void test_silent(int how, bool timeouts, bool held, bool phi2) {
+    plug_in();
+    const unsigned long silences = stat("silent"), restarts = stat("restarts"), errors = stat("errors");
+    report(0, KEY_A, 0, 30000);
+    if (!held) {
+        report(0, 0, 0, 30000);
+    }
+    run_for(phi2, 5000000);
+    check(usb_en && (matrix_keys != 0) == held, "a held key stays", 0);
+    kb = how == 0 ? KB_DEAD : KB_NAKS;
+    poll_timeouts = timeouts;
+    power_off = ~0u;
+    const uint32_t most = timeouts && how == 0 ? 800000 : how == 0 ? 1200000 : 2100000;
+    const uint32_t us = until(phi2, port_is_off, 20000000);
+    check(us <= (held || (timeouts && how == 0) ? most : most + 9000000), "a silent keyboard is noticed", us);
+    run_for(phi2, 30000);
+    check(!matrix_keys, "its keys are released", 0);
+    check(stat("silent") == silences + 1 && stat("errors") == errors, "and counted", stat("silent"));
+    const unsigned mounts = usb.mounts;
+    run_for(phi2, 2000000);
+    check(power_off >= 500000 && power_off < 520000, "the port was off for 0.5 s", power_off);
+    check(usb.mounts == mounts + 1, "the keyboard enumerates again", usb.mounts);
+    check_back(restarts + 1, "one restart");
+    report(0, KEY_A, 0, 30000);
+    check(matrix_keys != 0, "and its keys work", 0);
+    run_for(phi2, 30000000);
+    check(stat("silent") == silences + 1 && matrix_keys, "and stay", 0);
+    report(0, 0, 0, 30000);
+    poll_timeouts = false;
+}
+
+static void test_silences(void) {
+    for (int i = 0; i < 16; i++) {
+        test_silent(i & 1, i & 2, i & 4, i & 8);
+    }
+
+    // Idle for two hours, or a key held for ten minutes: no report, only NAKs,
+    // and the requests are few.
+    static const auto quiet = [](uint32_t s, const char *what) {
+        const unsigned long silences = stat("silent"), restarts = stat("restarts");
+        const unsigned asked = ctl.requests;
+        const uint64_t keys = matrix_keys;
+        for (uint32_t i = 0; i < s; i++) {
+            bus_runs(1000000);
+        }
+        check(usb_en && stat("silent") == silences && stat("restarts") == restarts, what, stat("silent"));
+        check(matrix_keys == keys, "the keys stay as they are", 0);
+        return ctl.requests - asked;
+    };
+    for (int stalls = 0; stalls < 2; stalls++) {
+        plug_in();
+        kb = stalls ? KB_STALLS : KB_WORKS;
+        report(0, KEY_A, 0, 5000);
+        report(0, 0, 0, 30000);
+        unsigned asked = quiet(7200, "idle for two hours");
+        check(asked >= 700 && asked <= 730, "a request each 10 s", asked);
+        report(0, KEY_A, 0, 30000);
+        asked = quiet(600, "a key held for ten minutes");
+        check(asked >= 550 && asked <= 601, "a request each second", asked);
+        report(0, 0, 0, 30000);
+    }
+    // Reports are answers: typing asks for nothing.
+    unsigned asked = ctl.requests;
+    for (unsigned i = 0; i < 300; i++) {
+        report(0, i & 1 ? 0 : KEY_A, 0, 100000);
+    }
+    check(ctl.requests == asked, "no requests while somebody types", ctl.requests - asked);
+
+    // Every other request fails: nothing happens.
+    const unsigned long silences = stat("silent");
+    report(0, KEY_A, 0, 30000);
+    for (unsigned i = 0; i < 100; i++) {
+        const unsigned before = ctl.requests;
+        const uint32_t us = until(true, [] { return ctl.active; }, 2000000);
+        check(ctl.requests == before + 1, "it is asked", us);
+        if (!(i & 1)) {
+            ctl.result = XFER_RESULT_FAILED;  // and the next one succeeds
+        }
+        until(true, [] { return !ctl.active; }, 20000);
+    }
+    check(stat("silent") == silences && usb_en && matrix_keys, "single failures", 0);
+    report(0, 0, 0, 30000);
+
+    // Core 0 was away for longer than an answer may take.
+    report(0, KEY_A, 0, 30000);
+    until(true, [] { return ctl.active; }, 2000000);
+    check(ctl.active, "asked before core 0 leaves", 0);
+    now_us += 5000000;
+    bus_runs(1000000);
+    check(stat("silent") == silences && usb_en && matrix_keys, "core 0 was away", 0);
+    report(0, 0, 0, 30000);
+
+    // A keyboard that never answers this request is left alone, and the
+    // request does not stay in TinyUSB's way. Its reports go on.
+    reset();
+    run_for(true, 2000000);
+    attach();
+    until(true, [] { return usb.mounts != 0; }, 1000000);
+    kb = KB_NAKS;
+    report(0, KEY_A, 0, 30000);
+    check(quiet(60, "never answers the request") == 1, "asked once", ctl.requests);
+    check(!ctl.active, "and the request ended", 0);
+    report(0, 0, 0, 30000);
+    check(!matrix_keys, "its keys work", 0);
+
+    // Unplugged at any time around a request, or while the port is off.
+    for (uint32_t us = 0; us < 12000000; us += us < 2000000 ? 50000 : 1000000) {
+        plug_in();
+        report(0, KEY_A, 0, 30000);
+        const unsigned long before = stat("silent");
+        kb = us / 50000 % 2 ? KB_DEAD : KB_NAKS;
+        if (us) {
+            bus_runs(us);
+        }
+        const bool found = stat("silent") != before;
+        unplug();
+        bus_runs(3000000);
+        check(!matrix_keys && usb_en, "unplugged: no keys, and the port is on", us);
+        check(stat("silent") == before + found, "and no fault after it", us);
+        asked = ctl.requests;
+        bus_runs(20000000);
+        check(ctl.requests == asked, "nobody is asked", us);
+        attach();
+        bus_runs(1000000);
+        check(usb.mounts == 1, "the next keyboard", us);
+        report(0, KEY_A, 0, 30000);
+        check(matrix_keys != 0, "and its key", us);
+        report(0, 0, 0, 30000);
+    }
+
+    // Silent again and again: about once in a second or more.
+    plug_in();
+    const unsigned long before = stat("silent");
+    for (unsigned i = 0; i < 30; i++) {
+        bus_runs(700000);  // it answers once
+        report(0, KEY_A, 0, 1000);
+        kb = KB_DEAD;
+        check(until(true, port_is_off, 3000000) < 1300000, "silent again", i);
+        bus_runs(30000);
+        check(!matrix_keys, "its keys are released again", i);
+        until(true, port_is_on, 1000000);
+        bus_runs(1000000);
+    }
+    check(stat("silent") == before + 30, "each time once", stat("silent") - before);
+}
+
+// How long the port was off, and on before that.
+static void tries(bool phi2, unsigned n, uint32_t first) {
+    uint32_t wait = first;
+    for (unsigned i = 0; i < n; i++) {
+        const uint32_t on = until(phi2, port_is_off, 1000000);
+        check(on <= 30000, "off soon after an overcurrent", on);
+        run_for(phi2, 30000);
+        check(!matrix_keys && !stack_on, "no keys, and the stack is down", 0);
+        stat("fault");
+        check(strstr(line, "usb host=overcurrent "), "the usb line says so", 0);
+        check(stat("wait_ms") == wait / 1000, "and for how long", stat("wait_ms"));
+        const uint32_t off = 30000 + until(phi2, port_is_on, 100000000);
+        check(off >= wait - 2000 && off < wait + 150000, "the port stays off", off);
+        wait = wait < 64000000 ? 2 * wait : wait;
+    }
+}
+
+static void test_overcurrent(void) {
+    for (int phi2 = 0; phi2 < 2; phi2++) {
+        // While a keyboard works, with a key down.
+        plug_in();
+        unsigned long count = stat("overcurrents"), restarts = stat("restarts");
+        const unsigned long errors = stat("errors");
+        run_for(phi2, 70000000);  // the last fault is forgotten
+        report(0, KEY_A, 0, 30000);
+        check(matrix_keys != 0, "a key is down", 0);
+        shorted = true;
+        t_power = now_us;  // the fault begins
+        tries(phi2, 8, 2000000);
+        check(stat("overcurrents") == count + 8 && stat("errors") == errors, "counted", stat("overcurrents"));
+
+        // The short goes away: the next try works, and the next fault soon
+        // after it still waits for longest.
+        shorted = false;
+        run_for(phi2, 1000000);
+        check(usb.enumerating || usb.mounts, "the keyboard is back", 0);
+        check_back(restarts + 8, "restarts");
+        report(0, KEY_A, 0, 30000);
+        check(matrix_keys != 0, "and its key", 0);
+        run_for(phi2, 50000000);
+        shorted = true;
+        t_power = now_us;
+        tries(phi2, 1, 64000000);
+        shorted = false;
+        run_for(phi2, 80000000);
+        shorted = true;
+        t_power = now_us;
+        tries(phi2, 1, 2000000);
+
+        // Unplugged while the port is off.
+        until(phi2, port_is_off, 1000000);
+        shorted = false;
+        unplug();
+        run_for(phi2, 10000000);
+        check(usb_en && !usb.mounts, "the port is on without a keyboard", 0);
+        attach();
+        run_for(phi2, 1000000);
+        check(usb.mounts == 1, "and takes the next one", usb.mounts);
+
+        // A pin that stays low: off nearly all the time, and nothing worse.
+        flt_stuck = true;
+        restarts = stat("restarts");
+        for (unsigned i = 0; i < 600; i++) {
+            run_for(phi2, 1000000);
+        }
+        count = stat("restarts") - restarts;
+        check(count >= 9 && count <= 14, "a flag that stays low", count);
+        flt_stuck = false;
+        run_for(phi2, 70000000);
+        check(usb_en, "and high again", 0);
+    }
+}
+
+// In a process of its own: the short is there when the host starts first.
+static int overcurrent_at_start(void) {
+    const int before = failures;
+    shorted = true;
+    gate_time(985, true);
+    while (!usb_host_running()) {
+        board_loop(0);
+    }
+    check(usb_en, "the port is tried", 0);
+    tries(true, 3, 2000000);
+    shorted = false;
+    attach();
+    bus_runs(17000000);
+    check(usb_en && usb.mounts == 1, "the keyboard works without the short", usb.mounts);
+    return failures != before;
+}
+
+// The bench build does not read the flag, whatever GPIO47 does.
+static int bench_board(void) {
+    flt_stuck = true;
+    usb_host_start();
+    attach();
+    for (unsigned i = 0; i < 100; i++) {
+        bus_runs(1000000);
+        flt_stuck = i & 1;
+    }
+    check(usb.mounts == 1 && usb_en, "the port stays on", usb.mounts);
+    check(stat("overcurrents") == 0 && stat("fault") == 0 && stat("restarts") == 0, "no fault", stat("fault"));
+    report(0, KEY_A, 0, 30000);
+    kb = KB_DEAD;
+    check(until(true, port_is_off, 3000000) < 1300000, "a silent keyboard is noticed", 0);
+    printf("usbhost, bench board: %d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}
+
 // ---- The start on the board -----------------------------------------------------
 
 // The gate (#276) and the start of the host share the watcher: the gate opens
@@ -826,6 +1195,11 @@ int main(void) {
     }
 
     cia_bus_watch_hook = watch_hook;
+#if defined(USB_FLT_WIRED) && !USB_FLT_WIRED
+    return bench_board();
+#endif
+    (void)bench_board;
+    check(in_child(overcurrent_at_start) == 0, "overcurrent when the host starts", 0);
     test_start();
     bus_idle(3000000, true);
 
@@ -874,6 +1248,8 @@ int main(void) {
 
     test_restore();
     test_errors();
+    test_silences();
+    test_overcurrent();
 
     printf("usbhost: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

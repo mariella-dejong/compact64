@@ -30,6 +30,7 @@ public:
 #define USBCTRL_IRQ 14
 #define USB_SIE_STATUS_SPEED_BITS 0x00000300u
 #define USB_INTF_ERROR_DATA_SEQ_BITS 0x00000020u
+#define USB_INTS_ERROR_RX_TIMEOUT_BITS 0x00000040u
 
 struct nvic_hw_t {
     uint32_t ispr[2], icpr[2];
@@ -68,10 +69,14 @@ void spin_lock_unclaim(unsigned num);
 void sim_oe(uint32_t pins, bool on);
 void sim_oe_hi(uint32_t pins, bool on);
 uint32_t sim_in(void);
+uint32_t sim_in_hi(void);
 struct sio_hw_t {
     struct {
         operator uint32_t() const { return sim_in(); }
     } gpio_in;
+    struct {
+        operator uint32_t() const { return sim_in_hi(); }
+    } gpio_hi_in;
     struct {
         void operator=(uint32_t pins) { sim_oe(pins, true); }
     } gpio_oe_set;
@@ -102,6 +107,25 @@ void hcd_int_handler(uint8_t rhport, bool in_isr);
 bool tuh_task_event_ready(void);
 void tuh_task_ext(uint32_t timeout_ms, bool in_isr);
 bool tuh_hid_receive_report(uint8_t dev_addr, uint8_t instance);
+#define CFG_TUH_HUB 1
+#define CFG_TUH_DEVICE_MAX 4
+#define TUSB_REQ_GET_STATUS 0
+typedef enum { XFER_RESULT_SUCCESS, XFER_RESULT_FAILED, XFER_RESULT_STALLED } xfer_result_t;
+struct tusb_control_request_t {
+    uint8_t bmRequestType, bRequest;
+    uint16_t wValue, wIndex, wLength;
+};
+struct tuh_xfer_t {
+    uint8_t daddr, ep_addr;
+    xfer_result_t result;
+    const tusb_control_request_t *setup;
+    uint32_t actual_len;
+    uint8_t *buffer;
+    void (*complete_cb)(tuh_xfer_t *xfer);
+    uintptr_t user_data;
+};
+bool tuh_control_xfer(tuh_xfer_t *xfer);
+bool tuh_edpt_abort_xfer(uint8_t dev_addr, uint8_t ep_addr);
 #define CFG_TUH_HID 12
 #define HID_ITF_PROTOCOL_KEYBOARD 1
 #define HID_PROTOCOL_BOOT 0

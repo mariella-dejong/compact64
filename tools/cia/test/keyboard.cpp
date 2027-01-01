@@ -115,6 +115,9 @@ void sim_oe_hi(uint32_t pins, bool on) {
     pulled = on ? pulled | p : pulled & ~p;
 }
 static uint64_t pins_in(void) { return ~(pulled | outside); }
+uint32_t sim_in_hi(void) { return ~0u; }  // no overcurrent
+bool tuh_control_xfer(tuh_xfer_t *) { return false; }
+bool tuh_edpt_abort_xfer(uint8_t, uint8_t) { return true; }
 uint32_t sim_in(void) { return (uint32_t)pins_in(); }
 
 // ---- Core 1 -------------------------------------------------------------------
