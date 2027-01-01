@@ -166,6 +166,54 @@ static void bringup_good(const char *name, Config c) {
     save_picture(m, name);
 }
 
+// The passes after the first (#398): the second one starts well, then VA5 is
+// low at U1401 until its end. The error is counted with its pass, the results
+// of the first pass stay, and the sense line of the cassette port stops the
+// repetition.
+static void bringup_repeat() {
+    Machine m{Config()};
+    m.print_log = verbose;
+    check(m.boot(), "start-up: state %s, error %d", sv_state_name(m.sv.state), m.sv.error);
+    check(run_bringup(m, 12000000, 100) && failed_tests(m).empty(), "the first pass: %s", failed_tests(m).c_str());
+    check(rb16(m, BRINGUP_RB_PASSES) == 1, "%u passes", rb16(m, BRINGUP_RB_PASSES));
+    const uint64_t start = m.cycles;
+    // Until the second pass is behind its RAM test, and has moved the screen
+    // and the result block away and back.
+    const auto border = [&] { return m.vic.peek(0x20) & 0xF; };
+    while (border() != 3 && m.cycles < start + 12000000) {
+        m.run_cycles(100);
+    }
+    check(m.ram(BRINGUP_RB_MAGIC) == 'B' && rb16(m, BRINGUP_RB_PASSES) == 1 && failed_tests(m).empty(), "the result block after the RAM test");
+    check_scoreboard(m);
+    m.cfg.f.va_u1401.low = 1u << 5;
+    while (rb16(m, BRINGUP_RB_PASSES) == 1 && m.cycles < start + 12000000) {
+        m.run_cycles(1000);
+    }
+    m.cfg.f.va_u1401.low = 0;
+    printf("  the second pass took %.1f s\n", (double)(m.cycles - start) / 985249.0);
+    m.sense_low = true;
+    m.run_cycles(2000000);  // longer than the picture stands between two passes
+    check(rb16(m, BRINGUP_RB_PASSES) == 2, "%u passes", rb16(m, BRINGUP_RB_PASSES));
+    check(failed_tests(m).empty(), "the results of the first pass: %s", failed_tests(m).c_str());
+    for (unsigned t = 0; t < BRINGUP_T_COUNT; t++) {
+        const bool hit = BIT(BANK) & (1u << t) || BIT(VADDR) & (1u << t);
+        const unsigned n = m.ram((uint16_t)(BRINGUP_RB_ERR_COUNT + t)), pass = rb16(m, BRINGUP_RB_ERR_PASS + 2 * t);
+        check(n == hit && pass == (hit ? 2 : 0), "%s: %u errors, first in pass %u", test_names[t], n, pass);
+    }
+    check(rb16(m, BRINGUP_RB_ERR_PASSES) == 1 && rb16(m, BRINGUP_RB_ERR_FIRST) == 2, "%u passes with errors, first %u",
+          rb16(m, BRINGUP_RB_ERR_PASSES), rb16(m, BRINGUP_RB_ERR_FIRST));
+    const auto row = [&](unsigned r) { return m.vic.row_from_pixels(r, bringup_char); };
+    if (verbose) {
+        for (unsigned r = 0; r < 25; r++) {
+            printf("  |%s\n", row(r).c_str());
+        }
+    }
+    check(row(1).substr(0, 7) == "HOLDING", "row 1 in the picture: '%s'", row(1).c_str());
+    check(row(10).substr(18, 4) == "PASS" && row(10).substr(33) == "01 0002", "bank row in the picture: '%s'", row(10).c_str());
+    check(row(22) == "PASSES 00002, WITH NEW ERRORS 00001", "row 22 in the picture: '%s'", row(22).c_str());
+    save_picture(m, "bringup_repeat");
+}
+
 // ---- The memory map ----------------------------------------------------------------
 
 // The documented map for $01 = $30 to $37 at $8000, $A000, $D000 and $E000:
@@ -677,6 +725,7 @@ static std::vector<Scenario> scenarios() {
         c.ends = Config::PHI2_FIRST;
         c.late_write_data = true;
     });
+    s.push_back({"bringup_repeat", "the second pass, with VA5 low at U1401 in a part of it", bringup_repeat});
     for (const MapMode &mode : modes) {
         const std::string n = std::string("map_") + (mode.exrom ? "none" : mode.game ? "8k" : "16k");
         s.push_back({n, std::string("the memory map, ") + mode.name, [&mode] { map_mode(mode, Config()); }});

@@ -88,6 +88,7 @@ typedef struct {
     uint8_t pb_stuck;          // CIA 1 port B bits held low
     bool kernal_bad, char_bad, char_swap, char_zero;
     bool fire;                 // fire held on control port 2
+    bool sense_low;            // the cassette port's sense line: PLAY, or a wire to ground
     uint8_t joy;               // other port 2 lines held low (bit 0 up, 1 down)
 } faults_t;
 
@@ -117,7 +118,7 @@ static unsigned n_dd00_7, n_dd00_6, n_col_r, n_col_w, n_c000_r, n_c000_w, n_e000
 static uint8_t last_port01, last_border, last_osc3;
 
 static uint8_t port_value(void) {
-    uint8_t in = 0xFF;  // bit 4: no cassette key
+    const uint8_t in = F.sense_low ? 0xEF : 0xFF;  // bit 4: the cassette keys
     return (uint8_t)((port_data & port_ddr) | (in & ~port_ddr));
 }
 
@@ -353,6 +354,15 @@ static void bus_write(uint16_t a, uint8_t d) {
     ram[ram_addr(a)] = d;
 }
 
+// ~RESET, with what RAM holds.
+static void cpu_reset(void) {
+    port_ddr = 0;
+    port_data = 0;
+    m6502_desc_t desc;
+    memset(&desc, 0, sizeof(desc));
+    pins = m6502_init(&cpu, &desc);
+}
+
 static void machine_reset(void) {
     memset(ram, 0, sizeof(ram));
     for (unsigned i = 0; i < sizeof(ram); i++) ram[i] = (uint8_t)(i * 7u + (i >> 8));  // not zeros
@@ -385,9 +395,7 @@ static void machine_reset(void) {
     n_dd00_7 = n_dd00_6 = n_col_r = n_col_w = n_c000_r = n_c000_w = n_e000_r = n_a000_r = n_d000_char_r = 0;
     n_dc04_r = n_dd04_r = n_d41b_r = n_d012_r = n_motor_toggles = n_border_writes = n_gate_on = 0;
     n_voice3_loud = n_osc3_changes = 0;
-    m6502_desc_t desc;
-    memset(&desc, 0, sizeof(desc));
-    pins = m6502_init(&cpu, &desc);
+    cpu_reset();
 }
 
 static void step(void) {
@@ -533,6 +541,8 @@ static void test_good(bool ntsc) {
     check(strstr(screen_row(9), ntsc ? "263 NTSC" : "312 PAL") != NULL, "%s: raster row '%s'", what, screen_row(9));
     check(strstr(screen_row(10), "1248") != NULL, "%s: bank row '%s'", what, screen_row(10));
     check(screen_has("FIRE ON PORT 2: SCOPE LOOPS"), "%s: menu hint", what);
+    check((RB(RB_PASSES) | RB(RB_PASSES + 1) << 8) == 1 && !strcmp(screen_row(22), "PASSES 00001, WITH NEW ERRORS 00000"),
+          "%s: one pass, row '%s'", what, screen_row(22));
     check((colram[3 * 40 + 18] & 0x0F) == 5, "%s: PASS in green", what);
     check(vic[0x15] == 0xFF, "%s: eight sprites on", what);
     // They do not cover the hint on row 23 (lines 235 to 242; a sprite at
@@ -764,7 +774,7 @@ static void test_zero_page(void) {
     run_good("NMI in the zero page test");
     expect_statuses("NMI in the zero page test", 0, 0);
     check(RB(RB_ZP_RETRY) == 1, "NMI in the zero page test: second try reported");
-    check(strstr(screen_row(2), "PASS SECOND TRY") != NULL, "NMI in the zero page test: row '%s'", screen_row(2));
+    check(strstr(screen_row(2), "PASS 2ND TRY") != NULL, "NMI in the zero page test: row '%s'", screen_row(2));
     // NMIs that keep coming do halt it: two tries, not an endless loop.
     memset(&F, 0, sizeof(F));
     F.nmi_at = 3000;
@@ -848,6 +858,193 @@ static void test_menu(void) {
     check(screen_has("LOOP RUNNING, RESET TO END"), "menu: running line");
 }
 
+// ---- The passes after the first (#398) ----------------------------------------
+
+static unsigned rb16(unsigned a) { return ram[a] | (unsigned)ram[a + 1] << 8; }
+#define PASSES rb16(BRINGUP_RB_PASSES)
+#define ERR_COUNT(t) ram[BRINGUP_RB_ERR_COUNT + BRINGUP_##t]
+#define ERR_PASS(t) rb16(BRINGUP_RB_ERR_PASS + 2u * BRINGUP_##t)
+
+static bool block_there(void) { return !memcmp(&ram[BRINGUP_RB_MAGIC], "BRUP", 4); }
+
+// Until `n` passes are complete and shown: REPEATING or HOLDING is there.
+static bool run_passes(unsigned n) {
+    for (const uint64_t end = cycle + 12000000ull * n; cycle < end;) {
+        run_cycles(1000);
+        if (block_there() && PASSES >= n && (strstr(screen_row(1), "REPEATING") || strstr(screen_row(1), "HOLDING"))) return true;
+    }
+    return false;
+}
+
+static unsigned total_errors(void) {
+    unsigned n = 0;
+    for (unsigned t = 0; t < BRINGUP_T_COUNT; t++) n += ram[BRINGUP_RB_ERR_COUNT + t];
+    return n;
+}
+
+// The screen that the VIC-II shows now, row 2 to 20 with the results.
+static bool results_shown(const char *first) {
+    const unsigned at = (vic[0x18] >> 4) * 0x400u;
+    return vic_bank() == 0 && !memcmp(&ram[at + 80], first, 19 * 40);
+}
+
+static void test_repeat_good(void) {
+    memset(&F, 0, sizeof(F));
+    const char *what = "repeat";
+    run_good(what);
+    char first[19 * 40];
+    uint8_t block[BRINGUP_RB_RUN_SIZE];
+    memcpy(first, &ram[0x0400 + 80], sizeof(first));
+    check(run_passes(1), "%s: the first pass is shown", what);
+    memcpy(block, &ram[BRINGUP_RB], sizeof(block));
+    const uint64_t start = cycle;
+    unsigned looks = 0, shown = 0, gone = 0;
+    while (PASSES < 4 || !block_there()) {
+        run_cycles(1000);
+        looks++;
+        shown += results_shown(first);
+        gone += !block_there();
+        if (cycle > start + 40000000) break;
+    }
+    run_passes(4);
+    const double pass = (double)(cycle - start) / 3 / 985248.0;
+    printf("  a pass takes %.1f s; the results are on the screen %u %% of the time, the block is away %.2f s\n", pass,
+           100 * shown / looks, gone * 1000.0 / 3 / 985248.0);
+    check(PASSES == 4, "%s: %u passes", what, PASSES);
+    check(pass < 11.0, "%s: a pass takes %.1f s", what, pass);
+    check(shown * 100 > looks * 75, "%s: the results are shown in %u of %u looks", what, shown, looks);
+    check(!memcmp(block, &ram[BRINGUP_RB], sizeof(block)), "%s: the results of the first pass stay", what);
+    check(total_errors() == 0 && rb16(BRINGUP_RB_ERR_PASSES) == 0 && rb16(BRINGUP_RB_ERR_FIRST) == 0, "%s: no errors", what);
+    check(results_shown(first), "%s: the screen", what);
+    check(!strcmp(screen_row(22), "PASSES 00004, WITH NEW ERRORS 00000"), "%s: row '%s'", what, screen_row(22));
+    check(n_gate_on == 1 && n_voice3_loud == 0, "%s: one tone", what);
+    // ~RESET: everything from the start, and no old results meanwhile.
+    cpu_reset();
+    run_cycles(20000);
+    check(ram[BRINGUP_RB_STATE] == BRINGUP_STATE_NONE, "reset: no result yet");
+    check(run_passes(1) && PASSES == 1 && RB(RB_STATE) == BRINGUP_STATE_DONE, "reset: the first pass again (%u)", PASSES);
+    // The counters end at their limits.
+    ram[BRINGUP_RB_PASSES] = ram[BRINGUP_RB_PASSES + 1] = 0xFF;
+    ERR_COUNT(T_SID) = 0xFF;
+    F.sid = SID_OPEN_00;
+    const uint64_t at = cycle;
+    while (!(block_there() && rb16(BRINGUP_RB_ERR_PASSES)) && cycle < at + 12000000) run_cycles(1000);
+    run_cycles(300000);
+    check(PASSES == 0xFFFF && ERR_COUNT(T_SID) == 0xFF && rb16(BRINGUP_RB_ERR_LAST) == 0xFFFF, "limits: %u passes, %u errors",
+          PASSES, ERR_COUNT(T_SID));
+    check(!strcmp(screen_row(22), "PASSES 65535, WITH NEW ERRORS 00001") && !strncmp(screen_row(17) + 33, "99 ", 3),
+          "limits: '%s', '%s'", screen_row(22), screen_row(17));
+}
+
+// A fault in one pass only: counted with its pass, the first results stay.
+static void test_repeat_errors(void) {
+    const struct {
+        const char *what;
+        faults_t f;
+        unsigned test, row;
+        uint32_t also;  // other tests that see it
+    } cases[] = {
+        {"VA5 low for a pass", {.va_low = 0x2000}, BRINGUP_T_BANK, 10, BIT(VADDR)},
+        {"a RAM bit on the screen's page", {.ram_lo = 0x0650, .ram_hi = 0x0650, .ram_mask = 0x10}, BRINGUP_T_RAM, 3, 0},
+        {"a RAM bit in the result block", {.ram_lo = 0x02F8, .ram_hi = 0x02F8, .ram_mask = 0x10}, BRINGUP_T_RAM, 3, 0},
+        {"a RAM bit under the KERNAL", {.ram_lo = 0xF650, .ram_hi = 0xF650, .ram_mask = 0x10}, BRINGUP_T_RAM, 3, 0},
+        {"a colour RAM bit", {.col_addr = 0xD9A5, .col_mask = 0x04}, BRINGUP_T_COLOR, 4, 0},
+        {"no SID for a pass", {.sid = SID_OPEN_NOISE}, BRINGUP_T_SID, 17, 0},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const char *what = cases[i].what;
+        const unsigned t = cases[i].test;
+        memset(&F, 0, sizeof(F));
+        run_good(what);
+        check(run_passes(2), "%s: two good passes", what);
+        uint8_t block[BRINGUP_RB_RUN_SIZE];
+        memcpy(block, &ram[BRINGUP_RB], sizeof(block));
+        F = cases[i].f;
+        check(run_passes(3), "%s: the third pass", what);
+        memset(&F, 0, sizeof(F));
+        check(run_passes(4) && PASSES == 4, "%s: the fourth pass", what);
+        check(!memcmp(block, &ram[BRINGUP_RB], sizeof(block)), "%s: the first results stay", what);
+        for (unsigned k = 0; k < BRINGUP_T_COUNT; k++) {
+            const bool hit = k == t || (cases[i].also & (1u << k));
+            check(ram[BRINGUP_RB_ERR_COUNT + k] == hit && rb16(BRINGUP_RB_ERR_PASS + 2 * k) == (hit ? 3 : 0),
+                  "%s: %s failed %u times, first in pass %u", what, names[k], ram[BRINGUP_RB_ERR_COUNT + k],
+                  rb16(BRINGUP_RB_ERR_PASS + 2 * k));
+        }
+        check(rb16(BRINGUP_RB_ERR_PASSES) == 1 && rb16(BRINGUP_RB_ERR_FIRST) == 3 && rb16(BRINGUP_RB_ERR_LAST) == 3,
+              "%s: %u passes with errors, first %u, last %u", what, rb16(BRINGUP_RB_ERR_PASSES),
+              rb16(BRINGUP_RB_ERR_FIRST), rb16(BRINGUP_RB_ERR_LAST));
+        const uint8_t *const kept = &ram[BRINGUP_RB_ERR_BLOCK];
+        check(kept[BRINGUP_RB_STATUS - BRINGUP_RB + t] == BRINGUP_ST_FAIL, "%s: the results of pass 3 are kept", what);
+        if (t == BRINGUP_T_RAM) {
+            const unsigned a = BRINGUP_RB_RAM_ADDR - BRINGUP_RB;
+            check((kept[a] | kept[a + 1] << 8) == cases[i].f.ram_lo && kept[a + 2] == 0x10, "%s: address %02x%02x, bits %02x",
+                  what, kept[a + 1], kept[a], kept[a + 2]);
+        }
+        check(!strncmp(screen_row(cases[i].row) + 18, "PASS", 4) && !strcmp(screen_row(cases[i].row) + 33, "01 0003"),
+              "%s: row '%s'", what, screen_row(cases[i].row));
+        check(!strcmp(screen_row(22), "PASSES 00004, WITH NEW ERRORS 00001"), "%s: row '%s'", what, screen_row(22));
+    }
+    // A chip that was never there is counted, but is no new error.
+    memset(&F, 0, sizeof(F));
+    F.cia1_missing = F.cia2_missing = true;
+    F.sid = SID_OPEN_NOISE;
+    machine_reset();
+    check(run_passes(3), "no CIAs, no SID: three passes");
+    check(ERR_COUNT(T_CIA1) == 3 && ERR_PASS(T_CIA1) == 1 && ERR_COUNT(T_SID) == 3 && ERR_COUNT(T_RAM) == 0 &&
+              ERR_COUNT(T_VADDR) == 0 && ERR_COUNT(T_BANK) == 0 && rb16(BRINGUP_RB_ERR_PASSES) == 0,
+          "no CIAs, no SID: %u %u %u, new errors in %u passes", ERR_COUNT(T_CIA1), ERR_COUNT(T_SID), ERR_COUNT(T_RAM),
+          rb16(BRINGUP_RB_ERR_PASSES));
+    // ... and VA5 is tested without CIA 2.
+    F.va_low = 0x2000;
+    run_passes(4);
+    check(ERR_COUNT(T_VADDR) == 1 && ERR_PASS(T_VADDR) == 4 && rb16(BRINGUP_RB_ERR_FIRST) == 4, "no CIA 2: VA5 low in pass %u",
+          ERR_PASS(T_VADDR));
+    // The zero page test: a second try is an error now, and two failures halt.
+    memset(&F, 0, sizeof(F));
+    run_good("repeat, zero page");
+    run_passes(1);
+    while (strstr(screen_row(1), "REPEATING") && last_border != 5) run_cycles(100);
+    F.nmi_at = (unsigned)cycle + 2000;
+    run_passes(2);
+    check(ERR_COUNT(T_ZP) == 1 && ERR_PASS(T_ZP) == 2 && STATUS(T_ZP) == BRINGUP_ST_PASS, "second try in pass 2: %u errors",
+          ERR_COUNT(T_ZP));
+    F.ram_lo = F.ram_hi = 0x0042;
+    F.ram_mask = 0x01;
+    for (const uint64_t end = cycle + 12000000; cycle < end && RB(RB_STATE) != BRINGUP_STATE_HALTED;) run_cycles(1000);
+    check(RB(RB_STATE) == BRINGUP_STATE_HALTED && PASSES == 2 && RB(RB_ZP_ADDR) == 0x42 && RB(RB_ZP_BITS) == 1,
+          "zero page bad in pass 3: state %u, %u passes, $%02x", RB(RB_STATE), PASSES, RB(RB_ZP_ADDR));
+}
+
+// The picture stands still while the sense line is low or RB_HOLD is set.
+static void test_hold(void) {
+    for (unsigned way = 0; way < 2; way++) {
+        const char *what = way ? "RB_HOLD" : "sense line low";
+        memset(&F, 0, sizeof(F));
+        F.cia1_missing = F.cia2_missing = true;
+        machine_reset();
+        F.sense_low = way == 0;
+        if (way) {
+            run_cycles(300000);
+            RB(RB_HOLD) = 1;  // during the first pass
+        }
+        check(run_passes(1), "%s: first pass", what);
+        const unsigned border = n_border_writes;
+        run_cycles(20000000);
+        check(PASSES == 1 && n_border_writes == border && !strncmp(screen_row(1), "HOLDING", 7), "%s: %u passes, row '%s'", what,
+              PASSES, screen_row(1));
+        F.sense_low = false;
+        RB(RB_HOLD) = 0;
+        check(run_passes(2) && PASSES == 2, "%s ends: %u passes", what, PASSES);
+    }
+    // Fire opens the menu between later passes, too.
+    memset(&F, 0, sizeof(F));
+    run_good("menu");
+    run_passes(2);
+    F.fire = true;
+    run_cycles(200000);
+    check(!strcmp(screen_row(0), "SCOPE LOOPS: UP, DOWN, FIRE") && PASSES == 2, "menu after pass 2: '%s'", screen_row(0));
+}
+
 int main(void) {
     test_good(false);
     test_good(true);
@@ -857,6 +1054,9 @@ int main(void) {
     test_zero_page();
     test_loops();
     test_menu();
+    test_repeat_good();
+    test_repeat_errors();
+    test_hold();
     printf("bring-up ROM: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

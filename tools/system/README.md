@@ -90,7 +90,10 @@ state machine does so. All other scenarios run as if the loader were there.
   soft reset, and the start without a loader for U301.
 - `bringup_*`: the whole bring-up ROM. PAL, NTSC, with the CIA controllers'
   firmware, with `BUS_BANK_SOURCE=1` in U1401, and with the edges at the end of
-  the cycle far apart, in two orders, the second with late write data.
+  the cycle far apart, in two orders, the second with late write data. They
+  stop after the first pass of the ROM. `bringup_repeat` goes on with a second
+  pass (#398), in which VA5 is low at U1401 for a while: the ROM has to count
+  that with its pass and to keep the results of the first one.
 - `bank_vector*`: with `BUS_BANK_SOURCE=1`, U1401 takes the 6510's fetch of its
   reset vector for a reset. A program (`programs/vector.s`) reads `$FFFC` and
   `$FFFD` with other cycles in between, which must not change the VIC-II bank,

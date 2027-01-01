@@ -16,8 +16,15 @@
 ;   5. Colour RAM, checksums, VIC-II registers, raster lines and address
 ;      lines, CIA 1 and CIA 2 (timers, ports, TOD, IRQ, NMI), the VIC-II banks, the SID, the
 ;      control ports.
-;   6. The results on the screen and in the result block at $0200; then a
-;      menu of scope loops with fire on control port 2.
+;   6. The results on the screen and in the result block at $0200.
+;   7. Again from 3, until reset (#398): the first results stay, and every
+;      failure is counted, with its pass. A closed cassette sense line or
+;      RB_HOLD holds the picture; fire on control port 2 opens a menu of
+;      scope loops.
+;
+; RB_PASSES is 0 in the first pass: that is how the code knows it. It lies in
+; page 2, which the zero page test leaves alone and the RAM test moves away
+; while it tests that page.
 
 .setcpu "6502"
 
@@ -59,9 +66,57 @@ SUM     = $21       ; 2 bytes
 LINES   = $23       ; 2 bytes
 ALINES  = $25       ; 2 bytes: address lines found bad
 ZPRETRY = $27       ; 1: the zero page test passed only the second time
+ZPA     = $28       ; 2 bytes: where the first try failed, ZPB: the bits
+ZPB     = $2A
+PASS    = $2B       ; 2 bytes: number of this pass, from 1
+NEWERR  = $2D       ; tests that fail now and did not in the first pass
+WAIT    = $2E       ; frames until the next pass
 REGF    = $30       ; 16 bytes: RAM test, bad bytes seen in 4 KB block n
 
 NLOOPS  = 14
+
+; The tests write into the work block, which has the layout of the result
+; block's first RB_RUN_SIZE bytes. In the first pass publish copies it to the
+; result block; in every pass tally counts the errors from it. It lies above
+; sprite data that the results show at $0340.
+W_BASE  = $0380
+W_BANKS         = RB_BANKS - RB + W_BASE
+W_BSUM          = RB_BSUM - RB + W_BASE
+W_CIA1          = RB_CIA1 - RB + W_BASE
+W_CIA2          = RB_CIA2 - RB + W_BASE
+W_COL_ADDR      = RB_COL_ADDR - RB + W_BASE
+W_COL_BITS      = RB_COL_BITS - RB + W_BASE
+W_COL_ERRS      = RB_COL_ERRS - RB + W_BASE
+W_CSUM          = RB_CSUM - RB + W_BASE
+W_CSUM_EXP      = RB_CSUM_EXP - RB + W_BASE
+W_ENV3          = RB_ENV3 - RB + W_BASE
+W_ENV3_OFF      = RB_ENV3_OFF - RB + W_BASE
+W_IRQS          = RB_IRQS - RB + W_BASE
+W_KSUM          = RB_KSUM - RB + W_BASE
+W_KSUM_EXP      = RB_KSUM_EXP - RB + W_BASE
+W_LINES         = RB_LINES - RB + W_BASE
+W_MAGIC         = RB_MAGIC - RB + W_BASE
+W_NMIS          = RB_NMIS - RB + W_BASE
+W_OSC3          = RB_OSC3 - RB + W_BASE
+W_PA            = RB_PA - RB + W_BASE
+W_PB            = RB_PB - RB + W_BASE
+W_PORT01        = RB_PORT01 - RB + W_BASE
+W_RAM_ADDR      = RB_RAM_ADDR - RB + W_BASE
+W_RAM_ALINES    = RB_RAM_ALINES - RB + W_BASE
+W_RAM_BITS      = RB_RAM_BITS - RB + W_BASE
+W_RAM_BLOCKS    = RB_RAM_BLOCKS - RB + W_BASE
+W_RAM_ERRS      = RB_RAM_ERRS - RB + W_BASE
+W_RAM_HIGH_SKIPPED = RB_RAM_HIGH_SKIPPED - RB + W_BASE
+W_STATE         = RB_STATE - RB + W_BASE
+W_STATUS        = RB_STATUS - RB + W_BASE
+W_TOD1          = RB_TOD1 - RB + W_BASE
+W_TOD2          = RB_TOD2 - RB + W_BASE
+W_VIC_BITS      = RB_VIC_BITS - RB + W_BASE
+W_VIC_REG       = RB_VIC_REG - RB + W_BASE
+W_ZP_ADDR       = RB_ZP_ADDR - RB + W_BASE
+W_ZP_BITS       = RB_ZP_BITS - RB + W_BASE
+W_ZP_RETRY      = RB_ZP_RETRY - RB + W_BASE
+W_VLINES        = RB_VLINES - RB + W_BASE
 
 ; About 20 ms without RAM: 16 x 256 x 5 cycles. Uses X and Y.
 .macro jsr_free_delay
@@ -113,15 +168,28 @@ reset:
         lda RB_MODE
         eor RB_MODE+1
         cmp #$FF
-        bne zp_test
+        bne @tests
         ldx RB_MODE
-        beq zp_test
+        beq @tests
         cpx #NLOOPS + 1
-        bcs zp_test
+        bcs @tests
         lda #$00                ; only once: the next reset runs the tests
         sta RB_MODE
         sta RB_MODE+1
         jmp run_loop
+@tests: lda #$00                ; the first pass; no old results meanwhile
+        sta RB_PASSES
+        sta RB_PASSES+1
+        sta RB_HOLD
+        sta RB_STATE
+        jmp zp_test
+
+; The next pass.
+repeat:
+        sei
+        ldx #$FF                ; the zero page test counts its tries with S
+        txs
+        jmp zp_test
 
 ; --- Zero page and stack, without RAM --------------------------------------
 
@@ -177,26 +245,38 @@ zp_test:
         iny
         ldx #$FF
         txs
+        lda W_ZP_ADDR
+        sta ZPA
+        lda W_ZP_ADDR+1
+        sta ZPA+1
+        lda W_ZP_BITS
+        sta ZPB
 @first: sty ZPRETRY
         jmp ram_test
 
-; A = bad bits, X = address low byte, Y = page. Written into the result
-; block for a probe, in case U1401 holds it. The first failure only starts
+; A = bad bits, X = address low byte, Y = page. Written into the work block,
+; and after the second failure into the result block for a probe, in case
+; U1401 holds it. There RB_PASSES then tells how many passes were complete. The first failure only starts
 ; the test again: an NMI (RESTORE, the expansion port) writes to the stack
 ; and to NMICNT, and that is a single event. The stack pointer keeps count,
 ; because no RAM can be trusted here: $FF first, $FE the second time. A
 ; second failure halts, and the border flashes.
 zp_fail:
-        sta RB_ZP_BITS
-        stx RB_ZP_ADDR
-        sty RB_ZP_ADDR+1
+        sta W_ZP_BITS
+        stx W_ZP_ADDR
+        sty W_ZP_ADDR+1
         tsx
         cpx #$FF
         bne @halt
         dex
         txs
         jmp zp_test
-@halt:  tay                     ; the bad bits, for the background
+@halt:  sta RB_ZP_BITS
+        tay                     ; the bad bits, for the background
+        lda W_ZP_ADDR
+        sta RB_ZP_ADDR
+        lda W_ZP_ADDR+1
+        sta RB_ZP_ADDR+1
         lda #'B'
         sta RB_MAGIC
         lda #'R'
@@ -358,12 +438,36 @@ ram_test:
         sta T3
         sta ERRS
         jmp @done
-@full:
-        lda #$02
+@full:  lda #$00
+        sta T3
+        lda #$08
         sta START
         lda #$A0
         sta ENDPG
         jsr ram_range_rom
+        ; $0200 to $07FF hold the result block and the screen: move them up
+        ; by $0800, into RAM that has just passed, and show the screen there.
+        lda REGF
+        beq @low
+        lda #$01                ; no good place: not tested
+        sta T3
+        bne @mid
+@low:   lda #$02
+        ldy #$0A
+        jsr copy_low
+        lda #$34
+        sta VIC+$18
+        lda #$02
+        sta START
+        lda #$08
+        sta ENDPG
+        jsr ram_range_rom
+        lda #$0A
+        ldy #$02
+        jsr copy_low
+        lda #$14
+        sta VIC+$18
+@mid:
         lda #$C0
         sta START
         lda #$D0
@@ -392,41 +496,64 @@ ram_test:
         lda #$00
         sta ENDPG
         jsr ram_range_ram
-        lda #$00
-        sta T3
 @done:  jsr results_init
         lda ALINES
-        sta RB_RAM_ALINES
+        sta W_RAM_ALINES
         lda ALINES+1
-        sta RB_RAM_ALINES+1
-        lda #ST_PASS
-        sta RB_STATUS+T_ZP
+        sta W_RAM_ALINES+1
+        ldx #ST_PASS            ; the zero page test
+        lda ZPRETRY             ; a second try is an error in a long run
+        beq @zp
+        jsr is_first
+        beq @zp
+        ldx #ST_FAIL
+@zp:    stx W_STATUS+T_ZP
         lda ERRS
         ora T3
         beq @pass
         lda #ST_FAIL
         .byte $2C               ; BIT abs: skip the next LDA
 @pass:  lda #ST_PASS
-        sta RB_STATUS+T_RAM
+        sta W_STATUS+T_RAM
         lda ERRS
-        sta RB_RAM_ERRS
+        sta W_RAM_ERRS
         lda FAILA
-        sta RB_RAM_ADDR
+        sta W_RAM_ADDR
         lda FAILA+1
-        sta RB_RAM_ADDR+1
+        sta W_RAM_ADDR+1
         lda FAILB
-        sta RB_RAM_BITS
+        sta W_RAM_BITS
         lda T3
-        sta RB_RAM_HIGH_SKIPPED
+        sta W_RAM_HIGH_SKIPPED
         ; REGF to a 16-bit mask, bit n for block n
         ldx #$0F
 @pack:  lda REGF,x
         cmp #$01
-        rol RB_RAM_BLOCKS
-        rol RB_RAM_BLOCKS+1
+        rol W_RAM_BLOCKS
+        rol W_RAM_BLOCKS+1
         dex
         bpl @pack
         jmp colour_test
+
+; Six pages from page A to page Y. Each from its end, so that RB_MAGIC comes
+; back last: a probe that sees it sees the whole block.
+copy_low:
+        sta PTR+1
+        sty PTR2+1
+        ldy #$00
+        sty PTR
+        sty PTR2
+        ldx #$06
+@b:     dey
+        lda (PTR),y
+        sta (PTR2),y
+        tya
+        bne @b
+        inc PTR+1
+        inc PTR2+1
+        dex
+        bne @b
+        rts
 
 ; Sets bit X of ALINES. Keeps X.
 aline_mark:
@@ -457,28 +584,61 @@ aline_hi:
         .endrepeat
 bits8:  .byte $01, $02, $04, $08, $10, $20, $40, $80
 
-; Clears the result block and writes its header.
+; Clears the work block and writes its header. In the first pass also the
+; result block, but not RB_HOLD, which a probe may have set by now.
 results_init:
-        ldx #RB_SIZE - 1
+        ldx #RB_RUN_SIZE - 1
         lda #$00
-@clr:   sta RB,x
+@clr:   sta W_BASE,x
         dex
         bpl @clr
-        lda #'B'
-        sta RB_MAGIC
-        lda #'R'
-        sta RB_MAGIC+1
-        lda #'U'
-        sta RB_MAGIC+2
-        lda #'P'
-        sta RB_MAGIC+3
-        lda #RB_VERSION_2
-        sta RB_VERSION
+        ldx #$04
+@head:  lda INFO_ID,x
+        sta W_MAGIC,x
+        dex
+        bpl @head
         lda #STATE_RUNNING
-        sta RB_STATE
+        sta W_STATE
         lda ZPRETRY
-        sta RB_ZP_RETRY
+        sta W_ZP_RETRY
+        beq @first
+        lda ZPA                 ; where the first try failed
+        sta W_ZP_ADDR
+        lda ZPA+1
+        sta W_ZP_ADDR+1
+        lda ZPB
+        sta W_ZP_BITS
+@first: jsr is_first
+        bne @o
+        ldx RB_HOLD
+        ldy #RB_SIZE
+        lda #$00
+@rb:    sta RB-1,y
+        dey
+        bne @rb
+        stx RB_HOLD
+        jmp publish
+@o:     rts
+
+; Z set in the first pass.
+is_first:
+        lda RB_PASSES
+        ora RB_PASSES+1
         rts
+
+; The work block to the result block, in the first pass only: a probe can
+; follow the tests, and the results of the first pass then stay. Z set in the
+; first pass.
+publish:
+        jsr is_first
+        bne @o
+        ldx #RB_RUN_SIZE - 1
+@c:     lda W_BASE,x
+        sta RB,x
+        dex
+        bpl @c
+        lda #$00
+@o:     rts
 
 ; --- Colour RAM ------------------------------------------------------------
 
@@ -521,10 +681,10 @@ colour_test:
         tax
         lda ERRS
         bne @have
-        sty RB_COL_ADDR
+        sty W_COL_ADDR
         lda PTR+1
-        sta RB_COL_ADDR+1
-        stx RB_COL_BITS
+        sta W_COL_ADDR+1
+        stx W_COL_BITS
 @have:  inc ERRS
         bne @ok
         dec ERRS
@@ -539,12 +699,17 @@ colour_test:
         dex
         bpl @kl
         lda ERRS
-        sta RB_COL_ERRS
+        sta W_COL_ERRS
         beq @pass
         lda #ST_FAIL
         .byte $2C
 @pass:  lda #ST_PASS
-        sta RB_STATUS+T_COLOR
+        sta W_STATUS+T_COLOR
+        jsr is_first
+        beq @new
+        jsr draw                ; the colours of the results again
+        jmp sum_test
+@new:   jsr publish
         jsr clear_screen
         jsr print
         .byte 0, 0, "COMPACT 64 BRING-UP ROM 1", 0
@@ -609,19 +774,19 @@ sum_test:
         iny
         bne @v
         lda SUM
-        sta RB_KSUM
+        sta W_KSUM
         lda SUM+1
-        sta RB_KSUM+1
+        sta W_KSUM+1
         lda INFO_KSUM
-        sta RB_KSUM_EXP
+        sta W_KSUM_EXP
         lda INFO_KSUM+1
-        sta RB_KSUM_EXP+1
+        sta W_KSUM_EXP+1
         ldx #T_KERNAL
-        lda RB_KSUM
-        cmp RB_KSUM_EXP
+        lda W_KSUM
+        cmp W_KSUM_EXP
         bne @kf
-        lda RB_KSUM+1
-        cmp RB_KSUM_EXP+1
+        lda W_KSUM+1
+        cmp W_KSUM_EXP+1
         bne @kf
         jsr set_pass
         jmp @char
@@ -635,19 +800,19 @@ sum_test:
         lda #$37
         sta $01
         lda SUM
-        sta RB_CSUM
+        sta W_CSUM
         lda SUM+1
-        sta RB_CSUM+1
+        sta W_CSUM+1
         lda INFO_CSUM
-        sta RB_CSUM_EXP
+        sta W_CSUM_EXP
         lda INFO_CSUM+1
-        sta RB_CSUM_EXP+1
+        sta W_CSUM_EXP+1
         ldx #T_CHAR
-        lda RB_CSUM
-        cmp RB_CSUM_EXP
+        lda W_CSUM
+        cmp W_CSUM_EXP
         bne @cf
-        lda RB_CSUM+1
-        cmp RB_CSUM_EXP+1
+        lda W_CSUM+1
+        cmp W_CSUM_EXP+1
         bne @cf
         jsr set_pass
         jmp @basic
@@ -656,28 +821,29 @@ sum_test:
         ldx #$C0
         jsr sum_pages
         lda SUM
-        sta RB_BSUM
+        sta W_BSUM
         lda SUM+1
-        sta RB_BSUM+1
+        sta W_BSUM+1
         jmp vic_test
 
 ; X = test number.
 set_pass:
         lda #ST_PASS
-        sta RB_STATUS,x
+        sta W_STATUS,x
         rts
 set_fail:
         lda #ST_FAIL
-        sta RB_STATUS,x
+        sta W_STATUS,x
         rts
 set_skip:
         lda #ST_SKIP
-        sta RB_STATUS,x
+        sta W_STATUS,x
         rts
 
 ; --- VIC-II ----------------------------------------------------------------
 
 vic_test:
+        jsr publish
         ldx #$00                ; register list index
 @reg:   lda vic_regs,x
         cmp #$FF
@@ -694,8 +860,8 @@ vic_test:
         lda VIC,x
         eor T1
         beq @ok
-        sta RB_VIC_BITS
-        stx RB_VIC_REG
+        sta W_VIC_BITS
+        stx W_VIC_REG
         pla
         tax
         jmp @fail
@@ -715,8 +881,8 @@ vic_test:
         eor T1
         and #$0F
         beq @cok
-        sta RB_VIC_BITS
-        stx RB_VIC_REG
+        sta W_VIC_BITS
+        stx W_VIC_REG
         jmp @fail
 @cok:   dey
         bpl @cp
@@ -773,9 +939,9 @@ raster_test:
         lda #$01
         adc #$00
         sta LINES+1
-        sta RB_LINES+1
+        sta W_LINES+1
         lda LINES
-        sta RB_LINES
+        sta W_LINES
         ; 312 (PAL), 263 (NTSC), 262 (early NTSC)
         lda LINES+1
         cmp #$01
@@ -875,19 +1041,19 @@ wait_frames:
 ;   these lines are tested as well.
 ;   A0 to A5: all have the pointer VA_PTR, and sprite n lies so that its byte
 ;   2^n is the one on the dash. One byte at a time is solid. Sprites 6 and 7
-;   show bytes 0 and 3, which stay blank.
+;   show bytes 5 and 7, which stay blank.
 ;
 ; A line that is stuck, open or exchanged with another one brings a blank byte
-; where the solid one should be. RB_VLINES gets bit n for a wrong result with
+; where the solid one should be. W_VLINES gets bit n for a wrong result with
 ; An changed. That does not name the line: most faults also bring wrong
 ; pointers, codes or dots of the dash, and so more than one wrong result.
 VA_BASE = $2C00         ; no address in the character ROM ($1000 to $1FFF)
 VA_PTR  = VA_BASE / 64
-VA_CELL = SCREEN + 24 * 40 + 18
+VA_CELL = SCREEN + 24 * 40 + 29 ; no text within two columns, nor in row 23
 
 vaddr_test:
-        lda RB_RAM_ALINES
-        ora RB_RAM_ALINES+1
+        lda W_RAM_ALINES
+        ora W_RAM_ALINES+1
         beq @go
         ldx #T_VADDR            ; $0800 may be the zero page here
         jsr set_skip
@@ -962,8 +1128,8 @@ vaddr_test:
         sta VA_CELL
         jsr vic_init
         ldx #T_VADDR
-        lda RB_VLINES
-        ora RB_VLINES+1
+        lda W_VLINES
+        ora W_VLINES+1
         bne @f
         jsr set_pass
         jmp cia_tests
@@ -978,25 +1144,25 @@ collisions:
         lda VIC+$1F
         rts
 
-; Sets bit A of RB_VLINES. Keeps X.
+; Sets bit A of W_VLINES. Keeps X.
 vline_mark:
         tay
         cpy #$08
         bcs @hi
         lda bits8,y
-        ora RB_VLINES
-        sta RB_VLINES
+        ora W_VLINES
+        sta W_VLINES
         rts
 @hi:    lda bits8-8,y
-        ora RB_VLINES+1
-        sta RB_VLINES+1
+        ora W_VLINES+1
+        sta W_VLINES+1
         rts
 
-; The dash is in column 18, sprite coordinate 168, on raster line 246, and a
-; sprite at Y starts on line Y + 1: byte 3 r + c is there at X = 168 - 8 c and
+; The dash is in column 29, sprite coordinate 256, on raster line 246, and a
+; sprite at Y starts on line Y + 1: byte 3 r + c is there at X = 256 - 8 c and
 ; Y = 245 - r.
-va_x:   .byte 160, 152, 160, 152, 160, 152, 168, 168   ; bytes 1, 2, 4, 8, 16, 32, 0, 3
-va_y:   .byte 245, 245, 244, 243, 240, 235, 245, 244
+va_x:   .byte 248, 240, 248, 240, 248, 240, 240, 248   ; bytes 1, 2, 4, 8, 16, 32, 5, 7
+va_y:   .byte 245, 245, 244, 243, 240, 235, 244, 243
 
 ; --- CIAs ------------------------------------------------------------------
 
@@ -1109,14 +1275,17 @@ bad:    lda #$00
 .endmacro
 
 cia_tests:
+        jsr publish
+        bne :+                  ; not the first pass: the results stay
         jsr print
         .byte 2, 0, "TESTING CIAS...", 0
+:
         CIA_TEST CIA1
-        sta RB_CIA1
+        sta W_CIA1
         ldx #T_CIA1
         jsr flags_status
         CIA_TEST CIA2
-        sta RB_CIA2
+        sta W_CIA2
         ldx #T_CIA2
         jsr flags_status
         ; CIA 2 port A as the KERNAL sets it: bank 0, serial bus released
@@ -1160,14 +1329,14 @@ tod_test:
         jsr wait_frames
         lda CIA1+$0B            ; latches
         lda CIA1+$08            ; releases
-        sta RB_TOD1
+        sta W_TOD1
         lda CIA2+$0B
         lda CIA2+$08
-        sta RB_TOD2
-        lda RB_TOD1
+        sta W_TOD2
+        lda W_TOD1
         ldx #T_TOD1
         jsr tod_status
-        lda RB_TOD2
+        lda W_TOD2
         ldx #T_TOD2
 tod_status:
         cmp #$01
@@ -1206,7 +1375,7 @@ irq_test:
         sta CIA1+$0E
         lda CIA1+$0D
         lda IRQCNT
-        sta RB_IRQS
+        sta W_IRQS
         ldx #T_IRQ
         cmp #IRQ_MIN
         bcc @f
@@ -1234,7 +1403,7 @@ nmi_test:
         sta CIA2+$0E
         lda CIA2+$0D
         lda NMICNT
-        sta RB_NMIS
+        sta W_NMIS
         ldx #T_NMI
         cmp #$02
         bcc @f
@@ -1254,20 +1423,23 @@ nmi_test:
 ; RAM and in the character ROM. For every bank, sprite 0 is put over each of
 ; the four columns;
 ; the sprite-to-background collision register tells where the VIC-II saw
-; the character. RB_BANKS+b gets bit p for column 10 p: 1, 2, 4, 8 when
+; the character. W_BANKS+b gets bit p for column 10 p: 1, 2, 4, 8 when
 ; the bank lines are right.
 bank_test:
-        lda RB_STATUS+T_CIA2
+        lda W_STATUS+T_CIA2
         cmp #ST_PASS
         bne @skip
-        lda RB_RAM_ALINES        ; $0800 or $1000 may be the zero page here
-        ora RB_RAM_ALINES+1
+        lda W_RAM_ALINES        ; $0800 or $1000 may be the zero page here
+        ora W_RAM_ALINES+1
         beq @go
 @skip:  ldx #T_BANK
         jsr set_skip
         jmp sid_test
-@go:    jsr print
+@go:    jsr publish
+        bne @rep
+        jsr print
         .byte 2, 0, "TESTING VIC-II BANKS...", 0
+@rep:
         lda #$33                ; writes to $D000 go to RAM
         sta $01
         ldx #$00
@@ -1384,7 +1556,7 @@ bank_test:
         bne @pos
         ldx BNK
         lda T1
-        sta RB_BANKS,x
+        sta W_BANKS,x
         inx
         cpx #$04
         bne @bank
@@ -1393,7 +1565,7 @@ bank_test:
         sta CIA2
         jsr vic_init
         ldx #$03
-@chk:   lda RB_BANKS,x
+@chk:   lda W_BANKS,x
         cmp bits,x
         bne @f
         dex
@@ -1445,6 +1617,7 @@ bits:    .byte $01, $02, $04, $08
 ; Silent: the volume is 0 and voice 3 is off the output. The tone after the
 ; tests is the one to listen to. Leaves the SID's registers 0, as at reset.
 sid_test:
+        jsr publish
         jsr sid_clear
         lda #$80                ; voice 3 off the output, volume 0
         sta SID+$18
@@ -1474,7 +1647,7 @@ sid_test:
         dex
         bpl @byte
         lda SID+$1C
-        sta RB_ENV3_OFF
+        sta W_ENV3_OFF
         lda #$F0
         sta SID+$14
         lda #$41                ; the gate
@@ -1482,16 +1655,16 @@ sid_test:
         lda #2                  ; the first may be a part of a frame
         jsr wait_frames
         lda SID+$1C
-        sta RB_ENV3
+        sta W_ENV3
         jsr sid_clear
         lda T0
-        sta RB_OSC3
+        sta W_OSC3
         ldx #T_SID
         cmp #8 * SID_BYTES
         bne @f
-        lda RB_ENV3_OFF
+        lda W_ENV3_OFF
         bne @f
-        lda RB_ENV3
+        lda W_ENV3
         cmp #$FF
         bne @f
         jsr set_pass
@@ -1520,14 +1693,14 @@ port_test:
         sta CIA1+$02
         sta CIA1+$03
         lda CIA1
-        sta RB_PA
+        sta W_PA
         lda CIA1+$01
-        sta RB_PB
+        sta W_PB
         lda $01
-        sta RB_PORT01
+        sta W_PORT01
         ldx #T_PORTS
-        lda RB_PA
-        and RB_PB
+        lda W_PA
+        and W_PB
         cmp #$FF
         bne @f
         jsr set_pass
@@ -1537,9 +1710,98 @@ port_test:
 ; --- Results ---------------------------------------------------------------
 
 show:
+        jsr publish
+        php                     ; Z: the first pass
+        jsr tally
+        jsr draw
+        jsr sprites_on
+        plp
+        bne @again
+        jsr tone
+        lda #STATE_DONE
+        sta RB_STATE
+@again: lda #WAIT_FRAMES
+        sta WAIT
+        jmp idle
+
+; Counts the errors of this pass, RB_PASSES + 1, from the work block. What
+; fails in the first pass too, such as the test of a chip that is not fitted,
+; is counted for its test, but is not a new error.
+tally:
+        lda RB_PASSES
+        clc
+        adc #$01
+        sta PASS
+        lda RB_PASSES+1
+        adc #$00
+        sta PASS+1
+        bcc @n
+        lda #$FF                ; 65535 passes: stay there
+        sta PASS
+        sta PASS+1
+@n:     lda #$00
+        sta NEWERR
+        ldx #T_COUNT - 1
+@t:     lda W_STATUS,x
+        cmp #ST_FAIL
+        bne @next
+        lda RB_ERR_COUNT,x
+        bne @inc
+        txa                     ; its first error: keep the pass
+        asl
+        tay
+        lda PASS
+        sta RB_ERR_PASS,y
+        lda PASS+1
+        sta RB_ERR_PASS+1,y
+@inc:   inc RB_ERR_COUNT,x
+        bne @was
+        dec RB_ERR_COUNT,x
+@was:   lda RB_STATUS,x
+        cmp #ST_FAIL
+        beq @next
+        inc NEWERR
+@next:  dex
+        bpl @t
+        lda NEWERR
+        beq @done
+        inc RB_ERR_PASSES
+        bne :+
+        inc RB_ERR_PASSES+1
+:       lda PASS
+        sta RB_ERR_LAST
+        lda PASS+1
+        sta RB_ERR_LAST+1
+        lda RB_ERR_FIRST
+        ora RB_ERR_FIRST+1
+        bne @done
+        lda PASS
+        sta RB_ERR_FIRST
+        lda PASS+1
+        sta RB_ERR_FIRST+1
+        ldx #RB_RUN_SIZE - 1    ; all the details of that pass
+@c:     lda W_BASE,x
+        sta RB_ERR_BLOCK,x
+        dex
+        bpl @c
+@done:  ldx #$04                ; the RAM test may have hit it, if it found
+@head:  lda INFO_ID,x           ; a bad address line
+        sta RB_MAGIC,x
+        dex
+        bpl @head
+        lda PASS
+        sta RB_PASSES
+        lda PASS+1
+        sta RB_PASSES+1
+        rts
+
+; The results of the first pass and the counters.
+draw:
         jsr clear_screen
         jsr print
         .byte 0, 0, "COMPACT 64 BRING-UP ROM 1", 0
+        jsr print
+        .byte 1, 33, "ER PASS", 0
         ldx #$00
 @row:   stx SEL                 ; row index into the table
         lda row_label_lo,x
@@ -1574,18 +1836,82 @@ show:
         lda row_detail_hi,x
         sta PTR2+1
         jsr call_ptr2
+        jsr draw_errors
         ldx SEL
         inx
         cpx #ROWS
         bne @row
         jsr colour_bars
         jsr print
+        .byte 22, 0, "PASSES ", 0
+        lda RB_PASSES
+        ldx RB_PASSES+1
+        ldy #DIGITS_5
+        jsr print_num
+        jsr text
+        .byte ", WITH NEW ERRORS ", 0
+        lda RB_ERR_PASSES
+        ora RB_ERR_PASSES+1
+        beq @good
+        lda #$02
+        sta COLOUR
+@good:  lda RB_ERR_PASSES
+        ldx RB_ERR_PASSES+1
+        ldy #DIGITS_5
+        jsr print_num
+        lda #$0F
+        sta COLOUR
+        jsr print
         .byte 23, 0, "FIRE ON PORT 2: SCOPE LOOPS", 0
-        jsr sprites_on
-        jsr tone
-        lda #STATE_DONE
-        sta RB_STATE
-        jmp idle
+        rts
+
+; At the end of row SEL: how often its test failed, up to 99, and in which
+; pass first, up to 9999. Nothing for 0.
+draw_errors:
+        ldx SEL
+        lda row_test,x
+        tax
+        lda RB_ERR_COUNT,x
+        beq @o
+        pha
+        txa
+        pha
+        lda SEL
+        clc
+        adc #$02
+        tax
+        ldy #33
+        jsr gotoxy
+        lda #$02
+        sta COLOUR
+        pla
+        sta T3
+        pla
+        cmp #100
+        bcc :+
+        lda #99
+:       ldx #$00
+        ldy #DIGITS_2
+        jsr print_num
+        lda #' '
+        jsr putc
+        lda T3
+        asl
+        tay
+        ldx RB_ERR_PASS+1,y
+        lda RB_ERR_PASS,y
+        cpx #>10000
+        bcc @p
+        bne @max
+        cmp #<10000
+        bcc @p
+@max:   lda #<9999
+        ldx #>9999
+@p:     ldy #DIGITS_4
+        jsr print_num
+        lda #$0F
+        sta COLOUR
+@o:     rts
 
 call_ptr2:
         jmp (PTR2)
@@ -1637,7 +1963,7 @@ l_vaddr:  .byte "VIC-II ADDRESS", 0
 d_zp:     lda RB_ZP_RETRY         ; an NMI during the test, or RAM that fails at times
           beq @o
           jsr text
-          .byte "SECOND TRY", 0
+          .byte "2ND TRY", 0
 @o:       rts
 d_ram:    lda RB_RAM_ALINES       ; an address line: no byte was tested
           ora RB_RAM_ALINES+1
@@ -1688,14 +2014,16 @@ d_vic:    lda RB_STATUS+T_VIC
 @o:       rts
 d_raster: lda RB_LINES
           ldx RB_LINES+1
-          jsr print_dec
+          ldy #DIGITS_3
+          jsr print_num
           lda RB_STATUS+T_RASTER
           cmp #ST_PASS
           bne @o
           lda #' '
           jsr putc
-          lda PALF
-          beq @n
+          lda RB_LINES          ; not PALF, which belongs to this pass
+          cmp #<312
+          bne @n
           jsr text
           .byte "PAL", 0
           rts
@@ -1836,16 +2164,34 @@ tone:
         sta SID+$04
         rts
 
-; --- Idle and the menu of scope loops --------------------------------------
+; --- Between two passes, and the menu of scope loops -------------------------
 
+; The picture stands still for WAIT_FRAMES. It stays so, without tests, while
+; the cassette sense line is low (PLAY, or a wire from contact F-6 to A-1 of
+; the cassette port; it is the 6510's own port, so no CIA is needed), or while
+; RB_HOLD is not 0.
+WAIT_FRAMES = 50
 idle:
+        jsr wait_frame
         lda RB_STATUS+T_CIA1
         cmp #ST_PASS
-        bne idle                ; no CIA 1: no joystick
+        bne @nojoy              ; no CIA 1: no joystick
         lda CIA1
         and #$10
+        beq menu
+@nojoy: lda $01
+        and #$10
+        beq @hold
+        lda RB_HOLD
+        bne @hold
+        jsr print
+        .byte 1, 0, "REPEATING, PLAY HOLDS", 0
+        dec WAIT
         bne idle
-        jmp menu
+        jmp repeat
+@hold:  jsr print
+        .byte 1, 0, "HOLDING              ", 0
+        jmp idle
 
 menu:
         jsr clear_screen
@@ -2156,36 +2502,37 @@ hex_digit:
         lda hex_chars,x
         jmp putc
 
-; A low, X high, below 1000.
-print_dec:
+; A low, X high, in decimal with leading zeros; Y = DIGITS_n for n digits.
+print_num:
         sta SUM
         stx SUM+1
-        ldx #$00
-@h:     lda SUM                 ; hundreds
+@d:     ldx #$00
+@s:     lda SUM
         sec
-        sbc #100
-        tay
+        sbc tens_lo,y
+        sta T0
         lda SUM+1
-        sbc #$00
-        bcc @hd
+        sbc tens_hi,y
+        bcc @o
         sta SUM+1
-        sty SUM
-        inx
-        bne @h
-@hd:    txa
-        jsr hex_digit
-        ldx #$00
-@t:     lda SUM
-        cmp #10
-        bcc @td
-        sbc #10
+        lda T0
         sta SUM
         inx
-        bne @t
-@td:    txa
+        bne @s
+@o:     sty T0
+        txa
         jsr hex_digit
-        lda SUM
-        jmp hex_digit
+        ldy T0
+        iny
+        cpy #$05
+        bne @d
+        rts
+tens_lo:  .lobytes 10000, 1000, 100, 10, 1
+tens_hi:  .hibytes 10000, 1000, 100, 10, 1
+DIGITS_5 = 0
+DIGITS_4 = 1
+DIGITS_3 = 2
+DIGITS_2 = 3
 
 ; A = status: PASS in green, FAIL in red, SKIP in yellow, ---- otherwise.
 print_status:
@@ -2284,6 +2631,7 @@ ram_range_ram:
 .segment "INFO"
 
 ; $FFF0: ID, version, then the checksums that build.py fills in.
+INFO_ID:
         .byte "BRUP"
         .byte RB_VERSION_2
         .byte 0
