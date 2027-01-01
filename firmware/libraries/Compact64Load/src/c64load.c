@@ -11,7 +11,10 @@
 // C64 RAM locations (BASIC V2 and the KERNAL, the same in every stock
 // revision; the table on #97).
 #define TXTTAB 0x2Bu  // start of BASIC text
+#define BASIC_START 0x0801u
 #define VARTAB 0x2Du  // end of BASIC text + 1
+#define ARYTAB 0x2Fu  // start of the arrays
+#define STREND 0x31u  // end of the arrays + 1
 #define EAL 0xAEu     // end address + 1 of the last load
 #define FA 0xBAu      // the last device number
 #define NDX 0xC6u     // keys in the keyboard buffer
@@ -333,6 +336,13 @@ static void relink(c64load_t *t) {
     }
 }
 
+// A file that is treated as a BASIC program: also one that is only loaded to
+// the start of BASIC, as the user may RUN, LIST or SAVE it (#399). LOAD on a
+// C64 does the same.
+static bool is_basic(const c64load_t *t) {
+    return t->mode == C64LOAD_MODE_BASIC || (t->mode == C64LOAD_MODE_NONE && t->base == BASIC_START);
+}
+
 static void type_keys(c64load_t *t, const char *text) {
     const size_t n = strlen(text) < 10 ? strlen(text) : 10;
     for (size_t i = 0; i < n; i++) {
@@ -347,7 +357,7 @@ static void type_keys(c64load_t *t, const char *text) {
 static uint8_t commit_at_ready(c64load_t *t) {
     const uint32_t t0 = micros(t);
     const uint16_t txttab = (uint16_t)(peek(t, TXTTAB) | peek(t, TXTTAB + 1) << 8);
-    if (txttab != 0x0801u || peek(t, NDX) != 0 || (t->mode == C64LOAD_MODE_BASIC && t->base != txttab)) {
+    if (txttab != BASIC_START || peek(t, NDX) != 0 || (t->mode == C64LOAD_MODE_BASIC && t->base != txttab)) {
         return C64LOAD_E_POINTERS;
     }
     const uint32_t end = t->base + t->len;
@@ -367,10 +377,15 @@ static uint8_t commit_at_ready(c64load_t *t) {
     }
     put16(t, EAL, (uint16_t)end);
     poke(t, FA, 8);
+    if (is_basic(t)) {
+        // The variables begin after the program, and there are none yet.
+        put16(t, VARTAB, (uint16_t)end);
+        put16(t, ARYTAB, (uint16_t)end);
+        put16(t, STREND, (uint16_t)end);
+    }
     char keys[12];
     switch (t->mode) {
     case C64LOAD_MODE_BASIC:
-        put16(t, VARTAB, (uint16_t)end);
         type_keys(t, "RUN\r");
         break;
     case C64LOAD_MODE_SYS:
@@ -480,7 +495,7 @@ void c64load_poll(c64load_t *t, uint32_t now) {
     if (crc_done && t->commit_pending && !t->crc_checked && gen == t->generation) {
         if (crc_ok) {
             t->crc_checked = true;
-            if (t->mode == C64LOAD_MODE_BASIC) {
+            if (is_basic(t)) {
                 // Now, not in the quiet time that the copy needs.
                 t->busy = true;
                 unlock(t, saved);
