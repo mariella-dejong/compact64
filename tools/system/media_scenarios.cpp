@@ -67,7 +67,7 @@ struct Media {
     static Config with_os(Config c) {
         if (c.drive) {
             fw_drive.set_mounter(media_drive_mount);
-            media_swap_key(fw_drive.swap);
+            media_set_drive(fw_drive.swap, fw_drive.insert_disk);
         }
         if (c.u1401 == &fw_u1401) {
             c.u1401 = c.drive ? &fw_u1401_cd : &fw_u1401_os;
@@ -343,6 +343,76 @@ void drive_swap_disks(const char *name, Config c, bool event, bool early) {
     check(!strcmp(media_drive_disk(), "/DISKS/Game2.d64"), "disk 2 is in the drive");
     check(t.m.ram(0x0340) == 0xA5 && t.m.ram(RESULT) == 0x5A, "the second part is loaded whole (%02x, %02x)", t.m.ram(0x0340),
           t.m.ram(RESULT));
+    check(fw_drive.errors() == 0, "the drive counts %u errors", fw_drive.errors());
+    t.end(name);
+}
+
+// The same game, started with the launcher out of the image of disk 1: nobody
+// sends CD:, and the game loads the rest from the device that it came from.
+// `card`: false if the card is taken out as soon as the program has been read.
+void launch_from_disk(const char *name, Config c, bool event, bool card) {
+    c.drive = &fw_drive;
+    c.u1401 = &fw_u1401_os;
+    enum { RESULT_GAME = 0x0340, STEP = 0x0341, TRIES = 0x0346, BEGAN = 0x0347, FA = 0xBA };
+    Media t(c, {{"/DISKS/Game1.d64", image_disk1_d64, sizeof(image_disk1_d64)},
+                {"/DISKS/Game2.d64", image_disk2_d64, sizeof(image_disk2_d64)}});
+    if (!t.boot()) {
+        return;
+    }
+    t.m.button = true;
+    t.m.run_ms(2200);
+    t.m.button = false;
+    check(t.until(8000, [&] { return t.on_screen("DISKS"); }), "the launcher shows the card (%s, '%s')", media_state(),
+          media_error());
+    t.m.run_ms(50);
+    t.press(KEY_RETURN);
+    check(t.until(1000, [&] { return t.on_screen("GAME1.D64"); }), "the folder DISKS");
+    t.press(KEY_RETURN);
+    check(t.until(1000, [&] { return t.on_screen("GAME ") && t.on_screen("TEST"); }), "the files of disk 1");
+    if (verbose) {
+        t.screen();
+    }
+    check(!*media_drive_disk(), "a disk in the drive already: %s", media_drive_disk());
+    t.press(KEY_RETURN);
+    if (!card) {
+        check(t.until(1000, [&] { return !strcmp(media_state(), "reset") || !strcmp(media_state(), "sent"); }),
+              "the program is on its way: %s", media_state());
+        media_card_out();
+    }
+    check(t.until(6000, [&] { return t.m.ram(BEGAN) == 0xA5; }), "the game starts (%s, '%s')", media_state(), media_error());
+    unsigned wrong = 0;
+    for (unsigned i = 2; i < sizeof(image_game); i++) {
+        wrong += t.m.ram((uint16_t)(0x0801 + i - 2)) != image_game[i];
+    }
+    check(!wrong && t.m.ram(FA) == 8, "%u wrong bytes in it, and it was loaded from device %u", wrong, t.m.ram(FA));
+    if (!card) {
+        t.m.run_ms(300);
+        check(t.m.log.find("drive insert status=74") != std::string::npos, "an event line says that the disk is not in");
+        check(!*media_drive_disk() && !t.m.ram(STEP), "no disk, and no first part: '%s'", media_drive_disk());
+        check_scoreboard(t.m);
+        return;
+    }
+    check(t.until(9000, [&] { return t.m.ram(STEP) != 0 || t.m.ram(RESULT_GAME); }) && t.m.ram(STEP) == 1,
+          "the first part is loaded: %02x", t.m.ram(RESULT_GAME));
+    check(!strcmp(media_drive_disk(), "/DISKS/Game1.d64"), "disk 1 is in the drive: '%s'", media_drive_disk());
+    const unsigned at = image_part[0] | image_part[1] << 8;
+    for (unsigned i = 2; i < sizeof(image_part); i++) {
+        wrong += t.m.ram((uint16_t)(at + i - 2)) != image_part[i];
+    }
+    check(!wrong, "%u wrong bytes in the first part", wrong);
+    check(t.until(4000, [&] { return t.m.ram(TRIES) >= 3; }), "the game asks for disk 2");
+    if (event) {
+        fw_cia1.set_event(0x02);
+    } else {
+        check(fw_drive.swap(), "the drive takes the swap");
+    }
+    check(t.until(9000, [&] { return t.started() || (t.m.ram(RESULT_GAME) && t.m.ram(RESULT_GAME) != 0xA5); }),
+          "the second part starts");
+    t.m.run_cycles(2 * 312 * 65);
+    printf("  %u tries, disk %s, result %02x\n", t.m.ram(TRIES), media_drive_disk(), t.m.ram(RESULT_GAME));
+    check(!strcmp(media_drive_disk(), "/DISKS/Game2.d64"), "disk 2 is in the drive");
+    check(t.m.ram(RESULT_GAME) == 0xA5 && t.m.ram(RESULT) == 0x5A, "the second part is loaded whole (%02x, %02x)",
+          t.m.ram(RESULT_GAME), t.m.ram(RESULT));
     check(fw_drive.errors() == 0, "the drive counts %u errors", fw_drive.errors());
     t.end(name);
 }
@@ -825,6 +895,12 @@ void media_scenarios(std::vector<Scenario> &s) {
                  [] { drive_swap_disks("media_drive_swap_early", Config(), false, true); }});
     s.push_back({"media_drive_swap_firmware", "with the CIA controllers' firmware, and the swap key from CIA 1",
                  [=] { drive_swap_disks("media_drive_swap_firmware", firmware, true, false); }});
+    s.push_back({"media_launch_disk", "a game on two disks from the launcher: its disk is in the drive, then a swap",
+                 [] { launch_from_disk("media_launch_disk", Config(), false, true); }});
+    s.push_back({"media_launch_disk_firmware", "the same with the CIA controllers' firmware and the swap key",
+                 [=] { launch_from_disk("media_launch_disk_firmware", firmware, true, true); }});
+    s.push_back({"media_launch_disk_no_card", "the card is pulled out as the game starts: it runs, without the disk",
+                 [] { launch_from_disk("media_launch_disk_no_card", Config(), false, false); }});
     s.push_back({"media_drive_reset", "~RESET low for 20 us while the drive is busy with a CD:", drive_reset});
     s.push_back({"fault_no_card", "CD: without a card in the slot", [] { drive_cd("", Config(), false); }});
     s.push_back({"fault_sda_open", "SDA not connected at U1401", no_sda});

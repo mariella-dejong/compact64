@@ -116,7 +116,16 @@ static bool swap_disk(void) {
     swap_at = now;
     return true;
 }
+// drive_insert(), the same way.
+static unsigned insert_seq, insert_taken;
+static void insert_disk(const char *path) {
+    drive_card_insert(&dc, path);
+    insert_seq++;
+}
 static void handshakes(void) {
+    if (insert_seq != insert_taken && iec_idle(&iec, now, 0) && dos_insert(&dos)) {
+        insert_taken = insert_seq;
+    }
     if (swap_seq != swap_taken && !mount_posted && iec_idle(&iec, now, 0) && dos_swap(&dos, iec_idle(&iec, now, 1000000))) {
         swap_taken = swap_seq;
         swap_took = now;
@@ -344,7 +353,7 @@ static void start(int card) {
     drive_card_init(&dc, &hooks, first_disk);
     dos.can_mount = true;
     serving = mount_posted = mount_stale = false;
-    swap_seq = swap_taken = press_at = 0;
+    swap_seq = swap_taken = insert_seq = insert_taken = press_at = 0;
     reset_hook = reset_in_cd;
     pull_after = 0;
     bad_disk = NULL;
@@ -966,6 +975,131 @@ static void t_swap_card(void) {
     }
 }
 
+static void op_cd(void);
+static void op_scan(void);
+static void op_list(void);
+
+#define S_VERSION "73,COMPACT 64 DOS V0.1,00,00\r"
+
+// The launcher starts a program: a reset of the C64, then its disk.
+static void launch(const char *path) {
+    (void)reset_in(op_cd_none, 1000, 1000);
+    insert_disk(path);
+    cpu(5);
+}
+
+// The disk of a program that the launcher starts.
+static void t_launch(void) {
+    // The program's first access, at any time of the copy, waits for the disk.
+    // No CD: has been sent, and the swap key works.
+    for (uint32_t at = 1; at < 130000; at += 9973) {
+        start(0);
+        launch("/Sets/QUEST (DISK 1).D64");
+        cpu(at);
+        load_ok("PART ONE", game, sizeof(game), 0xC000);
+        CHECK(!strcmp(dc.folder, ""), "the folder stays");
+        swap_to("/Sets/Quest (Disk 2).d64");
+        load_ok("PART TWO", exact, sizeof(exact), 0x2000);
+    }
+    start(0);
+    launch("Names/Na\xC3\xAFve.d64");  // as `run` may have it: no slash, UTF-8
+    expect_status(8, S_VERSION);          // as after any reset
+    disk_is("FULL");
+    CHECK(!strcmp(dc.image, "/Names/Na\xC3\xAFve.d64"), "the disk: %s", dc.image);
+
+    // No image: the drive keeps what it has, and the program can use it.
+    static const char *const bad[] = {"/short.d64", "/noBAM.d64", "/missing.d64", "/notes.txt", "/Games"};
+    for (unsigned i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        start(0);
+        cd("GAMES/OTHER.D64", S_OK);
+        launch(bad[i]);
+        expect_status(8, S_VERSION);
+        disk_is("OTHER DISK");
+        CHECK(!strcmp(dc.image, "/GAMES/OTHER.D64") && !strcmp(dc.folder, ""), "%s: %s", bad[i], dc.image);
+    }
+    static char longer[300];
+    memset(longer, 'x', sizeof(longer) - 1);
+    insert_disk(longer);
+    cpu(100000);
+    disk_is("OTHER DISK");
+    take_out();  // after the program was read
+    cpu(100000);
+    launch("/One.d64");
+    disk_is("OTHER DISK");
+    // Out in the middle of the copy: no disk, and nothing hangs.
+    insert(0);
+    cpu(100000);
+    pull_after = 5;
+    launch("/One.d64");
+    CHECK(k_load(8, "*", true) == K_NOT_FOUND && !pull_after && !dos.img, "LOAD without a disk");
+    expect_status(8, S_NOT_READY);
+
+    // The launch resets the C64 in the middle of a CD: or a listing: the
+    // program gets its own disk, not that of the old CD:.
+    void (*const ops[])(void) = {op_cd, op_scan, op_list};
+    unsigned runs = 0, pending = 0;
+    for (unsigned k = 0; k < 3; k++) {
+        for (uint32_t after = 500; after < 300000; after += 7919) {
+            start(0);
+            core1_away = runs % 2;
+            core0_late = 20000;
+            if (!reset_in(ops[k], after, 1000)) {
+                break;
+            }
+            runs++;
+            pending += mount_posted;
+            insert_disk("/Sets/QUEST (DISK 1).D64");
+            cpu(150000);  // core 0 ends the old CD: first; the model of the C64 waits only 200 ms
+            load_ok("HELLO", hello, sizeof(hello), 0x0801);
+            CHECK(!strcmp(dc.image, "/Sets/QUEST (DISK 1).D64") && !hung && !mount_posted, "the disk: %s", dc.image);
+        }
+    }
+    printf("    %u resets, %u with a request on core 0\n", runs, pending);
+    CHECK(runs > 20 && pending > 5, "%u resets, %u in a request", runs, pending);
+    // Another reset (the button) while the disk is copied: it goes in.
+    for (uint32_t at = 1; at < 130000; at += 9973) {
+        start(0);
+        launch("/Sets/QUEST (DISK 1).D64");
+        (void)reset_in(op_cd_none, at, 1000);
+        cpu(200000);
+        load_ok("HELLO", hello, sizeof(hello), 0x0801);
+    }
+    // ... and before core 1 has even taken it.
+    start(0);
+    dos.can_mount = false;  // so it refuses it
+    insert_disk("/Sets/QUEST (DISK 1).D64");
+    cpu(100);
+    CHECK(insert_seq != insert_taken, "core 1 has not taken it");
+    (void)reset_in(op_cd_none, 1, 1000);
+    dos.can_mount = true;
+    cpu(5);
+    disk_is("SWAP");
+    CHECK(!strcmp(dc.image, "/Sets/QUEST (DISK 1).D64"), "the disk: %s", dc.image);
+
+    // A CD: of the program, or the swap key, at once: it comes after it.
+    for (uint32_t at = 1; at < 130000; at += 9973) {
+        start(0);
+        launch("/Sets/QUEST (DISK 1).D64");
+        cpu(at);
+        cd("GAMES/OTHER.D64", S_OK);
+        disk_is("OTHER DISK");
+        start(0);
+        launch("/Sets/QUEST (DISK 1).D64");
+        cpu(at);
+        swap_to("/Sets/Quest (Disk 2).d64");
+    }
+    // The drive is switched off: no answer. Once it is on, the disk is in.
+    start(0);
+    dos.device = 0;
+    launch("/Sets/QUEST (DISK 1).D64");
+    cpu(300000);
+    CHECK(k_load(8, "$", false) == K_NOT_PRESENT, "switched off");
+    dos.device = 9;
+    CHECK(k_load(9, "PART ONE", true) == K_OK && !strcmp(dc.image, "/Sets/QUEST (DISK 1).D64"), "switched on: %s",
+          dc.image);
+    CHECK(iec.stats.frame_errors == 0 && !hung, "frame errors %u, hung %d", (unsigned)iec.stats.frame_errors, hung);
+}
+
 // The card pulled out while the image is copied, at several places.
 static void t_pulled(void) {
     static const unsigned at[] = {1, 2, 20, 42};
@@ -1175,6 +1309,7 @@ int main(void) {
         {"swap: a program on two disks", t_swap_program},
         {"swap: transfers, open files, CD:", t_swap_busy},
         {"swap: the card out, resets", t_swap_card},
+        {"the disk of a program from the launcher", t_launch},
         {"reset in a listing", t_reset_in_listing},
         {"card pulled out during the copy", t_pulled},
         {"read errors", t_read_errors},

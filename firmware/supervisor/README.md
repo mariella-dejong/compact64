@@ -671,7 +671,9 @@ launcher itself:
 3. Once the start-up is back in `running`, it sends COMMIT with the start
    mode: BASIC (`RUN`) for a file at `$0801`, autostart (Return only) for a
    file that covers part of the vectors at `$0300` to `$0333`, `SYS 49152`
-   for the launcher, otherwise none (`LOAD`, or a file elsewhere).
+   for the launcher, otherwise none (`LOAD`, or a file elsewhere). If the
+   file comes from a `.d64`, that image goes into the virtual drive just
+   before (see "The disk of a program" below).
 4. U1401 waits for READY, copies, starts the program and reports
    COMMITTED. The supervisor gives up after 8 s.
 
@@ -690,6 +692,47 @@ U1401 that hangs is given up after 25 ms and the bus is freed, as in
 block that was cut off, and the next load can start at once. The launcher
 is started with the program padded with zeros up to `$CF0F`, which clears
 an old answer and an old `LNCH` that an earlier run left in RAM.
+
+**The disk of a program (#99).** With the [virtual drive](#virtual-drive) in
+the build, a program that is started from a `.d64` image finds that image in the
+drive, as if `CD:` had been sent for it. So a game can load its other files, and
+the swap key puts in its next disk. This goes for `RUN` and `LOAD` in the
+launcher, and for `run <image> <file>` and `load <image> <file>` on the serial
+console. The image is the one that was opened to pick the file.
+
+- **The program itself** still goes straight into RAM, not over the serial bus.
+- **When:** after `~RESET` is high again and before COMMIT. Earlier, the drive's
+  own reset could come in the middle, and the drive would say
+  `74,DRIVE NOT READY` until the copy is done. Later, the program might already
+  be running. From this moment on, any access to the drive waits until the image
+  is there, so the program cannot see the old disk. The copy takes about 0.1 s,
+  in steps between the other work of the main loop. It does not compete with the
+  load for the card: the program has been read completely before the reset.
+- **Device number:** U1401 writes 8 to `$BA`, the KERNAL's last device, with each
+  load. Programs on several disks read it to load the rest from the same drive.
+  If the virtual drive has another number, the disk still goes in, but the
+  program is told 8; an event line says so. COMMIT has no field for the number,
+  so this needs a change of the protocol with U1401. Until then, use `drive 8`
+  for such programs.
+- **Other files:** for a `.prg` on the card, a `.t64` or a `.tap`, the drive keeps
+  its disk. They do not say which disk they belong to, and the user may have put
+  one in for them with `CD:`. Starting the launcher itself changes nothing either.
+- **The image cannot be used** (the card was pulled out, or it cannot be read):
+  the program starts all the same, and the event line says why, for example
+  `drive insert status=74 device=8 disk=`. The drive then has what it has after a
+  `CD:` that failed (see [Status](#status)), mostly the disk from before; its name
+  is in the event line.
+- **If the start fails** before COMMIT, the drive keeps its disk. If it fails
+  later, the new disk is in.
+- **Status and folder:** the command channel gives `73`, as after any reset, and
+  the current folder for `CD:` stays.
+- **`drive off`:** the disk goes in, but the drive does not answer until it is
+  switched on again with `drive <n>`.
+- **A real drive with the same number** answers at the same time as the virtual
+  one, as two real drives with one number do. Use `drive off`, or another number
+  for one of them. The program is told 8 in any case, so it then loads from the
+  real drive 8 if there is one.
+- **A build without the virtual drive** does none of this. `$BA` is 8 there too.
 
 **Hotkey.** The reset button released after 2 to 5 s starts the launcher.
 The press itself already gave the soft reset of #88; the launcher's own
@@ -1059,7 +1102,7 @@ running as well.
 (and, for later, `write_sector`). The drive starts with a demo disk made on
 the fly: `COMPACT 64 DEMO` with one program, `HELLO`
 (`10 PRINT"HELLO FROM COMPACT 64"`). It stays until the first `CD:` that
-puts in an image from the SD card.
+puts in an image from the SD card, or a program is started from one.
 
 The rules between the cores are in `drive.h`:
 
@@ -1199,9 +1242,9 @@ about 0.11 s.
 - **`CD:` from the program** during a swap comes after it, so the program's
   disk is in at the end. **A reset** of the C64 drops a swap that still waits; one
   that is being copied goes on.
-- **Names on the card** have to be known: a disk started with the launcher is
-  not in the drive, see [Launcher](#launcher-and-direct-ram-load-97). Put it in
-  with `CD:` first.
+- **No `CD:` is needed** for a game that was started from its `.d64` image: that
+  disk is in the drive, see "The disk of a program" in
+  [Launcher](#launcher-and-direct-ram-load-97).
 
 #### Status
 
@@ -1288,9 +1331,11 @@ at many points of a `CD:`, and while the `CD:` waits for a card that is in use.
 For the disk swap it checks which disk is next, damaged images among them, a
 program that loads from two disks, the key at many points of a LOAD and between
 a program's retries, open files, a `CD:` meanwhile, and the card out or a reset
-in each phase. It has a copy of a part of the handshake between the cores; the
-one in `drive.cpp` itself runs in the simulation of the whole computer
-(`tools/system`: `media_drive*`, `serial_*`).
+in each phase. For the disk of a program from the launcher it checks a LOAD at
+many points of the copy, images that cannot be used, and resets in a `CD:`, in
+a listing and during the copy. It has a copy of a part of the handshake between
+the cores; the one in `drive.cpp` itself runs in the simulation of the whole
+computer (`tools/system`: `media_drive*`, `media_launch_disk*`, `serial_*`).
 
 Images from the SD card have not run on a board yet.
 

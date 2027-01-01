@@ -16,7 +16,8 @@
 //      COMMIT with the start mode: BASIC (RUN) for a file at $0801,
 //      autostart (Return) for one that covers the vectors at $0300 to
 //      $0333, SYS 49152 for the launcher, otherwise none. U1401 waits for
-//      READY, copies, and starts it.
+//      READY, copies, and starts it. Just before that, the .d64 that the
+//      file comes from goes into the virtual drive (insert_disk, #99).
 //   4. Wait until U1401 reports COMMITTED.
 // Any failure leaves the C64 at READY, untouched, and is reported
 // (launch_t.error_text, the log, the ERR LED pattern of the caller).
@@ -144,6 +145,11 @@ typedef struct {
     // The swap key (Alt + F11): the next disk into the virtual drive. False
     // if the last one still waits. NULL: there is no virtual drive.
     bool (*swap_disk)(void *ctx);
+    // The .d64 that the program to be started comes from, into the virtual
+    // drive: called once ~RESET is high again and before COMMIT, so after the
+    // reset of the drive and before the program can use it. It must not wait.
+    // NULL: there is no virtual drive.
+    void (*insert_disk)(void *ctx, const char *path);
     uint32_t keys_ms;        // longest wait for the C64 to take a typed LOAD (3000)
 } launch_config_t;
 
@@ -160,6 +166,7 @@ typedef struct {
     ul_mode_t mode;
     uint16_t sys;
     bool is_launcher;        // the file is the launcher: serve it afterwards
+    char disk[LAUNCH_PATH_MAX];  // the .d64 it comes from, "" if none
     uint8_t tape_keys;       // a .tap: the keys typed (LOAD, or LOAD and RUN), 0 otherwise
     bool seen_reset;         // the start-up left `running` after the request
     bool gone;               // a reset during card work, in COMMIT, SERVE or TAPE

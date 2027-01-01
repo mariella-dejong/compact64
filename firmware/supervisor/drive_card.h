@@ -38,6 +38,9 @@
 // one the first one again. Without another one the disk stays (62). One that
 // is damaged or cannot be read is logged and left out, at most once around the
 // set; if no other one is good, the disk stays (71 or 20).
+//
+// The disk of a program that the launcher starts (DOS_REQ_INSERT): the image
+// whose path drive_card_insert() was given, as CD: with that path.
 
 #ifndef DRIVE_CARD_H
 #define DRIVE_CARD_H
@@ -92,6 +95,7 @@ typedef struct {
     uint32_t generation;        // of the card that folder[] and the open file are on
     uint32_t since_ms;          // the card's lock is busy since then
     bool waiting;
+    char insert[DRIVE_CARD_PATH_MAX];  // for DOS_REQ_INSERT
     char folder[DRIVE_CARD_PATH_MAX];  // "" for the root, else "/GAMES"
     char path[DRIVE_CARD_PATH_MAX];    // what is being looked up
     char pattern[DOS_NAME_MAX];        // the last part, when it is a pattern
@@ -118,9 +122,13 @@ typedef struct {
 // `start` is the disk in the drive until the first CD: (the demo disk).
 void drive_card_init(drive_card_t *c, const drive_card_hooks_t *hooks, const vd_image_t *start);
 
-// One step of CD:name, "$/name" or the next disk, as drive_mounter_t of drive.h: `first` on
-// the first call for a request. Returns DRIVE_CARD_BUSY until it is done,
-// then the DOS status, with the disk to go on with and the listing in *a:
+// The image for the next DOS_REQ_INSERT: its path from the root of the card, as
+// FatFs takes it (UTF-8, with or without the first slash).
+void drive_card_insert(drive_card_t *c, const char *path);
+
+// One step of CD:name, "$/name", the next disk or the launcher's disk, as
+// drive_mounter_t of drive.h: `first` on the first call for a request. Returns
+// DRIVE_CARD_BUSY until it is done, then the DOS status, with the disk to go on with and the listing in *a:
 //   00  the new image, the folder was changed, or the listing;
 //   20  the card gave a read error;
 //   62  no such file or folder, or no other disk of the set;

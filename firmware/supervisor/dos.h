@@ -46,9 +46,10 @@ typedef struct {
 typedef enum { DOS_LISTEN_NONE, DOS_LISTEN_OPEN, DOS_LISTEN_DATA } dos_listen_t;
 
 // What the DOS cannot do itself, as it needs the SD card (core 0): CD:name,
-// the listing of a folder of the card ("$/name"), and the next disk of a set
-// (dos_swap(), without a name).
-typedef enum { DOS_REQ_CD, DOS_REQ_LIST, DOS_REQ_SWAP } dos_req_op_t;
+// the listing of a folder of the card ("$/name"), the next disk of a set
+// (dos_swap()), and the disk of a program that is being started (dos_insert()),
+// these two without a name.
+typedef enum { DOS_REQ_CD, DOS_REQ_LIST, DOS_REQ_SWAP, DOS_REQ_INSERT } dos_req_op_t;
 
 typedef struct {
     dos_req_op_t op;
@@ -56,7 +57,7 @@ typedef struct {
 } dos_request_t;
 
 typedef struct {
-    const vd_image_t *img;  // DOS_REQ_CD and _SWAP: the image to go on with
+    const vd_image_t *img;  // all but DOS_REQ_LIST: the image to go on with
     const char *disk;       // its path on the card, "" for none; for the log
     const uint8_t *list;    // DOS_REQ_LIST: a BASIC program. It must stay as
     uint16_t list_len;      // it is until the next DOS_REQ_LIST
@@ -87,7 +88,7 @@ typedef struct {
     bool can_mount;      // an image changer is there; otherwise CD: is a syntax error
     bool mount_pending;
     char mount_name[DOS_NAME_MAX];
-    bool mount_swap;     // mount_pending is for dos_swap(), not for a CD:
+    dos_req_op_t mount_op;  // what mount_pending is for: DOS_REQ_CD, _SWAP or _INSERT
     bool cd_next;        // ... and a CD: came meanwhile: it is next
     // "$/name": the same for a listing. The disk and its open files stay.
     bool list_pending;
@@ -118,6 +119,12 @@ void dos_mount_done(dos_t *dos, const vd_image_t *img, unsigned status);
 // status is not touched: the program did not ask for anything. If there is no
 // new disk and the old image comes back, everything goes on as before.
 bool dos_swap(dos_t *dos, bool quiet);
+// The disk of a program that is being started, after the reset of the C64 that
+// belongs to it: as dos_swap(), but without a look at open files, and also while
+// core 0 is busy with a listing or with a request from before the reset. From here
+// on the program's first access waits for the new disk. False: a CD: or a swap is
+// pending.
+bool dos_insert(dos_t *dos);
 // The answer to list_pending; without one it does nothing.
 void dos_list_done(dos_t *dos, const uint8_t *list, uint16_t len, unsigned status);
 // Both through one slot: the next request for core 0, false if there is none.

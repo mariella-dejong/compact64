@@ -119,7 +119,9 @@ state machine does so. All other scenarios run as if the loader were there.
   drive changes to a `.d64` on the card, also after short resets in the middle
   of a `CD:`; `LOAD"$/DISKS",8` lists a folder of the card; a game on two disks
   gets its second one from `drive swap` or from the swap key in CIA 1's
-  firmware; the reset button held for 5 s clears RAM; a `~RESET` from outside
+  firmware; in `media_launch_disk*` the launcher starts such a game from the
+  image of disk 1, and the game finds that disk in the drive that `$BA` names, or
+  starts without it if the card is pulled out; the reset button held for 5 s clears RAM; a `~RESET` from outside
   in the middle of a start leaves the C64 alone, also one of 20 us that the
   supervisor's main loop does not see, and one that is held for longer than the
   start ends it.

@@ -30,6 +30,16 @@ void drive_card_init(drive_card_t *c, const drive_card_hooks_t *hooks, const vd_
     c->loaded.read_sector = read_sector;
 }
 
+void drive_card_insert(drive_card_t *c, const char *path) {
+    while (*path == '/') {
+        path++;
+    }
+    const int n = snprintf(c->insert, sizeof(c->insert), "/%s", path);
+    if (n < 0 || (size_t)n >= sizeof(c->insert)) {
+        c->insert[0] = '\0';  // no such file
+    }
+}
+
 // ---- Names ----
 
 #define PETSCII_PI 0xFFu  // for '~', as in GAMENA~1.D64
@@ -426,6 +436,11 @@ static int step(drive_card_t *c) {
             c->state = DRIVE_CARD_NEXT;
             return DRIVE_CARD_BUSY;
         }
+        if (c->op == DOS_REQ_INSERT) {
+            strcpy(c->path, c->insert);
+            c->state = DRIVE_CARD_OPEN;
+            return c->path[0] ? DRIVE_CARD_BUSY : DOS_NOT_FOUND;
+        }
         if (!resolve(c, c->path)) {
             return DOS_NOT_FOUND;
         }
@@ -516,6 +531,9 @@ static int step(drive_card_t *c) {
                 return file_error(c, r);
             }
             folder = (c->dir.info.fattrib & AM_DIR) != 0;
+        }
+        if (folder && c->op == DOS_REQ_INSERT) {
+            return DOS_NOT_FOUND;
         }
         if (folder) {
             strcpy(c->folder, c->path);

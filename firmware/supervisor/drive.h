@@ -78,6 +78,14 @@ const vd_image_t *drive_demo_image(void);
 #define DRIVE_SWAP_QUIET_US 1000000u
 bool drive_swap(void);
 
+// Core 0: the disk of a program that is being started (launch.h), once the C64 has
+// been reset for it. The mounter knows which image (drive_card_insert()). Core 1
+// lets go of the old disk at once, so an access of the program waits for the new
+// one. A reset that comes in between does not drop it.
+void drive_insert(void);
+// What U1401 writes to $BA, the KERNAL's last device (c64load.c, FA).
+#define DRIVE_LAUNCH_DEVICE 8u
+
 // Device number 4 to 30, or 0 to switch the drive off (no answer on the bus).
 void drive_set_device(uint8_t device);
 

@@ -33,8 +33,9 @@ void media_hw_log(const char *line);
 // The virtual drive's work on the SD card (drive_card.c).
 int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a);
 
-// The swap key of the USB keyboard (Alt + F11), before media_init().
-void media_swap_key(bool (*swap)(void));
+// drive_swap(), for the swap key of the USB keyboard (Alt + F11), and
+// drive_insert(), for the launcher, before media_init().
+void media_set_drive(bool (*swap)(void), void (*insert)(void));
 const char *media_drive_disk(void);  // the image in the drive, "" for none
 
 typedef struct {
