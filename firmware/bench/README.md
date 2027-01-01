@@ -1393,9 +1393,12 @@ FREQ=250 BOARD=weact firmware/build.sh drive-speed <port>   # needs cc65, see fi
 
 Commands: `info` also shows the time of the model alone, `run [n]` reads 9 n
 sectors and writes n. `bad` has to be 0. `DEFS=DS_PROFILE=1` adds the clocks by
-program address; that alone makes the drive slower.
+program address; that alone makes the drive slower. The model looks up most
+bus lines in a record by itself, as in `supervisor-drive`; `DEFS=DS_NO_RECORD=1` makes it
+call the sketch for each look.
 
-Results of 2027-01-01 on one board, `run 2` (18 sectors read, 2 written):
+Results of 2027-01-01 on one board, `run 2` (18 sectors read, 2 written), from
+before the record, so as with `DS_NO_RECORD`:
 
 | Clock | Wrong sectors | Clocks per drive cycle, reading / writing | Late outputs | Latest look at the bus |
 | - | - | - | - | - |

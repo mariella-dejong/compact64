@@ -204,6 +204,11 @@ static uint8_t FAST(sync_bus)(void *, uint32_t cycle) {
         }
     }
     __dmb();
+#ifndef DS_NO_RECORD
+    // As drive_1541.cpp: the model looks up the next ones by itself. (So the looks
+    // that are counted here are the calls.)
+    drive.seen = late > 16 ? cycle + 16u : cycle + (uint32_t)(late > 0 ? late : 0);
+#endif
     return bus[cycle % 256u];
 }
 static void FAST(pull)(void *, uint32_t cycle, uint8_t out) {
@@ -363,7 +368,10 @@ static void measure(const char *name, unsigned what, unsigned rounds, unsigned *
 }
 
 // The bare model with hooks that do nothing, core 1 idle: clocks for n cycles.
-static uint8_t FAST(no_sync)(void *, uint32_t) { return 0; }
+static uint8_t FAST(no_sync)(void *, uint32_t cycle) {
+    drive.seen = cycle + 16u;
+    return 0;
+}
 static void FAST(no_pull)(void *, uint32_t, uint8_t) {}
 static void FAST(no_disk)(void *, d1541_disk_t *d) {
     d->byte_ready = 0;
@@ -384,6 +392,9 @@ static void bare_model() {
     static d1541_hooks_t head = {no_sync, no_pull, move, &disk};
     for (unsigned k = 0; k < 2; k++) {
         d1541_init(&drive, drive_rom, 8, k ? &head : &none);
+#ifndef DS_NO_RECORD
+        d1541_record(&drive, (const uint8_t *)bus, 0, 0);
+#endif
         d1541_reset(&drive, 10);
         free_run(100000);  // past the start
         bare[3 * k] = free_run(1000000) / 10000;
@@ -409,6 +420,9 @@ void setup() {
     disk1541_set_disk(&disk, &floppy);
     static d1541_hooks_t hooks = {sync_bus, pull, move, &disk};
     d1541_init(&drive, drive_rom, 8, &hooks);
+#ifndef DS_NO_RECORD
+    d1541_record(&drive, (const uint8_t *)bus, 0, 0);
+#endif
     start_dwt();
     __dmb();
     go = true;
