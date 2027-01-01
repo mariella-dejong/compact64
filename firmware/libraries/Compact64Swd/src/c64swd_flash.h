@@ -47,7 +47,8 @@ typedef struct {
 c64swd_flash_error_t c64swd_flash_begin(c64swd_flash_t *f, c64swd_t *swd, const uint32_t *program, uint32_t words);
 // Writes and verifies the image. Its first sector, without which the boot
 // ROM starts nothing, is erased first and written last: a write that is cut
-// off leaves a chip that stays in its boot ROM, not half a firmware.
+// off leaves a chip that stays in its boot ROM, not half a firmware. Within that
+// sector the program (firmware/swd-flash) does the same with the block's marker.
 c64swd_flash_error_t c64swd_flash_write(c64swd_flash_t *f, const c64swd_image_t *image);
 // The same in parts, for a main loop: start, then step until it is not
 // PENDING. Each writes at most one sector.

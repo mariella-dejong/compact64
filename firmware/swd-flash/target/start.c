@@ -78,3 +78,13 @@ void hw_flash_program(uint32_t addr, const uint32_t *data) {
     rom_program(addr, (const uint8_t *)data, SWF_SECTOR);
     rom_flush();
 }
+
+// The boot ROM takes whole pages. Ones leave the rest of the page as it is.
+void hw_flash_program_word(uint32_t addr, uint32_t value) {
+    uint32_t page[64];
+    for (unsigned i = 0; i < 64; i++) {
+        page[i] = i == addr / 4u % 64u ? value : 0xFFFFFFFFu;
+    }
+    rom_program(addr & ~255u, (const uint8_t *)page, sizeof(page));
+    rom_flush();
+}

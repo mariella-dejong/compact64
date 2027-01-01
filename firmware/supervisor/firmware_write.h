@@ -14,8 +14,9 @@
 //      sector per call of fw_step(). It does not need the old firmware.
 //   4. A normal restart, which asks the controller for its version (#53).
 //
-// If step 3 is cut off, the controller has no firmware that starts, the next
-// start-up stops with its code (41 to 43), and the command can be repeated.
+// If step 3 is cut off, also by a loss of power (#111), the controller has no
+// firmware that starts, the next start-up stops with its code (41 to 43), and
+// the command can be repeated.
 // Plain C with hooks, for the host tests.
 
 #ifndef FIRMWARE_WRITE_H
