@@ -22,6 +22,9 @@
 ;   With -D SWAP -D LAUNCHED it is the same game as a program at $0801, which the
 ;   launcher starts from disk 1. It sends no CD:, and it loads from the device that
 ;   it was loaded from itself ($BA).
+;   With -D CHANGE -D SAVING it makes $0600 bytes at $3000, saves them as MINE, puts
+;   the status into SAVE_MESSAGE, wipes the memory and loads the file again, and
+;   stops. After a reset it does not save, but only loads: SAVED tells it.
 
 .setcpu "6502"
 
@@ -45,6 +48,11 @@ BEGAN   = $0347                 ; -D LAUNCHED: $A5 once it runs
 FA      = $BA
 MESSAGE = $0350
 CD_MESSAGE = $0370
+SAVED   = $0348                 ; -D SAVING: $A5 once the SAVE is over
+SAVE_MESSAGE = $0390
+REFUSED = $0B                   ; 1 in the data of a SAVE, 2 if the drive has let go
+MINE    = $3000
+MINE_PAGES = 6
 
 .macro  listen
 .ifdef LAUNCHED
@@ -150,6 +158,33 @@ reset:  sei
         bpl @keep
 .endif
 
+.ifdef SAVING
+        lda #$00
+        sta REFUSED
+        lda SAVED
+        cmp #$A5
+        beq @wipe_it
+        jsr make
+        jsr save
+        jsr status
+        ldx #$1F
+@keep2: lda MESSAGE,x
+        sta SAVE_MESSAGE,x
+        dex
+        bpl @keep2
+        lda #$A5
+        sta SAVED
+@wipe_it:
+        jsr at_mine
+        tya
+@zero:  sta (PTR),y
+        iny
+        bne @zero
+        inc PTR+1
+        dex
+        bne @zero
+.endif
+
 .ifdef SWAP
         lda #$00
         sta STEP
@@ -187,12 +222,21 @@ reset:  sei
         bne @again
 .else
         jsr open                ; OPEN 1,8,0,"TEST"
+.ifdef SAVING
+        jsr status
+        lda MESSAGE
+        cmp #'0'
+        beq @there
+        lda #$F1
+        jmp fail
+@there:
+.endif
 .endif
         jsr load
         jsr status
         lda #$A5
         sta RESULT
-.ifdef LISTING
+.if .defined(LISTING) .or .defined(SAVING)
 @stop:  jmp @stop
 .else
         jmp (START)
@@ -222,6 +266,91 @@ open:   listen
         cpy #name_end - name
         bne @name
         jmp unlisten
+
+.ifdef SAVING
+at_mine:
+        lda #<MINE
+        sta PTR
+        lda #>MINE
+        sta PTR+1
+        ldx #MINE_PAGES
+        ldy #$00
+        rts
+
+        ; 5 * the byte before + 1, and the page on top: no two pages are alike
+make:   jsr at_mine
+        lda #$01
+@make:  sta BYTE
+        eor PTR+1
+        sta (PTR),y
+        lda BYTE
+        asl
+        asl
+        sec
+        adc BYTE
+        iny
+        bne @make
+        inc PTR+1
+        dex
+        bne @make
+        rts
+
+        ; SAVE: OPEN channel 1 with the name, the load address and the bytes, CLOSE
+save:   listen
+        lda #$F1
+        jsr second
+        ldy #$00
+@name1: lda name,y
+        cpy #name_end - name - 1
+        ror EOI
+        jsr send
+        iny
+        cpy #name_end - name
+        bne @name1
+        jsr unlisten
+        listen
+        lda #$61
+        jsr second
+        lda #$01
+        sta REFUSED
+        lda #<MINE
+        jsr send
+        lda #>MINE
+        jsr send
+        lda #<MINE
+        sta PTR
+        lda #>MINE
+        sta PTR+1
+@bytes: ldy #$00
+        lda PTR
+        cmp #$FF
+        bne @more
+        lda PTR+1
+        cmp #(>MINE) + MINE_PAGES - 1
+@more:  clc
+        bne @not_last
+        sec
+@not_last:
+        ror EOI
+        lda (PTR),y
+        jsr send
+        lda REFUSED
+        cmp #$02
+        beq @close
+        inc PTR
+        bne @bytes
+        inc PTR+1
+        lda PTR+1
+        cmp #(>MINE) + MINE_PAGES
+        bne @bytes
+@close: lda #$00
+        sta REFUSED
+        jsr unlisten
+        listen
+        lda #$E1
+        jsr second
+        jmp unlisten
+.endif
 
         ; The file, and CLOSE
 load:   talk
@@ -383,7 +512,16 @@ send:   sta BYTE
 @taken: jsr short
         jmp short
 
-absent: lda #$F0
+absent:
+.ifdef SAVING
+        lda REFUSED             ; the KERNAL sets ST and goes on, too
+        beq @fail
+        lda #$02
+        sta REFUSED
+        rts
+@fail:
+.endif
+        lda #$F0
 fail:   sta RESULT
 @stop:  jmp @stop
 
@@ -441,6 +579,8 @@ cd_end:
 .endif
 .ifdef LISTING
 name:   .byte "$/DISKS"
+.elseif .defined(SAVING)
+name:   .byte "MINE"
 .else
 name:   .byte "TEST"
 .endif
