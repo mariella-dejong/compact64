@@ -22,6 +22,7 @@
 #include "hardware/pio.h"
 #include "hardware/structs/io_bank0.h"
 #include "hardware/structs/powman.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "pico/time.h"
 #include "hw.h"
@@ -576,14 +577,24 @@ bool sv_hw_get(sv_in_t in) {
 }
 
 // The raw interrupt register keeps a falling edge until it is written with a 1,
-// also with no interrupt enabled, as here. Nothing else uses this pin's bits:
-// core 1 (drive.cpp) reads the level. gpio_acknowledge_irq() writes only the
-// bit of this pin's falling edge; the other pins in the register are left alone.
+// also with no interrupt enabled, as here. Both cores share it: core 1
+// (drive.cpp) reads this bit too, but only core 0 clears it, and then tells
+// core 1 (drive_reset.h). gpio_acknowledge_irq() writes only the bit of this
+// pin's falling edge; the other pins in the register are left alone.
 bool sv_hw_reset_fell(bool clear) {
     const uint32_t bit = (uint32_t)GPIO_IRQ_EDGE_FALL << (4u * (SV_PIN_RESET_LINE % 8u));
     const bool fell = (io_bank0_hw->intr[SV_PIN_RESET_LINE / 8u] & bit) != 0;
     if (fell && clear) {
+#if SV_DRIVE
+        const uint32_t irq = save_and_disable_interrupts();
+#endif
         gpio_acknowledge_irq(SV_PIN_RESET_LINE, GPIO_IRQ_EDGE_FALL);
+#if SV_DRIVE
+        // A read of the register comes back only after the write has reached it.
+        (void)io_bank0_hw->intr[SV_PIN_RESET_LINE / 8u];
+        drive_reset_taken();
+        restore_interrupts(irq);
+#endif
     }
     return fell;
 }

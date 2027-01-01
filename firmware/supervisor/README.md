@@ -31,6 +31,7 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
 | `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
+| `drive_reset.h` | Virtual drive: finds a reset of the C64 from the level of `~RESET`, the latch of its falling edge and core 0's count, in plain C |
 | `usb_card.c`, `usb_card.h` | The SD card as a USB drive for a PC (#96), in plain C |
 | `video_card.c`, `video_card.h` | The video standard from the SD card's settings file (#156), in plain C |
 | `drive_card.c`, `drive_card.h` | Virtual drive: `CD:name`, `.d64` images from the SD card, in plain C |
@@ -306,8 +307,8 @@ loop runs from flash.
   `.tap` run that is under way is given up. While the line is low, and for
   20 ms after it, `tape play` answers "C64 NOT RUNNING" and a hotkey waits.
   A tape that already plays goes on, as after a soft reset. The virtual
-  drive watches the line by itself, see **Reset** in
-  [Virtual drive](#virtual-drive).
+  drive watches the line and the latch of its falling edge by itself, see
+  **Reset** in [Virtual drive](#virtual-drive).
 - **Short pulses from outside (#373):** the main loop can be away for about
   6.5 ms (one chunk of a load) or 20 ms (a page for the launcher; both
   worked out from the bus speed, not measured). A pulse that begins and ends
@@ -958,6 +959,29 @@ against a model of the C64.
   goes back to its jumpered number at reset, but here the number has no
   jumper, and a reset of the C64 should not move the drive away from the
   number the user gave it.
+- **Short reset pulses:** core 1 can be away from its loop for a while, in a
+  call of the DOS (`gap_max_us` was 78 to 93 us on the bench, #239), and a
+  pulse that is over by then still resets the drive.
+  - **How:** core 1 reads the latch of GPIO1's falling edge (#373) in every
+    pass, before the level. The RP2350 has one latch for both cores (only
+    the interrupt enables are separate), and core 0 clears it, up to about
+    20 ms later. So core 1 never clears it, and core 0 counts the edges that
+    it has cleared. Latch plus count goes up once per edge, at the edge
+    (`drive_reset.h`, with the order of the accesses).
+  - **Why not only a word from core 0:** the drive would then reset up to
+    20 ms late. The KERNAL tests the RAM first and is not back on the bus by
+    then, but a cartridge can be, and the late reset would end its transfer.
+    The host test shows this when the latch is left out.
+  - **The supervisor's own pulses** last 500 ms: the drive finds them by the
+    level, and the count that follows is not a second reset.
+  - **Another edge before core 0 has cleared the latch** is found by the
+    level only. That is within about 20 ms of a reset, as with a bouncing
+    button, and the drive has been reset already.
+  - **During a flash write** the drive lets go of the bus at once and resets
+    when the write is over (an erase takes about 45 ms, at most 400 ms).
+  - **A reset in the middle of a `CD:`:** core 0 finishes that `CD:`, and the
+    disk then changes. Until then the drive has no disk, and a LOAD gives
+    `74,DRIVE NOT READY`. A new `CD:` waits for the old one and then runs.
 
 ### Timing
 
@@ -1136,6 +1160,12 @@ memory. It checks:
   channel still work, and no sector is read while it is held;
 - the timing on the bus (Tv, Ts, Tbb, the ATN answer) against the chart;
 - every phase of the bad lines with the C64's shortest bits;
+- a reset of the C64 at many points of a LOAD, a directory, a SAVE, a command, a
+  status read and with many files open, seen by core 1 as a level or only by
+  the latch: the drive is as after power-on when the C64 is back 1 ms later,
+  and core 0 clears the latch up to 20 ms late, in the next transfer;
+- the orders of the two cores' accesses around one pulse, with core 0 counting
+  within one pass of core 1: always one reset;
 - that the model catches a talker with bits that are too short;
 - how far apart the calls of `iec_step()` can be (20 us).
 
@@ -1144,8 +1174,11 @@ down to a model of the card behind SPI (`tools/sd/test/card_model.h`), with
 FatFs on two generated cards. It loads files from several images and
 checks the folders, the patterns and every status above, cards pulled out
 in the middle of a copy and swapped, a CRC error, a card that takes 0.9 s to
-start and one that never does, and bad lines meanwhile. It does not cover
-the handshake between the cores in `drive.cpp`.
+start and one that never does, and bad lines meanwhile. It also resets the
+C64 at many points of a `CD:`, and while the `CD:` waits for a card that is in
+use. It has a copy of the handshake between the cores; the one in
+`drive.cpp` itself runs in the simulation of the whole computer
+(`tools/system`: `media_drive*`, `serial_*`).
 
 Images from the SD card have not run on a board yet.
 
