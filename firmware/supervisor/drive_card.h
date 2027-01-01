@@ -65,12 +65,17 @@
 //
 //   - The order is that of the last writes to the sectors, see disk_queue.h. So
 //     the card never has a BAM or directory sector before the data that the DOS
-//     wrote before it, unless that data is being written again.
+//     wrote before it, unless that data is being written again. One exception: if
+//     the block of a failed write has rubbish or cannot be read, it is repaired
+//     first, with what is in RAM then. That can be a BAM newer than data that
+//     still waits. A second loss of power or card before that data is saved leaves
+//     the card so.
 //   - After the card was out, or an error, the whole image on the card must be what
 //     the drive knows to be there, not only the sectors in use: a hash of all of
 //     it, kept up to date with each block written. So a change on a PC is also
 //     found if it is in a sector that waits to be saved. Only the block of a
-//     write that failed may have anything in it. It is written again.
+//     write that failed may have anything in it, and need not be readable. It is
+//     written again, so a change that a PC made in just that block is lost.
 //   - If the card does not take a sector, the disk is write protected until it
 //     does. Nothing is forgotten: the sectors stay in RAM, and it is tried
 //     again, at the latest when the card is put back in.
@@ -144,11 +149,11 @@ typedef struct {
     bool known;                 // the card had what `hash` says when it was card number same_as
     uint32_t same_as;
     uint32_t generation;        // of the card with the open file
-    uint32_t hash;              // of all sectors as they are on the card
+    uint32_t hash;              // of all sectors as they are on the card, if none is in doubt
     uint16_t doubt;             // a block of which that is not known, or RAW_NO_BLOCK
     uint32_t rest;              // ... then the hash of all others
     uint32_t there[2], sent;    // of its two sectors before the write, and of what was written
-    uint32_t sum, sum_rest;     // RAW_COMPARE, so far
+    uint32_t sum;               // RAW_COMPARE, so far, without that block
     bool gate;                  // a request waits for the sectors
     bool refused;               // one was refused: the next one gives them up
     bool out;                   // the card is out since the last failure

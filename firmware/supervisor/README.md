@@ -1468,7 +1468,10 @@ at once. A 1541 needs at least 10 ms to write one.
 
 **The order:** a sector goes to the card at the place of its *last* write. So when a BAM
 or directory sector is on the card, everything that the DOS wrote before it is there too, except
-sectors that the DOS has written once more since: those follow. When core 0 keeps up, each
+sectors that the DOS has written once more since: those follow. The one exception is the repair
+of a block whose write failed (below): it gets what is in RAM at that moment, and that can be a BAM newer
+than data that still waits. If the power or the card goes a second time before that data is saved, the
+card has a BAM or directory without its data. When core 0 keeps up, each
 write is on the card before the next one comes, and the card then has
 exactly what a real disk would have.
 
@@ -1476,7 +1479,7 @@ exactly what a real disk would have.
 whole image on the card before the next write, and compares a hash of it with that of
 what it had put there. So any change on a PC is found, also in a sector that still waits. If a
 write failed, its block of two sectors may have anything in it, and only the rest must be right;
-that block is then repaired first. If the image is another one, nothing is written (29).
+that block is then repaired first, also if the card cannot read it any more. If the image is another one, nothing is written (29).
 
 **What can be lost:**
 
@@ -1487,8 +1490,9 @@ that block is then repaired first. If the image is another one, nothing is writt
 | The card is pulled out | nothing, if it comes back: the sectors stay in RAM, and the disk is write protected until they are saved, so that programs get `26` instead of losing more. Switched off before that, they are lost |
 | The card has errors | the same. It is tried again after 1 s, 2 s, and so on up to 32 s |
 | The image was changed on a PC, or another card is in | nothing is written. With the right card back, it goes on. The PC's changes and the waiting sectors do not fit together: one of them has to go |
-| Another disk (launcher, swap key, `CD:`) | nothing: the new disk waits until all is saved. If that is not possible, the first request is refused and the old disk stays. The next one gives the sectors up; an event line says how many |
-| `usb on` | nothing: it waits until all is saved, but not for a card that does not take them. After a change on the PC it is as two lines above |
+| The card is pulled out in the very moment of a write, and a PC then changes the same block of two sectors, and nothing else in the image | the PC's change to that block: it counts as damaged and is written again. A change anywhere else is found, and nothing is written |
+| Another disk (launcher, swap key, `CD:`) | nothing: the new disk waits until all is saved. If that is not possible, the first request is refused and the old disk stays. The next one gives the sectors up. An event line says how many, and which block (`17/20 and the next`, which is 18/0) may be left damaged on the card by a write that failed |
+| `usb on` | nothing: it waits until all is saved, but not for a card that does not take them. After a change on the PC it is as above for an image changed on a PC |
 
 As above, all this counts on a card that writes a block whole or not at all when the power goes.
 For a card that is only pulled out, a torn block is repaired when it is back. A torn block that hits

@@ -828,6 +828,7 @@ static bool may;                 // the last answer of mini_may_write()
 static FATFS mini_fs;
 static uint32_t mini_generation;
 static bool mini_mounted;
+static unsigned mini_cluster = 512;
 
 static bool mini_read(void *ctx, uint32_t lba, uint8_t *buf, uint32_t count) {
     (void)ctx;
@@ -966,7 +967,7 @@ static void mini_start(const uint8_t *img, unsigned len) {
     memset(mine, 1, sizeof(mine));
     f_unmount("");
     c64sd_disk_attach(&mini_dev);
-    const MKFS_PARM opt = {FM_FAT, 0, 0, 0, 512};
+    const MKFS_PARM opt = {FM_FAT, 0, 0, 0, mini_cluster};
     CHECK(f_mkfs("", &opt, work, sizeof(work)) == FR_OK && f_mount(&mini_fs, "", 1) == FR_OK, "format");
     FIL a, b;
     UINT n;

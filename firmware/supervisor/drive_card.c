@@ -547,11 +547,11 @@ static int read_block(drive_card_t *c, unsigned block) {
 }
 
 // The block that read_block() has read, with other contents for the two sectors that
-// share it (NULL: as it is).
-static int put_block(drive_card_t *c, const uint8_t *const half[2]) {
+// share it (NULL: as it is). `always`: also if they are the same.
+static int put_block(drive_card_t *c, const uint8_t *const half[2], bool always) {
     FIL *f = &c->file.fil;
     uint8_t back[FF_MAX_SS];
-    bool same = true;
+    bool same = !always;
     for (unsigned i = 0; i < 2; i++) {
         if (half[i] && memcmp(&f->buf[256 * i], half[i], 256)) {
             memcpy(&f->buf[256 * i], half[i], 256);
@@ -571,7 +571,7 @@ static int put_block(drive_card_t *c, const uint8_t *const half[2]) {
 
 static int write_block(drive_card_t *c, unsigned block, const uint8_t *const half[2]) {
     const int r = read_block(c, block);
-    return r == DRIVE_CARD_BUSY ? put_block(c, half) : r;
+    return r == DRIVE_CARD_BUSY ? put_block(c, half, false) : r;
 }
 
 // The next blocks of c->change: first data[], then block[], one after the other.
@@ -663,21 +663,17 @@ static int raw_begin(drive_card_t *c) {
     return DOS_OK;
 }
 
-// put_block() for block number `block`. Until it is known to be on the card, all of
-// it is in doubt.
-static int raw_write(drive_card_t *c, unsigned block, const uint8_t *const half[2]) {
+// put_block() for the block in doubt, with `rest` for all others. It stays in doubt
+// until it is known to be on the card.
+static int raw_put(drive_card_t *c, const uint8_t *const half[2], bool always) {
     drive_card_raw_t *w = &c->raw;
-    uint32_t rest = w->hash, hash = 0;
+    uint32_t hash = w->rest;
     for (unsigned k = 0; k < 2; k++) {
-        const uint32_t there = half_hash(c, 2 * block + k, &c->file.fil.buf[256 * k]);
-        rest ^= there;
-        hash ^= half[k] ? half_hash(c, 2 * block + k, half[k]) : there;
+        hash ^= half_hash(c, 2u * w->doubt + k, half[k] ? half[k] : &c->file.fil.buf[256 * k]);
     }
-    w->rest = rest;
-    w->doubt = (uint16_t)block;
-    const int r = put_block(c, half);
+    const int r = put_block(c, half, always);
     if (r == DRIVE_CARD_BUSY) {
-        w->hash = rest ^ hash;
+        w->hash = hash;
         w->doubt = RAW_NO_BLOCK;
     }
     return r;
@@ -688,26 +684,62 @@ static int raw_write_sector(drive_card_t *c, unsigned index, const uint8_t *b) {
     drive_card_raw_t *w = &c->raw;
     const uint8_t *half[2] = {NULL, NULL};
     half[index % 2] = b;
+    // From the card, also if it is the block that was written last. If the card is
+    // out, this fails, and the block is not in doubt: a PC's change to it is found.
+    c->file.fil.sect = 0;
     const int r = read_block(c, index / 2);
     if (r != DRIVE_CARD_BUSY) {
         return r;
     }
+    w->rest = w->hash;
     for (unsigned k = 0; k < 2; k++) {
         w->there[k] = half_hash(c, (index & ~1u) + k, &c->file.fil.buf[256 * k]);
+        w->rest ^= w->there[k];
     }
     w->sent = sector_hash(index, b);
-    return raw_write(c, index / 2, half);
+    w->doubt = (uint16_t)(index / 2);
+    return raw_put(c, half, false);
+}
+
+// Where a block of the image is on the card, without reading it. f_lseek() to the
+// end of a block follows the FAT from the file's first cluster to the one with that
+// block, checks each step, and reads no data, as the next byte is at the start of a
+// block. For that the last block counts as full: its cluster has room for it. Only
+// after success is FIL.clust that cluster.
+static int find_block(drive_card_t *c, unsigned block, LBA_t *at) {
+    FIL *f = &c->file.fil;
+    const FSIZE_t size = f->obj.objsize, end = 512u * (FSIZE_t)(block + 1u);
+    FRESULT r = f_lseek(f, 0);
+    if (r == FR_OK) {
+        f->obj.objsize = (size + 511u) / 512u * 512u;
+        r = f_lseek(f, end);
+        f->obj.objsize = size;
+    }
+    const FATFS *fs = f->obj.fs;
+    if (r != FR_OK || f_tell(f) != end || f->clust < 2 || f->clust >= fs->n_fatent) {
+        return file_error(c, r != FR_OK ? r : FR_INT_ERR);
+    }
+    *at = fs->database + (LBA_t)fs->csize * (f->clust - 2u) + block % fs->csize;
+    return DRIVE_CARD_BUSY;
 }
 
 // After a write that failed, before anything else: the block may have rubbish. Its
 // sectors get what is in RAM, but for one that waits for its turn and still has
-// what was there before the write, or what the write was to bring.
+// what was there before the write, or what the write was to bring. Some cards
+// cannot read such a block until it is written again: then both come from RAM.
 static int raw_repair(drive_card_t *c) {
     drive_card_raw_t *w = &c->raw;
+    FIL *f = &c->file.fil;
     const uint8_t *half[2] = {NULL, NULL};
-    const int r = read_block(c, w->doubt);
+    LBA_t at;
+    const int r = find_block(c, w->doubt, &at);
     if (r != DRIVE_CARD_BUSY) {
         return r;
+    }
+    f->sect = at;
+    const bool readable = disk_read(0, f->buf, at, 1) == RES_OK || disk_read(0, f->buf, at, 1) == RES_OK;
+    if (!readable) {
+        memset(f->buf, 0, sizeof(f->buf));  // what is behind the end of the file
     }
     for (unsigned k = 0; k < 2; k++) {
         const unsigned i = 2u * w->doubt + k;
@@ -716,8 +748,8 @@ static int raw_repair(drive_card_t *c) {
             continue;
         }
         const bool waits = disk_queue_has(&w->queue, i);
-        const uint32_t h = half_hash(c, i, &c->file.fil.buf[256 * k]);
-        if (waits && (h == w->there[k] || h == w->sent)) {
+        const uint32_t h = half_hash(c, i, &f->buf[256 * k]);
+        if (readable && waits && (h == w->there[k] || h == w->sent)) {
             continue;
         }
         uint8_t *b = c->change.block[k].b;
@@ -726,13 +758,16 @@ static int raw_repair(drive_card_t *c) {
         }
         half[k] = b;
     }
-    return raw_write(c, w->doubt, half);
+    return raw_put(c, half, !readable);
 }
 
 static int raw_compare(drive_card_t *c) {
     drive_card_raw_t *w = &c->raw;
     uint8_t *b = c->change.block[0].b;
     for (const unsigned end = c->pos + DRIVE_CARD_CHUNK / 256u; c->pos < end && 256u * c->pos < c->size; c->pos++) {
+        if (c->pos / 2 == w->doubt) {
+            continue;  // it may have anything, and may not be readable
+        }
         UINT got = 0;
         FRESULT r = f_lseek(&c->file.fil, 256u * c->pos);
         if (r == FR_OK) {
@@ -741,17 +776,14 @@ static int raw_compare(drive_card_t *c) {
         if (r != FR_OK || got != 256) {
             return file_error(c, r != FR_OK ? r : FR_INT_ERR);
         }
-        const uint32_t h = sector_hash(c->pos, b);
-        w->sum ^= h;
-        w->sum_rest ^= c->pos / 2 == w->doubt ? 0 : h;
+        w->sum ^= sector_hash(c->pos, b);
     }
     if (256u * c->pos < c->size) {
         return DRIVE_CARD_BUSY;
     }
-    if (w->doubt == RAW_NO_BLOCK ? w->sum != w->hash : w->sum_rest != w->rest) {
+    if (w->sum != (w->doubt == RAW_NO_BLOCK ? w->hash : w->rest)) {
         return DOS_ID_MISMATCH;
     }
-    w->hash = w->sum;
     w->known = true;
     w->same_as = w->generation;
     w->state = RAW_WRITE;
@@ -774,7 +806,7 @@ static int raw_step(drive_card_t *c) {
             return r;
         }
         c->pos = 0;
-        w->sum = w->sum_rest = 0;
+        w->sum = 0;
         w->state = w->known && w->same_as == w->generation ? RAW_WRITE : RAW_COMPARE;
         return DRIVE_CARD_BUSY;
     }
@@ -826,8 +858,15 @@ static int raw_step(drive_card_t *c) {
 static void raw_log(const drive_card_t *c, const char *what, int status) {
     if (c->hooks.log) {
         char line[120];
-        snprintf(line, sizeof(line), "drive 1541: %u sectors are not on the card, %s status=%d", drive_card_unsaved(c), what,
-                 status);
+        const int n = snprintf(line, sizeof(line), "drive 1541: %u sectors are not on the card, %s status=%d",
+                               drive_card_unsaved(c), what, status);
+        if (c->raw.refused && c->raw.doubt != RAW_NO_BLOCK && n > 0 && (size_t)n < sizeof(line)) {
+            unsigned track = 1, sector = 2u * c->raw.doubt;
+            while (sector >= d64_sectors(track)) {
+                sector -= d64_sectors(track++);
+            }
+            snprintf(&line[n], sizeof(line) - (size_t)n, ", %u/%u and the next may be damaged", track, sector);
+        }
         c->hooks.log(c->hooks.ctx, line);
     }
 }
@@ -925,11 +964,11 @@ static int raw_gate(drive_card_t *c) {
     w->gate = false;
     if (s != DOS_OK && !w->refused) {
         w->refused = true;
-        raw_log(c, "the disk stays in the drive; the next request gives them up:", s);
+        raw_log(c, "the next request drops them:", s);
         return s;
     }
     if (s != DOS_OK) {
-        raw_log(c, "given up if there is a new disk:", s);
+        raw_log(c, "given up for a new disk:", s);
     }
     c->file.open = false;
     w->state = RAW_OPEN;

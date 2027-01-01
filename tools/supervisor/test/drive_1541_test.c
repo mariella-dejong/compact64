@@ -259,8 +259,9 @@ static uint32_t r_latest[D64_MAX_SECTORS];
 static uint8_t r_base[D64_SIZE + 683];  // the image at power-on
 static bool r_busy_card;         // core 1 writes while core 0 uses the card
 static bool r_tear;              // a write that fails leaves rubbish in its block
-static unsigned r_inside, r_torn;
+static unsigned r_inside, r_torn, r_no_read;
 static uint32_t r_rubbish;      // the block that has it, it is written again before any other
+static uint32_t r_unreadable;   // a block that gives an error until it is written again
 static bool r_early[684];       // sectors that were in such a block: they may be newer than their turn
 static char r_line[200];
 static unsigned r_lines;
@@ -294,7 +295,8 @@ static void r_put(unsigned index) {
     r_log[n] = (uint16_t)index;
     r_latest[index] = n;
     drive_card_write_sector(&dc, t, s, b);
-    CHECK(!memcmp(drive_card_sector(&dc, t, s), b, 256), "%u/%u in RAM", t, s);
+    const uint8_t *in = drive_card_sector(&dc, t, s);
+    CHECK(in && !memcmp(in, b, 256), "%u/%u in RAM", t, s);
     r_inside_now = false;
 }
 
@@ -312,7 +314,7 @@ static void r_core1(void) {  // core 1, while core 0 is in the middle of somethi
 
 static bool raw_read(void *ctx, uint32_t lba, uint8_t *buf, uint32_t count) {
     r_core1();
-    const bool ok = mini_read(ctx, lba, buf, count);
+    const bool ok = !(r_unreadable && r_unreadable - lba < count) && mini_read(ctx, lba, buf, count);
     r_core1();
     return ok;
 }
@@ -328,6 +330,8 @@ static bool raw_dev_write(void *ctx, uint32_t lba, const uint8_t *buf, uint32_t 
         r_torn++;
         CHECK(!r_rubbish || r_rubbish == lba, "a write before the torn block was repaired");
         r_rubbish = lba;
+        r_unreadable = rnd(2) ? lba : 0;
+        r_no_read += r_unreadable != 0;
         for (unsigned i = 0; i < 342; i++) {
             if (mini_lba[i] == lba) {
                 r_early[2 * i] = r_early[2 * i + 1] = true;
@@ -335,7 +339,7 @@ static bool raw_dev_write(void *ctx, uint32_t lba, const uint8_t *buf, uint32_t 
         }
     } else if (ok && r_rubbish) {
         CHECK(lba == r_rubbish, "a write before the torn block was repaired");
-        r_rubbish = 0;
+        r_rubbish = r_unreadable = 0;
     }
     r_core1();
     return ok;
@@ -468,7 +472,7 @@ static void raw_random(void) {
     enum { NONE, CUT, STOP, TORN, CHANGED, AGAIN, RELOAD, FAULTS };
     unsigned count[FAULTS] = {0}, writes = 0, most = 0, halted = 0;
     r_log = malloc(R_LOG * sizeof(*r_log));
-    r_inside = r_torn = r_last = 0;
+    r_inside = r_torn = r_no_read = r_last = 0;
     step_hook = r_core1;  // also in the middle of a copy
     for (unsigned seed = 1; seed <= 150; seed++) {
         rnd_state = seed * 104729;
@@ -477,6 +481,7 @@ static void raw_random(void) {
         memcpy(big, disk, D64_SIZE);
         memset(big + D64_SIZE, 1, 683);
         r_busy_card = false;
+        mini_cluster = 512u << rnd(3);
         mini_start(big, seed % 3 ? D64_SIZE : D64_SIZE + 683);
         r_power_on();
         for (unsigned k = 0; k < 40 && failures < 20; k++) {
@@ -589,11 +594,12 @@ static void raw_random(void) {
         }
     }
     step_hook = NULL;
+    mini_cluster = 512;
     r_busy_card = r_tear = false;
     printf("    %u sectors written, %u of them while core 0 was busy; at most %u waiting\n", r_last, r_inside, most);
-    printf("    %u supply cuts, %u cards stopped, %u with torn blocks (%u), %u changed by a PC, %u started again, %u reloads; %u protected\n",
-           count[CUT], count[STOP], count[TORN], r_torn, count[CHANGED], count[AGAIN], count[RELOAD], halted);
-    CHECK(r_torn > 50 && halted > 100 && r_inside > 500, "the mix");
+    printf("    %u supply cuts, %u cards stopped, %u with torn blocks (%u, %u not readable), %u changed by a PC, %u started again, %u reloads; %u protected\n",
+           count[CUT], count[STOP], count[TORN], r_torn, r_no_read, count[CHANGED], count[AGAIN], count[RELOAD], halted);
+    CHECK(r_torn > 50 && r_no_read > 20 && halted > 100 && r_inside > 500, "the mix");
     CHECK(writes > 0, "nothing saved");
 }
 
@@ -626,6 +632,137 @@ static void raw_every_block(void) {
     }
     printf("    stopped after each of %u blocks\n", cuts - 1);
     CHECK(cuts > 10, "%u blocks", cuts);
+}
+
+// A card that is pulled out around a write, from a review.
+static void r_out(void) {
+    mini_dead = true;
+    mini_mounted = false;
+    mini_generation++;
+}
+static void r_back(void) {
+    writes_left = -1;
+    mini_dead = mini_mounted = false;
+    mini_generation++;
+    now += 1000000;
+}
+static void r_tear_next(unsigned index, bool unreadable) {
+    r_tear = true;
+    r_put(index);
+    writes_left = 0;
+    const int s = r_save(100);
+    CHECK(s >= DOS_READ_ERROR && r_rubbish == mini_lba[index / 2], "sector %u: no torn block, status %d", index, s);
+    r_tear = false;
+    r_unreadable = unreadable ? r_rubbish : 0;
+}
+static void raw_pulled(void) {
+    static const unsigned at[] = {0, 1, 7, 8, 356, 357, 681, 682};
+    unsigned runs = 0;
+    for (unsigned k = 0; k < 8 * 2 * 2 * 4; k++) {  // the block that was torn can, or cannot, be read
+        const bool unreadable = k & 1, table = k & 2;
+        const unsigned index = at[k / 4 % 8];
+        char what[80];
+        mini_cluster = 512u << k / 32;
+        snprintf(what, sizeof(what), "sector %u torn, %s, clusters of %u%s", index, unreadable ? "unreadable" : "readable",
+                 mini_cluster, table ? ", error table" : "");
+        format("PULLED", "PU");
+        memcpy(big, disk, D64_SIZE);
+        memset(big + D64_SIZE, 1, 683);
+        mini_start(big, table ? D64_SIZE + 683 : D64_SIZE);
+        r_power_on();
+        r_put(index);
+        r_put(340);
+        CHECK(r_save(100) == DOS_OK, "%s: before", what);
+        r_tear_next(index, unreadable);
+        r_put(200);
+        r_out();
+        (void)r_save(3);
+        r_back();
+        r_all_there(what);
+        only_the_image(what);
+        runs++;
+    }
+    mini_cluster = 512;
+    printf("    %u torn blocks repaired\n", runs);
+
+    // Written again, but pulled out before core 0 comes to it. Nothing is torn, so a
+    // PC's change to that block has to be found. With large clusters FatFs has the
+    // file's part of the FAT in RAM and asks the card for nothing but the block.
+    for (unsigned k = 0; k < 8; k++) {
+        mini_cluster = 512u << k / 2;
+        format("PULLED", "PU");
+        mini_start(disk, D64_SIZE);
+        r_power_on();
+        r_put(357);
+        CHECK(r_save(100) == DOS_OK, "saved");
+        r_put(357);
+        mini_dead = true;  // and the card detect has not noticed yet
+        const int out = r_save(10);  // some steps do nothing, as a rail is low
+        CHECK(out >= DOS_READ_ERROR, "the card is out: status %d, state %d, doubt %u", out, dc.raw.state, dc.raw.doubt);
+        uint8_t *pc = &mini[512u * mini_lba[178] + (k % 2 ? 5 : 256 + 0x98)];
+        *pc ^= 1;
+        r_back();
+        const unsigned writes = mini_writes;
+        for (unsigned n = 0; n < 1000; n++) {
+            (void)r_save(1);
+        }
+        CHECK(dc.raw.status == DOS_ID_MISMATCH && mini_writes == writes, "a PC's change to the block: status %u, %u writes",
+              dc.raw.status, mini_writes - writes);
+        *pc ^= 1;
+        r_back();
+        r_all_there("the right card");
+    }
+    mini_cluster = 512;
+
+    // The one exception to the order, as documented: the repair brings what is in
+    // RAM, and here that is a BAM that is newer than data that still waits.
+    format("PULLED", "PU");
+    mini_start(disk, D64_SIZE);
+    r_power_on();
+    r_tear_next(357, false);
+    r_put(340);
+    r_put(341);
+    r_put(357);
+    r_out();
+    (void)r_save(3);
+    r_back();
+    writes_left = 1;
+    for (unsigned n = 0; n < 3000 && !mini_dead; n++) {
+        (void)r_save(1);
+    }
+    uint8_t want[256];
+    r_contents(r_latest[357], 357, want);
+    CHECK(!memcmp(mini_disk() + 256 * 357, want, 256) && !memcmp(from_card + 256 * 340, r_base + 256 * 340, 512),
+          "the repair comes first");
+    r_back();
+    r_all_there("the card is back for good");
+
+    // Given up with a torn block: the log names it.
+    r_tear_next(357, false);
+    r_out();
+    CHECK(r_request(DOS_REQ_RELOAD, "") == DOS_NOT_READY && strstr(r_line, "the next request drops them") &&
+              strstr(r_line, "17/20 and the next may be damaged"), "refused: %s", r_line);
+    (void)r_request(DOS_REQ_RELOAD, "");
+    CHECK(strstr(r_line, "given up") && strstr(r_line, "1 sectors") && strstr(r_line, "17/20 and the next may be damaged"),
+          "given up: %s", r_line);
+    r_back();
+    r_all_there("not given up, as there was no new disk");
+
+    // A block of zeros that cannot be read has to be written too.
+    static const uint8_t zeros[512];
+    r_power_on();
+    r_put(1);
+    drive_card_write_sector(&dc, 1, 0, zeros);
+    CHECK(r_save(100) == DOS_OK, "1/0");
+    drive_card_write_sector(&dc, 1, 1, zeros);
+    r_tear = true;
+    writes_left = 0;
+    CHECK(r_save(100) >= DOS_READ_ERROR && r_rubbish == mini_lba[0], "1/0 and 1/1 torn");
+    r_tear = false;
+    r_unreadable = r_rubbish;
+    r_back();
+    CHECK(r_save(3000) == DOS_OK && !r_unreadable && !memcmp(mini_disk(), zeros, 512), "a block of zeros: %u left",
+          drive_card_unsaved(&dc));
 }
 
 static void raw_rules(void) {
@@ -959,6 +1096,7 @@ int main(void) {
         {"a card that is away for long", t_limit},
         {"random sectors, stopped and changed at random", raw_random},
         {"stopped after every block", raw_every_block},
+        {"pulled out around a write", raw_pulled},
         {"protected disks, the two drives", raw_rules},
         {"the card's times and errors", raw_spi},
         {"the drive's ROM", t_rom},
