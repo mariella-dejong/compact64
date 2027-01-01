@@ -37,6 +37,34 @@
 //     image (dos_t.busy), and core 0 may change it. At other times core 1 may
 //     write into sectors that are free on the disk.
 
+// The disk of the emulated 1541 (#408), for core 1: drive_card.h has them, for the
+// image that the mounter put in last. sector: NULL without one. All must run from
+// RAM and never wait.
+typedef struct {
+    void *ctx;
+    const uint8_t *(*sector)(void *ctx, unsigned track, unsigned sector);
+    void (*write_sector)(void *ctx, unsigned track, unsigned sector, const uint8_t *buf256);
+    uint8_t (*error)(void *ctx, unsigned track, unsigned sector);
+    bool (*is_protected)(void *ctx);
+} drive_1541_disk_t;
+// Core 0, before drive_init().
+void drive_set_1541(const drive_1541_disk_t *disk);
+
+// Core 0: the emulated 1541 instead of the DOS of dos.c, or the DOS again. Core 1
+// changes over between two transfers, when no request of its own is under way;
+// drive_runs_1541() then says so. Either begins as after a reset and without a disk from
+// the card: call drive_insert() for one. rom: $C000 to $FFFF, drive_rom_buffer(), or
+// NULL for the DOS. False: the last change is not done yet, or there is nothing to
+// run it on (drive_1541.h).
+bool drive_run_1541(const uint8_t *rom);
+bool drive_runs_1541(void);
+// 16 KB for the ROM. Only while drive_runs_1541() is false and no change is waiting
+// may core 0 write to it.
+uint8_t *drive_rom_buffer(void);
+// The number that the 1541 has for a setting of 4 to 30: its jumpers allow 8 to 11,
+// so it is 8 for all others.
+uint8_t drive_1541_number(uint8_t device);
+
 // Core 0, in setup() after hw_init(): the bus inputs, the image, the
 // device number (from the settings, #111), and core 1's start.
 void drive_init(uint8_t device);
@@ -82,18 +110,29 @@ const vd_image_t *drive_demo_image(void);
 // waits for that, or there is no mounter. A reset of the C64 ends the wait, and
 // the disk stays.
 #define DRIVE_SWAP_QUIET_US 1000000u
+//
+// The emulated 1541 has no files: there the disk goes at once, but never while the
+// head writes. Its ROM sees what a hand would do to the light barrier of the write protect
+// sensor: covered, open, covered, each for DRIVE_HAND_US, and the new disk is in
+// at the end.
+#define DRIVE_HAND_US 100000u
 bool drive_swap(void);
 
 // Core 0: the disk of a program that is being started (launch.h), once the C64 has
 // been reset for it. The mounter knows which image (drive_card_insert()). Core 1
 // lets go of the old disk at once, so an access of the program waits for the new
-// one. A reset that comes in between does not drop it.
+// one. A reset that comes in between does not drop it. (The emulated 1541 stays in
+// reset for that time, in which a 1541 pulls CLK and DATA low: the C64 waits.)
 void drive_insert(void);
+// The same for a disk that the user chooses (`drive insert`), at any time. The
+// emulated 1541 goes on, as in drive_swap().
+void drive_change(void);
 // What U1401 writes to $BA, the KERNAL's last device (c64load.c, FA).
 #define DRIVE_LAUNCH_DEVICE 8u
 
 // Device number 4 to 30, or 0 to switch the drive off (no answer on the bus).
-// A file that is open for writing is lost, one that is being closed is not.
+// A file that is open for writing is lost, one that is being closed is not. The
+// emulated 1541 resets, as it looks at its jumpers only then.
 void drive_set_device(uint8_t device);
 
 // A number that changes with each byte moved and each step of work on the SD

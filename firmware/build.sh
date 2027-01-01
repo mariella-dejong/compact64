@@ -49,7 +49,8 @@
 # FREQ sets the clock in MHz. The Arduino core offers overclocks up to 300.
 # The defaults: 300 for the controllers' board builds and the CIA sketches,
 # which cannot work with less (#386), 150 for U1401's bench build (the
-# RP2350's rating), and 250 for the exerciser (300 for the U301 mode's timing).
+# RP2350's rating), and 250 for the exerciser (300 for the U301 mode's timing) and of
+# supervisor-drive (default 250: the emulated 1541 needs it).
 #
 # LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
 # (#229), for comparisons.
@@ -129,6 +130,7 @@ case ${1:-} in
         # 250 MHz gives the exerciser 4 ns steps. FREQ=300 gives 3.3 ns, for
         # the U301 mode's timing (bench/README.md).
         sketch=$here/bench/exerciser
+        default_freq=250
         fqbn=$board,freq=${FREQ:-250}
         # The CIA mode's cia_cpu.c runs m6502.h, which the host tests in
         # tools/cia also use.
@@ -151,8 +153,10 @@ case ${1:-} in
         ;;
     supervisor-drive)
         # The supervisor with the virtual drive on the serial bus (#99).
+        # 250 MHz for the emulated 1541 on core 1 (#408).
         sketch=$here/supervisor
-        fqbn=$board,freq=${FREQ:-150}
+        default_freq=250
+        fqbn=$board,freq=${FREQ:-250}
         launcher=1
         swd=1
         flags="-DSV_DRIVE=1"
@@ -238,10 +242,8 @@ if [ "$1" = u1401 ] && [ "${LINK:-1}" != 1 ]; then
 elif [ "$1" = u1401 ] && [ "${LOAD:-1}" != 1 ]; then
     out=$out-noload
 fi
-if [ "$1" != exerciser ] && [ "${FREQ:-150}" != 150 ]; then
-    out=$out-${FREQ}mhz
-fi
-if [ "$1" = exerciser ] && [ "${FREQ:-250}" != 250 ]; then
+default_freq=${default_freq:-150}
+if [ "${FREQ:-$default_freq}" != "$default_freq" ]; then
     out=$out-${FREQ}mhz
 fi
 extra=()

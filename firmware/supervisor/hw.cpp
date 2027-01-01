@@ -351,6 +351,8 @@ void hw_settings_info(int *slot, uint32_t *seq) {
 extern "C" void isr_hardfault(void) {
     gpio_put(SV_PIN_SER_CLK_IN, false);  // release the serial bus
     gpio_put(SV_PIN_SER_DATA_IN, false);
+    gpio_set_function(SV_PIN_SER_CLK_IN, GPIO_FUNC_SIO);  // the emulated 1541 has them on a PIO (drive_1541.cpp)
+    gpio_set_function(SV_PIN_SER_DATA_IN, GPIO_FUNC_SIO);
     if (get_core_num() == 1) {
         // The virtual drive's core: core 0 still watches the system, and
         // holds this core in reset before it writes the flash.

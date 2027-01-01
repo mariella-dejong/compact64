@@ -1,0 +1,30 @@
+; SPDX-License-Identifier: Apache-2.0
+; SPDX-FileCopyrightText: 2026 Compact 64 contributors
+;
+; The bus side of the emulated 1541 (#408), see drive_1541.cpp.
+
+; The drive's outputs, with the gate that pulls DATA while ATN and ATNA differ.
+; It is in hardware in a real drive, so it must not wait for the model. Core 1
+; writes what to put out on CLK (bit 0) and DATA (bit 1) for both levels of ATN:
+; rxfifo[0] while ATN is low, rxfifo[1] while it is high. From an edge on ATN to
+; the outputs it takes at most 8 clocks (32 ns at 250 MHz): 2 in the input
+; synchronizer, up to 3 until the next look, and 3 for these.
+;   in_base ATN, out_base the gate of CLK
+.program d1541_gate
+.pio_version 1
+.fifo txget
+.in 1
+.out 2
+.wrap_target
+    mov y, pins
+    mov osr, rxfifo[y]
+    mov pins, osr
+.wrap
+
+; The levels of ATN, CLK and DATA, once per microsecond (the clock divider), for a
+; ring in RAM that the DMA fills.
+.program d1541_sample
+.in 3 left auto 3
+.wrap_target
+    in pins, 3
+.wrap
