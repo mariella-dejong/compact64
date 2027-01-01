@@ -7,6 +7,7 @@
 #ifndef ICE40_SIM_H
 #define ICE40_SIM_H
 
+#include <setjmp.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -36,6 +37,14 @@ extern ice40_model_t ice40;
 // Power-up of the model: unconfigured, all pins released; `expect` is the
 // image it accepts.
 void ice40_sim_reset(const uint8_t *expect, size_t len);
+
+// The supervisor stops after this many more bytes to the iCE40: a jump to
+// ice40_sim_stopped. Once.
+extern jmp_buf ice40_sim_stopped;
+void ice40_sim_stop_after(size_t bytes);
+// All pins released, as in the supervisor's reset; U301 keeps its supply. R307
+// pulls CRESET_B low then. With `high` it does not, as if the reset was too short.
+void ice40_sim_release_pins(bool high);
 
 // The pin is a plain GPIO output, driven high.
 bool ice40_sim_driven_high(uint gpio);

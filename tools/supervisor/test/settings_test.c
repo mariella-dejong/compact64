@@ -33,8 +33,10 @@ static uint8_t mem[SV_FLASH_SLOTS][SV_FLASH_SLOT_SIZE];
 static long budget = -1;  // byte operations until the power goes; -1: never
 enum { CUT_RANDOM, CUT_UNTOUCHED, CUT_PARTLY };
 static int cut_mode;
+static bool torn_page;     // a cut leaves the whole page half done, not the bytes up to it
 static bool dead;          // the power went: every later call fails
 static unsigned erases, programs;
+static bool refuse_page;   // no program after the erase
 static bool stuck_bit;     // programming leaves bit 0 of byte 13 (payload) set
 static uint32_t rng = 1;
 
@@ -81,11 +83,20 @@ static int f_erase(void *ctx, unsigned slot) {
 
 static int f_program(void *ctx, unsigned slot, uint32_t off, const void *data, size_t len) {
     (void)ctx;
-    if (dead || slot >= SV_FLASH_SLOTS || off % SV_FLASH_PAGE + len > SV_FLASH_PAGE) {
+    if (dead || refuse_page || slot >= SV_FLASH_SLOTS || off % SV_FLASH_PAGE + len > SV_FLASH_PAGE) {
         return -1;
     }
     programs++;
     const uint8_t *d = data;
+    if (torn_page && budget >= 0 && budget < (long)len) {
+        // The chip programs all bytes of a page at the same time.
+        for (size_t i = 0; i < len; i++) {
+            const uint8_t keep = budget % 3 == 0 ? rnd() : budget % 3 == 1 ? rnd() & rnd() & rnd() : rnd() | rnd() | rnd();
+            mem[slot][off + i] &= (uint8_t)(d[i] | keep);
+        }
+        dead = true;
+        return -1;
+    }
     for (size_t i = 0; i < len; i++) {
         if (budget == 0) {
             mem[slot][off + i] &= (uint8_t)(d[i] | rnd());  // this byte half done
@@ -109,7 +120,7 @@ static void blank(void) {
     memset(mem, 0xFF, sizeof(mem));
     budget = -1;
     dead = false;
-    stuck_bit = false;
+    stuck_bit = torn_page = false;
     erases = programs = 0;
 }
 
@@ -228,6 +239,79 @@ static void t_power_cut(void) {
     CHECK(got_new > 0 && got_new < cuts, "the cut points cover both outcomes");
 }
 
+// Many starts of the supervisor one after the other, each with a few saves, and
+// the power goes in most of them: in an erase, in a page or between the two. Each
+// start must find the last settings whose save was reported as good, or those
+// of the save that was cut off.
+static void t_cuts_in_a_row(void) {
+    unsigned cuts = 0, in_a_row = 0, most = 0, bad = 0, got_new = 0, untouched = 0;
+    sv_settings_t good, tried;
+    blank();
+    sv_settings_default(&good);
+    tried = good;
+    bool cut = false;
+    for (unsigned start = 0; start < 20000; start++) {
+        budget = -1;
+        dead = false;
+        sv_store_t st;
+        sv_store_load(&st, &flash);
+        const bool is_good = same(&st.cur, &good), is_tried = cut && same(&st.cur, &tried);
+        bad += !is_good && !is_tried;
+        got_new += is_tried && !is_good;
+        good = st.cur;
+        // A cut one after the other, without a whole save in between, as well.
+        cut = false;
+        const unsigned saves = rnd() % 3u;
+        const unsigned cut_in = rnd() % 4u ? rnd() % 3u : 99u;
+        for (unsigned i = 0; i <= saves && !cut; i++) {
+            tried = make(((unsigned)rnd() << 8 | rnd()) % 9973u);
+            const unsigned was = erases;
+            if (i == cut_in) {
+                const unsigned r = (unsigned)rnd() << 8 | rnd();
+                torn_page = rnd() & 1;
+                cut_mode = (int)(rnd() % 3u);
+                budget = rnd() & 1 ? (long)(SV_FLASH_SLOT_SIZE + r % SV_FLASH_PAGE) : (long)(r % SV_FLASH_SLOT_SIZE);
+            }
+            const int r = sv_store_save(&st, &tried);
+            budget = -1;
+            if (dead) {
+                cut = true;
+                bad += r == 0;  // not reported as good
+            } else if (r == 0) {
+                good = tried;
+                untouched += erases == was;
+            } else {
+                bad++;
+            }
+        }
+        cuts += cut;
+        in_a_row = cut ? in_a_row + 1 : 0;
+        most = in_a_row > most ? in_a_row : most;
+    }
+    printf("    %u power cuts in 20000 starts, up to %u in a row: %u gave the new settings\n", cuts, most, got_new);
+    CHECK(bad == 0, "%u starts found something else", bad);
+    CHECK(cuts > 5000 && most >= 5 && got_new > 0, "enough cuts");
+    CHECK(untouched > 0, "the same settings again: not written");
+}
+
+// The rails dropped during the erase: hw.cpp refuses the page after it.
+static void t_refused_page(void) {
+    sv_store_t st;
+    blank();
+    sv_store_load(&st, &flash);
+    const sv_settings_t a = make(1), b = make(2);
+    sv_store_save(&st, &a);
+    refuse_page = true;
+    CHECK(sv_store_save(&st, &b) == -1 && same(&st.cur, &a), "reported, and the old copy stays in use");
+    refuse_page = false;
+    sv_store_t next;
+    sv_store_load(&next, &flash);
+    CHECK(same(&next.cur, &a), "also at the next start");
+    CHECK(sv_store_save(&st, &b) == 0, "and the next save works");
+    sv_store_load(&next, &flash);
+    CHECK(same(&next.cur, &b), "and is found");
+}
+
 static void t_corrupt_newest(void) {
     sv_store_t st;
     blank();
@@ -328,6 +412,8 @@ int main(void) {
         {"blank and random flash", t_blank_and_garbage},
         {"two copies, alternating", t_alternating},
         {"power cut at every point of a write", t_power_cut},
+        {"power cuts at random, one start after the other", t_cuts_in_a_row},
+        {"a page refused after the erase", t_refused_page},
         {"a bad newest copy", t_corrupt_newest},
         {"sequence number wrap", t_wrap},
         {"a record of an older firmware", t_short_record},

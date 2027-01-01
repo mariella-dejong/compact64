@@ -293,6 +293,30 @@ static void test_startup(void) {
           sv_state_name(sv.state), u301.failed);
 }
 
+// The supervisor is reset while it loads U301, which keeps its power in a short
+// dip and waits for the rest of the image (#111). The next start-up has to begin
+// from U301's reset.
+static void test_cut_off(void) {
+    static unsigned wrong, cuts;  // static: longjmp() leaves them alone
+    static size_t at;
+    static bool high;
+    for (at = 0; at <= image_len + 64; at += at < 300 || at > image_len - 40 ? 1 : 997) {
+        board_reset(image);
+        ice40_sim_stop_after(at);
+        sv_init(&sv, NULL);
+        const bool cut = !setjmp(ice40_sim_stopped) && run_until(SV_POWER_UP, 3000) ? false : true;
+        cuts += cut;
+        ice40_sim_release_pins(high);
+        high = !high;
+        b.out[SV_OUT_POWER_ON] = b.out[SV_OUT_PLA_ENABLE] = false;
+        b.now += 130;  // U1305
+        u301 = (sv_u301_t){0};
+        sv_init(&sv, NULL);
+        wrong += !run_until(SV_RUNNING, 3000) || !ice40.cdone || !ice40.match || u301.failed != 0;
+    }
+    CHECK(cuts > 300 && wrong == 0, "%u cuts, %u start-ups after them failed", cuts, wrong);
+}
+
 // u301_test [-v] [u301.bin]
 int main(int argc, char **argv) {
     const char *path = NULL;
@@ -313,6 +337,7 @@ int main(int argc, char **argv) {
     } tests[] = {
         {"U301 loader", test_load},
         {"U301 in the start-up", test_startup},
+        {"U301: a load that is cut off", test_cut_off},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;

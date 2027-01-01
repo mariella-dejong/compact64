@@ -62,7 +62,33 @@ static void update(void) {
     ice40.ss_now = ss;
 }
 
+jmp_buf ice40_sim_stopped;
+static size_t stop_after;
+static bool stops;
+
+void ice40_sim_stop_after(size_t bytes) {
+    stop_after = bytes;
+    stops = true;
+}
+
+void ice40_sim_release_pins(bool high) {
+    const bool creset = high && driven(pins.creset);
+    memset(out, 0, sizeof(out));
+    memset(dir, 0, sizeof(dir));
+    memset(fn, 0, sizeof(fn));
+    out[pins.creset] = dir[pins.creset] = creset;
+    stops = false;
+    update();
+}
+
 static void take(const uint8_t *data, size_t len) {
+    const bool stop = stops && len > stop_after;
+    if (stop) {
+        len = stop_after;
+        stops = false;
+    } else if (stops) {
+        stop_after -= len;
+    }
     sim_ns += (uint64_t)len * 8u * 1000000000u / hz;
     size_t i = 0;
     if (ice40.state == ICE40_IMAGE) {
@@ -85,6 +111,9 @@ static void take(const uint8_t *data, size_t len) {
             ice40.cdone = true;
         }
     }
+    if (stop) {
+        longjmp(ice40_sim_stopped, 1);
+    }
 }
 
 void ice40_sim_reset(const uint8_t *expect, size_t len) {
@@ -92,6 +121,7 @@ void ice40_sim_reset(const uint8_t *expect, size_t len) {
     memset(out, 0, sizeof(out));
     memset(dir, 0, sizeof(dir));
     memset(fn, 0, sizeof(fn));
+    stops = false;
     ice40.expect = expect;
     ice40.expect_len = len;
 }
