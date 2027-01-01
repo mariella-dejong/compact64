@@ -1186,11 +1186,16 @@ about 0.11 s.
   have.
 - **Feedback:** ACT lights for about 0.6 s after a swap, and only for a moment
   if the disk stays. The event line is `drive swap status=0 disk=/GAMES/Quest (Disk 2).d64`.
+- **A damaged image is left out,** and the one after it goes in, so that the
+  later disks can still be reached. That goes for a `.d64` file with a wrong size
+  or without a valid BAM (71), and for one that the card cannot read (20). Each
+  gives an event line, `drive swap skips status=71 disk=/GAMES/Quest (Disk 2).d64`.
+  The search goes at most once around the set.
 - **The old disk stays** if there is no other disk of the set (status 62 in the
-  event line), no card (74), the image is damaged (71), or the disk in the drive
-  is not from the card. The command channel does not change. If the card is taken
-  out during the copy, there is no disk, and the next press tries the same one
-  again.
+  event line), none that is good (71 or 20), no card (74), or the disk in the
+  drive is not from the card. The command channel does not change. If the card
+  is taken out during the copy, there is no disk, and the next press tries the
+  same one again.
 - **`CD:` from the program** during a swap comes after it, so the program's
   disk is in at the end. **A reset** of the C64 drops a swap that still waits; one
   that is being copied goes on.
@@ -1275,16 +1280,16 @@ memory. It checks:
 
 `drive_sd_test.c` runs the same drive and C64 with images from the SD card,
 down to a model of the card behind SPI (`tools/sd/test/card_model.h`), with
-FatFs on two generated cards. It loads files from several images and
-checks the folders, their listing, the patterns and every status above, cards
-pulled out in the middle of a copy and swapped, a CRC error, a card that takes 0.9 s to
-start and one that never does, and bad lines meanwhile. It also resets the
-C64 at many points of a `CD:`, and while the `CD:` waits for a card that is in
-use. For the disk swap it checks which disk is next, a program that loads from
-two disks, the key at many points of a LOAD and between a program's retries, open
-files, a `CD:` meanwhile, and the card out or a reset in each phase. It has a
-copy of a part of the handshake between the cores; the one in
-`drive.cpp` itself runs in the simulation of the whole computer
+FatFs on two generated cards. It loads files from several images and checks the
+folders, their listing, the patterns and every status above, cards pulled out
+in the middle of a copy and swapped, a CRC error, a card that takes 0.9 s to
+start and one that never does, and bad lines meanwhile. It also resets the C64
+at many points of a `CD:`, and while the `CD:` waits for a card that is in use.
+For the disk swap it checks which disk is next, damaged images among them, a
+program that loads from two disks, the key at many points of a LOAD and between
+a program's retries, open files, a `CD:` meanwhile, and the card out or a reset
+in each phase. It has a copy of a part of the handshake between the cores; the
+one in `drive.cpp` itself runs in the simulation of the whole computer
 (`tools/system`: `media_drive*`, `serial_*`).
 
 Images from the SD card have not run on a board yet.

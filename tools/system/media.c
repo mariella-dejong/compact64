@@ -381,7 +381,7 @@ static uint32_t drive_now_ms(void *ctx) {
     return (uint32_t)(media_hw_ns() / 1000000u);
 }
 static void drive_card_start(void) {
-    const drive_card_hooks_t h = {NULL, mount, card_failed, card_generation, drive_card_in, drive_now_ms};
+    const drive_card_hooks_t h = {NULL, mount, card_failed, card_generation, drive_card_in, drive_now_ms, log_line};
     drive_card_init(&drive_card, &h, NULL);
 }
 int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a) {

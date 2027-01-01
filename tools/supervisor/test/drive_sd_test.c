@@ -42,6 +42,8 @@ static bool serving;
 static bool mount_posted, mount_stale;
 static dos_request_t mount_request;
 static unsigned pull_after;  // take the card out after so many steps with data copied (0: never)
+static const char *bad_disk;  // reads of this image give read errors
+static char skips[200];      // the images that a swap left out, with their status
 static uint32_t cd_us;       // time of the last CD:, from the request to the answer
 static uint32_t cd_t0;
 
@@ -76,6 +78,15 @@ static bool h_in(void *ctx) {
 static uint32_t h_now(void *ctx) {
     (void)ctx;
     return now / 1000u;
+}
+
+static void h_log(void *ctx, const char *line) {
+    (void)ctx;
+    unsigned status;
+    char path[100];
+    CHECK(sscanf(line, "drive swap skips status=%u disk=%99[^\n]", &status, path) == 2, "the event line '%s'", line);
+    const size_t n = strlen(skips);
+    snprintf(&skips[n], sizeof(skips) - n, "%u %s;", status, strrchr(path, '/') + 1);
 }
 
 static void take_out(void) {
@@ -138,7 +149,11 @@ static void core0(void) {
         if (!serving) {
             cd_t0 = now;
         }
+        const bool bad = bad_disk && !strcmp(dc.path, bad_disk) &&
+                         (dc.state == DRIVE_CARD_OPEN || dc.state == DRIVE_CARD_COPY);
+        slot.error_token = slot.error_token || bad;
         const int r = drive_card_mount(&dc, &mount_request, !serving, &a);
+        slot.error_token = slot.error_token && !bad;
         steps++;
         serving = r == DRIVE_CARD_BUSY;
         if (!serving) {
@@ -285,6 +300,8 @@ static void make_cards(void) {
                 "Quest (Disk 2 of.d64", "Duo side B.d64",    "Duo Side A.d64",     "Duo Side C.prg",
                 "Flip1b.d64",          "Flip2a.d64",         "Flip1a.d64",         "GAMEB.D64",
                 "GAMEA.D64",           "GAMEZ.D64",          "Bad 1.d64",          "Bad 2.d64",
+                "Six 1.d64",           "Six 2.d64",          "Six 3.d64",          "Six 4.d64",
+                "Six 5.d64",           "Six 6.d64",
             };
             for (unsigned k = 0; k < sizeof(sets) / sizeof(sets[0]); k++) {
                 char id[3], p[60];
@@ -294,7 +311,7 @@ static void make_cards(void) {
                 add_file(k == 1 ? "PART TWO" : k == 3 ? "PART ONE" : "PART", 0x82, k == 1 ? exact : game,
                          k == 1 ? sizeof(exact) : sizeof(game));
                 snprintf(p, sizeof(p), "/Sets/%s", sets[k]);
-                put(p, disk, !strcmp(sets[k], "Bad 2.d64") ? 1000 : sizeof(disk));
+                put(p, disk, strstr("Bad 2.d64 Six 2.d64 Six 3.d64 Six 6.d64", sets[k]) ? 1000 : sizeof(disk));
             }
             f_mkdir("/Many");
             for (unsigned k = 0; k < 300; k++) {
@@ -323,13 +340,15 @@ static void start(int card) {
         insert((unsigned)card);
     }
     launch_card_init(&lcard, &bus, slot_in, service);
-    const drive_card_hooks_t hooks = {NULL, h_mount, h_failed, h_generation, h_in, h_now};
+    const drive_card_hooks_t hooks = {NULL, h_mount, h_failed, h_generation, h_in, h_now, h_log};
     drive_card_init(&dc, &hooks, first_disk);
     dos.can_mount = true;
     serving = mount_posted = mount_stale = false;
     swap_seq = swap_taken = press_at = 0;
     reset_hook = reset_in_cd;
     pull_after = 0;
+    bad_disk = NULL;
+    skips[0] = '\0';
     core0_next = now;
     step_max_us = steps = 0;
     fed_ns = slot.ns;
@@ -708,6 +727,85 @@ static void t_swap_sets(void) {
     CHECK(step_max_us < 20000, "a step of core 0 takes %u us", step_max_us);
 }
 
+static void skipped(const char *want) {
+    CHECK(!strcmp(skips, want), "left out: '%s', expected '%s'", skips, want);
+    skips[0] = '\0';
+}
+
+// Damaged images in a set: left out, with the next good one in the drive.
+static void t_swap_damaged(void) {
+    start(0);
+    cd("SETS/SIX 1.D64", S_OK);
+    swap_to("/SETS/Six 4.d64");
+    skipped("71 Six 2.d64;71 Six 3.d64;");
+    expect_status(8, S_OK);
+    load_ok("PART", game, sizeof(game), 0xC000);
+    swap_to("/SETS/Six 5.d64");
+    skipped("");
+    swap_to("/SETS/Six 1.d64");  // over the end of the set
+    skipped("71 Six 6.d64;");
+    // No other one is good: once around, and the disk stays with its files.
+    cd("SETS/BAD 1.D64", S_OK);
+    CHECK(openi(8, 2, "PART", 4) == K_OK && swap_disk(), "OPEN 2 and a press");
+    swapped("/SETS/BAD 1.D64");
+    skipped("71 Bad 2.d64;");
+    talk(8);
+    tksa(0x62);
+    CHECK(acptr() == game[0], "the file goes on");
+    untlk();
+    clsei(8, 2);
+    swap_to("/SETS/BAD 1.D64");
+    skipped("71 Bad 2.d64;");
+
+    // An image that the card cannot read: 20 when it is opened ...
+    bad_disk = "/SETS/Six 5.d64";
+    cd("SETS/SIX 4.D64", S_OK);
+    swap_to("/SETS/Six 1.d64");
+    skipped("20 Six 5.d64;71 Six 6.d64;");
+    // ... or in the middle of the copy, when the old disk is gone already.
+    bad_disk = NULL;
+    cd("SETS/SIX 4.D64", S_OK);
+    CHECK(swap_disk(), "a press");
+    for (unsigned i = 0; i < 1000 && !(dc.state == DRIVE_CARD_COPY && dc.copied > 20000); i++) {
+        cpu(1000);
+    }
+    bad_disk = "/SETS/Six 5.d64";
+    swapped("/SETS/Six 1.d64");
+    skipped("20 Six 5.d64;71 Six 6.d64;");
+    // The same with a set of two: the disk from before comes back.
+    bad_disk = NULL;
+    cd("SETS/DUO SIDE A.D64", S_OK);
+    CHECK(swap_disk(), "a press");
+    for (unsigned i = 0; i < 1000 && !(dc.state == DRIVE_CARD_COPY && dc.copied > 20000); i++) {
+        cpu(1000);
+    }
+    bad_disk = "/SETS/Duo side B.d64";
+    swapped("/SETS/Duo Side A.d64");
+    skipped("20 Duo side B.d64;");
+    // No disk after a CD: that failed so: a press tries that one, then goes on.
+    bad_disk = NULL;
+    CHECK(k_command(8, "CD:SETS/SIX 4.D64") == K_OK, "CD:");
+    for (unsigned i = 0; i < 1000 && !(dc.state == DRIVE_CARD_COPY && dc.copied > 20000); i++) {
+        cpu(1000);
+    }
+    bad_disk = "/SETS/SIX 4.D64";
+    expect_status(8, S_READ);
+    CHECK(!dos.img, "no disk");
+    swap_to("/SETS/Six 5.d64");
+    skipped("20 SIX 4.D64;");
+    // The card out while a damaged one is left out: no endless search.
+    bad_disk = NULL;
+    cd("SETS/SIX 1.D64", S_OK);
+    CHECK(swap_disk(), "a press");
+    for (unsigned i = 0; i < 1000 && !dc.skipped; i++) {
+        cpu(1000);
+    }
+    take_out();
+    swapped("/SETS/SIX 1.D64");
+    skipped("71 Six 2.d64;");
+    CHECK(!hung && !mount_posted && step_max_us < 300000, "a step of core 0 takes %u us", step_max_us);
+}
+
 // What a program sees: it loads from disk 1, waits for disk 2, loads from it.
 static void t_swap_program(void) {
     start(0);
@@ -1073,6 +1171,7 @@ int main(void) {
         {"folders of the card", t_card_listing},
         {"folders of the card, busy", t_card_listing_busy},
         {"swap: the disks of a set", t_swap_sets},
+        {"swap: damaged images", t_swap_damaged},
         {"swap: a program on two disks", t_swap_program},
         {"swap: transfers, open files, CD:", t_swap_busy},
         {"swap: the card out, resets", t_swap_card},

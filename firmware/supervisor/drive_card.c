@@ -5,6 +5,7 @@
 
 #include "drive_card.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "c64sd_lock.h"
@@ -190,11 +191,13 @@ static bool same_name(const char *a, const char *b) {
 
 // The folder of the disk in the drive, to look for the next one. It is read
 // twice: first for the disk's full name (from[]), as CD: may have had the
-// short one, which f_stat() gives back as it is.
+// short one, which f_stat() gives back as it is. And once more for each disk
+// that skip() leaves out.
 static FRESULT next_start(drive_card_t *c) {
     strcpy(c->path, c->wanted);
-    c->from[0] = c->next[0] = c->lowest[0] = '\0';
     path_up(c->path);
+    c->next[0] = c->lowest[0] = '\0';
+    c->others = 0;
     return c64media_dir_open(&c->dir, c->path[0] ? c->path : "/", false);
 }
 
@@ -203,6 +206,13 @@ static void next_entry(drive_card_t *c, const char *name) {
     if (strlen(name) >= sizeof(c->next) || !set_order(c->from, name, &order)) {
         return;
     }
+    if (!order && c->current) {
+        return;  // it is in the drive
+    }
+    if (!set_order(c->at, name, &order)) {
+        return;
+    }
+    c->others++;
     int o;
     if (order < 0 && (!c->next[0] || (set_order(name, c->next, &o) && o < 0))) {
         strcpy(c->next, name);
@@ -340,14 +350,21 @@ static int file_error(drive_card_t *c, FRESULT r) {
 // again, or the status.
 static int next_end(drive_card_t *c, bool named) {
     c64media_dir_close(&c->dir);
-    c->state = DRIVE_CARD_OPEN;
+    c->state = DRIVE_CARD_IDLE;
     if (named) {
         const FRESULT r = c64media_dir_open(&c->dir, c->path[0] ? c->path : "/", false);
         c->state = DRIVE_CARD_NEXT;
         return r == FR_OK ? DRIVE_CARD_BUSY : file_error(c, r);
     }
+    if (c->skipped >= c->others) {  // once around
+        return c->skip_status ? c->skip_status : DOS_NOT_FOUND;
+    }
     const char *name = c->next[0] ? c->next : c->lowest;
-    return name[0] && path_add(c->path, name, strlen(name)) ? DRIVE_CARD_BUSY : DOS_NOT_FOUND;
+    if (!name[0] || !path_add(c->path, name, strlen(name))) {
+        return DOS_NOT_FOUND;
+    }
+    c->state = DRIVE_CARD_OPEN;
+    return DRIVE_CARD_BUSY;
 }
 
 static int image_error(drive_card_t *c, c64img_status_t s) {
@@ -355,6 +372,28 @@ static int image_error(drive_card_t *c, c64img_status_t s) {
         return file_error(c, c->file.fres);
     }
     return s == C64IMG_ERR_NOT_FOUND ? DOS_NOT_FOUND : DOS_DIR_ERROR;
+}
+
+// The next disk of the set cannot be used: on to the one after it, so that one
+// bad image does not keep the user from the later disks. BUSY, or `status`.
+static int skip(drive_card_t *c, int status) {
+    if (c->op != DOS_REQ_SWAP || (c->state != DRIVE_CARD_OPEN && c->state != DRIVE_CARD_COPY) ||
+        (status != DOS_DIR_ERROR && status != DOS_READ_ERROR)) {
+        return status;
+    }
+    if (c->hooks.log) {
+        char line[DRIVE_CARD_PATH_MAX + 40];
+        snprintf(line, sizeof(line), "drive swap skips status=%d disk=%s", status, c->path);
+        c->hooks.log(c->hooks.ctx, line);
+    }
+    c64media_image_close(&c->file);
+    if (c->from[0]) {
+        strcpy(c->at, strrchr(c->path, '/') + 1);
+        c->skipped++;
+    }  // else it was wanted[], and the search begins there
+    c->skip_status = status;
+    c->state = DRIVE_CARD_START;  // a read error has dropped the card
+    return DRIVE_CARD_BUSY;
 }
 
 static int step(drive_card_t *c) {
@@ -375,7 +414,7 @@ static int step(drive_card_t *c) {
             if (!c->wanted[0]) {
                 return DOS_NOT_FOUND;  // no disk from the card yet
             }
-            if (!c->current) {
+            if (!c->current && !c->skip_status) {
                 strcpy(c->path, c->wanted);
                 c->state = DRIVE_CARD_OPEN;
                 return DRIVE_CARD_BUSY;
@@ -462,6 +501,7 @@ static int step(drive_card_t *c) {
                 const char *own = strrchr(c->wanted, '/') + 1;
                 if ((same_name(own, e.name) || same_name(own, c->dir.info.altname)) && strlen(e.name) < sizeof(c->from)) {
                     strcpy(c->from, e.name);
+                    strcpy(c->at, e.name);
                     return next_end(c, true);
                 }
             }
@@ -540,6 +580,9 @@ int drive_card_mount(drive_card_t *c, const dos_request_t *r, bool first, dos_an
         memset(c->path, 0, DOS_NAME_MAX);
         strcpy(c->path, r->name);
         c->op = r->op;
+        c->from[0] = '\0';
+        c->skipped = 0;
+        c->skip_status = 0;
         if (r->op == DOS_REQ_LIST) {
             list_name(c->path);
         }
@@ -557,7 +600,7 @@ int drive_card_mount(drive_card_t *c, const dos_request_t *r, bool first, dos_an
         return DOS_NOT_READY;
     }
     c->waiting = false;
-    const int s = step(c);
+    const int s = skip(c, step(c));
     const int result = s == DRIVE_CARD_BUSY ? s : finish(c, s, a);
     c64sd_unlock();
     return result;
