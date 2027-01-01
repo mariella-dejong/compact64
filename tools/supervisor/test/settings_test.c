@@ -121,13 +121,14 @@ static sv_settings_t make(unsigned i) {
     s.bringup_run = (uint8_t)(7 - i % 8);
     s.bringup_hold = (uint8_t)(i / 2 % 2);
     s.bringup_stubs = (uint8_t)(i / 3 % 2);
+    s.drive_mode = (uint8_t)(i / 4 % 2);
     return s;
 }
 
 static bool same(const sv_settings_t *a, const sv_settings_t *b) {
     return a->standard == b->standard && a->drive_device == b->drive_device && a->bringup_skip == b->bringup_skip &&
            a->bringup_run == b->bringup_run && a->bringup_hold == b->bringup_hold &&
-           a->bringup_stubs == b->bringup_stubs;
+           a->bringup_stubs == b->bringup_stubs && a->drive_mode == b->drive_mode;
 }
 
 // ---- Tests ----
@@ -292,6 +293,7 @@ static void t_short_record(void) {
               st.cur.bringup_stubs == 0,
           "no bring-up options from a record without them: %u %u %u", st.cur.bringup_skip, st.cur.bringup_run,
           st.cur.bringup_hold);
+    CHECK(st.cur.drive_mode == 0, "the drive's own DOS from a record without the mode");
     // The record of #111's firmware: standard and device only.
     const uint8_t two[2] = {0, 9};
     put_record(0, 6, two, 2);
