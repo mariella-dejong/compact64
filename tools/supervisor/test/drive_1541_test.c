@@ -813,6 +813,7 @@ static void raw_spi(void) {
 // ---- The ROM ----
 
 static uint8_t rom[DRIVE_ROM_SIZE];
+static const uint8_t *rom_there = rom;  // what is on the card
 
 // Random bytes with the sums and a reset vector: nothing of a real ROM.
 static void make_rom(void) {
@@ -841,7 +842,7 @@ static void rom_is(drive_rom_t want, const char *text) {
         CHECK(r == want && strstr(got, text), "%d \"%s\", expected %d \"%s\"", r, got, want, text);
         if (k) {
             CHECK(to[DRIVE_ROM_SIZE] == 0xAA, "behind the ROM");
-            CHECK(r == DRIVE_ROM_OK ? !memcmp(to, rom, DRIVE_ROM_SIZE) : !to[0x3FFC] && !to[0x3FFD], "the buffer");
+            CHECK(r == DRIVE_ROM_OK ? !memcmp(to, rom_there, DRIVE_ROM_SIZE) : !to[0x3FFC] && !to[0x3FFD], "the buffer");
         }
     }
     CHECK(c64sd_lock_try(), "the lock");
@@ -896,8 +897,21 @@ static void t_rom(void) {
         memcpy(bad, rom, 0x4000);
         bad[at] ^= (uint8_t)(1u << rnd(8));
         rom_file(ONE, bad, 0x4000);
-        rom_is(DRIVE_ROM_WRONG, at < 0x2000 ? "$C000 has the checksum" : "$E000 has the checksum");
+        rom_there = bad;  // taken, with a warning, unless it is the reset vector
+        if (at == 0x3FFD && bad[at] < 0xC0) {
+            rom_is(DRIVE_ROM_WRONG, "its reset vector");
+        } else {
+            rom_is(DRIVE_ROM_OK, at < 0x2000 ? ", not $C0; used anyway" : ", not $E0; used anyway");
+            rom_is(DRIVE_ROM_OK, "WARNING: " ONE " is modified or damaged: checksum $");
+        }
     }
+    rom_file(ONE, NULL, 0);
+    memcpy(bad, rom, 0x4000);
+    bad[0x2100] ^= 0x10;
+    rom_file(LOW, bad, 0x2000);
+    rom_file(HIGH, bad + 0x2000, 0x2000);
+    rom_is(DRIVE_ROM_OK, "WARNING: " HIGH " is modified");
+    rom_there = rom;
     memcpy(bad, rom, 0x4000);
     memset(bad + 0x2000, 0xFF, 0x2000);
     rom_file(ONE, bad, 0x4000);
@@ -915,6 +929,24 @@ static void t_rom(void) {
     rom_is(DRIVE_ROM_UNREADABLE, "no SD card");
     mini_dead = false;
     rom_is(DRIVE_ROM_OK, ONE);
+    // Somebody else has the card: nothing that could run stays in the buffer.
+    static uint8_t to[DRIVE_ROM_SIZE];
+    char got[DRIVE_ROM_TEXT];
+    memset(to, 0xAA, sizeof(to));
+    pthread_t t;
+    pthread_barrier_init(&held, NULL, 2);
+    pthread_create(&t, NULL, hold_card, NULL);
+    pthread_barrier_wait(&held);
+    const drive_rom_t r = drive_rom_load(&dc.hooks, to, got, sizeof(got));
+    pthread_barrier_wait(&held);
+    pthread_join(t, NULL);
+    pthread_barrier_destroy(&held);
+    unsigned left = 0;
+    for (unsigned i = 0; i < DRIVE_ROM_SIZE; i++) {
+        left += to[i] != 0;
+    }
+    CHECK(r == DRIVE_ROM_UNREADABLE && !strcmp(got, "the SD card is busy") && !left, "locked: %d \"%s\", %u bytes left", r, got,
+          left);
 }
 
 int main(void) {

@@ -82,16 +82,17 @@ static drive_rom_t judge(const seen_t *s, bool one_file, char *text, size_t size
         snprintf(text, size, one_file ? "the two halves of %s are swapped" : "%s and the e000 file are swapped", name[0]);
         return DRIVE_ROM_WRONG;
     }
-    for (unsigned h = 0; h < 2; h++) {
-        const unsigned want = h ? 0xE0 : 0xC0;
-        if (sum[h] != want) {
-            snprintf(text, size, "%s is damaged or no 1541 ROM: $%X000 has the checksum $%02X", name[h], want >> 4, sum[h]);
-            return DRIVE_ROM_WRONG;
-        }
-    }
     if (s->reset[1] < 0xC0) {
         snprintf(text, size, "%s is no 1541 ROM: its reset vector is $%02X%02X", name[1], s->reset[1], s->reset[0]);
         return DRIVE_ROM_WRONG;
+    }
+    for (unsigned h = 0; h < 2; h++) {  // taken all the same: there are modified ROMs
+        const unsigned want = h ? 0xE0 : 0xC0;
+        if (sum[h] != want) {
+            snprintf(text, size, "WARNING: %s is modified or damaged: checksum $%02X, not $%02X; used anyway", name[h], sum[h],
+                     want);
+            return DRIVE_ROM_OK;
+        }
     }
     snprintf(text, size, "the ROM is good (%s)", one_file ? whole : "1541-c000.bin and 1541-e000.bin");
     return DRIVE_ROM_OK;
@@ -141,12 +142,13 @@ static drive_rom_t load(const drive_card_hooks_t *h, uint8_t *to, char *text, si
 }
 
 drive_rom_t drive_rom_load(const drive_card_hooks_t *h, uint8_t *to, char *text, size_t size) {
-    if (!c64sd_lock_try()) {
+    drive_rom_t r = DRIVE_ROM_UNREADABLE;
+    if (c64sd_lock_try()) {
+        r = load(h, to, text, size);
+        c64sd_unlock();
+    } else {
         snprintf(text, size, "the SD card is busy");
-        return DRIVE_ROM_UNREADABLE;
     }
-    const drive_rom_t r = load(h, to, text, size);
-    c64sd_unlock();
     if (r != DRIVE_ROM_OK && to) {
         memset(to, 0, DRIVE_ROM_SIZE);
     }

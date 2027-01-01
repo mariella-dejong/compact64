@@ -1428,21 +1428,22 @@ The ROM is not part of this project. Put it on the card, beside the
 | `/roms/1541.bin` | 16384 bytes, `$C000` to `$FFFF` |
 | or `/roms/1541-c000.bin` and `/roms/1541-e000.bin` | 8192 bytes each, as the drive's two chips |
 
-If `1541.bin` is there, the other two are not looked at. `drive_rom.c` checks:
+If `1541.bin` is there, the other two are not looked at. `drive_rom.c` refuses
+a file of another size, a half with the same byte throughout, a reset vector that does not
+point into the ROM, and swapped halves.
 
-- **the size;**
-- **the checksum** of the drive's own test at power-on: all bytes of a half, added with the
-  carry, give `$C0` for the lower half and `$E0` for the upper one
-  ([funet's notes](https://www.commodore.ca/manuals/funet/cbm/firmware/drives/new/1541/index.html), also for the 1541-II).
-  This finds bad dumps, ROMs of other drives and swapped halves. A changed DOS whose
-  author took the test out instead of correcting the sum is refused;
-- **the reset vector**, which must point into the ROM.
+It also makes the checksum of the drive's own test at power-on: all bytes of a half, added with
+the carry, give `$C0` for the lower half and `$E0` for the upper one
+([funet's notes](https://www.commodore.ca/manuals/funet/cbm/firmware/drives/new/1541/index.html), also for the 1541-II).
+A ROM with another checksum is used, with a warning in the event line, as there are modified ROMs. If
+yours is meant to be an original one, the file is damaged.
 
 | Event line `drive mode 1541: ...` | What to do |
 | --------------------------------- | ---------- |
 | `the ROM is good (/roms/1541.bin)` | |
+| `WARNING: /roms/1541.bin is modified or damaged: checksum $12, not $C0; used anyway` | nothing for a modified ROM, else another file |
 | `no ROM on the SD card: /roms/1541.bin (16384 bytes) is missing`, `/roms/1541-e000.bin is missing` | copy the file |
-| `/roms/1541.bin has 32768 bytes, not 16384`, `... is damaged or no 1541 ROM: $C000 has the checksum $12`, `... is the same byte throughout`, `... are swapped`, `... its reset vector is $1234` | another file |
+| `/roms/1541.bin has 32768 bytes, not 16384`, `... is the same byte throughout`, `... are swapped`, `... its reset vector is $1234` | another file |
 | `no SD card`, `the SD card cannot be read (error 1)`, `the SD card is busy` | the card |
 
 #### Saving sectors

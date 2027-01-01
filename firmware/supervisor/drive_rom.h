@@ -10,11 +10,12 @@
 //   /roms/1541-c000.bin    8192 bytes, $C000 to $DFFF
 //   /roms/1541-e000.bin    8192 bytes, $E000 to $FFFF
 //
-// If 1541.bin is there, only that counts. Checked: the size; the sum of each
-// half, as the drive's own test at power-on does it (all bytes added with the
-// carry give the high byte of the half's address, $C0 and $E0), so this finds a
-// bad dump, another ROM and swapped halves; and that the reset vector points
-// into the ROM. Nothing of a ROM's contents is in here. Plain C.
+// If 1541.bin is there, only that counts. Refused: a wrong size, a half with the
+// same byte throughout, a reset vector that does not point into the ROM, and swapped
+// halves. The checksum of each half is that of the drive's own test at power-on: all
+// bytes added with the carry give the high byte of the half's address, $C0 and $E0. If
+// only that is wrong, the ROM is taken, as modified ones exist, and `text` warns.
+// Nothing of a ROM's contents is in here. Plain C.
 
 #ifndef DRIVE_ROM_H
 #define DRIVE_ROM_H
@@ -32,7 +33,7 @@ extern "C" {
 #define DRIVE_ROM_TEXT 96u
 
 typedef enum {
-    DRIVE_ROM_OK,
+    DRIVE_ROM_OK,          // also with the warning about the checksum
     DRIVE_ROM_NONE,        // no file, or only one half
     DRIVE_ROM_WRONG,       // a file is not a 1541's ROM
     DRIVE_ROM_UNREADABLE,  // no card, or it gives errors: worth another try
