@@ -90,6 +90,13 @@ state machine does so. All other scenarios run as if the loader were there.
 - `bringup_*`: the whole bring-up ROM. PAL, NTSC, with the CIA controllers'
   firmware, with `BUS_BANK_SOURCE=1` in U1401, and with the edges at the end of
   the cycle far apart, in two orders, the second with late write data.
+- `bank_vector*`: with `BUS_BANK_SOURCE=1`, U1401 takes the 6510's fetch of its
+  reset vector for a reset. A program (`programs/vector.s`) reads `$FFFC` and
+  `$FFFD` with other cycles in between, which must not change the VIC-II bank,
+  and a reset in bank 0 has to clear U1401's copy of CIA 2's port A.
+  `bank_vector_clean` leaves out the short pulses on `~KERNAL` that U301 gives
+  here while the address settles. They hid the fault that this is a test for
+  (#288); whether a real board has them is not known.
 - `map_*`: a test program (`programs/memmap.s`) reads every 4 KB page in all
   eight settings of `$01`, without a cartridge, with 8K, 16K and Ultimax, and
   shows the VIC-II all four banks.

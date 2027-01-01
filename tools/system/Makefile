@@ -67,6 +67,10 @@ $(B)/serial-kernal.bin: programs/serial.s programs/kernal.cfg
 	@mkdir -p $(B)
 	$(CA65) -o $(@:.bin=.o) $<
 	$(LD65) -C programs/kernal.cfg -o $@ $(@:.bin=.o)
+$(B)/vector-kernal.bin: programs/vector.s programs/kernal.cfg
+	@mkdir -p $(B)
+	$(CA65) -o $(@:.bin=.o) $<
+	$(LD65) -C programs/kernal.cfg -o $@ $(@:.bin=.o)
 $(B)/cd-kernal.bin: programs/serial.s programs/kernal.cfg
 	@mkdir -p $(B)
 	$(CA65) -o $(@:.bin=.o) -D CHANGE $<
@@ -132,6 +136,8 @@ U1401 := $(wildcard $(FW)/u1401/*.c $(FW)/u1401/*.h $(FW)/u1401/*.ino $(BUS)/*.h
 $(B)/fw_u1401.o: ROM := rom
 $(B)/fw_u1401_writes.o: ROM := rom
 $(B)/fw_u1401_writes.o: DEFS := -DBUS_BANK_SOURCE=1
+$(B)/fw_u1401_vector.o: ROM := rom-vector
+$(B)/fw_u1401_vector.o: DEFS := -DBUS_BANK_SOURCE=1
 $(B)/fw_u1401_map.o: ROM := rom-map
 $(B)/fw_u1401_serial.o: ROM := rom-serial
 $(B)/fw_u1401_os.o: ROM := rom-os
@@ -142,8 +148,9 @@ $(B)/fw_u1401_cd.o: $(B)/rom-cd/u1401_rom_image.h
 $(B)/fw_u1401_os.o: $(B)/rom-os/u1401_rom_image.h
 $(B)/fw_u1401.o $(B)/fw_u1401_writes.o: $(B)/rom/u1401_rom_image.h
 $(B)/fw_u1401_map.o: $(B)/rom-map/u1401_rom_image.h
+$(B)/fw_u1401_vector.o: $(B)/rom-vector/u1401_rom_image.h
 $(B)/fw_u1401_serial.o: $(B)/rom-serial/u1401_rom_image.h
-$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp $(B)/id/u1401/c64build_id.h eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
+$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_vector.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp $(B)/id/u1401/c64build_id.h eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
 	$(CXX) $(FWFLAGS) $(FWINC) -I. -I$(FW)/u1401 -I$(B)/id/u1401 -I$(B)/$(ROM) -DU1401_BOARD=1 $(DEFS) -DFW_NAME=$(basename $(@F)) \
 	    -c -o $@.tmp.o $<
 	$(call seal,$(basename $(@F)))
@@ -216,7 +223,7 @@ $(B)/media/%.o: %.c $(HEADERS)
 	$(CC) $(CFLAGS) $(MEDIAINC) -c -o $@ $<
 
 OBJS := $(MEDIAOBJS) $(addprefix $(B)/,main.o machine.o eeprom.o vic.o u301.o rp2350.o cpu.o startup.o cia6526.o \
-        fw_u1401.o fw_u1401_writes.o fw_u1401_map.o fw_u1401_serial.o fw_cia1.o \
+        fw_u1401.o fw_u1401_writes.o fw_u1401_vector.o fw_u1401_map.o fw_u1401_serial.o fw_cia1.o \
         fw_cia2.o fw_drive.o $(if $(wildcard $(FW)/supervisor/controllers.c),controllers.o))
 $(B)/system: $(OBJS) $(B)/libu301.a
 	$(CXX) $(COMMON) -no-pie -o $@ $(OBJS) $(B)/libu301.a -pthread

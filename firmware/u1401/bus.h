@@ -116,9 +116,14 @@ void bus_run(void);  // never returns
 // BUS_BANK_SOURCE 1 and 2: U1401 does not see ~RESET, and a reset sets
 // CIA 2's PRA and DDRA to 0 (bank 0, both lines released) without a write.
 // Two rules take up a reset:
-// - Core 1: a KERNAL read of $FFFD right after one of $FFFC (the 6510
+// - Core 1: a KERNAL read of $FFFD in the cycle after one of $FFFC (the 6510
 //   fetching its reset vector; also a JMP ($FFFC), after which the KERNAL
-//   writes both registers anyway). This sees every reset that starts from
+//   writes both registers anyway). A program that copies or adds up the
+//   KERNAL reads the two at least four cycles apart, and U1401 may see
+//   nothing of the cycles between. So the time decides: one cycle is at most
+//   BUS_VECTOR_US on a microsecond timer, four are more, also at 110 % speed.
+//   A cartridge that reads the KERNAL by DMA, a byte in every cycle, still
+//   looks like a reset. This rule sees every reset that starts from
 //   the KERNAL, also one in bank 0, after which the copies would otherwise
 //   keep the old values: a later write of only PRA or only DDRA would then
 //   give the wrong bank.
@@ -129,6 +134,7 @@ void bus_run(void);  // never returns
 // Not seen: a reset in bank 0 with an Ultimax cartridge. Before mode 1 can
 // be the default, the supervisor should tell U1401 of each reset (#229).
 #define BUS_BANK_RESET_US 20u
+#define BUS_VECTOR_US 2u
 void bus_bank_poll(void);
 // BUS_BANK_SOURCE 1 and 2, core 0: CIA 2's port A as after a reset, for
 // `fill` (the bench's exerciser starts its own the same way).

@@ -71,6 +71,9 @@ struct Config {
     enum Ends { TOGETHER, CAS_FIRST, PHI2_FIRST } ends = TOGETHER;
     // Write data comes only when ~RAS falls, after the CIAs' first look.
     bool late_write_data = false;
+    // U1401 sees no short pulses on ~KERNAL while the 6510's address settles,
+    // before PHI2 rises. Whether a real board has them is not known.
+    bool kernal_clean = false;
     // Cartridge.
     bool game = true, exrom = true;  // the levels of ~GAME and ~EXROM
     const uint8_t *roml = nullptr, *romh = nullptr;

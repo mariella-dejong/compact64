@@ -261,6 +261,32 @@ static void map_ultimax(Config c) {
     }
 }
 
+// U1401 with BUS_BANK_SOURCE=1 takes two reads in a row of $FFFC and $FFFD for
+// a reset. Other reads of them must not change the bank (programs/vector.s).
+static void bank_vector(bool clean) {
+    static const uint8_t sums[] = {0x18, 0xAD, 0xFC, 0xFF, 0x6D, 0xFD, 0xFF, 0x8D, 0x80, 0x0C, 0x60};
+    static uint8_t cartridge[0x2000];
+    memcpy(cartridge, sums, sizeof(sums));
+    Config c;
+    c.u1401 = &fw_u1401_vector;
+    c.kernal_clean = clean;
+    c.exrom = false;
+    c.roml = cartridge;
+    Machine m(c);
+    m.print_log = verbose;
+    run_map(m);
+    check(m.sb.fetches_from[2][(int)From::RAM] > 1000, "the VIC-II read bank 2");
+    m.button = true;
+    m.run_ms(100);
+    m.button = false;
+    for (const uint64_t end = m.cycles + 2000000; m.cycles < end && m.ram(0x0FFF) != 0x5A;) {
+        m.run_cycles(2000);
+    }
+    check(m.ram(0x0FFF) == 0x5A, "the program runs again after the reset");
+    check(m.sb.fetches_from[3][(int)From::RAM] > 1000, "the VIC-II read bank 3");
+    check_scoreboard(m);
+}
+
 // ~VA14 stuck high at U301 puts the character ROM into banks 1 and 3 too. The
 // memory map program looks for that; the bring-up ROM only does since #317.
 static void fault_va14() {
@@ -610,6 +636,8 @@ static std::vector<Scenario> scenarios() {
     good("bringup_bank_writes", "U1401 with BUS_BANK_SOURCE=1", [](Config &c) {
         c.u1401 = &fw_u1401_writes;
     });
+    s.push_back({"bank_vector", "the same: a reset, and other reads of its vector", [] { bank_vector(false); }});
+    s.push_back({"bank_vector_clean", "the same without pulses on ~KERNAL between the cycles", [] { bank_vector(true); }});
     good("bringup_cas_first", "~CAS rises well before AEC and PHI2 fall", [](Config &c) { c.ends = Config::CAS_FIRST; });
     good("bringup_edges", "PHI2 falls before ~CAS rises, and write data comes late", [](Config &c) {
         c.cias = CiaKind::FIRMWARE;
