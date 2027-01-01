@@ -3,9 +3,10 @@
 //
 // The supervisor's virtual drive (#99) for the host (#306): core 1 of the
 // build with SV_DRIVE=1, drive.cpp with iec.c, dos.c and d64.c, as they are.
-// Core 0's part, the start-up, runs in the simulation itself (startup.c).
+// The
+// emulated 1541 (drive_1541.cpp) is here too; the model of its electronics and disk,
+// Compact64Drive, is compiled as C and linked to it. Core 0's part, the start-up, runs in the simulation itself (startup.c).
 
-#define SV_DRIVE 1
 #include "sdk.h"
 
 #include "d64.c"
@@ -13,6 +14,7 @@
 #include "dos.c"
 #include "iec.c"
 #include "drive.cpp"
+#include "drive_1541.cpp"
 
 #include "drive_board.h"
 #include "firmware.h"
@@ -30,9 +32,13 @@ static int read_disk(void *, unsigned track, unsigned sector, uint8_t *buf) {
 }
 static const vd_image_t image = {nullptr, read_disk, nullptr};
 
+static const drive_1541_disk_t *disk_1541;
 static void start() {
     rp::cur = &chip;
     chip.power_on("supervisor");
+    if (disk_1541) {
+        drive_set_1541(disk_1541);
+    }
     // With or without the device number, as this version of drive.h has it.
     [](auto device) {
         if constexpr (requires { drive_init(device); }) {
@@ -70,6 +76,15 @@ extern const DriveBoard fw_drive = {
     drive_set_mounter,
     drive_swap,
     drive_insert,
+    drive_change,
+    [](const drive_1541_disk_t *d) { disk_1541 = d; },
+    drive_run_1541,
+    drive_runs_1541,
+    drive_rom_buffer,
+    d41_status,
+    drive_set_device,
+    [](bool on) { flash_hold = on; },
+    [] { return (bool)flash_held; },
     [](bool fell) {
         const uint32_t bit = GPIO_IRQ_EDGE_FALL << 4 * SV_PIN_RESET_LINE;
         io_bank0_regs.intr[0] = fell ? bit : 0;

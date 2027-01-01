@@ -13,6 +13,7 @@
 #include "card_model.h"
 #include "chips.h"
 #include "drive_card.h"
+#include "drive_rom.h"
 #include "fatfs/ff.h"
 #include "firmware_write.h"
 #include "kernal.h"
@@ -382,7 +383,9 @@ static drive_card_t drive_card;
 const char *media_drive_disk(void) { return drive_card.image; }
 static bool (*swap_key)(void);
 static void (*insert_request)(void);
-void media_set_drive(bool (*swap)(void), void (*insert)(void)) {
+static bool (*emulated)(void);
+void media_set_drive(bool (*swap)(void), void (*insert)(void), bool (*runs_1541)(void)) {
+    emulated = runs_1541;
     swap_key = swap;
     insert_request = insert;
 }
@@ -407,12 +410,33 @@ static bool drive_may_write(void *ctx) {
     (void)ctx;
     return sv_flash_write_allowed(sv);
 }
+static const drive_card_hooks_t drive_hooks = {NULL, mount, card_failed, card_generation, drive_card_in,
+                                               drive_now_ms, log_line, drive_may_write};
 static void drive_card_start(void) {
-    const drive_card_hooks_t h = {NULL, mount, card_failed, card_generation, drive_card_in,
-                                  drive_now_ms, log_line, drive_may_write};
-    drive_card_init(&drive_card, &h, NULL);
+    drive_card_init(&drive_card, &drive_hooks, NULL);
 }
+static bool drive_protected(void *ctx) {
+    (void)ctx;
+    return drive_card_protected(&drive_card);
+}
+const drive_1541_disk_t *media_drive_disk_1541(void) {
+    static const drive_1541_disk_t d = {&drive_card, drive_card_sector, drive_card_write_sector, drive_card_sector_error,
+                                        drive_protected};
+    return &d;
+}
+const char *media_drive_rom(uint8_t *to) {
+    static char text[DRIVE_ROM_TEXT];
+    in_command = true;
+    const drive_rom_t r = drive_rom_load(&drive_hooks, to, text, sizeof(text));
+    in_command = false;
+    return r == DRIVE_ROM_OK ? NULL : text;
+}
+void media_drive_image(const char *path) { drive_card_insert(&drive_card, path); }
+unsigned media_drive_unsaved(void) { return drive_card_unsaved(&drive_card); }
 int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a) {
+    if (first) {
+        drive_card_raw(&drive_card, emulated && emulated());
+    }
     return drive_card_mount(&drive_card, r, first, a);
 }
 
@@ -522,6 +546,7 @@ void media_loop(uint32_t now) {
     if (fw_ready) {
         fw_step(&fwrite_job, now);
     }
+    (void)drive_card_save(&drive_card);
     sv_tape_poll(&tape);
     if (t.deck.state == C64TAPE_PLAYING && !sv_c64_on(sv)) {
         sv_tape_stop(&tape);

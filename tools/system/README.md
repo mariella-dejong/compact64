@@ -130,6 +130,17 @@ state machine does so. All other scenarios run as if the loader were there.
   in the middle of a start leaves the C64 alone, also one of 20 us that the
   supervisor's main loop does not see, and one that is held for longer than the
   start ends it.
+- `media_drive_1541*`: the emulated 1541 (#408) with a fast loader of our own. The supervisor's
+  `drive_1541.cpp` and the model in `Compact64Drive` are the real sources. The drive
+  runs the test ROM of `tools/drive1541`, put on the card as `/roms/1541.bin`; the C64 runs
+  `programs/fast.s` in place of the KERNAL. Both sides count cycles. The C64 loads a file, writes
+  a sector and reads it back, gets another disk and starts its program, and the
+  scenario then compares the whole image on the card. The variants add `~RESET` low for 20 us in
+  the middle of a transfer while core 1 is away, a start as from the launcher, a flash write that stops core 1,
+  a core 1 that falls behind for 2 us again and again, and the CIA controllers' firmware.
+  The cores and state machines still take no time here, except that the 1541's sampling runs once per
+  microsecond, so these scenarios do not say whether core 1 is fast enough:
+  `firmware/bench/drive-speed` does.
 - `roms_write*`: a board without ROM images refuses to start. `roms write`
   brings them from the SD card into U1401's EEPROM, and the C64 starts with
   them and runs a program. A second `roms write` leaves the EEPROM alone. In

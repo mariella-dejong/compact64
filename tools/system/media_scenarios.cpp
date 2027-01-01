@@ -67,7 +67,8 @@ struct Media {
     static Config with_os(Config c) {
         if (c.drive) {
             fw_drive.set_mounter(media_drive_mount);
-            media_set_drive(fw_drive.swap, fw_drive.insert_disk);
+            media_set_drive(fw_drive.swap, fw_drive.insert_disk, fw_drive.runs_1541);
+            fw_drive.set_1541(media_drive_disk_1541());
         }
         if (c.u1401 == &fw_u1401) {
             c.u1401 = c.drive ? &fw_u1401_cd : &fw_u1401_os;
@@ -737,6 +738,136 @@ void drive_save(const char *name, Config c, SaveWith event) {
     }
 }
 
+// The emulated 1541 (#408) with a fast loader of our own: programs/fast.s on the
+// C64 and tools/drive1541/test/rom.s in the drive, both with transfers that count
+// cycles. It loads a file, writes a sector, and loads from another disk.
+enum class FastWith { NOTHING, RESET, AWAY, LAUNCH, HOLD };
+
+void fast_loader(const char *name, Config c, FastWith event) {
+    c.drive = &fw_drive;
+    c.u1401 = &fw_u1401_fast;
+    enum { OUTCOME = 0x0340, STEP = 0x0341, MOVES = 0x0342, TRIES = 0x0343, AT = 0xC000, FIRE = 1 << 4, UP = 1 << 0 };
+    Media t(c, {{"/roms/1541.bin", image_rom_1541, sizeof(image_rom_1541)},
+                {"/DISKS/PART2.D64", image_disk2_d64, sizeof(image_disk2_d64)}});
+    const auto step = [&](unsigned n) { return t.m.ram(STEP) >= n || t.m.ram(OUTCOME); };
+    const auto in_ram = [&] {
+        unsigned differ = 0;
+        for (size_t i = 2; i < sizeof(image_part); i++) {
+            differ += t.m.ram((uint16_t)(AT + i - 2)) != image_part[i];
+        }
+        return differ == 0;
+    };
+    const auto disk_in = [&](const char *path) {
+        return t.until(3000, [&] { return !strcmp(media_drive_disk(), path); });
+    };
+    check(t.m.boot(4000), "start-up: state %s, error %d", sv_state_name(t.m.sv.state), t.m.sv.error);
+    t.m.run_ms(5);
+    // `drive mode 1541`, then the disk.
+    const char *const why = media_drive_rom(fw_drive.rom_buffer());
+    check(!why, "the ROM: %s", why ? why : "");
+    check(fw_drive.run_1541(fw_drive.rom_buffer()) && t.until(20, fw_drive.runs_1541), "the emulated 1541 runs");
+    t.m.run_ms(5);
+    const d41_status_t begin = fw_drive.status_1541();
+    check(!begin.jam && !begin.motor && begin.half / 2 == 18, "the ROM has started");
+    media_drive_image("/DISKS/TEST.D64");
+    if (event == FastWith::LAUNCH) {
+        // As the launcher: a reset of the C64, which begins at once, and its disk. The
+        // drive holds the lines until the disk is there.
+        t.m.pulse_reset(20000, 20000);
+        t.m.run_ms(1);
+        fw_drive.insert_disk();
+        t.m.run_ms(2);
+        check(!t.m.serial_clk && !t.m.serial_data && !*media_drive_disk(), "the drive waits in reset");
+    } else {
+        fw_drive.change_disk();
+    }
+    check(disk_in("/DISKS/TEST.D64"), "the disk: '%s'", media_drive_disk());
+    t.m.run_ms(250);
+    t.m.joy2 = FIRE;
+    const unsigned resets = fw_drive.resets();
+    if (event == FastWith::RESET || event == FastWith::HOLD) {
+        // In the middle of the second sector of the file.
+        check(t.until(6000, [&] { return t.m.ram(AT + 300) == image_part[302]; }), "the LOAD is under way");
+        if (event == FastWith::RESET) {
+            t.m.drive_looks = 0;
+            t.m.drive_away(60000);
+            t.m.pulse_reset(20000, 20000);
+            t.m.run_ms(1);
+            check(fw_drive.resets() == resets + 1 && t.m.ram(OUTCOME) == 0 && t.m.ram(STEP) == 0, "both have reset: %u",
+                  fw_drive.resets() - resets);
+        }
+    }
+    unsigned aways = 0;
+    const std::function<void()> cycle = t.m.each_cycle;
+    if (event == FastWith::AWAY) {
+        // Core 1 falls behind for 2 us, again and again: it catches up, and no cycle
+        // is lost. The transfer has room for outputs that are so late.
+        t.m.each_cycle = [&] {
+            cycle();
+            if (t.m.cycles % 50021 == 0) {
+                aways++;
+                t.m.drive_away(2000);
+            }
+        };
+    }
+    check(t.until(9000, [&] { return step(1); }) && in_ram(), "the file is loaded whole (step %u)", t.m.ram(STEP));
+    const unsigned written = media_card_written();
+    check(written == 0, "%u blocks written", written);
+    check(t.until(9000, [&] { return step(2); }), "the sector is written and comes back (%02x)", t.m.ram(OUTCOME));
+    check(t.until(500, [&] { return media_drive_unsaved() == 0; }) && media_card_written() == 1, "it is on the card: %u",
+          media_card_written());
+    if (event == FastWith::HOLD) {
+        // A flash write: nothing of the drive moves, and it goes on afterwards.
+        check(t.until(2000, [&] { return step(3); }), "the C64 waits");
+        const uint32_t late = fw_drive.status_1541().late;
+        fw_drive.hold(true);
+        t.m.run_ms(2);
+        check(fw_drive.held(), "core 1 stands still");
+        const uint32_t at = fw_drive.status_1541().cycles;
+        t.m.run_ms(300);
+        check(fw_drive.status_1541().cycles == at, "no cycle meanwhile");
+        fw_drive.hold(false);
+        t.m.run_ms(10);
+        const d41_status_t s = fw_drive.status_1541();
+        check(!fw_drive.held() && s.cycles - at > 9000 && s.cycles - at < 12000, "%u cycles in 10 ms", s.cycles - at);
+        check(s.late == late && s.lost == 0, "it does not run after the lost time");
+    }
+    check(t.until(2000, [&] { return step(3); }), "the C64 waits for the other disk");
+    media_drive_image("/DISKS/PART2.D64");
+    fw_drive.change_disk();
+    check(disk_in("/DISKS/PART2.D64"), "the other disk: '%s'", media_drive_disk());
+    t.m.run_ms(250);
+    t.m.joy2 = UP;
+    check(t.until(9000, [&] { return t.started(); }), "the program from the other disk (step %u, %02x)", t.m.ram(STEP),
+          t.m.ram(OUTCOME));
+    t.m.each_cycle = cycle;
+    const d41_status_t s = fw_drive.status_1541();
+    printf("  %u cycles of the drive, behind %u us at most, %u times late, outputs %u us, %u lost; %u sectors read again, "
+           "%u changes of the light barrier\n",
+           s.cycles, s.worst, s.late, s.worst_out, s.lost, t.m.ram(TRIES), t.m.ram(MOVES));
+    check(in_ram() && t.m.ram(OUTCOME) == 0xA5 && t.m.ram(RESULT) == 0x5A, "it is whole (%02x, %02x)", t.m.ram(OUTCOME),
+          t.m.ram(RESULT));
+    // After a reset in between, only the second disk's.
+    check(t.m.ram(MOVES) == (event == FastWith::RESET || event == FastWith::LAUNCH ? 4 : 8) && !s.jam, "the ROM saw the light barrier change %u times",
+          t.m.ram(MOVES));
+    if (event == FastWith::RESET) {
+        check(s.late == 1 && s.worst < 70 && s.worst_out == 0 && s.lost == 0, "late only by the 60 us away at the reset");
+    } else if (event == FastWith::AWAY) {
+        check(aways > 50 && s.worst >= 1 && s.worst <= 4 && s.worst_out <= 4 && s.lost == 0, "%u times away", aways);
+    } else {
+        check(t.m.ram(TRIES) == 0 && s.worst <= 4 && s.late == 0 && s.worst_out == 0 && s.lost == 0, "the drive keeps up");
+    }
+    t.end(name);
+
+    std::vector<uint8_t> want(image_card_d64, image_card_d64 + sizeof(image_card_d64)), d(200000);
+    uint8_t x = 1;
+    for (unsigned i = 0; i < 256; i++, x = (uint8_t)(5 * x + 1)) {
+        want[i] = x;
+    }
+    d.resize(media_card_read("/DISKS/TEST.D64", d.data(), (uint32_t)d.size()));
+    check(d == want, "the image on the card has the sector, and nothing else has changed");
+}
+
 // A ~RESET from outside that lasts longer than the soft reset of a program
 // start (#368). The C64 stays on. A short one only delays the program; after a
 // long one the C64 is at READY and nothing starts by itself.
@@ -1048,6 +1179,18 @@ void media_scenarios(std::vector<Scenario> &s) {
                  [] { drive_save("media_drive_save_no_card", Config(), SaveWith::CARD_OUT_IN_SAVE); }});
     s.push_back({"media_drive_save_card_out", "... and while the file goes to the card",
                  [] { drive_save("media_drive_save_card_out", Config(), SaveWith::CARD_OUT_IN_CLOSE); }});
+    s.push_back({"media_drive_1541", "the emulated 1541 with a fast loader: LOAD, a sector written, another disk",
+                 [] { fast_loader("media_drive_1541", Config(), FastWith::NOTHING); }});
+    s.push_back({"media_drive_1541_firmware", "the same with the CIA controllers' firmware",
+                 [=] { fast_loader("media_drive_1541_firmware", firmware, FastWith::NOTHING); }});
+    s.push_back({"media_drive_1541_reset", "~RESET low for 20 us in the middle of a fast transfer",
+                 [] { fast_loader("media_drive_1541_reset", Config(), FastWith::RESET); }});
+    s.push_back({"media_drive_1541_launch", "its disk from the launcher: the drive waits for it in reset",
+                 [] { fast_loader("media_drive_1541_launch", Config(), FastWith::LAUNCH); }});
+    s.push_back({"media_drive_1541_hold", "core 1 stands still for a flash write of 300 ms",
+                 [] { fast_loader("media_drive_1541_hold", Config(), FastWith::HOLD); }});
+    s.push_back({"media_drive_1541_late", "core 1 falls behind for 2 us now and then",
+                 [] { fast_loader("media_drive_1541_late", Config(), FastWith::AWAY); }});
     s.push_back({"fault_no_card", "CD: without a card in the slot", [] { drive_cd("", Config(), false); }});
     s.push_back({"fault_sda_open", "SDA not connected at U1401", no_sda});
     s.push_back({"fault_i2c_noise", "a wrong bit in every 700th byte on the I2C bus: sent again", [] { noise(700, true); }});

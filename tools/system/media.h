@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "dos.h"
+#include "drive.h"
 #include "startup.h"
 
 #ifdef __cplusplus
@@ -33,9 +34,16 @@ void media_hw_log(const char *line);
 // The virtual drive's work on the SD card (drive_card.c).
 int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a);
 
+// For the emulated 1541 (#408), as supervisor.ino: its disk, its ROM from the card
+// (NULL, or why not), and the image for drive_insert() or drive_change().
+const drive_1541_disk_t *media_drive_disk_1541(void);
+const char *media_drive_rom(uint8_t *to);
+void media_drive_image(const char *path);
+unsigned media_drive_unsaved(void);
+
 // drive_swap(), for the swap key of the USB keyboard (Alt + F11), and
 // drive_insert(), for the launcher, before media_init().
-void media_set_drive(bool (*swap)(void), void (*insert)(void));
+void media_set_drive(bool (*swap)(void), void (*insert)(void), bool (*runs_1541)(void));
 const char *media_drive_disk(void);  // the image in the drive, "" for none
 
 typedef struct {

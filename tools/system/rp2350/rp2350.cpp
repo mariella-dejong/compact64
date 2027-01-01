@@ -92,7 +92,7 @@ void Chip::set_pins(uint64_t levels) {
     }
     for (auto &p : pio) {
         for (auto &s : p.sm) {
-            if (s.enabled && (chg & s.sens)) {
+            if (s.enabled && !s.c.slow && (chg & s.sens)) {
                 awake |= s.bit;
             }
         }
@@ -259,8 +259,15 @@ bool Chip::exec(Pio &p, Sm &s, uint16_t ins, bool direct) {
             s.isr = (s.isr << n) | v;
         }
         s.isr_count = (uint8_t)(s.isr_count + n > 32 ? 32 : s.isr_count + n);
-        if (s.c.autopush) {
-            die("PIO autopush is not modelled");
+        if (s.c.autopush && s.isr_count >= s.c.push_thresh) {
+            if (s.rx.full()) {
+                die("PIO autopush into a full FIFO is not modelled");
+            }
+            s.rx.push(s.isr);
+            s.isr = 0;
+            s.isr_count = 0;
+            s.effects++;
+            version++;
         }
         break;
     }
@@ -410,7 +417,7 @@ bool Chip::exec(Pio &p, Sm &s, uint16_t ins, bool direct) {
             s.effects++;
             version++;
             for (auto &o : p.sm) {
-                if (o.enabled) {
+                if (o.enabled && !o.c.slow) {
                     awake |= o.bit;
                 }
             }
@@ -482,7 +489,7 @@ void Chip::step_sm(Pio &p, Sm &s) {
         // The others drive the same pins: one that sets them again and again
         // (char_drive, while ~CHAROM is low) does so once more.
         for (auto &o : p.sm) {
-            if (&o != &s && o.enabled && o.loop.pc != 0xFF) {
+            if (&o != &s && o.enabled && !o.c.slow && o.loop.pc != 0xFF) {
                 awake |= o.bit;
             }
         }
@@ -541,13 +548,14 @@ bool Chip::step_dma() {
         auto &r = regs.dma.ch[i];
         const uint32_t from = r.read_addr.raw, to = r.write_addr.raw;
         if (!d.endless && --d.count == 0) {
-            d.busy = false;
+            d.busy = d.again;
+            d.count = d.again ? d.reload : 0;
         }
         if (d.rinc) {
             r.read_addr.raw = from + d.size;
         }
         if (d.winc) {
-            r.write_addr.raw = to + d.size;
+            r.write_addr.raw = d.ring ? (to & ~(d.ring - 1)) | ((to + d.size) & (d.ring - 1)) : to + d.size;
         }
         dma_store(to, d.size, dma_load(from, d.size));
         did = true;
@@ -670,6 +678,11 @@ uint32_t Chip::reg_read(const volatile uint32_t *r) {
             die("read of PIO%u register %zu", n, f);
         }
         return v;
+    }
+    const size_t c = (o - OFF(dma)) / (sizeof(DmaChRegs) / 4), f = (o - OFF(dma)) % (sizeof(DmaChRegs) / 4);
+    if (f == offsetof(DmaChRegs, transfer_count) / 4) {
+        access();  // a core may wait for it
+        return dma[c].count;
     }
     return *r;  // DMA addresses
 }
@@ -875,6 +888,23 @@ void Chip::clocks(unsigned n) {
     cur = this;
     run_pio(n);
     cur = before;
+}
+
+bool Chip::tick() {
+    Chip *const before = cur;
+    cur = this;
+    bool any = false;
+    for (auto &p : pio) {
+        for (auto &s : p.sm) {
+            if (on && s.enabled && s.c.slow) {
+                step_sm(p, s);
+                any = dma_work = true;
+            }
+        }
+    }
+    version += any;
+    cur = before;
+    return any;
 }
 
 void Chip::settle_core1() {

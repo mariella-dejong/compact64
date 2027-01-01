@@ -7,6 +7,8 @@
 #define SYSTEM_DRIVE_BOARD_H
 
 #include "dos.h"
+#include "drive.h"
+#include "drive_1541.h"
 #include "firmware.h"
 
 struct DriveBoard {
@@ -19,6 +21,17 @@ struct DriveBoard {
     void (*set_mounter)(int (*fn)(const dos_request_t *r, bool first, dos_answer_t *a));
     bool (*swap)();  // drive_swap()
     void (*insert_disk)();  // drive_insert()
+    void (*change_disk)();  // drive_change()
+    // The emulated 1541: its disk, before start(), and drive_run_1541() etc.
+    void (*set_1541)(const drive_1541_disk_t *disk);
+    bool (*run_1541)(const uint8_t *rom);
+    bool (*runs_1541)();
+    uint8_t *(*rom_buffer)();
+    d41_status_t (*status_1541)();
+    void (*set_device)(uint8_t device);
+    // drive_flash_hold(): asks, and whether core 1 stands still.
+    void (*hold)(bool on);
+    bool (*held)();
     // ~RESET's falling edge: the latch that both cores read, and core 0's
     // word that it has cleared it.
     void (*reset_latch)(bool fell);

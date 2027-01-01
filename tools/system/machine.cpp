@@ -717,13 +717,12 @@ void Machine::cycle() {
 void Machine::run_drive() {
     watch_reset();
     cfg.drive->reset_latch(reset_fell);
-    if (ns < drive_back) {
+    rp::Chip *const c = cfg.drive->fw.chip;
+    const bool away = ns < drive_back;
+    if (away && !cfg.drive->runs_1541()) {
         return;  // its outputs stay as they are
     }
-    drive_looks += !reset_line();
-    rp::Chip *const c = cfg.drive->fw.chip;
-    c->time_us = ns / 1000u;
-    c->wake_cores();
+    drive_looks += !away && !reset_line();
     uint64_t p = 0;
     const auto set = [&](unsigned g, bool v) { p |= (uint64_t)v << g; };
     set(SV_PIN_RESET_LINE, reset_line());
@@ -731,7 +730,22 @@ void Machine::run_drive() {
     set(SV_PIN_SER_CLK, serial_clk);
     set(SV_PIN_SER_DATA, serial_data);
     c->set_pins(p);
-    c->settle();
+    // The emulated 1541 samples the bus each microsecond, also while core 1 is away.
+    while (c->time_us < ns / 1000u && cfg.drive->runs_1541()) {
+        c->time_us++;
+        c->tick();
+        if (away) {
+            c->clocks(64);
+        } else {
+            c->wake_cores();
+            c->settle();
+        }
+    }
+    if (!away) {
+        c->time_us = ns / 1000u;
+        c->wake_cores();
+        c->settle();
+    }
     const uint64_t high = c->out_enable() & c->out_level();
     // U1602 inverts: high pulls the line low.
     ext_clk_low = (high >> (cfg.f.serial_swap ? SV_PIN_SER_DATA_IN : SV_PIN_SER_CLK_IN)) & 1u;
