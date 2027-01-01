@@ -210,11 +210,20 @@ void drive_set_device(uint8_t device) { device_request = device; }
 uint32_t drive_activity(void) { return iec.stats.rx + iec.stats.tx; }
 
 bool drive_flash_hold(bool on, uint32_t timeout_ms) {
-    flash_hold = on;
     if (!on) {
+        flash_hold = false;
         return true;
     }
     const uint32_t t0 = time_us_32();
+    // Core 1 may still have to answer the end of the write before. Its old
+    // answer does not count: it may be on its way back to code in flash.
+    while (flash_held) {
+        if (!ready || time_us_32() - t0 >= timeout_ms * 1000u) {
+            return false;
+        }
+        tight_loop_contents();
+    }
+    flash_hold = true;
     while (!flash_held) {
         if (!ready || time_us_32() - t0 >= timeout_ms * 1000u) {
             flash_hold = false;
