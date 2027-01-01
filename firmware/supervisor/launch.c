@@ -295,6 +295,7 @@ void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms) {
     if (l->held) {
         l->held = false;
         l->pending = !l->cancelled && now_ms - l->t_held >= LAUNCH_HOTKEY_MS;
+        l->t_held = now_ms;
     }
     if (cancel) {
         l->pending = false;
@@ -306,6 +307,11 @@ void launch_button(launch_t *l, bool held, bool cancel, uint32_t now_ms) {
         l->pending = false;
         logf_(l, "launch hotkey");
         (void)launch_start_launcher(l, now_ms);
+    } else if (l->pending && now_ms - l->t_held > l->cfg.reset_ms) {
+        // Something outside holds ~RESET (#368). The launcher must not start
+        // whenever it lets go.
+        l->pending = false;
+        logf_(l, "launch hotkey dropped: the C64 stays in reset");
     }
 }
 
@@ -1071,7 +1077,9 @@ void launch_step(launch_t *l, uint32_t now) {
             break;
         }
         if (t > l->cfg.reset_ms) {
-            fail(l, now, "NO RESET");
+            // Also if something outside holds ~RESET (#368): the program must
+            // not start whenever it lets go.
+            fail(l, now, l->seen_reset ? "RESET HELD LOW" : "NO RESET");
         }
         break;
 

@@ -396,6 +396,41 @@ static void startup_soft_reset() {
     check(m.sb.bad() == 0, "scoreboard\n%s", m.sb.first.c_str());
 }
 
+// Something outside holds ~RESET when the supervisor lets go of it (#368): the
+// computer stays on and in reset, and starts when the line goes high.
+static void startup_reset_held() {
+    Config c;
+    Machine m(c);
+    m.print_log = verbose;
+    const auto held = [&](const char *when) {
+        const uint64_t cycles = m.cycles, cpu = m.cpu_cycles;
+        m.run_ms(500);
+        check(sv_reset_held(&m.sv) && m.sv.error == SV_ERR_RESET_STUCK, "%s: state %s, error %d", when,
+              sv_state_name(m.sv.state), m.sv.error);
+        check(m.sv.out[SV_OUT_POWER_ON] && m.cycles > cycles + 480000 && m.cpu_cycles == cpu, "%s: rails and clocks on, the 6510 in reset",
+              when);
+    };
+    const auto let_go = [&](const char *when) {
+        m.ext_reset = false;
+        m.run_ms(300);
+        check(m.sv.state == SV_RUNNING && m.sv.error == SV_ERR_NONE && m.cpu_cycles > 250000, "%s: the 6510 runs (%s)",
+              when, sv_state_name(m.sv.state));
+        check(m.sb.bad() == 0, "%s: scoreboard\n%s", when, m.sb.first.c_str());
+    };
+    m.ext_reset = true;
+    m.run_ms(1500);
+    held("start-up");
+    let_go("start-up");
+    // A soft reset, with the line held for longer than its 500 ms.
+    m.ext_reset = true;
+    m.button = true;
+    m.run_ms(100);
+    m.button = false;
+    m.run_ms(600);
+    held("soft reset");
+    let_go("soft reset");
+}
+
 // ---- The I2C link ---------------------------------------------------------------------
 
 // The link of all three controllers (#229), while the 6510 and the VIC-II use
@@ -542,6 +577,7 @@ static std::vector<Scenario> scenarios() {
     s.push_back({"startup", "the supervisor's start-up, in order", startup_order});
     s.push_back({"startup_no_loader", "without a loader for U301 the 6510 stays in reset", startup_no_loader});
     s.push_back({"startup_soft_reset", "the reset button", startup_soft_reset});
+    s.push_back({"startup_reset_held", "~RESET still held from outside when the supervisor lets go", startup_reset_held});
     const auto good = [&](const char *name, const char *what, void (*set)(Config &)) {
         s.push_back({name, what, [=] {
                          Config c;

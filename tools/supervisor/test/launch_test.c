@@ -64,6 +64,7 @@ static struct {
     uint32_t t_reset;
     uint32_t boot_ms;      // reset to READY
     uint32_t ext_ms;       // ~RESET low this long from outside; 0: 30 ms, the supervisor's own
+    bool held;             // something outside holds ~RESET after the supervisor's own reset
     unsigned resets;
     bool reset_later;  // a reset asked for begins in the next pass, as in supervisor.ino
     bool reset_asked;
@@ -192,7 +193,9 @@ static void model_tick(void) {
     if (m.reset_asked) {
         reset_now();
     }
-    if (!m.running && now - m.t_reset >= (m.ext_ms ? m.ext_ms : 30)) {
+    if (!m.running && m.held) {
+        m.t_reset = now;
+    } else if (!m.running && now - m.t_reset >= (m.ext_ms ? m.ext_ms : 30)) {
         m.running = true;  // ~RESET released
     }
     editor_tick();
@@ -1838,6 +1841,97 @@ static void test_external_reset(void) {
     (void)sv_tape_eject(&tape);
 }
 
+// Something outside still holds ~RESET after a run's own reset (#368). For a
+// short time the run waits; after that it ends, and nothing starts whenever
+// the line goes high.
+static void held_run(unsigned what, uint32_t ms) {
+    static const char *const names[] = {"program", "tape", "launcher"};
+    static uint8_t before[65536], big[40000];
+    model_reset();
+    tape_service();
+    m.held = true;
+    bool ok;
+    if (what == 0) {
+        memset(big, 0xA9, sizeof(big));
+        big[0] = 0x01;
+        big[1] = 0x08;
+        ok = launch_run_mem(&l, big, sizeof(big), false, now);
+    } else if (what == 1) {
+        ok = launch_run_tape(&l, "/Games/A_tape.tap", false, now);
+    } else {
+        l.cfg.launcher = fake_launcher;
+        l.cfg.launcher_len = sizeof(fake_launcher);
+        l.cfg.launcher_load = 0xC000;
+        ok = launch_start_launcher(&l, now);
+    }
+    CHECK(ok, "%s: run \"%s\"", names[what], l.error_text);
+    CHECK(run_until_state(LAUNCH_SENT, 5000), "%s: sent while held: %s", names[what], launch_state_name(l.state));
+    if (ms < 2000) {
+        run_ms(ms);
+        CHECK(l.state == LAUNCH_SENT && m.commits == 0, "%s: waits: %s", names[what], launch_state_name(l.state));
+        m.held = false;
+        for (unsigned i = 0; i < 10000 && !m.commits; i++) {
+            run_ms(1);
+        }
+        CHECK(m.commits == 1 && !l.error_text[0], "%s: goes on after %u ms: \"%s\"", names[what], ms, l.error_text);
+        return;
+    }
+    CHECK(run_until_state(LAUNCH_IDLE, 2010) && !strcmp(l.error_text, "RESET HELD LOW"), "%s: ends: %s \"%s\"",
+          names[what], launch_state_name(l.state), l.error_text);
+    CHECK(m.state == UL_STATE_IDLE, "%s: U1401 has nothing left to write: %u", names[what], m.state);
+    run_ms(ms);
+    memcpy(before, m.ram, sizeof(before));
+    const unsigned resets = m.resets;
+    m.held = false;
+    run_ms(10000);
+    CHECK(m.ready && m.commits == 0 && m.raw_commits == 0 && m.resets == resets && l.state == LAUNCH_IDLE,
+          "%s: let go: at READY, nothing starts", names[what]);
+    CHECK(!memcmp(before, m.ram, sizeof(before)) && m.plays == 0, "%s: RAM is untouched, no PLAY", names[what]);
+}
+
+static void test_reset_held(void) {
+    for (unsigned what = 0; what < 3; what++) {
+        held_run(what, 100);
+        held_run(what, 1900);
+        held_run(what, 60000);
+    }
+
+    // The button's reset while U1401 waits for READY, and the line stays
+    // low after it: U1401 gives up after its 5 s.
+    model_reset();
+    service_reset();
+    static const uint8_t prg[] = {0x01, 0x08, 1, 2, 3};
+    CHECK(launch_run_mem(&l, prg, sizeof(prg), false, now) && run_until_state(LAUNCH_COMMIT, 1000), "commit");
+    m.held = true;
+    reset_now();
+    launch_c64_stopped(&l);
+    CHECK(run_until_state(LAUNCH_IDLE, 6000) && !strncmp(l.error_text, "LOAD: ", 6), "ends: %s \"%s\"",
+          launch_state_name(l.state), l.error_text);
+    m.held = false;
+    run_ms(10000);
+    CHECK(m.ready && m.commits == 0, "nothing is written afterwards");
+
+    // The button's hotkey: 2 s for the line to go high.
+    for (unsigned late = 0; late < 2; late++) {
+        model_reset();
+        service_reset();
+        press(3000, 0xFFFFFFFFu);
+        m.running = false;
+        m.held = true;
+        for (unsigned i = 0; i < (late ? 2100u : 1900u); i++) {
+            launch_button(&l, false, false, now);
+            run_ms(1);
+        }
+        m.held = false;
+        for (unsigned i = 0; i < 100; i++) {
+            launch_button(&l, false, false, now);
+            run_ms(1);
+        }
+        CHECK(m.running && m.resets == !late, "the hotkey, %s: %u starts", late ? "too late" : "in time", m.resets);
+    }
+    (void)sv_tape_eject(&tape);
+}
+
 // ---- Tests of the card: slow cards, and another card in the slot ---------------------
 
 static card_model_t slot;       // the card in the slot
@@ -2098,6 +2192,7 @@ int main(int argc, char **argv) {
         {"hotkey", test_hotkey},     {"USB keyboard hotkey", test_usb_hotkey}, {"both hotkeys", test_both_hotkeys},
         {"card", test_card},         {"tape entries", test_tape},
         {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"external reset", test_external_reset},
+        {"~RESET held from outside", test_reset_held},
         {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {

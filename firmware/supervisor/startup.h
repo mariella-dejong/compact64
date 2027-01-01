@@ -74,7 +74,7 @@ typedef enum {
     SV_CONTROLLERS,    // release U1401, U1501, U1601 and wait for them (#229, #52, #53)
     SV_CLOCK_CHECK,    // enable the clocks, count PHI0 and PHI2 (#50)
     SV_RESET_WAIT,     // PLA_ENABLE high, hold ~RESET for its minimum time
-    SV_RELEASE_CHECK,  // ~RESET released: it must read high
+    SV_RELEASE_CHECK,  // ~RESET released: waits until it reads high (sv_reset_held())
     SV_RUNNING,        // the C64 runs
     SV_SOFT_RESET,     // ~RESET held low by a soft reset (#88)
     SV_HELD,           // rails and clocks on, but ~RESET held: U301 not loaded, or on request (bring-up)
@@ -123,7 +123,7 @@ typedef enum {
     SV_ERR_ROM_KERNAL = 52,
     SV_ERR_ROM_CHAR = 53,
     SV_ERR_RESET_NOT_LOW = 61,   // ~RESET reads high while Q1301 holds it
-    SV_ERR_RESET_STUCK = 62,     // ~RESET stays low after the release
+    SV_ERR_RESET_STUCK = 62,     // ~RESET stays low after the release: no fault, shown while it lasts (#368)
 } sv_error_t;
 
 // Timings and settings; sv_default_config() gives the documented values.
@@ -140,7 +140,7 @@ typedef struct {
     uint32_t freq_tolerance_ppm;      // PHI0 against phi0_hz, PHI2 against PHI0
     uint32_t reset_min_ms;            // ~RESET low at least this long after POWER_ON
     uint32_t reset_clocks_ms;         // and this long after PHI0 and PHI2 were found good
-    uint32_t release_check_ms;        // ~RESET must read high within this
+    uint32_t release_check_ms;        // ~RESET low longer than this after the release: held from outside
     uint32_t soft_reset_ms;           // soft reset pulse
     uint32_t debounce_ms;             // reset button
     unsigned clock_attempts;          // tries to program the clock synthesizer
@@ -219,7 +219,7 @@ typedef struct {
     sv_boot_reason_t boot_reason;
     bool booted;            // the boot reason is logged
     bool run_valid;         // t_run is the start of this run
-    uint32_t t_run;         // RUNNING reached after the last start-up
+    uint32_t t_run;         // ~RESET released at the end of the last start-up
     bool rail_dropped;      // a rail dropped while on, at t_rail_drop
     uint32_t t_rail_drop;
     bool restart_pending;   // restart by itself at t_restart (a power dip)
@@ -253,6 +253,12 @@ bool sv_button_held(const sv_t *sv);
 // True while the C64 runs or is in a soft reset, from the press to the
 // release check: PLAY of the virtual Datasette stays down (#100).
 bool sv_c64_on(const sv_t *sv);
+// True while the supervisor has released ~RESET, but something outside still
+// holds it low (#368): the user port, the serial bus, a cartridge, J1309 or
+// a short circuit. The rails and clocks stay on, without a limit in time,
+// and `error` is SV_ERR_RESET_STUCK. The reset button, `reset` and `cold`
+// work as in `running`.
+bool sv_reset_held(const sv_t *sv);
 // True in `running` while ~RESET is high: false also while the user port, the
 // serial bus or a cartridge holds it low, which leaves the state `running`
 // (#336). It reads the line itself too, so that it is right between two steps.
@@ -283,7 +289,8 @@ void sv_keep_off(sv_t *sv, bool keep);
 bool sv_start_waiting(const sv_t *sv);
 
 // Whether the supervisor may start a write to its flash now (#111): only
-// in `running`, `held`, `fault` or `off`, not while a rail that should be up reads
+// in `running`, `held`, `fault` or `off`, or while something outside holds
+// ~RESET (sv_reset_held()), not while a rail that should be up reads
 // low (the input is failing: CAN+5V goes first), and not within
 // flash_quiet_ms of a rail drop. A write that power cuts anyway is covered
 // by the two copies of settings.c.
