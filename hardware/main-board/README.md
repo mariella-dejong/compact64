@@ -1207,6 +1207,20 @@ external flash chip.
   and R1303 (1k) in series with XOUT, as recommended for this crystal.
 - **Reset and boot:** R1308 (200k) pulls RUN up and SW1302 (RESET) pulls it
   low. SW1301 (BOOTSEL) pulls `QSPI_SS` low through R1309 (1k).
+- **Voltage supervisor (#332):** U1305 (TI TLV803EA30DBZR, C5218924, SOT-23)
+  with C1325 (100 nF, C1525) holds RUN low while `+3V3` is too low for the
+  flash in the RP2354B, which needs at least 2.97 V. The chip's own
+  brown-out detector only watches its core supply and does not notice this.
+  - **Thresholds:** it resets when `+3V3` falls below 3.02 to 3.14 V, and
+    releases RUN 130 to 270 ms after `+3V3` is above 3.19 V at most.
+  - **Margin:** the lowest `+3V3` is calculated as 3.24 V, and about 3.20 V
+    after a load step of 0.5 A. That is close to the release threshold, so
+    place U1305 at U1301's `+3V3` pins and measure it on the first board.
+  - **Open drain:** SW1302 and a debug probe can still pull RUN low.
+  - **Pinout:** the TLV803E also comes with an R or V before the package
+    code (`...RDBZR`, `...VDBZR`) and other pinouts. Those do not fit.
+  - The other three RP2354Bs need no part of their own: U1301 holds their
+    `RUN` lines low while it is in reset.
 - **USB:** J1301 is a USB-C receptacle used for data only. VBUS does not
   power the board.
   - R1310 and R1311 (27 Ohm) are in series with D+ and D-.
@@ -1299,7 +1313,9 @@ headers are excluded from the BOM and the position files.
 | GPIO46 | 57 | `PLA_SCK` | Output | SPI1 SCK, to `SPI_SCK` of U301 |
 | GPIO47 | 58 | `PLA_SDI` | Output | SPI1 TX, configuration data to `SPI_SI` of U301 |
 
-- **I2C:** R1306 and R1312 (4.7k) pull `SDA` and `SCL` up to `+3V3`.
+- **I2C:** R1306 and R1312 (2.2k, #334) pull `SDA` and `SCL` up to `+3V3`.
+  This meets the 300 ns rise time of the 400 kHz mode up to 159 pF per line
+  (`tools/edges`), at 1.5 mA.
 - **I2C header (#171):** J1306, an unfitted (DNP) 1x4 pin header (2.54 mm)
   with `+3V3`, GND, `SDA` and `SCL`, excluded from the BOM and the position
   files.
@@ -3527,6 +3543,7 @@ Add an entry here for every change to the design files, newest first.
 
 | Date       | Description                                                   |
 | ---------- | ------------------------------------------------------------- |
+| 2026-12-31 | Added a voltage supervisor on U1301's RUN pin to the `Supervisor and SD card slot` sheet (#332): U1305 (TLV803EA30DBZR, C5218924, new symbol `TLV803_DBZ`) with C1325 (100 nF, C1525). Changed the I2C pull-ups R1306 and R1312 on the same sheet from 4.7k (C25900) to 2.2k (C25879) for the rise time at 400 kHz (#334) |
 | 2026-12-31 | Changed two values on the `SID and internal audio output` sheet from the 6581's to the 8580's, as on Commodore's schematic 250469 rev. B (#352): R1701 (1k from the SID's AUDIO pin to ground) is DNP and excluded from the BOM and the position files, its footprint stays; C1703 and C1706 (`POTX` and `POTY`) from 1.8 nF (C385028) to 2.2 nF C0G (Murata GRM1555C1H222GA01D, C2987940). The PCB does not have this sheet yet and is not changed |
 | 2026-12-31 | Renumbered pads 2 to 5 of J1601's footprint `compact64:DIN-6_Minlenda_MLD-DS-6-03-08_Horizontal` to Commodore's order round the ring (#350). With the datasheet's numbers, GND, ATN, CLK and DATA were on the wrong contacts. The upstream footprint `SERIAL_CON_DIN6` had them right. The schematic does not change; the PCB is not updated |
 | 2026-12-22 | Added the design of U301 in `cpld/` (#93): Verilog for the 906114-01 PLA equations, U15, U27, the `~AEC` inverter, `AEC_~{OE}`, `PLA_ENABLE`, U305's output enable and the heartbeat LED, a `~CASRAM` delay of 15 logic cells, exhaustive tests, the iCE40 pin constraints, the build script, the timing report, and the `cpld` job in the firmware pipeline that builds, tests and publishes the configuration file `u301.bin`. No change to the schematic or the PCB |

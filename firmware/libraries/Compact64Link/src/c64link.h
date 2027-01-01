@@ -212,7 +212,7 @@ typedef struct {
     uint32_t services, reads, writes, stops, aborts, rejected, blocks;
 } link_stats_t;
 
-// Core 0: I2C0 as the target, with the pull-ups on (4.7k on the board).
+// Core 0: I2C0 as the target, with the pull-ups on (2.2k on the board).
 void link_start(const link_config_t *cfg);
 // Core 0, polled builds: serves the target. Short (about 100 clocks a byte,
 // plus a block's handler); call it whenever SCL is low or link_busy is set.

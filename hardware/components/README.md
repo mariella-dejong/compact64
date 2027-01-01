@@ -17,6 +17,7 @@ under `hardware/` can register it the same way.
 | `LM61440AASQRJRRQ1` | `Texas_VQFN-HR-14_4x3.5mm_P0.5mm_RJR0014A` | C3038666    | Spread spectrum, turned off while synchronized (EN/SYNC) |
 | `LM61440AANRJRR`    | `Texas_VQFN-HR-14_4x3.5mm_P0.5mm_RJR0014A` | C3188034    | No spread spectrum; derived from `LM61440AASQRJRRQ1`     |
 | `UCC27517DBV`       | `Package_TO_SOT_SMD:SOT-23-5`              | C99395      | Standard KiCad footprint                                 |
+| `TLV803_DBZ`        | `Package_TO_SOT_SMD:SOT-23`                | per part    | Voltage supervisor with open-drain output; standard KiCad footprint |
 | `RP2354B`           | `QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm_ThermalVias_0.3mm` | C39843328 | Supervisor microcontroller; pin layout differs from KiCad's stock symbol |
 | `MD-40SM`           | `Mini-DIN-4_CUI_MD-40SM_Horizontal`        | C6224745    | S-Video socket; stock `Connector:Mini-DIN-4` plus a shield pin |
 | `CAX-AV-314-RWY-PHP` | `Jack_RCA_x3_CAX_AV-314-RWY_Horizontal` | C55072367 | Triple RCA jack (red, white, yellow); one unit per jack |
@@ -104,6 +105,21 @@ GND; for an inverting driver, connect IN+ to VDD. It uses the standard KiCad
 footprint `Package_TO_SOT_SMD:SOT-23-5`.
 
 ![UCC27517 symbol](images/UCC27517_symbol.png)
+
+### TLV803
+
+Three-pin voltage supervisor from Texas Instruments
+([datasheet](https://www.ti.com/lit/ds/symlink/tlv803e.pdf)) with an
+open-drain, active-low output. It holds the output low while VDD is below its
+threshold and for a fixed time after that.
+
+KiCad's `LM809` has the same pinout, but a push-pull output. The `TLV803_DBZ`
+symbol has the open-drain pin type, with the pins from table 6-1 of the
+datasheet (SLVSES2J): 1 GND, 2 RESET, 3 VDD. Set the value and the LCSC part
+number for the threshold you need. The TLV803E's variants with an R or V
+before the package code have other pinouts and do not fit this symbol.
+
+![TLV803 symbol](images/TLV803_DBZ_symbol.png)
 
 ### FCH0650 footprint
 
