@@ -90,6 +90,9 @@ void disk_apply(const disk_image_t *img, const disk_change_t *c);
 
 // The check from above.
 bool disk_check(const disk_image_t *img);
+// The sectors of the BAM, the directory and the closed files, whatever the BAM
+// says. False: a chain is bad, and the set has only what comes before it.
+bool disk_used(const disk_image_t *img, uint8_t *used);
 
 #ifdef __cplusplus
 }

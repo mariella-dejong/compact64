@@ -478,10 +478,16 @@ static int write_open(drive_card_t *c) {
 }
 
 // The next sectors of the file with data[]. The free ones may differ: a file
-// whose SAVE did not come to its end was there.
+// whose SAVE did not come to its end was there. But not those of a file or the
+// directory that only a wrong BAM has as free: V would write over what a PC
+// has changed there. Until disk_plan(), change.data has the sectors in use.
 static int compare(drive_card_t *c) {
     const uint8_t *bam = &c->data[d64_offset(D64_DIR_TRACK, 0)];
     uint8_t *b = c->change.block[0].b;
+    if (c->pos == 0) {
+        const disk_image_t img = {c->data, c->size / 256u};
+        (void)disk_used(&img, c->change.data);
+    }
     for (const unsigned end = c->pos + DRIVE_CARD_CHUNK / 256u; c->pos < end; c->pos++) {
         if (256u * c->pos == c->size) {
             c->same = true;
@@ -501,7 +507,8 @@ static int compare(drive_card_t *c) {
         while (sector >= d64_sectors(track)) {
             sector -= d64_sectors(track++);
         }
-        if (got != 256 || (!d64_bam_free(bam, track, sector) && memcmp(b, &c->data[256u * c->pos], 256))) {
+        const bool used = !d64_bam_free(bam, track, sector) || d64_in_set(c->change.data, (int)c->pos);
+        if (got != 256 || (used && memcmp(b, &c->data[256u * c->pos], 256))) {
             return DOS_ID_MISMATCH;
         }
     }

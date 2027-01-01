@@ -109,7 +109,7 @@ static bool each_file(const disk_image_t *img, entry_fn fn, uint8_t *used) {
     }
 }
 
-static bool used_sectors(const disk_image_t *img, uint8_t *used) {
+bool disk_used(const disk_image_t *img, uint8_t *used) {
     memset(used, 0, D64_SET_BYTES);
     d64_add_to_set(used, d64_index(D64_DIR_TRACK, 0));
     return add_chain(img, D64_DIR_TRACK, 1, used) && each_file(img, add_file, used);
@@ -117,7 +117,7 @@ static bool used_sectors(const disk_image_t *img, uint8_t *used) {
 
 bool disk_check(const disk_image_t *img) {
     uint8_t used[D64_SET_BYTES];
-    if (!used_sectors(img, used)) {
+    if (!disk_used(img, used)) {
         return false;
     }
     const uint8_t *bam = sector_at(img, D64_DIR_TRACK, 0);
@@ -414,7 +414,7 @@ static int validate(const disk_image_t *img, disk_change_t *c) {
         return DOS_WRITE_PROTECT;  // GEOS has files whose sectors only GEOS can find
     }
     uint8_t used[D64_SET_BYTES];
-    if (!used_sectors(img, used)) {
+    if (!disk_used(img, used)) {
         return DOS_DIR_ERROR;
     }
     (void)each_file(img, add_text, used);

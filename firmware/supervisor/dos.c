@@ -437,6 +437,12 @@ static void write_byte(dos_t *dos, unsigned sa, uint8_t byte) {
     if (f->pos == 256) {
         uint8_t bam[256];
         uint8_t t = f->track, s = f->sector;
+        if (t == D64_DIR_TRACK) {
+            // An append to a file that ends on the directory's track, as some
+            // disks have them. It goes on elsewhere: what is free here is for
+            // the directory, and core 0 takes it without a look at `taken`.
+            t = s = 0;
+        }
         if (!dos->img || dos->img->read_sector(dos->img->ctx, D64_DIR_TRACK, 0, bam) < 0 ||
             !d64_next_free(bam, dos->w->taken, &t, &s)) {
             dos_set_status(dos, DOS_DISK_FULL);
@@ -621,9 +627,25 @@ static const char *after_drive(const char *s, size_t n) {
     return colon > s && colon[-1] == '1' ? NULL : colon + 1;
 }
 
+// A second name in a command: "0:NAME", ":NAME" or "NAME". Only these are a
+// drive, as a name can have a colon too. Drive 1: NULL.
+static const char *second_name(const char *s) {
+    return s[0] == ':' ? s + 1 : s[0] == '0' && s[1] == ':' ? s + 2 : s[0] == '1' && s[1] == ':' ? NULL : s;
+}
+
+// "S/GAMES/:NAME": a folder of the card, as in "$/GAMES/:NAME". Writing works
+// only in the image in the drive, and must not take its files instead.
+static bool has_path(const char *s) {
+    const size_t n = strcspn(s, ":");
+    return s[n] && memchr(s, '/', n);
+}
+
 // S, R, V and N: fills the job in. Returns DOS_OK or what is wrong.
 static unsigned disk_command(disk_job_t *j, const char *cmd, disk_op_t *op) {
     const size_t n = strlen(cmd);
+    if (has_path(cmd)) {
+        return DOS_SYNTAX_ANY;
+    }
     const char *arg = after_drive(cmd, n);
     if (!arg) {
         return DOS_NOT_READY;
@@ -654,7 +676,7 @@ static unsigned disk_command(disk_job_t *j, const char *cmd, disk_op_t *op) {
         if (!equals) {
             return DOS_SYNTAX_ANY;
         }
-        const char *old = after_drive(equals + 1, strlen(equals + 1));
+        const char *old = second_name(equals + 1);
         if (!old) {
             return DOS_NOT_READY;
         }
@@ -673,7 +695,7 @@ static unsigned disk_command(disk_job_t *j, const char *cmd, disk_op_t *op) {
     size_t k = 0;
     while (*arg) {
         const size_t len = strcspn(arg, ",");
-        const char *name = after_drive(arg, len);
+        const char *name = k ? second_name(arg) : arg;
         if (!name) {
             return DOS_NOT_READY;
         }
@@ -773,6 +795,7 @@ typedef struct {
     bool replace;   // "@:" or "@0:"; '@' alone does not replace anything
     bool bare;      // a '*' at the very start, without ':' or "0:"
     bool drive1;
+    bool path;      // "/GAMES/:NAME"
     char mode;      // 'R', 'W', 'A', 'M', or 0
     uint8_t type;   // D64_DEL for any
 } file_name_t;
@@ -784,6 +807,7 @@ static void parse_name(file_name_t *f, const char *s) {
     f->bare = s[0] == '*';
     const char *name = after_drive(s, strlen(s));
     f->drive1 = !name;
+    f->path = has_path(s);
     f->replace = at && name != s;
     const char *opt = copy_name(f->name, name ? name : s, ",");
     while (*opt == ',') {
@@ -829,6 +853,8 @@ static void open_to_write(dos_t *dos, uint8_t sa, const file_name_t *f) {
     unsigned status = DOS_OK;
     if (f->drive1) {
         status = DOS_NOT_READY;
+    } else if (f->path) {
+        status = DOS_SYNTAX_ANY;
     } else if (!f->name[0]) {
         status = DOS_SYNTAX_NAME;
     } else if (is_pattern(f->name)) {

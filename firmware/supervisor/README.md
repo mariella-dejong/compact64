@@ -1316,9 +1316,11 @@ outwards, 10 apart, the directory 3 apart). A file that gets no data has one
 carriage return, as on a 1541. Names are cut to 16 characters.
 
 **Not there:** relative files (`64`), `C` (copy, `31`), commands that write
-sectors or drive memory (`U2`, `B-W`, `B-A`, `M-W`, `31`), files on tracks above 35, and
-images other than `.d64`. An image of 40 or 42 tracks can be written on tracks 1 to 35;
-what is above stays as it is.
+sectors or drive memory (`U2`, `B-W`, `B-A`, `M-W`, `31`), new files on tracks above 35, and
+images other than `.d64`. An image of 40 or 42 tracks gets new sectors on tracks 1 to 35.
+What is above stays as it is, but for the last sector of a file there that is added to.
+Writing works only in the image in the drive: a folder of the card before the name, as in
+`"S/GAMES/:NAME"`, is refused (`30`).
 
 **Look at the status after a `SAVE`.** As with a 1541, BASIC does not show an
 error of the drive. ACT blinks at 2 Hz until the status is read or the next command
@@ -1360,7 +1362,7 @@ system is not written at all, neither the FAT nor the file's size or date
 | ... during `N` | | the old disk, or an empty one that needs `V` |
 | The C64 is reset or switched off before the CLOSE, or the program never closes the file | not there; with `@:` the old one. A 1541 leaves a file marked `*` | as before |
 | ... during the CLOSE | the write goes on and the file is there. If it fails, the status says so after the reset | as before |
-| `CD:`, `UI`, `UJ`, `N`, `drive off`, `drive <n>`, or a program from the launcher before the CLOSE | not there, as after a reset | as before |
+| `CD:`, `UI`, `UJ`, `N`, `I` after an error of the card, `drive off`, `drive <n>`, or a program from the launcher before the CLOSE | not there, as after a reset | as before |
 | ... during the CLOSE | the write ends first, then the rest happens | as before |
 | The swap key with a file open for writing | the swap waits for the CLOSE | as before |
 | `usb on` during the CLOSE | the PC gets the card after the write | as before |

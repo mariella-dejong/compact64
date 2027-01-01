@@ -1513,6 +1513,134 @@ static void r_damaged(void) {
     CHECK(done_runs > 500 && refused_runs > 500 && kept > 5000, "the mix");
 }
 
+static const ffile_t *mini_has(const char *name) {
+    disk_free(&fd);
+    disk_read_back(mini_disk(), &fd);
+    CHECK(!fd.error[0], "the disk: %s", fd.error);
+    for (unsigned i = 0; i < fd.n; i++) {
+        if (!strcmp(fd.f[i].name, name)) {
+            return &fd.f[i];
+        }
+    }
+    return NULL;
+}
+static void take_sector(unsigned t, unsigned s) {
+    uint8_t *bam = sec(18, 0);
+    bam[4 * t]--;
+    bam[4 * t + 1 + s / 8] &= (uint8_t)~(1u << s % 8);
+}
+
+// Three ways to lose another file of the image, from a review of #404.
+static void r_other_files(void) {
+    // A colon in a name is not the end of the drive number.
+    static const struct {
+        const char *cmd;
+        unsigned status;
+        bool colon, bar;  // which files are left
+    } names[] = {
+        {"S0:FOO:BAR", 1, false, true},     {"S:FOO:BAR", 1, false, true},     {"S:A,FOO:BAR", 1, false, true},
+        {"S:A,0:FOO:BAR", 1, false, true},  {"S:A,:BAR", 1, true, false},      {"S:A,1:BAR", 74, true, true},
+        {"SCRATCH0:BAR", 1, true, false},   {"R0:X=FOO:BAR", 0, false, true},  {"R0:X=0:FOO:BAR", 0, false, true},
+        {"R:X=1:BAR", 74, true, true},      {"S/GAMES/:B*", 30, true, true},   {"S0/GAMES/:*", 30, true, true},
+        {"R/GAMES/:X=BAR", 30, true, true}, {"N/GAMES/:X,ID", 30, true, true},
+    };
+    for (unsigned i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        format("NAMES", "NA");
+        add_file("KEEP", 0x82, tiny, sizeof(tiny));
+        add_file("BAR", 0x82, game, sizeof(game));
+        add_file("FOO:BAR", 0x82, tiny, sizeof(tiny));
+        mini_start(disk, D64_SIZE);
+        mini_power_on();
+        const unsigned s = d_command(names[i].cmd);
+        CHECK(s == names[i].status, "%s: status %u", names[i].cmd, s);
+        CHECK(mini_has("KEEP"), "%s: KEEP is there", names[i].cmd);
+        CHECK(!mini_has("FOO:BAR") == !names[i].colon && !mini_has("BAR") == !names[i].bar, "%s: FOO:BAR %s, BAR %s",
+              names[i].cmd, mini_has("FOO:BAR") ? "there" : "gone", mini_has("BAR") ? "there" : "gone");
+    }
+    // A path is for the card's folders ("$/GAMES/:G*"), not for files in the image.
+    format("PATHS", "PA");
+    add_file("BAR", 0x82, game, sizeof(game));
+    mini_start(disk, D64_SIZE);
+    mini_power_on();
+    d_open(1, "@/GAMES/:BAR");
+    CHECK(d_status(NULL) == DOS_SYNTAX_ANY && mini_has("BAR") && mini_has("BAR")->len == sizeof(game), "@/GAMES/:BAR");
+
+    // A file with its end on track 18 grows while another one needs a new
+    // directory sector: they must not get the same one.
+    static const uint8_t zeros[400];
+    format("TRACK 18", "18");
+    add_file("LOG", 0x81, game, 600);
+    uint8_t *e = &sec(18, 1)[2];
+    unsigned t = e[1], s = e[2];
+    static const uint8_t at[3] = {2, 3, 18};
+    for (unsigned i = 0; i < 3; i++) {
+        const uint8_t *from = sec(t, s);
+        uint8_t *to = sec(18, at[i]);
+        memcpy(to, from, 256);
+        t = from[0];
+        s = from[1];
+        if (i < 2) {
+            to[0] = 18;
+            to[1] = at[i + 1];
+        }
+        take_sector(18, at[i]);
+    }
+    CHECK(t == 0, "LOG has three sectors");
+    e[1] = 18;
+    e[2] = 2;
+    for (unsigned i = 0; i < 7; i++) {
+        char n[8];
+        snprintf(n, sizeof(n), "F%u", i);
+        add_file(n, 0x82, tiny, sizeof(tiny));
+    }
+    mini_start(disk, D64_SIZE);
+    mini_power_on();
+    d_open(2, "LOG,S,A");
+    CHECK(d_status(NULL) == DOS_OK, "append");
+    d_send(2, zeros, 300);
+    d_open(3, "NINTH,S,W");
+    d_send(3, game, 900);
+    d_close(3);
+    CHECK(d_status(NULL) == DOS_OK && mini_has("NINTH"), "NINTH");
+    d_send(2, zeros, 20);
+    d_close(2);
+    CHECK(d_status(NULL) == DOS_OK, "the append is closed");
+    d_open(1, "TENTH");
+    d_send(1, game, 400);
+    d_close(1);
+    CHECK(d_status(NULL) == DOS_OK, "TENTH");
+    const ffile_t *f = mini_has("LOG");
+    CHECK(f && f->len == 920 && !memcmp(f->data, game, 600) && !memcmp(f->data + 600, zeros, 320), "LOG has both parts");
+    f = mini_has("NINTH");
+    CHECK(f && f->len == 900 && !memcmp(f->data, game, 900), "NINTH is still there");
+    CHECK(mini_has("TENTH") && fd.n == 10, "%u files", fd.n);
+
+    // A PC changes the directory, or a file, in sectors that a wrong BAM has as
+    // free. V must not write the old ones over them.
+    for (unsigned i = 0; i < 2; i++) {
+        format("WRONG BAM", "WB");
+        add_file("ONE", 0x82, game, 600);
+        add_file("SPLAT", 0x02, tiny, sizeof(tiny));
+        const uint8_t *one = &sec(18, 1)[2];
+        const unsigned ct = i ? one[1] : 18, cs = i ? one[2] : 1;
+        uint8_t *bam = sec(18, 0);
+        bam[4 * ct]++;
+        bam[4 * ct + 1 + cs / 8] |= (uint8_t)(1u << cs % 8);
+        mini_start(disk, D64_SIZE);
+        mini_power_on();
+        const unsigned n = (unsigned)place(ct, cs);
+        mini[512u * mini_lba[n / 2] + 256 * (n % 2) + 7] ^= 1;  // a letter of ONE's name, or its data
+        mini_generation++;
+        mini_mounted = false;
+        const unsigned writes = mini_writes;
+        const unsigned v = d_command("V");
+        CHECK(v == DOS_ID_MISMATCH && mini_writes == writes, "V after a change on a PC: %u", v);
+        CHECK(d_command("I") == DOS_OK && d_command("V") == DOS_OK, "I, and then V");
+        CHECK(mini_has(i ? "ONE" : "OND") || mini_has("OOE") || mini_has("NNE"), "the PC's change is there");
+    }
+    only_the_image("other files");
+}
+
 int main(void) {
     static const struct {
         const char *name;
@@ -1521,6 +1649,7 @@ int main(void) {
         {"SAVE and LOAD", w_save},
         {"errors, files with PRINT#", w_errors},
         {"commands, the layout of a file", w_commands},
+        {"names and disks that could cost other files", r_other_files},
         {"a full disk", w_full},
         {"disks that are read-only, 40 tracks", w_protected},
         {"the card pulled out, bad or changed", w_card},
