@@ -503,6 +503,33 @@ static void test_run_modes(void) {
     run_ms(50);
     CHECK(ram[0xC6] == 0 && !(status().flags & UL_FLAG_STARTED), "nothing typed, not started");
 
+    // A BASIC program that is only loaded (#399): ready for RUN, LIST and
+    // SAVE, and nothing typed. A file elsewhere leaves BASIC's pointers.
+    c64_power_on();
+    u1401_reset();
+    const uint32_t only = basic_program(prog, 200);
+    CHECK(send(8, 0x0801, prog, only, &s) == UL_OK, "sent");
+    c64_reset(NULL);
+    run_ms(600);
+    CHECK(ul_commit(&link, 8, UL_MODE_NONE, 0, s.crc32) == UL_OK && wait_commit(3000).state == UL_STATE_COMMITTED,
+          "load only committed");
+    run_ms(50);
+    const uint16_t only_end = (uint16_t)(0x0801 + only);
+    CHECK(basic_in_ram(prog, only) && (ram[0x0801] | ram[0x0802] << 8) == first_link, "load only: the lines linked");
+    for (unsigned a = 0x2D; a <= 0x31; a += 2) {
+        CHECK((ram[a] | ram[a + 1] << 8) == only_end, "load only: $%02x = end: $%04x", a, ram[a] | ram[a + 1] << 8);
+    }
+    CHECK(ram[0xC6] == 0 && !(status().flags & UL_FLAG_STARTED), "load only: nothing typed, not started");
+    c64_power_on();
+    u1401_reset();
+    CHECK(send(9, 0x0277, prog, 10, &s) == UL_OK, "sent");
+    c64_reset(NULL);
+    run_ms(950);
+    memcpy(before, ram, sizeof(before));
+    CHECK(ul_commit(&link, 9, UL_MODE_NONE, 0, s.crc32) == UL_OK && wait_commit(3000).state == UL_STATE_COMMITTED,
+          "the keys of a tape start committed");
+    CHECK(!memcmp(&before[0x2B], &ram[0x2B], 8) && !memcmp(&ram[0x0277], prog, 10), "BASIC's pointers left alone");
+
     // BASIC pointers not as expected.
     c64_power_on();
     u1401_reset();

@@ -731,8 +731,9 @@ with a supervisor on hardware yet.
 - **Commit:** as in the design on #97: never $0000/$0001; pages $04 up,
   then $02 to $02FF and $0334 to $03FF, the vectors $0300 to $0333 last;
   a read back of $0400 up, without the screen memory, where the cursor
-  flashes; then EAL, FA = 8, and for BASIC VARTAB and the
-  line links, and the keys (`RUN`, `SYS<n>`, Return) with NDX last.
+  flashes; then EAL, FA = 8, and for a BASIC program (also one at $0801
+  that is only loaded, #399) VARTAB, ARYTAB, STREND and the line links, and
+  the keys (`RUN`, `SYS<n>`, Return) with NDX last.
   TXTTAB must be $0801 and the keyboard buffer empty, or the load fails
   with the RAM untouched.
 - **Memory:** 64 KB of staging buffer, so U1401's static RAM goes from
