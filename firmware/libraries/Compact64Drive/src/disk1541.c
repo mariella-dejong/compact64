@@ -17,7 +17,6 @@ void disk1541_init(disk1541_t *k) {
     k->now = 0;
     k->covered = false;
     gcr_init(&k->gcr, 0);
-    k->phase = k->gcr.half & 3u;
 }
 
 void FAST(disk1541_set_disk)(disk1541_t *k, const gcr_disk_t *disk) { gcr_set_disk(&k->gcr, disk, k->now); }
@@ -25,13 +24,13 @@ void FAST(disk1541_set_disk)(disk1541_t *k, const gcr_disk_t *disk) { gcr_set_di
 void FAST(disk1541_move)(disk1541_t *k, d1541_disk_t *d) {
     gcr_t *const g = &k->gcr;
     // The inputs hold from the first of these cycles on.
-    if (d->phase != k->phase) {
-        // One step to the next phase, either way. Two at once pull the rotor to
-        // both sides alike: it stays.
-        const unsigned step = (d->phase - k->phase) & 3u;
-        k->phase = d->phase;
-        if (step != 2) {
-            // At the stop (half track 2) the head stays and the rotor slips.
+    if (d->motor) {
+        // The coils have current only while the motor is on. Each half track has
+        // its coil: track 1 that of phase 0, track 18 that of phase 2. The coils
+        // beside it pull the rotor one step; the opposite one pulls to both sides
+        // alike, and it stays. At the stop (half track 2) the rotor slips.
+        const unsigned step = (d->phase - (g->half - 2u)) & 3u;
+        if (step & 1u) {
             gcr_set_head(g, step == 1 ? g->half + 1u : g->half - 1u, k->now);
         }
     }
@@ -56,6 +55,5 @@ void FAST(disk1541_move)(disk1541_t *k, d1541_disk_t *d) {
     d->data = g->data;
     d->byte_ready = (ev & GCR_BYTE_READY) != 0;
     d->protect = k->covered || (g->disk && !g->disk->write_sector);
-    const uint32_t byte_end = g->edge ? g->t_byte + gcr_byte_cycles(g->track ? g->zone : g->density) : g->next;
-    d->quiet = byte_end - end - 1u;
+    d->quiet = g->t_end - end - 1u;
 }

@@ -64,7 +64,7 @@ reset:  sei
         sta ticks
         lda #$6F
         sta DDRDSK
-        lda #$60                ; motor off, phase 0, density 3
+        lda #$62                ; motor off, phase 2 (track 18), density 3
         sta DSK
         lda #0
         sta DDRHEAD

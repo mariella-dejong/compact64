@@ -18,7 +18,8 @@
 //
 // Simplified: the motor has its speed at once. What is written lies on byte
 // borders. A half track, and a track that the image does not have, give noise
-// without sync marks, as does a density two or more steps from that of the
+// without sync marks, as does a drive without a disk: the electronics count
+// bytes all the same while the motor is on. So does a density two or more steps from that of the
 // track: one step off, a real drive still reads, as each flux change corrects
 // its clock.
 
@@ -83,16 +84,21 @@ typedef struct {
     // The byte under the head
     uint8_t cur;
     uint8_t ones;             // 1 bits in a row before it, up to 16
-    uint32_t t_byte;          // when it began
+    uint32_t t_byte, t_end;   // when it began, and when it ends
     bool edge;                // the next event is an edge of `sync`, not the end of the byte
     uint32_t noise;
-    // Written
+    // Written, or read while `own_heads`
     uint16_t w_ffs;           // $FF bytes in a row
     int16_t w_n;              // bytes of the block after the sync mark, -1: none
     uint8_t w_grp[5];
     uint8_t w_kind;           // its first byte: $08, $07, or 0
     uint8_t w_sum;
-    uint8_t w_sec, w_dsec;    // sector from a written header (0xFF: none), and of the block
+    uint8_t w_dsec;           // the sector of the block, 0xFF: not known
+    // Once the drive has written headers on the track, the sectors are no longer
+    // where the image has them. Then a block belongs to the last header before it.
+    bool own_heads;
+    uint8_t h_sec;            // its sector, 0xFF: none
+    uint16_t h_age;           // bytes since then
     uint8_t w_buf[260];
     bool touched;             // marks[] has bits set
     uint32_t marks[(GCR_MAX_TRACK + 31u) / 32u];

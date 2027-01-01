@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "gcr1541.h"
+#include "disk1541.h"
 
 static unsigned checks, failures;
 #define CHECK(c, ...) check((c) != 0, __LINE__, __VA_ARGS__)
@@ -462,10 +462,162 @@ static void test_bad(void) {
     CHECK(next_byte(0x55, 300000) == -1 && !g.sync, "no bytes with the motor off");
     gcr_set_motor(&g, true, now);
     CHECK(!read_sector(20, 6, b), "and again with the motor on");
+}
+
+// Without a disk the drive's electronics count bytes all the same. The DOS waits
+// for them with BVC and no time-out, also when it formats.
+static void test_no_disk(void) {
+    start();
+    uint8_t b[256];
+    go(20);
     gcr_set_disk(&g, NULL, now);
-    CHECK(next_byte(0x55, 300000) == -1 && !g.sync, "no bytes without a disk");
+    for (unsigned d = 0; d < 4; d++) {
+        gcr_set_density(&g, d, now);
+        next_byte(0x55, 40);
+        for (unsigned w = 0; w < 2; w++) {
+            gcr_set_writing(&g, w, now);
+            const uint32_t from = now;
+            for (unsigned i = 0; i < 10000; i++) {
+                const int v = next_byte(0xFF, 40);
+                CHECK(v >= 0 && !g.sync, "byte %u without a disk, density %u, writing %u: %d", i, d, w, v);
+            }
+            CHECK(now - from == 10000 * gcr_byte_cycles(d), "their time: %u", now - from);
+        }
+        gcr_set_writing(&g, false, now);
+    }
+    next_byte(0x55, 9);  // in the middle of a byte
     gcr_set_disk(&g, &disk, now);
-    CHECK(!read_sector(20, 6, b), "and again with one");
+    CHECK(next_byte(0x55, 40) >= 0, "the first byte of a new disk");
+    go(21);
+    go(20);
+    CHECK(!read_sector(20, 6, b) && !memcmp(b, img[20][6], 256), "a sector of it");
+    gcr_set_disk(&g, NULL, now);
+    gcr_set_motor(&g, false, now);
+    CHECK(next_byte(0x55, 300000) == -1 && !g.sync, "no bytes with the motor off");
+}
+
+// Erases the track, then headers and empty blocks from where the head is, the sectors
+// `step` apart, with `tail` bytes behind each.
+static void format(unsigned t, unsigned step, unsigned tail) {
+    static const uint8_t zero[256];
+    gcr_set_writing(&g, true, now);
+    for (unsigned i = 0; i < g.len; i++) {
+        next_byte(0x55, 40);
+    }
+    for (unsigned i = 0, s = 0; i < count(t); i++, s = (s + step) % count(t)) {
+        const uint8_t h[8] = {8, (uint8_t)(s ^ t ^ 'A' ^ 'B'), (uint8_t)s, (uint8_t)t, 'B', 'A', 15, 15};
+        uint8_t o[10];
+        gcr_encode(h, o);
+        gcr_encode(h + 4, o + 5);
+        for (unsigned k = 0; k < 5; k++) {
+            next_byte(0xFF, 40);
+        }
+        for (unsigned k = 0; k < 19; k++) {
+            next_byte(k < 10 ? o[k] : 0x55, 40);
+        }
+        out_block(zero, 0);
+        for (unsigned k = 0; k < tail; k++) {
+            next_byte(0x55, 40);
+        }
+    }
+    gcr_set_writing(&g, false, now);
+}
+
+// Single sectors on a track that the drive has just formatted: they are not where
+// the image has them, and have to go to the right place in it all the same.
+static void test_write_after_format(void) {
+    start();
+    static uint8_t want[36][21][256];
+    uint8_t d[256], b[256];
+    for (unsigned n = 0; n < 60; n++) {
+        const unsigned t = n < 20 ? 18 : 1 + (unsigned)rand() % 35;
+        go(t == 1 ? 2 : t - 1);
+        go(t);
+        for (unsigned i = (unsigned)rand() % 7000; i > 0; i--) {
+            next_byte(0x55, 40);
+        }
+        format(t, n % 3 ? 1 : count(t) == 18 ? 5 : 2, 3 + n % 6);
+        for (unsigned i = 0; i < 12; i++) {
+            const unsigned s = (unsigned)rand() % count(t), before = writes;
+            for (unsigned k = 0; k < 256; k++) {
+                d[k] = (uint8_t)(rand() >> 4);
+            }
+            memcpy(want, img, sizeof(want));
+            memcpy(want[t][s], d, 256);
+            CHECK(!find_header(t, s, disk.id), "header %u/%u", t, s);
+            write_block(d, 9, 0);
+            CHECK(writes == before + 1 && last_track == t && last_sector == s, "%u/%u went to %u/%u", t, s, last_track, last_sector);
+            CHECK(!memcmp(want, img, sizeof(want)), "the image after %u/%u", t, s);
+            const int e = read_sector(t, s, b);
+            CHECK(!e && !memcmp(b, d, 256), "%u/%u back: %d", t, s, e);
+        }
+        // A block far behind a header is nobody's.
+        CHECK(!find_header(t, 3, disk.id), "header");
+        memcpy(want, img, sizeof(want));
+        write_block(d, 345, 0);
+        CHECK(!memcmp(want, img, sizeof(want)), "a block without a header");
+    }
+}
+
+// The density may change in the middle of a byte, on any track and while writing.
+static void test_density(void) {
+    start();
+    for (unsigned n = 0; n < 400000; n++) {
+        if (n % 20000 == 0) {
+            gcr_set_writing(&g, false, now);
+            gcr_set_head(&g, 30 + n / 20000, now);
+        }
+        const unsigned r = (unsigned)rand() >> 4;
+        gcr_set_density(&g, r & 3u, now);
+        if (r % 512 == 0) {
+            gcr_set_writing(&g, !g.writing, now);
+        }
+        for (unsigned i = r >> 2 & 31u; i > 0; i--) {
+            now++;
+            while (now == g.next) {  // an edge of sync can come with the end of a byte
+                gcr_event(&g, r & 0x10000u ? 0xFF : 0x55);
+            }
+            CHECK(g.next - now - 1u < 32u && g.t_end - now - 1u < 32u, "the next event in %u, the next byte in %u",
+                  g.next - now, g.t_end - now);
+        }
+    }
+}
+
+// The stepper's coils, through the hook of the electronics.
+static disk1541_t k;
+static d1541_disk_t io;
+static unsigned coil(unsigned phase, bool motor) {
+    io.phase = (uint8_t)phase;
+    io.motor = motor;
+    io.density = 3;
+    io.cycles = 1;
+    for (unsigned i = 0; i < 3; i++) {
+        disk1541_move(&k, &io);
+    }
+    return disk1541_half(&k);
+}
+static void test_stepper(void) {
+    start();
+    memset(&io, 0, sizeof(io));
+    disk1541_init(&k);
+    disk1541_set_disk(&k, &disk);
+    CHECK(coil(0, true) == 36, "track 18, its opposite coil: %u", disk1541_half(&k));
+    CHECK(coil(2, true) == 36, "its own coil: %u", disk1541_half(&k));
+    CHECK(coil(3, true) == 37 && coil(0, true) == 38, "one track in: %u", disk1541_half(&k));
+    CHECK(coil(2, true) == 38 && coil(1, true) == 39, "the opposite coil, then the next: %u", disk1541_half(&k));
+    for (unsigned i = 0; i < 9; i++) {
+        CHECK(coil(i, false) == 39, "no current with the motor off: %u", disk1541_half(&k));
+    }
+    CHECK(coil(0, false) == 39 && coil(0, true) == 38, "the coil works when the motor starts: %u", disk1541_half(&k));
+    // The DOS's bump: 92 steps out, the last one to phase 0.
+    for (unsigned i = 92; i-- > 0;) {
+        coil(i & 3u, true);
+    }
+    CHECK(disk1541_half(&k) == 2, "after the bump: %u", disk1541_half(&k));
+    for (unsigned h = 3; h <= GCR_MAX_HALF; h++) {
+        CHECK(coil((h - 2) & 3u, true) == h, "half track %u: %u", h, disk1541_half(&k));
+    }
+    CHECK(coil((GCR_MAX_HALF - 1) & 3u, true) == GCR_MAX_HALF, "the inner stop: %u", disk1541_half(&k));
 }
 
 int main(void) {
@@ -474,7 +626,9 @@ int main(void) {
         const char *name;
         void (*run)(void);
     } tests[] = {{"GCR codes", test_code}, {"reading", test_read}, {"every byte at its time", test_reference},
-                 {"writing", test_write}, {"formatting", test_format}, {"errors, half tracks, motor", test_bad}};
+                 {"writing", test_write}, {"formatting", test_format}, {"errors, half tracks, motor", test_bad},
+                 {"no disk", test_no_disk}, {"sectors after formatting", test_write_after_format},
+                 {"density changes", test_density}, {"stepper", test_stepper}};
     for (unsigned i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const unsigned f = failures;
         tests[i].run();

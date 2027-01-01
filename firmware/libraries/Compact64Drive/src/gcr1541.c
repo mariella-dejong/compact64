@@ -34,6 +34,9 @@ enum {
 #define GAP 0x55u
 #define MARK_HEAD 0x08u
 #define MARK_DATA 0x07u
+// A data block that begins this many bytes after a header, or more, is not that
+// header's: header, gap, sync and block take about 350.
+#define HEAD_REACH 340u
 
 static TABLE uint8_t code[16] = {0x0A, 0x0B, 0x12, 0x13, 0x0E, 0x0F, 0x16, 0x17,
                                  0x09, 0x19, 0x1A, 0x1B, 0x0D, 0x1D, 0x1E, 0x15};
@@ -202,7 +205,8 @@ static void FAST(settle)(gcr_t *g, uint32_t now) {
     g->sync = false;
     g->w_n = -1;
     g->w_ffs = 0;
-    g->w_sec = 0xFF;
+    g->own_heads = false;
+    g->h_sec = 0xFF;
     g->t_byte = now;
 }
 
@@ -212,7 +216,7 @@ static void FAST(settle)(gcr_t *g, uint32_t now) {
 static void FAST(begin_byte)(gcr_t *g) {
     const unsigned cycles = gcr_byte_cycles(g->writing || !g->track ? g->density : g->zone);
     g->edge = false;
-    g->next = g->t_byte + cycles;
+    g->next = g->t_end = g->t_byte + cycles;
     if (g->writing) {
         return;
     }
@@ -238,21 +242,23 @@ static void FAST(begin_byte)(gcr_t *g) {
 
 static void FAST(stop_or_go)(gcr_t *g, uint32_t now) {
     g->t_byte = now;
-    if (g->motor && g->disk) {
+    if (g->motor) {
         begin_byte(g);
     } else {
         g->sync = false;
         g->ones = 0;
-        g->next = now + GCR_NEVER_CYCLES;
+        g->next = g->t_end = now + GCR_NEVER_CYCLES;
     }
 }
 
 // ---- Writing ---------------------------------------------------------------------------------
 
+// Five more bytes of a block, written or read. Of what is read, only the headers
+// matter.
 static void FAST(block_group)(gcr_t *g, unsigned n) {
     uint8_t *const d = g->w_buf + 4u * n;
     if (!gcr_decode(g->w_grp, d)) {
-        g->stats.bad_blocks += g->w_kind != 0;
+        g->stats.bad_blocks += g->w_kind != 0 && g->writing;
         g->w_n = -1;
         return;
     }
@@ -262,18 +268,26 @@ static void FAST(block_group)(gcr_t *g, unsigned n) {
             g->w_n = -1;
             return;
         }
+        if (g->w_kind == MARK_HEAD) {
+            g->own_heads |= g->writing;
+            g->h_sec = 0xFF;  // until the rest of it is right
+        } else if (!g->writing) {
+            g->w_n = -1;
+            return;
+        }
         g->w_sum = 0;
-        // The block belongs to the header written before it, or to the one that
-        // the head has passed.
-        g->w_dsec = g->w_sec != 0xFF ? g->w_sec : g->sec;
+        g->w_dsec = !g->own_heads ? g->sec : g->h_age < HEAD_REACH ? g->h_sec : 0xFF;
     }
     if (g->w_kind == MARK_HEAD) {
         if (n == 1) {
             if (d[-1] == g->track && d[-2] < g->sectors && (d[-1] ^ d[-2] ^ d[0] ^ d[1]) == d[-3]) {
-                g->w_sec = d[-2];
-                g->id[1] = d[0];
-                g->id[0] = d[1];
-            } else {
+                g->h_sec = d[-2];
+                g->h_age = 0;
+                if (g->writing) {
+                    g->id[1] = d[0];
+                    g->id[0] = d[1];
+                }
+            } else if (g->writing) {
                 g->stats.bad_blocks++;
             }
             g->w_n = -1;
@@ -283,10 +297,10 @@ static void FAST(block_group)(gcr_t *g, unsigned n) {
     g->w_sum ^= (uint8_t)(d[0] ^ d[1] ^ d[2] ^ d[3]);
     if (n == 64) {
         g->w_n = -1;
-        g->w_sec = 0xFF;
+        g->h_sec = 0xFF;
         // The XOR of all: the mark, the data and its checksum, and the two
         // bytes after it.
-        if ((uint8_t)(g->w_sum ^ MARK_DATA ^ d[2] ^ d[3]) == 0 && g->track) {
+        if ((uint8_t)(g->w_sum ^ MARK_DATA ^ d[2] ^ d[3]) == 0 && g->track && g->w_dsec != 0xFF) {
             g->disk->write_sector(g->disk->ctx, g->track, g->w_dsec, g->w_buf + 1);
             g->stats.written++;
         } else {
@@ -295,10 +309,11 @@ static void FAST(block_group)(gcr_t *g, unsigned n) {
     }
 }
 
-static void FAST(written)(gcr_t *g, uint8_t v) {
-    g->raw[g->pos] = v;
-    g->marks[g->pos / 32u] |= 1u << (g->pos % 32u);
-    g->touched = true;
+// The next byte of the track, written or read: finds the blocks in it.
+static void FAST(scan)(gcr_t *g, uint8_t v) {
+    if (g->h_age < HEAD_REACH) {
+        g->h_age++;
+    }
     if (v == 0xFF) {
         // No GCR code has more than eight 1 bits in a row: two are a sync mark.
         if (++g->w_ffs >= 2) {
@@ -321,22 +336,29 @@ static void FAST(written)(gcr_t *g, uint8_t v) {
     }
 }
 
+static void FAST(written)(gcr_t *g, uint8_t v) {
+    g->raw[g->pos] = v;
+    g->marks[g->pos / 32u] |= 1u << (g->pos % 32u);
+    g->touched = true;
+    scan(g, v);
+}
+
 // ---- The caller's side ------------------------------------------------------------------------
 
 unsigned FAST(gcr_event)(gcr_t *g, uint8_t out) {
-    if (!g->motor || !g->disk) {
-        g->next += GCR_NEVER_CYCLES;
+    if (!g->motor) {
+        g->next = g->t_end = g->next + GCR_NEVER_CYCLES;
         return 0;
     }
     if (g->edge) {
         g->edge = false;
         g->sync = !g->sync;
-        g->next = g->t_byte + gcr_byte_cycles(g->track ? g->zone : g->density);
+        g->next = g->t_end;
         return 0;
     }
     unsigned ev = 0;
     if (g->writing) {
-        if (g->disk->write_sector) {
+        if (g->disk && g->disk->write_sector) {
             written(g, out);
         }
         ev = GCR_BYTE_READY;
@@ -344,6 +366,9 @@ unsigned FAST(gcr_event)(gcr_t *g, uint8_t out) {
         if (!g->sync) {
             g->data = g->cur;
             ev = GCR_BYTE_READY;
+        }
+        if (g->own_heads) {
+            scan(g, g->cur);
         }
         if (g->cur == 0xFF) {
             g->ones = g->ones < 8u ? (uint8_t)(g->ones + 8u) : 16u;
@@ -406,7 +431,6 @@ void FAST(gcr_set_writing)(gcr_t *g, bool on, uint32_t now) {
         g->ones = 0;
         g->w_n = -1;
         g->w_ffs = 0;
-        g->w_sec = 0xFF;
         stop_or_go(g, now);
     }
 }

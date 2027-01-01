@@ -33,10 +33,10 @@ faults:
 build/%: %.c $(DEPS) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ $< $(LIB)/drive1541.c
 
-build/gcr_test: gcr_test.c $(LIB)/gcr1541.c $(LIB)/gcr1541.h Makefile | build
-	$(CC) -I$(LIB) $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(LIB)/gcr1541.c
-
 DISK := $(LIB)/disk1541.c $(LIB)/gcr1541.c
+build/gcr_test: gcr_test.c $(DISK) $(LIB)/disk1541.h $(LIB)/gcr1541.h $(LIB)/drive1541.h Makefile | build
+	$(CC) -I$(LIB) $(CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -o $@ $< $(DISK)
+
 build/drive_test: drive_test.c $(DEPS) $(DISK) $(LIB)/disk1541.h $(LIB)/gcr1541.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -std=gnu11 -o $@ $< $(LIB)/drive1541.c $(DISK)
 

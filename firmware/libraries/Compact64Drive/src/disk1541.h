@@ -20,7 +20,6 @@ extern "C" {
 typedef struct {
     gcr_t gcr;
     uint32_t now;     // the disk is up to date to this cycle
-    uint8_t phase;    // of the stepper, as last seen
     bool covered;     // the light barrier: no disk, or one that is being changed
 } disk1541_t;
 
