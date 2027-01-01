@@ -63,6 +63,7 @@ static struct {
     bool running, ready;
     uint32_t t_reset;
     uint32_t boot_ms;      // reset to READY
+    uint32_t ext_ms;       // ~RESET low this long from outside; 0: 30 ms, the supervisor's own
     unsigned resets;
     bool reset_later;  // a reset asked for begins in the next pass, as in supervisor.ino
     bool reset_asked;
@@ -70,6 +71,7 @@ static struct {
     // Faults
     int corrupt_seq, drop_seq;  // once, -1: none
     unsigned fail_at;           // fail transfer number n (0: none)
+    unsigned reset_at;          // ~RESET goes low for 50 ms at transfer number n (0: never)
     bool never_ready;
     bool no_card;
     uint32_t raw_ms;            // U1401's main loop is busy this long before a RAW commit
@@ -163,6 +165,7 @@ static void reset_now(void) {
     m.line_len = 0;
     m.t_reset = now;
     m.reset_asked = false;
+    m.ext_ms = 0;
 }
 
 static void editor_tick(void) {
@@ -189,7 +192,7 @@ static void model_tick(void) {
     if (m.reset_asked) {
         reset_now();
     }
-    if (!m.running && now - m.t_reset >= 30) {
+    if (!m.running && now - m.t_reset >= (m.ext_ms ? m.ext_ms : 30)) {
         m.running = true;  // ~RESET released
     }
     editor_tick();
@@ -376,6 +379,11 @@ static int link_write(void *ctx, uint8_t addr, const uint8_t *buf, size_t len) {
         return keys_write(buf, len);
     }
     m.transfers++;
+    if (m.transfers == m.reset_at) {
+        m.reset_at = 0;
+        reset_now();
+        m.ext_ms = 50;
+    }
     if (addr != UL_ADDR || (m.fail_at && m.transfers == m.fail_at) || len < 1) {
         return -1;
     }
@@ -416,6 +424,11 @@ static int link_write_read(void *ctx, uint8_t addr, const uint8_t *w, size_t wle
         return keys_write_read(w, wlen, r, rlen);
     }
     m.transfers++;
+    if (m.transfers == m.reset_at) {
+        m.reset_at = 0;
+        reset_now();
+        m.ext_ms = 50;
+    }
     if (addr != UL_ADDR || (m.fail_at && m.transfers == m.fail_at) || wlen != 1) {
         return -1;
     }
@@ -1724,6 +1737,107 @@ static void test_tape_reset_in_card_wait(void) {
     (void)sv_tape_eject(&tape);
 }
 
+// ---- A reset from outside the supervisor (#336) -----------------------------------------
+
+// The user port, the serial bus or a cartridge pulls ~RESET for `ms`, and
+// the main loop tells the service. 0: it begins and ends within a wait for
+// the card, so that launch_step() does not see it. The KERNAL clears the
+// keyboard buffer when the C64 starts again.
+static void external_reset(uint32_t ms) {
+    reset_now();
+    m.ext_ms = ms;
+    m.running = ms == 0;
+    m.ram[0xC6] = 0;
+    launch_external_reset(&l);
+    sv_tape_c64_stopped(&tape);
+}
+
+// What a run is doing when the reset comes.
+typedef enum { AT_SENDING, AT_SENT, AT_COMMIT, AT_COPIED, AT_TAPE } run_point_t;
+
+static void external_reset_at(bool is_tape, run_point_t at, uint32_t ms) {
+    static const char *const names[] = {"sending", "sent", "commit", "copied", "tape"};
+    static uint8_t before[65536], big[40000];
+    char what[60];
+    snprintf(what, sizeof(what), "%s, %s, %u ms", is_tape ? "tape" : "program", names[at], ms);
+    model_reset();
+    tape_service();
+    m.editor = false;
+    if (is_tape) {
+        CHECK(launch_run_tape(&l, "/Games/A_tape.tap", false, now), "%s: run", what);
+    } else {
+        // Long enough that it is still being sent when the C64 is back.
+        memset(big, 0xA9, sizeof(big));
+        big[0] = 0x01;
+        big[1] = 0x08;
+        CHECK(launch_run_mem(&l, big, sizeof(big), false, now), "%s: run", what);
+    }
+    if (at == AT_SENDING) {
+        run_ms(40);  // its own reset is over
+        CHECK(l.state == LAUNCH_RESET && m.running, "%s: still sending: %s", what, launch_state_name(l.state));
+    } else if (at == AT_SENT) {
+        CHECK(run_until_state(LAUNCH_SENT, 1000), "%s: %s", what, launch_state_name(l.state));
+    } else {
+        CHECK(run_until_state(at == AT_TAPE ? LAUNCH_TAPE : LAUNCH_COMMIT, 10000), "%s: reached", what);
+        for (unsigned i = 0; at == AT_COPIED && m.state != UL_STATE_COMMITTED && i < 1000; i++) {
+            run_ms(1);
+        }
+    }
+    external_reset(ms);
+    const unsigned raws = m.raw_commits, commits = m.commits, resets = m.resets;
+    memcpy(before, m.ram, sizeof(before));
+    CHECK(run_until_state(LAUNCH_IDLE, 30) && !strcmp(l.error_text, "RESET BEFORE LOAD"), "%s: %s \"%s\"", what,
+          launch_state_name(l.state), l.error_text);
+    CHECK(m.state == (at == AT_TAPE ? UL_STATE_COMMITTED : UL_STATE_IDLE), "%s: U1401 has nothing left to write: %u",
+          what, m.state);
+    m.editor = true;
+    run_ms(ms + 6000);
+    CHECK(m.ready && m.commits == commits && m.raw_commits == raws && m.resets == resets,
+          "%s: at READY, nothing written, no other reset", what);
+    CHECK(!memcmp(before, m.ram, sizeof(before)), "%s: RAM is untouched", what);
+    CHECK(m.plays == 0 && !m.sense, "%s: no PLAY", what);
+}
+
+static void test_external_reset(void) {
+    const uint32_t lengths[] = {0, 5, 50, 1000};
+    for (unsigned i = 0; i < sizeof(lengths) / sizeof(lengths[0]); i++) {
+        for (run_point_t at = AT_SENDING; at <= AT_COMMIT; at++) {
+            external_reset_at(false, at, lengths[i]);
+        }
+        // The keys of a tape are sent within the run's own reset.
+        for (run_point_t at = AT_COMMIT; at <= AT_TAPE; at++) {
+            external_reset_at(true, at, lengths[i]);
+        }
+    }
+
+    // The launcher: an answer whose page is on the way when the reset
+    // begins is not completed, and the service ends.
+    model_reset();
+    service_reset();
+    start_launcher();
+    CHECK(ask(1, 0xFFFF), "running");
+    const uint8_t seq = m.ram[LAUNCH_MB_RSP];
+    const unsigned raws = m.raw_commits;
+    m.reset_at = m.transfers + 5;  // the status, PEEK (2) and BEGIN come first
+    CHECK(!ask(1, 0xFFFF), "no answer");
+    CHECK(!m.reset_at && m.ram[LAUNCH_MB_RSP] == seq && m.raw_commits <= raws + 1, "RSP_SEQ is not written");
+    CHECK(l.state == LAUNCH_IDLE, "the service has ended: %s", launch_state_name(l.state));
+
+    // A press of the USB keyboard's hotkey while the line is low waits.
+    model_reset();
+    service_reset();
+    keys_reset();
+    k.present = true;
+    external_reset(500);
+    k.events = LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(400);
+    CHECK(l.state == LAUNCH_IDLE && m.resets == 0 && k.events, "the hotkey waits for the C64");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000) && m.resets == 1, "then the launcher starts: %s \"%s\"",
+          launch_state_name(l.state), l.error_text);
+    keys_reset();
+    (void)sv_tape_eject(&tape);
+}
+
 // ---- Tests of the card: slow cards, and another card in the slot ---------------------
 
 static card_model_t slot;       // the card in the slot
@@ -1983,7 +2097,8 @@ int main(int argc, char **argv) {
         {"launcher service", test_launcher}, {"reset during card work", test_reset_in_card_wait},
         {"hotkey", test_hotkey},     {"USB keyboard hotkey", test_usb_hotkey}, {"both hotkeys", test_both_hotkeys},
         {"card", test_card},         {"tape entries", test_tape},
-        {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"PETSCII names", test_petscii},
+        {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"external reset", test_external_reset},
+        {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;

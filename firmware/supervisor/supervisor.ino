@@ -95,20 +95,32 @@ static sv_t sv;
 static sv_settings_t settings;
 static launch_t lnch;
 
+// One step of the state machine. While ~RESET is low, the launcher service
+// and the Datasette are told, so that they leave the C64 that starts again
+// alone; also when the user port, the serial bus or a cartridge pulls it low,
+// in `running` (#336).
+static void c64_step() {
+    sv_step(&sv);
+    if (sv_c64_running(&sv)) {
+        return;
+    }
+    if (sv.state == SV_RUNNING) {
+        launch_external_reset(&lnch);
+    } else {
+        launch_c64_stopped(&lnch);
+    }
+    tape_hw_c64_stopped();
+}
+
 // While the SD card is waited for, up to 1 s when it starts: the watchdog,
 // and the state machine while the C64 runs, so that the reset button and
 // the checks go on. (Start-up steps may take longer than the card's
 // timeouts, so they wait.) sv_step() itself never uses the card. A reset
-// can begin and end in here, so the launcher service and the Datasette are
-// told.
+// can begin and end in here.
 static void sd_service() {
     hw_watchdog_feed();
     if (sv.state == SV_RUNNING || sv.state == SV_SOFT_RESET) {
-        sv_step(&sv);
-        if (sv.state != SV_RUNNING) {
-            launch_c64_stopped(&lnch);
-            tape_hw_c64_stopped();
-        }
+        c64_step();
     }
 }
 
@@ -190,7 +202,7 @@ static void lnch_reset(void *) {
 }
 
 static bool lnch_running(void *) {
-    return sv.state == SV_RUNNING;
+    return sv_c64_running(&sv);
 }
 
 static void lnch_log(void *, const char *line) {
@@ -386,7 +398,7 @@ static void tape_command(const char *arg) {
         if (!sv_tape_eject(t)) {
             err = "CARD BUSY";
         }
-    } else if (sv.state != SV_RUNNING) {
+    } else if (!sv_c64_running(&sv)) {
         err = "C64 NOT RUNNING";
     } else if (!strcmp(arg, "play")) {
         err = sv_tape_play(t);
@@ -761,7 +773,7 @@ void setup() {
 
 void loop() {
     hw_watchdog_feed();
-    sv_step(&sv);
+    c64_step();
     save_settings_pending();
     // #97: a press of the reset button of 2 s or more starts the launcher
     // when it is released; the press itself is the soft reset of #88. Held

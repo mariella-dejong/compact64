@@ -783,12 +783,27 @@ static void test_external_reset(void) {
     board_reset();
     start();
     CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    CHECK(sv_c64_running(&sv), "the C64 runs");
     b.ext_reset = true;
+    CHECK(!sv_c64_running(&sv), "the line itself counts, before the next step");
     run(50);
+    CHECK(sv.state == SV_RUNNING && !sv_c64_running(&sv) && sv_c64_on(&sv), "low: on, but not running");
     b.ext_reset = false;
+    CHECK(!sv_c64_running(&sv), "released: not before a step has seen it");
     run(50);
     CHECK(sv.state == SV_RUNNING && sv.ext_resets == 1, "logged once, still running: %s %lu",
           sv_state_name(sv.state), (unsigned long)sv.ext_resets);
+    CHECK(sv_c64_running(&sv), "the C64 runs again");
+    // A reset asked for while the line is low (a program started just then):
+    // it takes over, and the C64 runs after it.
+    b.ext_reset = true;
+    run(50);
+    sv_request_reset(&sv);
+    run(50);
+    CHECK(sv.state == SV_SOFT_RESET && !sv_c64_running(&sv), "soft reset: %s", sv_state_name(sv.state));
+    b.ext_reset = false;
+    CHECK(run_until(SV_RUNNING, 1000) && sv_c64_running(&sv) && sv.ext_resets == 2, "running: %s",
+          sv_state_name(sv.state));
 }
 
 static void test_reset_line_faults(void) {

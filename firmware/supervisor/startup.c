@@ -266,6 +266,10 @@ bool sv_c64_on(const sv_t *sv) {
     return sv->state == SV_RUNNING || sv->state == SV_SOFT_RESET || sv->state == SV_RELEASE_CHECK;
 }
 
+bool sv_c64_running(const sv_t *sv) {
+    return sv->state == SV_RUNNING && !sv->ext_reset && sv_hw_get(SV_IN_RESET_LINE);
+}
+
 void sv_request_reset(sv_t *sv) {
     sv->reset_request = true;
 }
@@ -731,7 +735,8 @@ static void step_state(sv_t *sv, uint32_t now) {
             break;
         }
         // #88: resets from the user port, the serial bus or a cartridge are
-        // only logged.
+        // logged and leave the state alone; sv_c64_running() is false
+        // meanwhile (#336).
         if (!sv_hw_get(SV_IN_RESET_LINE)) {
             if (!sv->ext_reset) {
                 sv->ext_reset = true;

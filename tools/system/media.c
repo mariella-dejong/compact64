@@ -258,7 +258,7 @@ static void reset_c64(void *ctx) {
 }
 static bool c64_running(void *ctx) {
     (void)ctx;
-    return sv->state == SV_RUNNING;
+    return sv_c64_running(sv);
 }
 static void log_line(void *ctx, const char *line) {
     (void)ctx;
@@ -397,6 +397,14 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
 }
 
 void media_loop(uint32_t now) {
+    if (!sv_c64_running(sv)) {  // c64_step()
+        if (sv->state == SV_RUNNING) {
+            launch_external_reset(&lnch);
+        } else {
+            launch_c64_stopped(&lnch);
+        }
+        sv_tape_c64_stopped(&tape);
+    }
     launch_button(&lnch, sv_button_held(sv), sv->cold || !sv_c64_on(sv), now);
     launch_step(&lnch, now);
     launch_card_poll(&card, now);
