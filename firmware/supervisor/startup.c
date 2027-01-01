@@ -128,6 +128,12 @@ static void set(sv_t *sv, sv_out_t out, bool level) {
     if (sv->out[out] != level) {
         sv->out[out] = level;
         sv_hw_set(out, level);
+        // The rail watch's interrupt may have come since the check above and
+        // have switched everything off already: then this goes off again.
+        if (sv->watch.tripped != SV_ERR_NONE && switches_on(out, level)) {
+            sv->out[out] = !level;
+            sv_hw_set(out, !level);
+        }
     }
 }
 
@@ -567,10 +573,14 @@ static void step_state(sv_t *sv, uint32_t now) {
             logf_("repeat n=%lu on_ms=%lu off_ms=%lu", (unsigned long)sv->repeats, (unsigned long)c->repeat_on_ms,
                   (unsigned long)c->repeat_off_ms);
         }
-        set(sv, SV_OUT_POWER_ON, true);
-        sv->t_power = now;
-        enter(sv, SV_POWER_UP, now);
-        sv->t_mark = now;
+        {
+            // U301 took up to 45 ms, which are not the rails'.
+            const uint32_t on = sv_hw_now_ms();
+            set(sv, SV_OUT_POWER_ON, true);
+            sv->t_power = on;
+            enter(sv, SV_POWER_UP, on);
+            sv->t_mark = on;
+        }
         break;
 
     case SV_POWER_UP: {
@@ -644,7 +654,11 @@ static void step_state(sv_t *sv, uint32_t now) {
         if (!sv->entered) {
             sv->entered = true;
             // CAN+5V is up: the buffers U1201 to U1203 are powered (#76).
-            if (sv_hw_clock_outputs(true) != SV_PASS) {
+            r = SV_FAIL;
+            for (unsigned i = 0; i < c->clock_attempts && r != SV_PASS; i++) {
+                r = sv_hw_clock_outputs(true);
+            }
+            if (r != SV_PASS) {
                 fault(sv, SV_ERR_CLOCK_SYNTH, now);
             }
             break;
