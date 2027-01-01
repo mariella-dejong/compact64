@@ -110,6 +110,8 @@ c64keys_map_t c64keys_lookup(c64keys_mode_t mode, uint8_t usage, bool pc_shift);
 // KERNAL (CIA 1's timer, at PAL and NTSC), and a frame, 20 ms at PAL, for a
 // program that scans in its raster interrupt.
 #define C64KEYS_HOLD_US 25000u
+// A key that comes up stays up for that long too, or a scan might miss that
+// it was pressed twice (#400).
 // Changes that c64keys_step() has not made yet. With more, the middle ones
 // are left out.
 #define C64KEYS_QUEUE 16u
@@ -130,6 +132,8 @@ typedef struct {
     bool keys_moved, shift_moved;      // less than stage_us ago
     uint32_t t_keys, t_shift;
     uint32_t t_down[64];               // when each key of `out` went down
+    uint64_t resting;                  // keys, not Shift, that came up less than hold_us ago
+    uint32_t t_up[64];                 // when
     uint32_t stage_us, hold_us;        // C64KEYS_STAGE_US, C64KEYS_HOLD_US after c64keys_init()
 } c64keys_t;
 

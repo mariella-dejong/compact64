@@ -635,7 +635,8 @@ static void test_error(int kind, bool phi2) {
     const unsigned mounts = usb.mounts;
     void (*const run)(uint32_t) = phi2 ? bus_runs_fine : [](uint32_t us) { bus_idle(us, true); };
 
-    report(0, KEY_A, 0, 5000);
+    // Longer than a key has to stay up after the last time (#400).
+    report(0, KEY_A, 0, 30000);
     check(matrix_keys != 0, "a key is down", 0);
     power_off = ~0u;
     if (kind == 0) {

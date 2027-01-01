@@ -459,6 +459,7 @@ static void test_staging(void) {
     CHECK(step(C64KEYS_HOLD_US - 2) == (B(A) | B(B)), "both too new");
     CHECK(step(1) == B(B), "A released, B is newer");
     CHECK(step(1) == 0, "both released");
+    step(C64KEYS_HOLD_US);
     // Taps shorter than the hold time come one after the other, all of them.
     keys1(0, 0x04);
     keys1(0, 0);
@@ -475,7 +476,7 @@ static void test_staging(void) {
     step(C64KEYS_HOLD_US);
     keys1(0, 0);
     CHECK(step(1) == 0, "released at once after a longer press");
-    step(C64KEYS_STAGE_US);
+    step(C64KEYS_HOLD_US);
     keys1(LSHIFT, 0);
     keys1(0, 0);
     CHECK(step(1) == B(LSHIFT) && step(C64KEYS_HOLD_US - 1) == B(LSHIFT) && step(1) == 0, "a tap on Shift alone");
@@ -487,7 +488,7 @@ static void test_staging(void) {
     step(1);
     c64keys_unplug(&k);
     CHECK(step(C64KEYS_HOLD_US) == 0 && !c64keys_busy(&k), "unplugged with a key to come");
-    step(C64KEYS_STAGE_US);
+    step(C64KEYS_HOLD_US);
     // One key for another in the same report.
     keys1(0, 0x04);
     step(1);
@@ -495,6 +496,18 @@ static void test_staging(void) {
     CHECK(step(1) == B(A) && step(C64KEYS_HOLD_US - 1) == B(B), "not both at once");
     keys1(0, 0);
     step(C64KEYS_HOLD_US);
+    // The same key twice: up for a scan in between. Another key can go down.
+    step(C64KEYS_HOLD_US);
+    keys1(0, 0x04);
+    step(1);
+    keys1(0, 0);
+    CHECK(step(C64KEYS_HOLD_US) == 0, "A up");
+    report(0, 0x04, 0x05, 0, 0, 0, 0);
+    CHECK(step(1) == B(B) && c64keys_busy(&k), "B goes down, A waits");
+    CHECK(step(C64KEYS_HOLD_US - 2) == B(B) && step(1) == (B(A) | B(B)), "then A");
+    step(C64KEYS_HOLD_US);
+    keys1(0, 0);
+    step(1);
     // More changes than the queue takes: the last word counts.
     for (unsigned i = 0; i < 3 * C64KEYS_QUEUE; i++) {
         keys1(0, i % 2 ? 0 : 0x04);
@@ -762,6 +775,27 @@ static void test_scan(void) {
             }
         }
         CHECK(!bad, "quick taps in a row (%d): %u phases wrong", which, bad);
+    }
+
+    // One key twice, with a short gap (#400), without and with Shift.
+    static const uint32_t gaps[] = {1000, 8000, 16000, 24000, 40000};
+    for (unsigned g = 0; g < N(gaps); g++) {
+        for (int shift = 0; shift < 2; shift++) {
+            const uint32_t d = gaps[g];
+            const uint8_t mods = shift ? LSHIFT : 0;
+            const event_t twice[] = {
+                {2000, mods, 0x04}, {2000 + d, mods, 0}, {2000 + 2 * d, mods, 0x04}, {2000 + 3 * d, 0, 0}};
+            bad = 0;
+            for (unsigned s = 0; s < N(scans); s++) {
+                for (uint32_t phase = 0; phase < 20000; phase += 50) {
+                    typed_t t[4];
+                    const unsigned n = type(C64KEYS_POSITIONAL, twice, N(twice), 400000, s, 150, phase, t, 4);
+                    bad += n != 2 || t[0].key != C64K_A || t[1].key != C64K_A || t[0].shift != shift ||
+                           t[1].shift != shift;
+                }
+            }
+            CHECK(!bad, "one key twice, %u us apart, Shift %d: %u phases wrong", (unsigned)d, shift, bad);
+        }
     }
 }
 
