@@ -245,7 +245,9 @@ The KERNAL scans 60 times a second, at PAL and at NTSC, and misses a key that
 goes down and up between two scans. So `c64keys_step()` keeps every key down
 for at least 25 ms: more than the 16.7 ms between two scans, or the 20 ms of a
 PAL frame for a program that scans once a frame, plus one scan. A key that is
-held longer is released at once. The changes that come meanwhile follow in
+held longer is released at once. A key that came up also stays up for 25 ms
+before it goes down again, so that two quick presses count as two (#400); other
+keys do not wait for it. The changes that come meanwhile follow in
 their order (up to 16 of them), so a quick tap is not lost while Shift
 goes first. `tools/keys/test` taps every key against a model of the scan, at
 every phase, with taps from 1 ms up.

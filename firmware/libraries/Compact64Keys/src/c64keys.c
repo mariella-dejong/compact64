@@ -371,6 +371,12 @@ static uint64_t next_word(const c64keys_t *k, uint64_t to, uint32_t now_us) {
 uint64_t c64keys_step(c64keys_t *k, uint32_t now_us) {
     k->keys_moved = k->keys_moved && now_us - k->t_keys < k->stage_us;
     k->shift_moved = k->shift_moved && now_us - k->t_shift < k->stage_us;
+    for (uint64_t up = k->resting; up; up &= up - 1u) {
+        const unsigned i = (unsigned)__builtin_ctzll(up);
+        if (now_us - k->t_up[i] >= k->hold_us) {
+            k->resting &= ~(1ull << i);
+        }
+    }
     for (;;) {
         const uint64_t to = k->n_queue ? k->queue[0] : k->matrix;
         if (k->out == to) {
@@ -381,13 +387,18 @@ uint64_t c64keys_step(c64keys_t *k, uint32_t now_us) {
             memmove(&k->queue[0], &k->queue[1], k->n_queue * sizeof(k->queue[0]));
             continue;
         }
-        const uint64_t w = next_word(k, to, now_us);
+        uint64_t w = next_word(k, to, now_us);
+        w &= ~(k->resting & ~k->out);  // not down again yet
         const uint64_t changed = w ^ k->out;
         if (!changed) {
             return k->out;
         }
         for (uint64_t down = changed & w; down; down &= down - 1u) {
             k->t_down[__builtin_ctzll(down)] = now_us;
+        }
+        for (uint64_t up = changed & k->out & ~SHIFTS; up; up &= up - 1u) {
+            k->t_up[__builtin_ctzll(up)] = now_us;
+            k->resting |= up & -up;
         }
         if (changed & SHIFTS) {
             k->shift_moved = true;
