@@ -1,22 +1,20 @@
 * SPDX-License-Identifier: Apache-2.0
 * SPDX-FileCopyrightText: 2026 Compact 64 contributors
 * The SID's audio output stage on the "SID and internal audio output" sheet,
-* as drawn: R1701, R1702, C1709, Q1701, R1703, C1712, C1714 and, on the AV
+* as drawn: R1702, C1709, Q1701, R1703, C1712, C1714 and, on the AV
 * sheet, R502 at the white RCA jack. FB1703 is left out (a few ohm at audio
-* frequencies).
+* frequencies), and so is R1701, which is not fitted with the 8580 (#352).
 *
 * The SID (U1701 pin 27) is a source follower; it is modelled as a voltage
-* source through 200 ohm, which with R1701 gives about 4.5 V DC at the pin
-* at VDD = 9 V (sources give 4.75 V for the 8580) and follows VDD. The
-* signal "sig" is scaled to the pin by the same divider: 3 Vpp at "sig"
-* is 2.5 Vpp at the pin, about the SID's maximum.
+* source through 200 ohm, with 4.75 V DC at VDD = 9 V (from secondary
+* sources for the 8580), which follows VDD. With no load at the pin, 3 Vpp at
+* "sig" is 3 Vpp at the pin, about the SID's maximum.
 *
 *   vdd9  +9V
 *   sid   U1701 pin 27 (AUDIO)
 *   emit  Q1701 emitter
 *   aout  AUDIO_OUT (white RCA jack, behind C1714)
 .subckt sidstage vdd9 sid emit aout
-R1701 sid 0 1k
 R1702 sid b 10k
 C1709 b 0 1n
 Q1701 vdd9 b emit MMBT3904
@@ -34,6 +32,6 @@ R502 aout 0 100k
 
 * The SID: DC level from VDD, plus the signal from node "sig".
 .subckt sid vdd9 sig out
-Bsid s 0 V = 0.6*V(vdd9) + V(sig)*min(1, V(vdd9)/8)
+Bsid s 0 V = 0.528*V(vdd9) + V(sig)*min(1, V(vdd9)/8)
 Rsid s out 200
 .ends
