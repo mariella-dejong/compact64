@@ -17,7 +17,7 @@ contains the Pico SDK.
 | `libraries/Compact64Clock/` | Programs the clock synthesizer (Y1202, #76) for PAL or NTSC, for the supervisor (#156); see [Clock synthesizer](#clock-synthesizer) |
 | `libraries/Compact64Link/` | The supervisor's I2C link (#229): the target and register map of U1401, U1501 and U1601 (`c64link.h`) |
 | `libraries/Compact64Load/` | U1401's side of the direct RAM load (#97) on the link's registers 0x20 to 0x23, see [Direct RAM load](#direct-ram-load); host tests in [`tools/load`](../tools/load/test/test_load.c) |
-| `libraries/Compact64Drive/` | A model of the 1541's electronics, exact to the cycle (#408): the 6502, both 6522s and the signals to the bus and the disk. No sketch uses it yet; host tests in `tools/drive1541/test`, and `tools/drive1541/speed/speed.py` estimates its speed on the RP2350 |
+| `libraries/Compact64Drive/` | An emulated 1541, exact to the cycle (#408): the 6502, both 6522s, the signals to the bus, and the disk with its GCR. No sketch uses it yet; host tests in `tools/drive1541/test`, and `tools/drive1541/speed/speed.py` estimates its speed on the RP2350 |
 | `bringup-rom/` | The bring-up ROM (#259), a diagnostic 6502 program of our own in place of the KERNAL for the first boards, see [bringup-rom/README.md](bringup-rom/README.md) |
 | `launcher/` | The C64-side launcher (#97), a 6502 program that the supervisor loads to let the user pick a program from the SD card, see [launcher/README.md](launcher/README.md) |
 | `libraries/Compact64Ice40/` | Loads an iCE40's configuration over slave SPI: the supervisor's loader for U301 (#86), see [Loading U301](#loading-u301) |

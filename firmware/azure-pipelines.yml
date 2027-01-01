@@ -705,6 +705,13 @@ stages:
 
           - bash: |
               set -euo pipefail
+              make -C tools/drive1541/test drive
+            displayName: Test the emulated 1541 with a ROM of our own
+            env:
+              CC65: $(CC65)
+
+          - bash: |
+              set -euo pipefail
               V="$(Build.BuildNumber)"
               B=firmware/launcher/test/build
               D="$(Build.ArtifactStagingDirectory)/launcher"
