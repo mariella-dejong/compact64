@@ -71,7 +71,8 @@ build/settings_test: settings_test.c $(SV)/settings.c $(SV)/settings.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ settings_test.c $(SV)/settings.c
 
 build/controllers_test: controllers_test.c $(SV)/controllers.c $(SV)/controllers.h $(SV)/link_bus.h $(U1401)/clear.c $(U1401)/clear.h $(wildcard $(LINK)/*.h) | build
-	$(CC) $(CPPFLAGS) -I$(LINK) $(CFLAGS) -o $@ controllers_test.c $(SV)/controllers.c $(U1401)/clear.c
+	$(CC) $(CPPFLAGS) -I$(LINK) -DC64BUILD_U1401_SOURCES=0x1401A0A1u -DC64BUILD_CIA_SOURCES=0x0C1AA0A1u $(CFLAGS) \
+		-o $@ controllers_test.c $(SV)/controllers.c $(U1401)/clear.c
 
 build/drive_test: drive_test.c $(DRIVE) $(DRIVE:.c=.h) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)

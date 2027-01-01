@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "bringup.h"
+#include "c64build.h"
 #include "c64link.h"
 #include "images.h"
 #include "machine.h"
@@ -447,6 +448,24 @@ static void link_all(bool sda_open, bool ntsc) {
         const uint8_t reg = LINK_REG_SETTINGS;
         uint8_t v = 0xFF;
         check(m.i2c(addr, &reg, 1, &v, 1) == 0 && v == (ntsc ? LINK_SETTINGS_NTSC : 0), "SETTINGS of 0x%02x: 0x%02x", addr, v);
+    }
+    // The build IDs (#358): in the log of the start-up, and in the registers
+    // while the C64 runs. build_id.py gave the supervisor the same sources.
+    check(m.log.find("other sources") == std::string::npos, "build IDs: %s", m.log.c_str());
+    for (uint8_t u = 0; u < 3; u++) {
+        const uint32_t want = u == 0 ? C64BUILD_U1401_SOURCES : C64BUILD_CIA_SOURCES;
+        uint32_t id[2] = {};
+        for (unsigned w = 0; w < 2; w++) {
+            const uint8_t reg = w ? LINK_REG_OPTIONS : LINK_REG_SOURCES;
+            uint8_t r[4] = {};
+            check(m.i2c((uint8_t)(LINK_ADDR_U1401 + u), &reg, 1, r, 4) == 0, "the build ID of controller %u", u);
+            id[w] = (uint32_t)r[0] << 24 | (uint32_t)r[1] << 16 | (uint32_t)r[2] << 8 | r[3];
+        }
+        char text[32];
+        snprintf(text, sizeof(text), "build=%08x-%08x", id[0], id[1]);
+        printf("  controller %u: %s\n", u, text);
+        check(want && id[0] == want && id[1] && m.log.find(text) != std::string::npos, "%s, sources %08x expected, log: %s",
+              text, want, m.log.c_str());
     }
     m.cfg.f.sda_open_u1401 = sda_open;
     unsigned good[3] = {}, tries = 60;

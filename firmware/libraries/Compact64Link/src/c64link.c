@@ -11,8 +11,8 @@
 //
 // link_service() and what it calls, and link_settings(), do not run from
 // flash, so that core 0 does not wait on it. The start and the calls that
-// are not on that path (link_set_status(), link_set_event(), link_stats(),
-// link_clear()) do.
+// are not on that path (link_set_build(), link_set_status(), link_set_event(),
+// link_stats(), link_clear()) do.
 
 #include "c64link.h"
 
@@ -40,8 +40,8 @@
     ((1u << LINK_REG_ID) | (1u << LINK_REG_UNIT) | (1u << LINK_REG_VERSION) | (1u << LINK_REG_MINOR) | \
      (1u << LINK_REG_PROTOCOL) | (1u << LINK_REG_CAPS) | (1u << LINK_REG_STATUS) |                    \
      (1u << LINK_REG_ERROR) | (1u << LINK_REG_SETTINGS) | (1u << LINK_REG_EVENTS) |                  \
-     (1u << LINK_REG_SCRATCH) | (0xFu << LINK_REG_CYCLES) | (0xFu << LINK_REG_SINK_OK) |               \
-     (1u << LINK_REG_SINK))
+     (0xFu << LINK_REG_SOURCES) | (1u << LINK_REG_SCRATCH) | (0xFu << LINK_REG_CYCLES) |               \
+     (0xFu << LINK_REG_OPTIONS) | (0xFu << LINK_REG_SINK_OK) | (1u << LINK_REG_SINK))
 #define WRITABLE ((1u << LINK_REG_EVENTS) | (1u << LINK_REG_SCRATCH))
 
 volatile bool DATA link_busy;
@@ -264,6 +264,13 @@ void link_start(const link_config_t *c) {
 // From flash, unlike the rest: only a wrong write needs it.
 void link_reject(uint8_t err) {
     reject(err);
+}
+
+void link_set_build(uint32_t sources, uint32_t options) {
+    for (unsigned i = 0; i < 4; i++) {
+        regs[LINK_REG_SOURCES + i] = (uint8_t)(sources >> (24 - 8 * i));
+        regs[LINK_REG_OPTIONS + i] = (uint8_t)(options >> (24 - 8 * i));
+    }
 }
 
 void link_set_status(uint8_t bits, bool on) {

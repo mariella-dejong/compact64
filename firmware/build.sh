@@ -62,6 +62,8 @@
 # of the sketch in a build cache, where a deleted source file would still be
 # compiled. The pipeline (azure-pipelines.yml) always sets it.
 #
+# U1401 and the CIA controllers get a build ID (#358, build_id.py, README.md).
+#
 # Set ARDUINO_CLI to use an arduino-cli that is not on PATH. The sketches are
 # built with arduino-pico 6.3.2 (README.md).
 
@@ -248,6 +250,7 @@ fi
 if [ -n "${rom:-}" ]; then
     python3 "$here/u1401/rom_image.py" "$out/rom"
     flags="$flags -I$out/rom"
+    rom=$out/rom/u1401_rom_image.h
 fi
 # u301_image.h (u301.bin as a C array) goes into the output folder, not into
 # the repository.
@@ -300,6 +303,32 @@ fi
 if [ -n "${ldflags:-}" ]; then
     extra+=(--build-property "compiler.c.elf.extra_flags=$ldflags")
 fi
+# c64build_id.h (#358) goes into the output folder too: the build ID that a
+# controller reports over the link, and in the supervisor the controllers'
+# IDs to compare with. After the last change of $flags, $fqbn and $out.
+build_id=()
+case $1 in
+    u1401|u1401-board|cia1|cia2|cia1-usbhost)
+        core=$("$cli" compile --fqbn "$fqbn" --show-properties=expanded "$sketch" | sed -n 's/^version=//p')
+        build_id=("$out/build-id" "$(basename "$sketch")" --option "core $core" --option "$fqbn"
+                  --option "MHz ${FREQ:-150}" --option "ldflags ${ldflags:-}" --objects "$out/build")
+        for f in $flags; do
+            case $f in
+                -I*) ;;  # a folder's path; what is in it follows
+                *) build_id+=(--option="$f") ;;
+            esac
+        done
+        if [ -n "${rom:-}" ]; then
+            build_id+=(--file "$rom")
+        fi
+        python3 "$here/build_id.py" "${build_id[@]}"
+        flags="$flags -I$out/build-id"
+        ;;
+    supervisor|supervisor-drive)
+        python3 "$here/build_id.py" "$out/build-id" supervisor
+        flags="$flags -I$out/build-id"
+        ;;
+esac
 if [ -n "$flags" ]; then
     extra+=(--build-property "compiler.c.extra_flags=$flags"
             --build-property "compiler.cpp.extra_flags=$flags")
@@ -324,6 +353,10 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Tape" \
     --library "$here/libraries/Compact64SdUsb" \
     --output-dir "$out" "$sketch"
+
+if [ ${#build_id[@]} != 0 ]; then
+    python3 "$here/build_id.py" "${build_id[@]}" --check
+fi
 
 # The supervisor writes only images that say which controller they are for
 # (#343, libraries/Compact64Link/src/c64fwtag.h).

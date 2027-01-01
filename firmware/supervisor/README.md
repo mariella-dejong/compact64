@@ -189,6 +189,15 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   file. So images of one commit always match. A change that the supervisor
   or the system needs raises the minor version there; a change that an
   older supervisor cannot work with raises the major version.
+- **Build ID (#358):** the same log line has the controller's build ID, which
+  tells two builds of one version apart
+  ([Build ID](../README.md#build-id)). **It never stops the start**, because
+  the controllers are often flashed one at a time during development.
+  - If a controller's sources are not the ones beside this supervisor's when
+    it was built, the log says `is from other sources than this supervisor's`.
+  - `build=none` is a firmware from before the ID, `unknown` one that was
+    built without `build.sh`, and `no-answer` three lost transfers.
+  - A new ID does not raise the version, so older controllers still start.
 - **ROM images:** U1401 takes each of BASIC, KERNAL and character ROM from
   its EEPROM or, if the EEPROM has no good one, from its firmware, and
   checks them. It reports the result, with the ROM ID and what it found in

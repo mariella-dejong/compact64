@@ -12,6 +12,9 @@
 // - Raise MAJOR (and set MINOR to 0) when an older supervisor can no longer
 //   work with the controller: it then refuses the controller as unknown.
 //
+// The registers of the build ID (#358) raised neither: they are only for the
+// log, and the supervisor does without them.
+//
 // The supervisor accepts the same MAJOR with the same or a higher MINOR.
 
 #ifndef C64VERSIONS_H

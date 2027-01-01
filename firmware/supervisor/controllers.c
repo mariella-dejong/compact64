@@ -5,17 +5,19 @@
 
 #include "controllers.h"
 
+#include <c64build.h>
 #include <c64link.h>
 #include <c64versions.h>
 #include <stdio.h>
 #include <string.h>
 
 const ct_unit_t ct_units[] = {
-    {"u1401", SV_RUN_U1401, LINK_ADDR_U1401, LINK_UNIT_U1401, U1401_VERSION_MAJOR, U1401_VERSION_MINOR, 0},
+    {"u1401", SV_RUN_U1401, LINK_ADDR_U1401, LINK_UNIT_U1401, U1401_VERSION_MAJOR, U1401_VERSION_MINOR, 0,
+     C64BUILD_U1401_SOURCES},
     {"cia1", SV_RUN_CIA1, LINK_ADDR_U1501, LINK_UNIT_U1501, CIA_VERSION_MAJOR, CIA_VERSION_MINOR,
-     LINK_SETTINGS_NTSC},
+     LINK_SETTINGS_NTSC, C64BUILD_CIA_SOURCES},
     {"cia2", SV_RUN_CIA2, LINK_ADDR_U1601, LINK_UNIT_U1601, CIA_VERSION_MAJOR, CIA_VERSION_MINOR,
-     LINK_SETTINGS_NTSC},
+     LINK_SETTINGS_NTSC, C64BUILD_CIA_SOURCES},
 };
 #define UNITS (sizeof(ct_units) / sizeof(ct_units[0]))
 const unsigned ct_unit_count = UNITS;
@@ -87,6 +89,38 @@ sv_result_t ct_ready(const ct_link_t *l, uint8_t run, uint32_t now_ms, unsigned 
     return waiting ? SV_PENDING : SV_PASS;
 }
 
+// 32 bits, the highest byte first.
+static bool read_u32(const ct_link_t *l, const ct_unit_t *u, uint8_t reg, uint32_t *v) {
+    uint8_t r[4];
+    for (unsigned n = 0; n < CT_TRIES; n++) {
+        if (l->read(u->addr, reg, r, sizeof(r)) >= 0) {
+            *v = (uint32_t)r[0] << 24 | (uint32_t)r[1] << 16 | (uint32_t)r[2] << 8 | r[3];
+            return true;
+        }
+    }
+    return false;
+}
+
+// The build ID (#358) as text. True if its first part is not the one this
+// supervisor knows. A controller without an ID is not called different.
+static bool build_id(const ct_link_t *l, const ct_unit_t *u, char *text, size_t size) {
+    uint32_t sources, options;
+    if (!read_u32(l, u, LINK_REG_SOURCES, &sources) || !read_u32(l, u, LINK_REG_OPTIONS, &options)) {
+        snprintf(text, size, "no-answer");
+        return false;
+    }
+    if (sources == 0xFFFFFFFFu) {  // older than these registers
+        snprintf(text, size, "none");
+        return false;
+    }
+    if (sources == 0) {  // built without firmware/build.sh
+        snprintf(text, size, "unknown");
+        return false;
+    }
+    snprintf(text, size, "%08lx-%08lx", (unsigned long)sources, (unsigned long)options);
+    return u->sources && sources != u->sources;
+}
+
 static bool version_ok(const ct_link_t *l, const ct_unit_t *u) {
     char line[112];
     uint8_t r[LINK_REG_PROTOCOL + 1];
@@ -101,9 +135,17 @@ static bool version_ok(const ct_link_t *l, const ct_unit_t *u) {
     }
     const uint8_t major = r[LINK_REG_VERSION], minor = r[LINK_REG_MINOR], protocol = r[LINK_REG_PROTOCOL];
     const bool ok = protocol == LINK_PROTOCOL && major == u->major && minor >= u->minor;
-    snprintf(line, sizeof(line), "controllers: %s firmware=%u.%u protocol=%u%s", u->name, major, minor, protocol,
-             ok ? "" : " refused");
+    // Another register map may have something else in the build ID's place.
+    char build[20] = "not-asked";
+    const bool other = protocol == LINK_PROTOCOL && build_id(l, u, build, sizeof(build));
+    snprintf(line, sizeof(line), "controllers: %s firmware=%u.%u protocol=%u build=%s%s", u->name, major, minor,
+             protocol, build, ok ? "" : " refused");
     l->log(line);
+    if (other) {
+        snprintf(line, sizeof(line), "controllers: %s is from other sources than this supervisor's (%08lx)", u->name,
+                 (unsigned long)u->sources);
+        l->log(line);
+    }
     if (!ok) {
         snprintf(line, sizeof(line), "controllers: %s needs firmware %u.%u or a later %u.x, protocol %u", u->name,
                  u->major, u->minor, u->major, (unsigned)LINK_PROTOCOL);
