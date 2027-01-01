@@ -86,11 +86,13 @@ typedef struct {
     uint8_t pra, prb;
 
     cia_timer_t ta, tb;
-    bool ta_underflow_prev;  // timer B sees A's underflows one cycle later
+    bool ta_underflow_prev;  // timer A underflowed in the last cycle
+    bool tb_step;            // and timer B counts that in this one
 
     // Interrupts.
     uint8_t icr;       // pending sources, bits 0 to 4
     uint8_t imr;       // mask
+    bool icr_read;     // ICR is read in this cycle
     bool irq_pipe;     // bit 7 is set in the next cycle
     bool irq_out;      // ICR bit 7: an enabled interrupt is pending
     bool irq_prev;     // bit 7 at the end of the previous cycle
@@ -164,6 +166,7 @@ CIA_INLINE void cia_read_effects(cia_t *cia, unsigned reg) {
         cia->icr = 0;
         cia->irq_out = false;
         cia->irq_pipe = false;
+        cia->icr_read = true;
         break;
     default:
         break;

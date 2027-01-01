@@ -233,6 +233,9 @@ int main(int argc, char **argv) {
         // Every fourth other one writes the timers' control registers and
         // latches back to back, with fast CNT edges.
         const bool controls = seed % 4u == 2;
+        // And every fourth other one reads ICR most of the time, also in
+        // cycles in a row, with short timers and the interrupts on.
+        const bool polls = seed % 4u == 1;
         const cia_model_t model = (seed % 3u) ? CIA_MODEL_6526 : CIA_MODEL_8521;
         dut_t d;
         cia_t r;
@@ -258,6 +261,19 @@ int main(int argc, char **argv) {
                     reg = regs[rnd() & 7u];
                     write = true;
                     v = value_for((unsigned)reg);
+                }
+            } else if (polls) {
+                static const uint8_t regs[8] = {CIA_CRA, CIA_CRB, CIA_CRB, CIA_TALO, CIA_TBLO, CIA_ICR, CIA_ICR, CIA_TOD10};
+                const uint32_t x = rnd();
+                if (x & 1u) {
+                    reg = CIA_ICR;
+                } else if (!(x & 0xEu)) {
+                    reg = regs[(x >> 8) & 7u];
+                    write = true;
+                    v = value_for((unsigned)reg);
+                    if (reg == CIA_ICR) {
+                        v |= (x & 0x100000u) ? 0x80u : 0;
+                    }
                 }
             } else if (rnd() % access_in == 0) {
                 reg = (int)(rnd() & 0xFu);
