@@ -11,6 +11,9 @@
 #   (drive_card.c, launch_card.c, Compact64Sd), on a model of the card;
 # - drive_save_test: writing to these images (disk_write.c), with the supply cut
 #   and the card pulled out at any point, and damaged images;
+# - drive_1541_test: what core 0 does for the emulated 1541 (#408): single
+#   sectors to the card (disk_queue.c, drive_card.c) and the drive's ROM
+#   (drive_rom.c);
 # - settings_test: the settings in flash (settings.c), with the power cut
 #   at every point of a write;
 # - controllers_test: the readiness and version checks of the controllers
@@ -38,13 +41,14 @@ LINK := ../../../firmware/libraries/Compact64Link/src
 U1401 := ../../../firmware/u1401
 
 DRIVE := $(SV)/iec.c $(SV)/dos.c $(SV)/d64.c $(SV)/disk_write.c
+DRIVECARD := $(SV)/drive_card.c $(SV)/drive_card_raw.c $(SV)/disk_queue.c
 SD := ../../../firmware/libraries/Compact64Sd/src
 TAPE := ../../../firmware/libraries/Compact64Tape/src
 SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $(SD)/c64sd_card.c \
          $(SD)/c64sd_detect.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
-all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/drive_save_test build/settings_test \
+all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/drive_save_test build/drive_1541_test build/settings_test \
 		build/controllers_test build/launch_test build/rom_write_test build/video_card_test \
 		build/usb_card_test build/tape_test build/firmware_write_test
 	./build/startup_test $(if $(V),-v)
@@ -52,6 +56,7 @@ all: build/startup_test build/u301_test build/drive_test build/drive_sd_test bui
 	./build/drive_test $(if $(V),-v)
 	./build/drive_sd_test
 	./build/drive_save_test
+	./build/drive_1541_test
 	./build/settings_test
 	./build/controllers_test
 	./build/launch_test $(if $(V),-v)
@@ -81,16 +86,25 @@ build/drive_test: drive_test.c $(SV)/drive_reset.h $(DRIVE) $(DRIVE:.c=.h) | bui
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_test.c $(DRIVE)
 
 # drive_test.c is included for its model of the C64; not all of it is used.
-build/drive_sd_test: drive_sd_test.c drive_test.c $(SV)/drive_reset.h $(DRIVE) $(DRIVE:.c=.h) $(SV)/drive_card.c $(SV)/drive_card.h \
+build/drive_sd_test: drive_sd_test.c drive_test.c $(SV)/drive_reset.h $(DRIVE) $(DRIVE:.c=.h) $(DRIVECARD) $(SV)/drive_card.h \
+		$(SV)/disk_queue.h \
 		$(SV)/launch_card.c $(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -Wno-unused-function -pthread \
-		-o $@ drive_sd_test.c $(DRIVE) $(SV)/drive_card.c $(SV)/launch_card.c $(SDSRC)
+		-o $@ drive_sd_test.c $(DRIVE) $(DRIVECARD) $(SV)/launch_card.c $(SDSRC)
 
 # The same with drive_sd_test.c included.
-build/drive_save_test: drive_save_test.c drive_sd_test.c drive_test.c $(SV)/drive_reset.h $(DRIVE) $(DRIVE:.c=.h) $(SV)/drive_card.c \
-		$(SV)/drive_card.h $(SV)/launch_card.c $(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
+build/drive_save_test: drive_save_test.c drive_sd_test.c drive_test.c $(SV)/drive_reset.h $(DRIVE) $(DRIVE:.c=.h) $(DRIVECARD) \
+		$(SV)/drive_card.h $(SV)/disk_queue.h $(SV)/launch_card.c $(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -Wno-unused-function -pthread \
-		-o $@ drive_save_test.c $(DRIVE) $(SV)/drive_card.c $(SV)/launch_card.c $(SDSRC)
+		-o $@ drive_save_test.c $(DRIVE) $(DRIVECARD) $(SV)/launch_card.c $(SDSRC)
+
+# The emulated 1541's side of the card (#408), with drive_save_test.c included.
+# disk_queue.c is included too, with the other core running in between.
+build/drive_1541_test: drive_1541_test.c drive_save_test.c drive_sd_test.c drive_test.c $(SV)/drive_reset.h $(DRIVE) $(DRIVE:.c=.h) \
+		$(DRIVECARD) $(SV)/drive_card.h $(SV)/disk_queue.h $(SV)/drive_rom.c $(SV)/drive_rom.h $(SV)/launch_card.c \
+		$(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
+	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -Wno-unused-function -pthread \
+		-o $@ drive_1541_test.c $(DRIVE) $(SV)/drive_card.c $(SV)/drive_card_raw.c $(SV)/drive_rom.c $(SV)/launch_card.c $(SDSRC)
 
 # The launcher's supervisor side (#97): launch.c and u1401_load.c against a
 # model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).

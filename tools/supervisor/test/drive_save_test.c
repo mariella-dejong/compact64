@@ -1641,6 +1641,7 @@ static void r_other_files(void) {
     only_the_image("other files");
 }
 
+#ifndef DRIVE_SAVE_TEST_NO_MAIN
 int main(void) {
     static const struct {
         const char *name;
@@ -1692,3 +1693,4 @@ int main(void) {
     printf("drive_save_test: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }
+#endif
