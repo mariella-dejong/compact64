@@ -352,25 +352,25 @@ static void test_target(void) {
     static const struct {
         uint8_t what;
         unsigned mhz;
-        bool u1401_ok, cia_ok;
+        bool fine;
         const char *shown, *why;
     } cases[] = {
-        {LINK_TARGET_BOARD, 300, true, true, "target=board,300MHz", NULL},
-        {LINK_TARGET_BOARD, 320, true, true, "target=board,320MHz", NULL},
-        {LINK_TARGET_BOARD, 299, true, false, "target=board,299MHz", "was built for 299 MHz and needs at least 300"},
-        {LINK_TARGET_BOARD, 150, true, false, "target=board,150MHz", "was built for 150 MHz and needs at least 300"},
-        {LINK_TARGET_BENCH, 300, false, false, "target=bench,300MHz", "is a bench build"},
-        {LINK_TARGET_BENCH, 150, false, false, "target=bench,150MHz", "is a bench build"},
+        {LINK_TARGET_BOARD, 300, true, "target=board,300MHz", NULL},
+        {LINK_TARGET_BOARD, 320, true, "target=board,320MHz", NULL},
+        {LINK_TARGET_BOARD, 299, false, "target=board,299MHz", "was built for 299 MHz and needs at least 300"},
+        {LINK_TARGET_BOARD, 150, false, "target=board,150MHz", "was built for 150 MHz and needs at least 300"},
+        {LINK_TARGET_BENCH, 300, false, "target=bench,300MHz", "is a bench build"},
+        {LINK_TARGET_BENCH, 150, false, "target=bench,150MHz", "is a bench build"},
         // A firmware without the registers, one that never set them, nonsense.
-        {0xFF, 0xFFFF, false, false, "target=none", "does not say what it was built for"},
-        {0, 0, false, false, "target=none", "does not say what it was built for"},
-        {3, 300, false, false, "target=none", "does not say what it was built for"},
+        {0xFF, 0xFFFF, false, "target=none", "does not say what it was built for"},
+        {0, 0, false, "target=none", "does not say what it was built for"},
+        {3, 300, false, "target=none", "does not say what it was built for"},
     };
     unsigned which;
     char want[96];
     for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         for (unsigned i = 0; i < 3; i++) {
-            const bool ok = i ? cases[c].cia_ok : cases[c].u1401_ok;
+            const bool ok = cases[c].fine;
             all_good();
             set_target(i, cases[c].what, cases[c].mhz);
             const sv_result_t r = ct_versions(&link, SV_RUN_ALL, &which);

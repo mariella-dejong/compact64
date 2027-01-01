@@ -27,8 +27,10 @@
 // images in LINK_REG_ROMS (#52), 6: the direct RAM load (#97), 7:
 // LINK_REG_STORE (#52), 8: LINK_REG_TARGET (#386). 4 is not used.
 #define U1401_VERSION_MINOR 8
-// The lowest clock that the supervisor accepts, in MHz; 0: any.
-#define U1401_MIN_MHZ 0
+// The lowest clock that the supervisor accepts, in MHz. At 150 MHz the bench
+// showed the VIC-II's reads and those that the CPU serves too slow; 300 is
+// what it was tested with. firmware/u1401's board build does not compile below it.
+#define U1401_MIN_MHZ 300
 
 // U1501 and U1601, the CIA controllers (firmware/cia).
 #define CIA_VERSION_MAJOR 0

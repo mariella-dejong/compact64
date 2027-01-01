@@ -276,7 +276,7 @@ static void test_target(void) {
         fw_unit_t unit;
     } c[] = {{"/bad/u_bench.bin", "this is a bench build", FW_U1401},
              {"/bad/u_none.bin", "this firmware does not say", FW_U1401},
-             {"/bad/u_150.bin", NULL, FW_U1401},
+             {"/bad/u_150.bin", "this firmware was built for 150 MHz, u1401 needs at least 300", FW_U1401},
              {"/bad/c_old.bin", "version 0.1 does", FW_CIA1},
              {"/bad/c_none.bin", "this firmware does not say", FW_CIA1},
              {"/bad/c_cut.bin", "this firmware does not say", FW_CIA1},

@@ -47,9 +47,9 @@
 #   weact    the WeAct Studio RP2350B core board
 #
 # FREQ sets the clock in MHz. The Arduino core offers overclocks up to 300.
-# The defaults: 300 for the CIA controllers, which cannot work with less
-# (#386, cia/build_check.h), 150 for U1401 (the RP2350's rating), and 250 for
-# the exerciser (300 for the U301 mode's timing).
+# The defaults: 300 for the controllers' board builds and the CIA sketches,
+# which cannot work with less (#386), 150 for U1401's bench build (the
+# RP2350's rating), and 250 for the exerciser (300 for the U301 mode's timing).
 #
 # LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
 # (#229), for comparisons.
@@ -101,7 +101,7 @@ esac
 
 flags=
 case ${1:-} in
-    cia1|cia2|cia1-usbhost)
+    u1401-board|cia1|cia2|cia1-usbhost)
         FREQ=${FREQ:-300}
         ;;
 esac
@@ -121,7 +121,7 @@ case ${1:-} in
         # and U1401_CHAR (u1401/rom_image.py; defaults for those not set), and
         # D0 to D7 and COLORD0 to COLORD3 inputs until the rails are up.
         sketch=$here/u1401
-        fqbn=$board,freq=${FREQ:-150}
+        fqbn=$board,freq=$FREQ
         flags="-DU1401_BOARD=1"
         rom=1
         ;;

@@ -191,9 +191,8 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   older supervisor cannot work with raises the major version.
 - **Board and clock (#386):** the same log line says what the firmware was
   built for, for example `target=board,300MHz`, see
-  [Board and clock](../README.md#board-and-clock). A bench build, or a CIA
-  controller built for less than 300 MHz, is also code 44, 45 or 46, and a
-  second line says why.
+  [Board and clock](../README.md#board-and-clock). A bench build, or a
+  clock below 300 MHz, is also code 44, 45 or 46, and a second line says why.
   - **It is a fault, not a warning,** as for a wrong version: such a firmware
     cannot work on the main board, and a bench build drives lines against
     other outputs. The rails go off again before `~RESET` is released.

@@ -175,10 +175,11 @@ without the direct RAM load (#97). (The CIA builds need `-DCIA_LINK=1
 -DCIA_WATCH_HOOK=1` for the link, as the library reads the second too;
 `build.sh` sets both.)
 The port may be a link such as `/dev/serial/by-id/...`. `FREQ` sets the clock
-in MHz. Without it, the CIA controllers run at 300 MHz, and U1401 at 150 MHz,
-the RP2350's rated speed; the bench needs about 300 for it too
-(bench/README.md). The exerciser runs at 250 MHz, for 4 ns steps. Above 150 MHz they all raise the core
-voltage from 1.10 to 1.20 V before they switch the clock (`c64bus_clock.h`):
+in MHz. Without it, `u1401-board` and the CIA controllers run at 300 MHz, and
+the bench build `u1401` at 150 MHz, the RP2350's rated speed, although the
+bench needs about 300 for it too (bench/README.md). The exerciser runs at
+250 MHz, for 4 ns steps. Above 150 MHz they all raise the core voltage from
+1.10 to 1.20 V before they switch the clock (`c64bus_clock.h`):
 at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 `BOARD` selects the board:
 
@@ -230,13 +231,16 @@ The supervisor reads the ID over the I2C link and logs it, for example
 
 ## Board and clock
 
-Two kinds of CIA image cannot work on the main board, although they start
-(#386):
+Two kinds of controller image cannot work on the main board, although they
+start (#386):
 
 - **Below 300 MHz:** at 150 MHz the read data comes about 520 ns after `PHI2`
   rises, when `PHI2` has already fallen. `build.sh` builds the CIA sketches
   for 300 MHz, and a lower `FREQ` does not compile (`cia/build_check.h`).
   `DEFS=CIA_ALLOW_SLOW=1` allows it, for measurements on the bench.
+  The same goes for `u1401-board`, whose reads for the VIC-II are too slow at
+  150 MHz; there it is `DEFS=U1401_ALLOW_SLOW=1`. The bench build `u1401` has
+  no such check.
 - **A bench build** (`BOARD=weact`): it always drives the data bus when it is
   selected, without the driver gate, and drives the interrupt line, `CNT` and
   `SP` push-pull, against other outputs on the main board.
@@ -251,8 +255,8 @@ So each image of U1401, U1501 and U1601 says what it was built for:
 The supervisor **refuses a wrong image twice**: at the start-up, with code 44,
 45 or 46, and in `firmware write` before it switches anything off. `board`
 means the build for the main board: for U1401 that is `u1401-board`, on
-either `BOARD`. U1401's clock is only shown, not checked
-(`U1401_MIN_MHZ` in `c64versions.h`).
+either `BOARD`. The lowest clocks are in `c64versions.h` (`U1401_MIN_MHZ`,
+`CIA_MIN_MHZ`).
 
 ## Loading U301
 

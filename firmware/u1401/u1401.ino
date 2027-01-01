@@ -59,6 +59,11 @@
 
 #if U1401_BOARD
 #include "u1401_rom_image.h"
+// As cia/build_check.h (#386). DEFS=U1401_ALLOW_SLOW=1 allows it, for
+// measurements; the supervisor refuses such an image all the same.
+#if F_CPU < U1401_MIN_MHZ * 1000000 && !U1401_ALLOW_SLOW
+#error "U1401's board build needs a CPU clock of 300 MHz: with less, its reads for the VIC-II come too late"
+#endif
 #endif
 
 C64BUS_CORE_VOLTAGE()

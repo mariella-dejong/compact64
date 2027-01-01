@@ -73,7 +73,8 @@ def main():
                 ("cia1", "weact", "300", "cia1", "bench", 300, "cia1-300mhz"),
                 ("cia2", "rp2354b", "150", "cia2", "board", 150, "cia2"),
                 ("u1401", "rp2354b", None, "u1401", "bench", 150, "u1401"),
-                ("u1401-board", "rp2354b", "300", "u1401", "board", 300, "u1401-board-300mhz")):
+                ("u1401-board", "rp2354b", None, "u1401", "board", 300, "u1401-board-300mhz"),
+                ("u1401-board", "weact", "300", "u1401", "board", 300, "u1401-board-300mhz")):
             env = {"BOARD": board, **({"FREQ": freq} if freq else {})}
             name = f"{sketch} {board} {freq}"
             good = tag(unit, target, mhz)
