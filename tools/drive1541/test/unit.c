@@ -344,6 +344,39 @@ static void test_bus(void) {
     }
 }
 
+// A record of the lines: the short way to port B of VIA 1, which needs a disk
+// that is quiet, and pulses of ATN between two looks.
+static void test_record(void) {
+    static uint8_t ring[D1541_RING];
+    for (int i = 0; i < 2; i++) {
+        start(8);
+        d1541_record(&d, ring, 0, 0);
+        memset(ring, D1541_CLK, sizeof(ring));
+        d.seen = T0 + 150u;
+        wr(0x1802, 10, i ? 0x9A : 0x1A);
+        wr(0x180B, 11, 0xC0);
+        wr(0x1804, 12, 10);
+        wr(0x1805, 13, 0);
+        d.disk_next = T0 + 1000u;
+        // PB7 changes every 12 cycles from 25 on, where it is an output.
+        for (uint32_t c = 14; c < 80; c++) {
+            const unsigned pb7 = i && (c - 13u) / 12u % 2u ? 0x80u : 0u;
+            CHECK((rd(0x1800, c) & 0x84u) == (pb7 | 4u), "cycle %u: %02X", c, rd(0x1800, c));
+        }
+        // One cycle of ATN is enough for CA1, whichever its place among the looks. The
+        // flag comes with the edge at its end.
+        for (uint32_t c = 81; c < 89; c++) {
+            d1541_t saved = d;
+            ring[(T0 + c) % D1541_RING] |= D1541_ATN;
+            CHECK(rd(0x180D, 90) & 2u, "ATN low in cycle %u", c);
+            ring[(T0 + c) % D1541_RING] = D1541_CLK;
+            d = saved;
+            CHECK(!(rd(0x180D, 90) & 2u), "no ATN");
+            d = saved;
+        }
+    }
+}
+
 // ---- 6502 and decoding ------------------------------------------------------
 
 // Starts a program at $C000; the IRQ vector is $D000.
@@ -535,6 +568,7 @@ int main(void) {
     test_interrupts();
     test_ports();
     test_bus();
+    test_record();
     test_decoding();
     test_cycles();
     test_unstable_stores();

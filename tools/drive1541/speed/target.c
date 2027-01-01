@@ -13,9 +13,22 @@ uint32_t atn_shift = 31;  // ATN changes every 2^n cycles
 
 static uint32_t left = 26;
 
+#ifdef RECORD
+static uint8_t ring[D1541_RING];
+#endif
+
+static uint8_t lines(uint32_t cycle) { return (uint8_t)((cycle >> atn_shift & 1u) | (cycle >> 3 & 6u)); }
+
 static uint8_t hook_sync(void *ctx, uint32_t cycle) {
     (void)ctx;
-    return (uint8_t)((cycle >> atn_shift & 1u) | (cycle >> 3 & 6u));
+#ifdef RECORD
+    // As if the drive were 16 cycles behind. (The clocks of this loop are the hook's.)
+    for (uint32_t c = cycle - D1541_RING_BACK; c != cycle + 17u; c++) {
+        ring[c % D1541_RING] = lines(c);
+    }
+    drive.seen = cycle + 16u;
+#endif
+    return lines(cycle);
 }
 
 static void hook_pull(void *ctx, uint32_t cycle, uint8_t out) {
@@ -44,6 +57,9 @@ void setup(void) {
     static const d1541_hooks_t hooks = {hook_sync, hook_pull, hook_disk, 0};
     left = 26;
     d1541_init(&drive, rom, 8, &hooks);
+#ifdef RECORD
+    d1541_record(&drive, ring, 0, 0);
+#endif
     d1541_reset(&drive, 1000);
 }
 

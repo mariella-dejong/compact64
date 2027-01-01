@@ -24,6 +24,8 @@
 //     for the timers and kept for CA1.
 //   - A latch written in the cycle in which timer 1 reloads counts already.
 //   - V written by an instruction that ends as SO sets it: SO wins.
+// VICE has the first, the second for the timers and the third in the same way, and
+// says that test programs on real drives agree. For CA1 and for V no source was found.
 // Not modelled: shifting of the shift register (a plain register here), the
 // pulse output modes of CA2 and CB2 (they stay high), CA2 and CB2 as
 // interrupt inputs (nothing is connected), and the length of the byte ready
@@ -323,21 +325,78 @@ static void FAST(disk_inputs)(d1541_t *d) {
 
 // ---- The serial bus ---------------------------------------------------------
 
-// Looks at ATN in cycle c, unless it has been looked at later already. It goes
-// inverted to CA1 of VIA 1. Two edges between two looks are missed.
+INLINE uint32_t recorded(const d1541_t *d, uint32_t c) {
+    return d->ring[(c + d->ring_at) % D1541_RING] ^ d->flip;
+}
+
+// The lines in cycle c.
+INLINE uint32_t lines_in(d1541_t *d, uint32_t c) {
+    if (d->ring && REACHED(d->seen, c)) {
+        return recorded(d, c);
+    }
+    return d->hooks.sync(d->hooks.ctx, c);
+}
+
+// Whether ATN stayed as it is up to cycle c. With a record, in each of the cycles,
+// four at a time; without one, in cycle c.
+INLINE bool atn_quiet(d1541_t *d, uint32_t c) {
+    if (!d->ring) {
+        return (d->hooks.sync(d->hooks.ctx, c) & D1541_ATN) == d->atn;
+    }
+    if (!REACHED(d->seen, c)) {
+        (void)d->hooks.sync(d->hooks.ctx, c);
+    }
+    const uint32_t same = ((d->atn ^ d->flip) & D1541_ATN) * 0x01010101u;
+    uint32_t at = d->atn_at + 1u;
+    for (int32_t n = (int32_t)(c - d->atn_at); n > 0;) {
+        const uint32_t i = (at + d->ring_at) % D1541_RING;
+        uint32_t four, mask = 0x01010101u * D1541_ATN;
+        int32_t step = 4;
+        if (LIKELY(i <= D1541_RING - 4u)) {
+            __builtin_memcpy(&four, d->ring + i, 4);  // the first is the lowest byte
+            if (n < 4) {
+                mask >>= 8 * (4 - n);
+            }
+        } else {
+            four = d->ring[i];
+            mask = D1541_ATN;
+            step = 1;
+        }
+        if ((four ^ same) & mask) {
+            return false;
+        }
+        at += (uint32_t)step;
+        n -= step;
+    }
+    return true;
+}
+
+static void FAST(atn_edge)(d1541_t *d, uint32_t c) {
+    d->atn = !d->atn;
+    if (d->atn == (d->via[0].pcr & 1u)) {
+        via_ca1(&d->via[0], c, 0xFFu);
+    }
+}
+
+// Looks at ATN up to cycle c, unless it has been looked at later already. It goes
+// inverted to CA1 of VIA 1.
 static void FAST(atn_to)(d1541_t *d, uint32_t c) {
     if (REACHED(d->atn_at, c)) {
         return;
     }
-    const bool atn = d->hooks.sync(d->hooks.ctx, c) & D1541_ATN;
-    d->atn_at = c;
-    d->sync_next = c + d->ahead;
-    if (atn != d->atn) {
-        d->atn = atn;
-        if (atn == (d->via[0].pcr & 1u)) {
-            via_ca1(&d->via[0], c, 0xFFu);
+    if (!atn_quiet(d, c)) {
+        if (d->ring) {
+            for (uint32_t at = d->atn_at + 1u; at != c + 1u; at++) {
+                if ((recorded(d, at) & D1541_ATN) != d->atn) {
+                    atn_edge(d, at);
+                }
+            }
+        } else {
+            atn_edge(d, c);
         }
     }
+    d->atn_at = c;
+    d->sync_next = c + d->ahead;
 }
 
 static void FAST(bus_outputs)(d1541_t *d, uint32_t c) {
@@ -352,8 +411,8 @@ static void FAST(bus_outputs)(d1541_t *d, uint32_t c) {
 }
 
 // Port B of VIA 1 in cycle c. The drive sees its own pulls.
-static uint8_t FAST(bus_pins)(d1541_t *d, uint32_t c) {
-    uint32_t lines = d->hooks.sync(d->hooks.ctx, c);
+INLINE uint8_t bus_pins(d1541_t *d, uint32_t c) {
+    uint32_t lines = lines_in(d, c);
     lines |= d1541_pulls(d->out, (uint8_t)lines);
     return (uint8_t)((lines & D1541_ATN) << 7 | (uint32_t)d->jumpers << 5 | 0x1Au |
                      (lines & D1541_CLK) << 1 | (lines & D1541_DATA) >> 2);
@@ -390,7 +449,7 @@ static d1541_via_t *FAST(io_begin)(d1541_t *d, uint32_t n, uint32_t c) {
     if (n == 0u) {
         atn_to(d, c - 1u);
     }
-    d->next = d->due = c + 1u;
+    d->next = d->due = d->firm = c + 1u;
     via_timers(v, c);
     return v;
 }
@@ -403,7 +462,24 @@ static uint8_t FAST(io_read)(d1541_t *d, uint32_t addr, uint32_t c) {
     }
     const uint32_t n = addr >> 10 & 1u;
     const uint32_t reg = addr & 15u;
-    d1541_via_t *v = io_begin(d, n, c);
+    d1541_via_t *v = &d->via[n];
+    // The short way to port B of VIA 1, as every wait for the bus is a loop of
+    // these reads: they change nothing in the 6522. Timers and interrupts can stay
+    // as they are, if the disk has nothing to say and ATN did not change.
+    if ((addr & 0x40Fu) == 0u && d->ring && !REACHED(c - 1u, d->disk_next) && !(v->acr & ACR_T1_PB7)) {
+        const uint8_t value = via_port_b(v, bus_pins(d, c));  // the record reaches to c now
+        if (atn_quiet(d, c - 1u)) {
+            d->atn_at = c - 1u;
+            d->sync_next = c - 1u + d->ahead;
+            // This look moves the next one on, as in plan_inline().
+            d->due = REACHED(c + 2u + d->ahead, d->firm) ? d->firm : c + 2u + d->ahead;
+            if (!d->watch) {
+                d->next = d->due;
+            }
+            return value;
+        }
+    }
+    v = io_begin(d, n, c);
     uint8_t value;
     if (reg == 0u) {
         v->ifr &= (uint8_t)~IFR_CB;
@@ -487,15 +563,16 @@ INLINE void plan_inline(d1541_t *d, uint32_t t, bool masked) {
     if (!REACHED(d->disk_next + 1u, next)) {
         next = d->disk_next + 1u;
     }
-    if (!REACHED(d->sync_next + 3u, next)) {
-        next = d->sync_next + 3u;
-    }
     if (!masked) {
         for (int n = 0; n < 2; n++) {
             if (d->via[n].irq_on && !REACHED(d->via[n].irq_at + 2u, next)) {
                 next = d->via[n].irq_at + 2u;
             }
         }
+    }
+    d->firm = next;
+    if (!REACHED(d->sync_next + 3u, next)) {
+        next = d->sync_next + 3u;
     }
     d->due = next;
     d->watch = !masked && (d->via[0].ier & ~d->via[0].ifr & IFR_CA1);
@@ -750,7 +827,7 @@ event:
             // Nothing else: the short way, as this is how the DOS waits.
             const uint32_t at = now - 3u - late;
             const bool seen = REACHED(d->atn_at, at);
-            if (seen || (d->hooks.sync(d->hooks.ctx, at) & D1541_ATN) == d->atn) {
+            if (seen || atn_quiet(d, at)) {
                 d->atn_at = seen ? d->atn_at : at;
                 late = false;
                 goto fetch;
@@ -1228,6 +1305,7 @@ void d1541_reset(d1541_t *d, uint32_t cycle) {
     d->now = cycle + 7u;
     d->kept = cycle;
     d->atn_at = cycle - 1u;
+    d->seen = cycle - 16u;
     d->atn = d->hooks.sync(d->hooks.ctx, cycle - 1u) & D1541_ATN;
     d->sync_next = cycle;
     d->so_at = cycle - 16u;

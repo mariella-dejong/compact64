@@ -39,7 +39,7 @@ FAULTS = [
     ("disk told too late about a new density", "disk_to(d, c);  // with the old signals", ";"),
     ("disk runs past a byte", "if (n > d->disk.quiet + 1u) {", "if (n > d->disk.quiet + 2u) {"),
     ("new signals do not end the quiet time", "d->disk.quiet = 0;\n        d->disk_next", "d->disk_next"),
-    ("ATN edge of the wrong direction", "if (atn == (d->via[0].pcr & 1u)) {", "if (atn != (d->via[0].pcr & 1u)) {"),
+    ("ATN edge of the wrong direction", "if (d->atn == (d->via[0].pcr & 1u)) {", "if (d->atn != (d->via[0].pcr & 1u)) {"),
     ("ATN edge with the new PCR", "atn_to(d, c);  // with the old active edge", ";"),
     ("no ATN gate", "lines |= d1541_pulls(d->out, (uint8_t)lines);", "lines |= d->out & 6u;"),
     ("outputs a cycle early", "bus_outputs(d, c + 1u);", "bus_outputs(d, c);"),
@@ -70,6 +70,14 @@ FAULTS = [
     ("ARR: V from the wrong bits", "v = (a >> 6 ^ a >> 5) & 1u;", "v = (a >> 7 ^ a >> 6) & 1u;"),
     ("SHA: no high byte from the value", "ea = (ea & 0xFFu) | m << 8;", ";"),
     ("SBX with the carry", "nz = x = (b - m) & 0xFFu;", "nz = x = (b - m - !carry) & 0xFFu;"),
+    ("port B short way: PB7 of timer 1 forgotten", " && !(v->acr & ACR_T1_PB7)) {", ") {"),
+    ("port B short way: past the next event", "d->due = REACHED(c + 2u + d->ahead, d->firm) ? d->firm : c + 2u + d->ahead;",
+     "d->due = c + 2u + d->ahead;"),
+    ("record of the lines a cycle off", "(c + d->ring_at) % D1541_RING", "(c + d->ring_at + 1u) % D1541_RING"),
+    ("record read past its end", "if (d->ring && REACHED(d->seen, c)) {", "if (d->ring && REACHED(d->seen + 1u, c)) {"),
+    ("record: short pulses of ATN missed", "for (int32_t n = (int32_t)(c - d->atn_at); n > 0;) {",
+     "at = c;\n    for (int32_t n = 1; n > 0;) {"),
+    ("record: one of four cycles forgotten", "mask >>= 8 * (4 - n);", "mask >>= 8 * (5 - n);"),
     ("old interrupts seem to lie ahead", "v->irq_at = t - 8u;", ";"),
 ]
 

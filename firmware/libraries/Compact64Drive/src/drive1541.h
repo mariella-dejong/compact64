@@ -125,7 +125,8 @@ typedef struct {
     // Time.
     uint32_t now;        // the cycle of the next opcode fetch
     uint32_t due;        // from this cycle on there is something to do first
-    uint32_t next;       // the same, or 0 cycles away while ATN may interrupt
+    uint32_t firm;       // the same without the next look at the bus
+    uint32_t next;       // `due`, or 0 cycles away while ATN may interrupt
     bool watch;          // ATN may interrupt: look at it before every instruction
     uint32_t until;
     uint32_t sync_next;  // call hooks.sync at the latest
@@ -143,6 +144,10 @@ typedef struct {
     bool atn;          // as last seen, at atn_at
     uint32_t atn_at;
     uint32_t ahead;    // longest time between two calls of hooks.sync, in cycles
+    const uint8_t *ring;  // d1541_record(), or NULL
+    uint32_t ring_at;
+    uint32_t seen;
+    uint8_t flip;
     // The disk.
     d1541_disk_t disk;
     uint32_t disk_at;    // the disk is up to date to this cycle
@@ -161,8 +166,31 @@ void d1541_init(d1541_t *d, const uint8_t *rom, uint8_t device, const d1541_hook
 // The reset line goes high before cycle `cycle`; the first opcode is fetched 7
 // cycles later. Calls hooks.pull: in reset, the drive pulls CLK and DATA.
 void d1541_reset(d1541_t *d, uint32_t cycle);
+// For speed, and not needed: a record of the lines, so that the model need not
+// call hooks.sync for every look. The lines of cycle c are
+// ring[(c + at) % D1541_RING] ^ flip; only the bits D1541_ATN, D1541_CLK and
+// D1541_DATA count. hooks.sync then has to set d->seen, with each call, to the
+// last cycle that the model may look up by itself: `cycle` or a later one that is
+// in the record already. The record has to stay valid from D1541_RING_BACK cycles
+// before `cycle` until the next call, which comes when the model wants to look past
+// `seen`. With a record the model finds every edge of ATN, in its own cycle; without
+// one it misses a pulse between two looks, which are up to `ahead` cycles apart.
+#define D1541_RING 256u
+#define D1541_RING_BACK 40u
+static inline void d1541_record(d1541_t *d, const uint8_t *ring, uint32_t at, uint8_t flip) {
+    d->ring = ring;
+    d->ring_at = at;
+    d->flip = flip;
+    d->seen = d->now - 16u;
+}
 // The jumpers, which the DOS reads once after a reset.
 void d1541_set_device(d1541_t *d, uint8_t device);
+// Call it after the disk has changed without the model's knowledge (another disk,
+// the light barrier), between two calls of d1541_run(): forgets `quiet`.
+static inline void d1541_disk_changed(d1541_t *d) {
+    d->disk.quiet = 0;
+    d->disk_next = d->disk_at + 1u;
+}
 // Runs until d->now is at least `cycle`. It ends between two instructions, so up
 // to 14 cycles later: an interrupt may follow the last instruction.
 void d1541_run(d1541_t *d, uint32_t cycle);
