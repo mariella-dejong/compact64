@@ -67,10 +67,12 @@ extern "C" {
 // keyboard's reports (firmware/cia/launch_hotkey.h) and keeps in bit 0 of
 // its link register EVENTS until it is cleared by writing a 1 (c64link.h,
 // #229). The same numbers as LINK_ADDR_U1501, LINK_REG_EVENTS and
-// LINK_EVENT_HOTKEY there.
+// LINK_EVENT_* there.
 #define LAUNCH_KEYS_ADDR 0x41u
 #define LAUNCH_KEYS_REG_EVENTS 0x09u
 #define LAUNCH_KEYS_EVENT_HOTKEY 0x01u
+// Alt + F11, the same way: the next disk of the virtual drive (#99).
+#define LAUNCH_KEYS_EVENT_SWAP 0x02u
 
 // The launcher's mailbox (firmware/launcher/mailbox.inc). launch.c checks
 // these against the generated launcher.h where it is included.
@@ -139,6 +141,9 @@ typedef struct {
     // the error. Without them a .tap is refused.
     const char *(*tape_insert)(void *ctx, const char *path);
     const char *(*tape_play)(void *ctx);
+    // The swap key (Alt + F11): the next disk into the virtual drive. False
+    // if the last one still waits. NULL: there is no virtual drive.
+    bool (*swap_disk)(void *ctx);
     uint32_t keys_ms;        // longest wait for the C64 to take a typed LOAD (3000)
 } launch_config_t;
 
@@ -188,7 +193,7 @@ typedef struct {
     uint32_t t_held;         // start of the press, then its release
     // The USB keyboard's hotkey (U1501's EVENTS)
     uint32_t t_keys;         // last poll
-    bool keys_clearing;      // the bit read last belongs to a press already taken
+    uint8_t keys_clearing;   // bits whose press is taken, but which are not cleared yet
     uint32_t usb_hotkeys;    // presses taken
     uint32_t keys_errors;    // polls or clears that failed on the link
     uint8_t keys_fails;      // the same in a row, up to LAUNCH_KEYS_FAILS

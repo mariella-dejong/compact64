@@ -322,7 +322,7 @@ static void keys_failed(launch_t *l) {
     }
 }
 
-// One poll of U1501's EVENTS (#12). The bit stays set until it is cleared,
+// One poll of U1501's EVENTS (#12). A bit stays set until it is cleared,
 // so a poll that fails, or a press while a run is under way, loses nothing
 // but that press: the bit is cleared once it is taken. If the clear fails,
 // the next poll sees the same press again and only clears it.
@@ -351,24 +351,30 @@ static void keys_poll(launch_t *l, uint32_t now) {
         keys_failed(l);
         return;
     }
-    if (v & (uint8_t)~LAUNCH_KEYS_EVENT_HOTKEY) {
+    const uint8_t known = LAUNCH_KEYS_EVENT_HOTKEY | LAUNCH_KEYS_EVENT_SWAP;
+    if (v & (uint8_t)~known) {
         l->keys_fails = 0;
         return;  // 0xFF: a firmware without EVENTS; other bits are not defined
     }
-    if (!(v & LAUNCH_KEYS_EVENT_HOTKEY)) {
-        l->keys_clearing = false;
+    const uint8_t pressed = v & (uint8_t)~l->keys_clearing;
+    l->keys_clearing &= v;
+    if (!v) {
         l->keys_fails = 0;
         return;
     }
-    if (!l->keys_clearing) {
+    if (pressed & LAUNCH_KEYS_EVENT_SWAP) {
+        logf_(l, "launch swap key%s", !l->cfg.swap_disk ? " ignored: no virtual drive"
+                                      : l->cfg.swap_disk(l->cfg.ctx) ? "" : " ignored: the last swap still waits");
+    }
+    if (pressed & LAUNCH_KEYS_EVENT_HOTKEY) {
         l->usb_hotkeys++;
         logf_(l, "launch usb hotkey");
         if (!launch_start_launcher(l, now)) {
             logf_(l, "launch usb hotkey ignored state=%s", launch_state_name(l->state));
         }
     }
-    const uint8_t clear[2] = {LAUNCH_KEYS_REG_EVENTS, LAUNCH_KEYS_EVENT_HOTKEY};
-    l->keys_clearing = k->write(k->ctx, LAUNCH_KEYS_ADDR, clear, sizeof(clear)) != 0;
+    const uint8_t clear[2] = {LAUNCH_KEYS_REG_EVENTS, v};
+    l->keys_clearing = k->write(k->ctx, LAUNCH_KEYS_ADDR, clear, sizeof(clear)) != 0 ? v : 0;
     if (l->keys_clearing) {
         keys_failed(l);
     } else {

@@ -166,6 +166,10 @@ with it. `firmware/cia/launch_hotkey.h` has the exact rule, and
 `tools/link/test` is its host test. The `usb` console line counts the
 presses as `hotkeys=`.
 
+**Disk swap key.** **Alt + F11** sets bit 1 of `EVENTS` in the same way: the
+next disk of a game on several disks goes into the supervisor's virtual drive
+(#99, `supervisor/README.md`, Swapping disks).
+
 Set `ARDUINO_CLI` if `arduino-cli` is not on your `PATH`. `CLEAN=1` builds
 from scratch instead of reusing `arduino-cli`'s build cache. `TRACE_PINS=1`
 builds U1401 with trace pins for the bench test's trace (bench/README.md).

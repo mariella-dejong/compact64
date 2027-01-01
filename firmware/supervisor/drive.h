@@ -45,32 +45,45 @@ void drive_init(uint8_t device);
 // the request stays, and the previous image must be kept.
 bool drive_set_image(const vd_image_t *img, uint32_t timeout_ms);
 
-// The image changer for CD:name on the command channel (#96), on core 0.
+// What needs the SD card (#96), on core 0: the image changer for CD:name on the
+// command channel, and the listing of a folder for LOAD"$/name".
 // drive_poll() calls it from core 0's main loop, again and again while it
 // returns DRIVE_MOUNT_BUSY, so that a long copy from the SD card can be
 // split into steps of a few milliseconds (the watchdog, the rail watch and
 // USB need the loop to go on). `first` is true on the first call for a
-// name. Otherwise it returns the DOS status for the command channel (dos.h:
-// DOS_OK, or why it failed) and, in *img, the image to go on with: the new
-// one, or after a failure the previous one if it is still intact, or NULL.
+// request. Otherwise it returns the DOS status for the command channel (dos.h:
+// DOS_OK, or why it failed) and, in *a, the image to go on with: the new
+// one, or after a failure the previous one if it is still intact, or NULL; or
+// the listing, which then stays as it is until the next DOS_REQ_LIST.
 // Without a mounter, CD: is a syntax error. drive_card.h is the mounter for
 // the SD card.
 #define DRIVE_MOUNT_BUSY (-1)
-typedef int (*drive_mounter_t)(const char *name, bool first, const vd_image_t **img);
+typedef int (*drive_mounter_t)(const dos_request_t *r, bool first, dos_answer_t *a);
 // Core 0, before drive_init().
 void drive_set_mounter(drive_mounter_t fn);
 
-// Core 0, once per pass of the main loop: runs the mounter for a CD: that
-// core 1 asked for, and hands the result back to it.
+// Core 0, once per pass of the main loop: runs the mounter for a CD: or "$/"
+// that core 1 asked for, and hands the result back to it.
 void drive_poll(void);
 // The built-in demo disk: one BASIC program, "HELLO". The disk in the drive
 // until the first CD:.
 const vd_image_t *drive_demo_image(void);
 
+// Core 0: the next disk of a set into the drive (the swap key, `drive swap`),
+// see drive_card.h. Core 1 first ends what it is doing: a disk that is being
+// read stays until the file is closed, or the bus has been quiet for
+// DRIVE_SWAP_QUIET_US. Then it goes on as a CD:. False: the last one still
+// waits for that, or there is no mounter. A reset of the C64 ends the wait, and
+// the disk stays.
+#define DRIVE_SWAP_QUIET_US 1000000u
+bool drive_swap(void);
+
 // Device number 4 to 30, or 0 to switch the drive off (no answer on the bus).
 void drive_set_device(uint8_t device);
 
-// Bytes moved so far, for the ACT LED (sv_hw_activity()).
+// A number that changes with each byte moved and each step of work on the SD
+// card, and for 0.5 s after the disk was swapped: for the ACT LED
+// (sv_hw_activity()).
 uint32_t drive_activity(void);
 
 // Core 0, around a flash erase or program (#111): with `on`, asks core 1 to

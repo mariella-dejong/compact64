@@ -36,6 +36,8 @@ struct Firmware {
     // Its variables, .data and .bss: sections of their own (`seal` in the
     // Makefile), whose start and end the linker names.
     struct { char *begin, *end; } data, bss;
+    // CIA 1: a hotkey of its USB keyboard, as a bit of the link's EVENTS.
+    void (*set_event)(uint8_t bits);
 };
 
 #define FW_CAT_(a, b) a##b
@@ -49,8 +51,9 @@ struct Firmware {
 
 // U1401 with the bring-up ROM, the same with BUS_BANK_SOURCE=1, and that with
 // programs/vector.s in place of the KERNAL; U1401 with programs/memmap.s,
-// programs/serial.s (twice) and programs/os.s in place of it; and with stubs for
+// programs/serial.s (several times) and programs/os.s in place of it; and with stubs for
 // BASIC and the KERNAL, as a build without ROM images.
-extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_vector, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_u1401_stubs, fw_cia1, fw_cia2;
+extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_vector, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_u1401_list, fw_u1401_swap,
+    fw_u1401_stubs, fw_cia1, fw_cia2;
 
 #endif

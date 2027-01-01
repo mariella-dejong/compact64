@@ -332,11 +332,11 @@ static void handle_data(const uint8_t *b, size_t n) {
 // ---- Model of U1501's EVENTS register (#12, #229) ---------------------------------
 
 _Static_assert(LAUNCH_KEYS_ADDR == LINK_ADDR_U1501 && LAUNCH_KEYS_REG_EVENTS == LINK_REG_EVENTS &&
-                   LAUNCH_KEYS_EVENT_HOTKEY == LINK_EVENT_HOTKEY,
+                   LAUNCH_KEYS_EVENT_HOTKEY == LINK_EVENT_HOTKEY && LAUNCH_KEYS_EVENT_SWAP == LINK_EVENT_SWAP,
                "launch.h and c64link.h agree");
 //
-// As c64link.c: bit 0 set by a press of Alt + F12, kept until written with
-// a 1; reads do not clear it. Transfers to it do not count in m.transfers,
+// As c64link.c: bit 0 set by a press of Alt + F12, bit 1 by Alt + F11, each
+// kept until written with a 1; reads do not clear it. Transfers to it do not count in m.transfers,
 // so the fault positions of the other tests stay where they are.
 
 static struct {
@@ -1406,6 +1406,62 @@ static void test_usb_hotkey(void) {
     keys_reset();  // no press left for the next test
 }
 
+// Alt + F11: the next disk of the virtual drive (#99), without a reset.
+static unsigned swaps;
+static bool swap_ok;
+static bool swap_disk(void *ctx) {
+    (void)ctx;
+    swaps++;
+    return swap_ok;
+}
+
+static void test_swap_key(void) {
+    model_reset();
+    keys_reset();
+    service_reset();
+    k.present = true;
+    swaps = 0;
+    swap_ok = true;
+    l.cfg.swap_disk = swap_disk;
+    k.events = LAUNCH_KEYS_EVENT_SWAP;
+    run_ms(60);
+    CHECK(swaps == 1 && k.events == 0 && k.writes == 1, "one press: %u swaps", swaps);
+    run_ms(300);
+    CHECK(swaps == 1 && m.resets == 0 && l.usb_hotkeys == 0 && l.state == LAUNCH_IDLE, "nothing else happens");
+    // The clear fails: one press all the same. The other key still counts then.
+    k.events = LAUNCH_KEYS_EVENT_SWAP;
+    k.fail_writes = 2;
+    run_ms(60);
+    CHECK(swaps == 2 && k.events, "taken, the clear failed");
+    k.events |= LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(50);
+    CHECK(swaps == 2 && l.usb_hotkeys == 1 && m.resets == 1, "Alt + F12 before the clear: %u swaps, %u starts", swaps,
+          (unsigned)l.usb_hotkeys);
+    run_ms(200);
+    CHECK(swaps == 2 && l.usb_hotkeys == 1 && k.events == 0, "both cleared, both taken once");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+    // While the launcher or a program starts, and when the last one waits.
+    swap_ok = false;
+    k.events = LAUNCH_KEYS_EVENT_SWAP;
+    run_ms(60);
+    CHECK(swaps == 3 && k.events == 0 && l.state == LAUNCH_SERVE, "a refused press is not kept");
+    // Both at once.
+    k.events = LAUNCH_KEYS_EVENT_SWAP | LAUNCH_KEYS_EVENT_HOTKEY;
+    run_ms(60);
+    CHECK(swaps == 4 && l.usb_hotkeys == 2 && k.events == 0, "both keys at once");
+    CHECK(run_until_state(LAUNCH_SERVE, 10000), "served");
+    // A build without the virtual drive: only cleared.
+    l.cfg.swap_disk = NULL;
+    k.events = LAUNCH_KEYS_EVENT_SWAP;
+    run_ms(60);
+    CHECK(swaps == 4 && k.events == 0 && l.state == LAUNCH_SERVE, "no virtual drive");
+    // Other bits are not defined.
+    k.events = 0x04 | LAUNCH_KEYS_EVENT_SWAP;
+    run_ms(60);
+    CHECK(swaps == 4 && k.events, "an unknown bit: left alone");
+    keys_reset();
+}
+
 // The main loop as in supervisor.ino, with the reset button held for ms (and
 // ~RESET low all the while, a cold reset from 5 s on), then let go. Alt + F12
 // is pressed at key_ms.
@@ -2272,7 +2328,7 @@ int main(int argc, char **argv) {
     } tests[] = {
         {"CRC", test_crc},           {"load client", test_client}, {"run flow", test_run},
         {"launcher service", test_launcher}, {"reset during card work", test_reset_in_card_wait},
-        {"hotkey", test_hotkey},     {"USB keyboard hotkey", test_usb_hotkey}, {"both hotkeys", test_both_hotkeys},
+        {"hotkey", test_hotkey},     {"USB keyboard hotkey", test_usb_hotkey}, {"swap key", test_swap_key}, {"both hotkeys", test_both_hotkeys},
         {"card", test_card},         {"tape entries", test_tape},
         {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"external reset", test_external_reset},
         {"short external reset", test_short_external_reset}, {"~RESET held from outside", test_reset_held},

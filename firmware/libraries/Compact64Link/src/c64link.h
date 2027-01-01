@@ -38,8 +38,10 @@
 //                      clear it, so several readers and a lost read are
 //                      harmless). An event that happens again between the
 //                      read and the clear is cleared with the first one, so
-//                      a bit says "at least once", not how often. Bit 0: the launcher hotkey was pressed on
-//                      U1501's USB keyboard (#12, #97). Bits 1 to 7 are 0, so
+//                      a bit says "at least once", not how often. Bit 0:
+//                      the launcher hotkey was pressed on U1501's USB
+//                      keyboard (#12, #97); bit 1: the disk swap key (#99).
+//                      Bits 2 to 7 are 0, so
 //                      0xFF means a firmware without this register.
 //   0x0A SOURCES   r   0x0A to 0x0D: build ID (#358, firmware/build_id.py), the
 //                      hash of the firmware's sources, highest byte first.
@@ -195,6 +197,7 @@ extern "C" {
 #define LINK_STORE_E_STAGE 0x40u  // no complete 20 KB in the staging buffer, or another CRC-32
 #define LINK_SETTINGS_NTSC 0x01u
 #define LINK_EVENT_HOTKEY 0x01u  // the launcher hotkey (firmware/cia/launch_hotkey.h)
+#define LINK_EVENT_SWAP 0x02u    // the disk swap key, there too
 
 #define LINK_ERR_UNKNOWN 1    // write to a register that does not exist
 #define LINK_ERR_READ_ONLY 2  // write to a register that cannot be written
