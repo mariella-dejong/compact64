@@ -145,6 +145,7 @@ says otherwise; the bench needs about 300 (bench/README.md). The exerciser
 runs at 250 MHz, for 4 ns steps. Above 150 MHz they all raise the core
 voltage from 1.10 to 1.20 V before they switch the clock (`c64bus_clock.h`):
 at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
+They also sample the flash's data later there (`RXDELAY` 3 at 300 MHz, #388).
 `BOARD` selects the board:
 
 | `BOARD` | Board | FQBN |
