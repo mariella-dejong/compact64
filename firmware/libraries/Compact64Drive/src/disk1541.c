@@ -5,6 +5,14 @@
 
 #include "disk1541.h"
 
+// From SRAM on the RP2350, as gcr1541.c.
+#if defined(PICO_RP2350) || defined(ARDUINO_ARCH_RP2040) || defined(D1541_TARGET)
+#pragma GCC optimize("O2", "no-tree-switch-conversion")
+#define FAST(name) __attribute__((noinline, section(".time_critical." #name))) name
+#else
+#define FAST(name) name
+#endif
+
 void disk1541_init(disk1541_t *k) {
     k->now = 0;
     k->covered = false;
@@ -12,9 +20,9 @@ void disk1541_init(disk1541_t *k) {
     k->phase = k->gcr.half & 3u;
 }
 
-void disk1541_set_disk(disk1541_t *k, const gcr_disk_t *disk) { gcr_set_disk(&k->gcr, disk, k->now); }
+void FAST(disk1541_set_disk)(disk1541_t *k, const gcr_disk_t *disk) { gcr_set_disk(&k->gcr, disk, k->now); }
 
-void disk1541_move(disk1541_t *k, d1541_disk_t *d) {
+void FAST(disk1541_move)(disk1541_t *k, d1541_disk_t *d) {
     gcr_t *const g = &k->gcr;
     // The inputs hold from the first of these cycles on.
     if (d->phase != k->phase) {

@@ -7,6 +7,17 @@
 
 #include <string.h>
 
+// On the RP2350 all of this has to run from SRAM, as drive1541.c does.
+#if defined(PICO_RP2350) || defined(ARDUINO_ARCH_RP2040) || defined(D1541_TARGET)
+// No tables in flash for a switch, and no calls of memset() and memcpy().
+#pragma GCC optimize("O2", "no-tree-switch-conversion", "no-tree-loop-distribute-patterns")
+#define FAST(name) __attribute__((noinline, section(".time_critical." #name))) name
+#define TABLE __attribute__((section(".data.gcr1541")))
+#else
+#define FAST(name) name
+#define TABLE
+#endif
+
 // A sector on the track: sync, header, gap, sync, data block, and a gap up to
 // the next one.
 enum {
@@ -24,13 +35,13 @@ enum {
 #define MARK_HEAD 0x08u
 #define MARK_DATA 0x07u
 
-static const uint8_t code[16] = {0x0A, 0x0B, 0x12, 0x13, 0x0E, 0x0F, 0x16, 0x17,
+static TABLE uint8_t code[16] = {0x0A, 0x0B, 0x12, 0x13, 0x0E, 0x0F, 0x16, 0x17,
                                  0x09, 0x19, 0x1A, 0x1B, 0x0D, 0x1D, 0x1E, 0x15};
-static const uint8_t decode[32] = {
+static TABLE uint8_t decode[32] = {
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x08, 0x00, 0x01, 0xFF, 0x0C, 0x04, 0x05,
     0xFF, 0xFF, 0x02, 0x03, 0xFF, 0x0F, 0x06, 0x07, 0xFF, 0x09, 0x0A, 0x0B, 0xFF, 0x0D, 0x0E, 0xFF};
 
-void gcr_encode(const uint8_t in[4], uint8_t out[5]) {
+void FAST(gcr_encode)(const uint8_t in[4], uint8_t out[5]) {
     const uint32_t a = (uint32_t)code[in[0] >> 4] << 15 | (uint32_t)code[in[0] & 15u] << 10 |
                        (uint32_t)code[in[1] >> 4] << 5 | code[in[1] & 15u];
     const uint32_t b = (uint32_t)code[in[2] >> 4] << 15 | (uint32_t)code[in[2] & 15u] << 10 |
@@ -42,7 +53,7 @@ void gcr_encode(const uint8_t in[4], uint8_t out[5]) {
     out[4] = (uint8_t)b;
 }
 
-bool gcr_decode(const uint8_t in[5], uint8_t out[4]) {
+bool FAST(gcr_decode)(const uint8_t in[5], uint8_t out[4]) {
     const uint32_t a = (uint32_t)in[0] << 12 | (uint32_t)in[1] << 4 | in[2] >> 4;
     const uint32_t b = (uint32_t)(in[2] & 15u) << 16 | (uint32_t)in[3] << 8 | in[4];
     uint8_t bad = 0;
@@ -57,7 +68,7 @@ bool gcr_decode(const uint8_t in[5], uint8_t out[4]) {
 
 // ---- The track as the image has it ------------------------------------------------------
 
-static unsigned zone_of(unsigned track) { return track <= 17 ? 3 : track <= 24 ? 2 : track <= 30 ? 1 : 0; }
+static inline unsigned zone_of(unsigned track) { return track <= 17 ? 3 : track <= 24 ? 2 : track <= 30 ? 1 : 0; }
 
 static inline void sum_step(gcr_t *g) {
     for (unsigned i = 0; i < 4 && g->sum_words < 64; i++, g->sum_words++) {
@@ -66,7 +77,7 @@ static inline void sum_step(gcr_t *g) {
     }
 }
 
-static void enter_sector(gcr_t *g) {
+static void FAST(enter_sector)(gcr_t *g) {
     const gcr_disk_t *const d = g->disk;
     g->buf = d->sector(d->ctx, g->track, g->sec);
     g->err = d->error ? d->error(d->ctx, g->track, g->sec) : 1;
@@ -85,7 +96,7 @@ static void enter_sector(gcr_t *g) {
 }
 
 // Five bytes of the data block: group 0 to 64 of four bytes.
-static void data_group(gcr_t *g, unsigned n) {
+static void FAST(data_group)(gcr_t *g, unsigned n) {
     uint8_t b[4];
     const uint8_t *const d = g->buf;
     if (n == 0) {
@@ -105,7 +116,7 @@ static void data_group(gcr_t *g, unsigned n) {
     g->grp_n = (uint8_t)n;
 }
 
-static uint8_t noise(gcr_t *g) {
+static inline uint8_t noise(gcr_t *g) {
     g->noise = g->noise * 1664525u + 1013904223u;
     return (uint8_t)(g->noise >> 24 & 0x7Fu);  // never a sync mark
 }
@@ -116,7 +127,7 @@ static inline bool readable(const gcr_t *g) {
 }
 
 // The byte at pos.
-static uint8_t byte_here(gcr_t *g) {
+static uint8_t FAST(byte_here)(gcr_t *g) {
     if (g->touched && g->marks[g->pos / 32u] >> (g->pos % 32u) & 1u) {
         return g->raw[g->pos];
     }
@@ -141,7 +152,7 @@ static uint8_t byte_here(gcr_t *g) {
 }
 
 // To the next byte of the track.
-static void advance(gcr_t *g) {
+static void FAST(advance)(gcr_t *g) {
     if (++g->pos == g->len) {
         g->pos = 0;
         g->sec = 0;
@@ -161,13 +172,13 @@ static void advance(gcr_t *g) {
 }
 
 // The head is somewhere else, or on another disk: the same angle there.
-static void settle(gcr_t *g, uint32_t now) {
+static void FAST(settle)(gcr_t *g, uint32_t now) {
     const uint32_t old_pos = g->pos, old_len = g->len;
     const unsigned track = g->half / 2u;
     g->track = g->disk && !(g->half & 1u) && g->disk->sector(g->disk->ctx, track, 0) ? (uint8_t)track : 0;
     g->zone = (uint8_t)zone_of(track);
-    static const uint8_t per_zone[4] = {17, 18, 19, 21};
-    static const uint16_t len[4] = {6250, 6666, 7142, 7692};
+    static TABLE uint8_t per_zone[4] = {17, 18, 19, 21};
+    static TABLE uint16_t len[4] = {6250, 6666, 7142, 7692};
     g->sectors = per_zone[g->zone];
     g->len = len[g->zone];
     g->sec_len = (uint16_t)(g->len / g->sectors);
@@ -179,7 +190,9 @@ static void settle(gcr_t *g, uint32_t now) {
     g->off = (uint16_t)(g->pos - g->sec * g->sec_len);
     g->buf = NULL;
     if (g->touched) {
-        memset(g->marks, 0, sizeof(g->marks));
+        for (unsigned i = 0; i < sizeof(g->marks) / sizeof(g->marks[0]); i++) {
+            g->marks[i] = 0;
+        }
         g->touched = false;
     }
     if (g->track) {
@@ -196,7 +209,7 @@ static void settle(gcr_t *g, uint32_t now) {
 // ---- Time ----------------------------------------------------------------------------------
 
 // The byte at pos goes under the head at t_byte: what comes next?
-static void begin_byte(gcr_t *g) {
+static void FAST(begin_byte)(gcr_t *g) {
     const unsigned cycles = gcr_byte_cycles(g->writing || !g->track ? g->density : g->zone);
     g->edge = false;
     g->next = g->t_byte + cycles;
@@ -223,7 +236,7 @@ static void begin_byte(gcr_t *g) {
     }
 }
 
-static void stop_or_go(gcr_t *g, uint32_t now) {
+static void FAST(stop_or_go)(gcr_t *g, uint32_t now) {
     g->t_byte = now;
     if (g->motor && g->disk) {
         begin_byte(g);
@@ -236,7 +249,7 @@ static void stop_or_go(gcr_t *g, uint32_t now) {
 
 // ---- Writing ---------------------------------------------------------------------------------
 
-static void block_group(gcr_t *g, unsigned n) {
+static void FAST(block_group)(gcr_t *g, unsigned n) {
     uint8_t *const d = g->w_buf + 4u * n;
     if (!gcr_decode(g->w_grp, d)) {
         g->stats.bad_blocks += g->w_kind != 0;
@@ -282,7 +295,7 @@ static void block_group(gcr_t *g, unsigned n) {
     }
 }
 
-static void written(gcr_t *g, uint8_t v) {
+static void FAST(written)(gcr_t *g, uint8_t v) {
     g->raw[g->pos] = v;
     g->marks[g->pos / 32u] |= 1u << (g->pos % 32u);
     g->touched = true;
@@ -310,7 +323,7 @@ static void written(gcr_t *g, uint8_t v) {
 
 // ---- The caller's side ------------------------------------------------------------------------
 
-unsigned gcr_event(gcr_t *g, uint8_t out) {
+unsigned FAST(gcr_event)(gcr_t *g, uint8_t out) {
     if (!g->motor || !g->disk) {
         g->next += GCR_NEVER_CYCLES;
         return 0;
@@ -355,7 +368,7 @@ void gcr_init(gcr_t *g, uint32_t now) {
     stop_or_go(g, now);
 }
 
-void gcr_set_disk(gcr_t *g, const gcr_disk_t *disk, uint32_t now) {
+void FAST(gcr_set_disk)(gcr_t *g, const gcr_disk_t *disk, uint32_t now) {
     g->disk = disk;
     if (disk) {
         g->id[0] = disk->id[0];
@@ -365,14 +378,14 @@ void gcr_set_disk(gcr_t *g, const gcr_disk_t *disk, uint32_t now) {
     stop_or_go(g, now);
 }
 
-void gcr_set_motor(gcr_t *g, bool on, uint32_t now) {
+void FAST(gcr_set_motor)(gcr_t *g, bool on, uint32_t now) {
     if (on != g->motor) {
         g->motor = on;
         stop_or_go(g, now);
     }
 }
 
-void gcr_set_head(gcr_t *g, unsigned half, uint32_t now) {
+void FAST(gcr_set_head)(gcr_t *g, unsigned half, uint32_t now) {
     half = half < 2u ? 2u : half > GCR_MAX_HALF ? GCR_MAX_HALF : half;
     if (half != g->half) {
         g->half = (uint8_t)half;
@@ -381,12 +394,12 @@ void gcr_set_head(gcr_t *g, unsigned half, uint32_t now) {
     }
 }
 
-void gcr_set_density(gcr_t *g, unsigned density, uint32_t now) {
+void FAST(gcr_set_density)(gcr_t *g, unsigned density, uint32_t now) {
     (void)now;
     g->density = density & 3u;  // from the next byte on
 }
 
-void gcr_set_writing(gcr_t *g, bool on, uint32_t now) {
+void FAST(gcr_set_writing)(gcr_t *g, bool on, uint32_t now) {
     if (on != g->writing) {
         g->writing = on;
         g->sync = false;

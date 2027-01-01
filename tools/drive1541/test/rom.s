@@ -25,6 +25,7 @@ DSK     = $1C00                 ; 0-1 phase, 2 motor, 3 LED, 4 write protect,
 HEAD    = $1C01                 ; 5-6 density, 7 no sync mark
 DDRDSK  = $1C02
 DDRHEAD = $1C03
+IERBUS  = $180E
 T1L     = $1C04
 T1H     = $1C05
 ACR     = $1C0B
@@ -80,6 +81,9 @@ reset:  sei
         sta IER
         lda #$C0
         sta IER
+        sta IERBUS              ; (bit 7 alone changes nothing)
+        lda #$82                ; ATN may interrupt at any time, as in the DOS,
+        sta IERBUS              ; which leaves the model little room to run ahead
         cli
         lda #36                 ; where the head is after power-on: track 18
         sta half
