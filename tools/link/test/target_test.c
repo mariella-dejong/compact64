@@ -116,6 +116,7 @@ static void start(uint8_t unit, uint8_t settings) {
     c.bulk = block;
     link_start(&c);
     link_set_build(0x12345678, 0x9ABCDEF0);
+    link_set_target(LINK_TARGET_BOARD, 300);
     link_clear();
     uint8_t v;
     (void)link_settings(&v);
@@ -207,7 +208,7 @@ static void test_build_id(void) {
     CHECK(read_reg(LINK_REG_EVENTS) == 0);
     write_reg(LINK_REG_SCRATCH, 0x5A);
     CHECK(read_reg(LINK_REG_SCRATCH) == 0x5A);
-    const uint8_t free_regs[] = {0x0E, 0x1C, 0x1D, 0x1E};
+    const uint8_t free_regs[] = {0x0E};
     for (unsigned i = 0; i < sizeof(free_regs); i++) {
         CHECK(read_reg(free_regs[i]) == 0xFF);
         write_reg(free_regs[i], 1);
@@ -216,6 +217,20 @@ static void test_build_id(void) {
     uint8_t cycles[4];
     read_regs(LINK_REG_CYCLES, cycles, 4);
     CHECK(!cycles[0] && !cycles[1] && !cycles[2] && !cycles[3]);
+}
+
+// What it was built for (#386): three registers, read only.
+static void test_target(void) {
+    static const uint8_t want[3] = {LINK_TARGET_BOARD, 300 >> 8, 300 & 0xFF};
+    start(LINK_UNIT_U1501, LINK_SETTINGS_NTSC);
+    uint8_t r[3];
+    read_regs(LINK_REG_TARGET, r, 3);
+    CHECK(!memcmp(r, want, 3));
+    for (unsigned i = 0; i < 3; i++) {
+        write_reg((uint8_t)(LINK_REG_TARGET + i), 0x55);
+        CHECK(read_reg(LINK_REG_ERROR) == LINK_ERR_READ_ONLY);
+        CHECK(read_reg((uint8_t)(LINK_REG_TARGET + i)) == want[i]);
+    }
 }
 
 static void test_blocks(void) {
@@ -254,6 +269,7 @@ int main(void) {
     test_settings_u1401();
     test_abort_first();
     test_build_id();
+    test_target();
     test_blocks();
     printf("link target: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

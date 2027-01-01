@@ -46,9 +46,10 @@
 #            target with the 48-GPIO RP2350B and the 2 MB of stacked flash
 #   weact    the WeAct Studio RP2350B core board
 #
-# FREQ sets the clock of U1401 and the CIA controllers in MHz (default 150,
-# the RP2350's rating; the Arduino core offers overclocks up to 300), and of
-# the exerciser (default 250; 300 for the U301 mode's timing).
+# FREQ sets the clock in MHz. The Arduino core offers overclocks up to 300.
+# The defaults: 300 for the CIA controllers, which cannot work with less
+# (#386, cia/build_check.h), 150 for U1401 (the RP2350's rating), and 250 for
+# the exerciser (300 for the U301 mode's timing).
 #
 # LINK=0 builds u1401, cia1 or cia2 without the supervisor's I2C link
 # (#229), for comparisons.
@@ -100,6 +101,11 @@ esac
 
 flags=
 case ${1:-} in
+    cia1|cia2|cia1-usbhost)
+        FREQ=${FREQ:-300}
+        ;;
+esac
+case ${1:-} in
     u1401)
         # U1401 runs at the RP2350's rated 150 MHz (README, Timing).
         sketch=$here/u1401
@@ -131,7 +137,7 @@ case ${1:-} in
     cia1|cia2)
         # CIA controllers (#182): one sketch, the controller set by CIA_UNIT.
         sketch=$here/cia
-        fqbn=$board,freq=${FREQ:-150}
+        fqbn=$board,freq=$FREQ
         unit=${1#cia}
         ;;
     supervisor)
@@ -166,7 +172,7 @@ case ${1:-} in
         # CIA 1 with TinyUSB's host stack on its USB port, for the keyboard
         # (#228); its console is a UART (cia/usb_host.h).
         sketch=$here/cia
-        fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb_host
+        fqbn=$board,freq=$FREQ,usbstack=tinyusb_host
         unit=1
         flags="-DCIA_USB_HOST=1"
         # TinyUSB's panics must not stop the controller (cia/usb_host.cpp).
@@ -358,12 +364,17 @@ if [ ${#build_id[@]} != 0 ]; then
     python3 "$here/build_id.py" "${build_id[@]}" --check
 fi
 
-# The supervisor writes only images that say which controller they are for
-# (#343, libraries/Compact64Link/src/c64fwtag.h).
+# The supervisor writes only images that say which controller (#343), board
+# and clock (#386) they are for (libraries/Compact64Link/src/c64fwtag.h).
 case $1 in
-    u1401|cia1|cia2)
-        if ! grep -aq "compact64-firmware:$1:[0-9]*\.[0-9]*;" "$out/$(basename "$sketch").ino.bin"; then
-            echo "error: no \"compact64-firmware:$1:\" in the image" >&2
+    u1401|u1401-board|cia1|cia2|cia1-usbhost)
+        target=board
+        if [ "$1" = u1401 ] || { [ -n "${unit:-}" ] && [ "${BOARD:-rp2354b}" = weact ]; }; then
+            target=bench
+        fi
+        tag="compact64-firmware:${1%-*}:[0-9]*\.[0-9]*;$target,${FREQ:-150}000000L\?;"
+        if ! grep -aq "$tag" "$out/$(basename "$sketch").ino.bin"; then
+            echo "error: no \"$tag\" in the image" >&2
             exit 1
         fi
         ;;

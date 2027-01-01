@@ -158,7 +158,7 @@ Code 21 is two flashes, a pause, one flash.
 | 24 | `PHI0` at the wrong frequency | the dot clock, the PAL/NTSC setting |
 | 31 | U301 not configured (`CDONE` low after loading) | U301, its SPI lines |
 | 41, 42, 43 | U1401, U1501 or U1601 did not report ready within 2 s | that controller's firmware, the I2C bus; `log` shows what it answered |
-| 44, 45, 46 | U1401, U1501 or U1601 runs outdated or unknown firmware (#53) | `log` shows its version and the one needed; flash it, see [Controllers](#controllers-over-i2c-229-52-53) |
+| 44, 45, 46 | U1401, U1501 or U1601 runs outdated or unknown firmware (#53), or a build for the bench or for too slow a clock (#386) | `log` shows its version, what it was built for, and what is needed; flash it, see [Controllers](#controllers-over-i2c-229-52-53) |
 | 51, 52, 53 | BASIC, KERNAL or character ROM image missing, a stub, or invalid (#52) | the images in U1403, or those U1401 was built with; `log` names them |
 | 61 | `~RESET` reads high while Q1301 should hold it low | Q1301, R1313, R1315 |
 | 62 | `~RESET` stays low after the release. Not a fault: everything stays on and the C64 starts when the line goes high (RDY blinks as well) | J1309 (hold C64 reset) fitted? A device on the user port, serial bus or expansion port; a short circuit on the line |
@@ -189,6 +189,17 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   file. So images of one commit always match. A change that the supervisor
   or the system needs raises the minor version there; a change that an
   older supervisor cannot work with raises the major version.
+- **Board and clock (#386):** the same log line says what the firmware was
+  built for, for example `target=board,300MHz`, see
+  [Board and clock](../README.md#board-and-clock). A bench build, or a CIA
+  controller built for less than 300 MHz, is also code 44, 45 or 46, and a
+  second line says why.
+  - **It is a fault, not a warning,** as for a wrong version: such a firmware
+    cannot work on the main board, and a bench build drives lines against
+    other outputs. The rails go off again before `~RESET` is released.
+  - **Firmware from before these registers** is refused for its version, as
+    they raised the minor version of all three controllers. `target=none` is
+    one that does not say what it was built for.
 - **Build ID (#358):** the same log line has the controller's build ID, which
   tells two builds of one version apart
   ([Build ID](../README.md#build-id)). **It never stops the start**, because
@@ -202,8 +213,7 @@ over the I2C link (`c64link.h`), while `~RESET` is held low
   its EEPROM or, if the EEPROM has no good one, from its firmware, and
   checks them. It reports the result, with the ROM ID and what it found in
   the EEPROM, in the link register `ROMS`. An image that is missing or wrong
-  is code 51, 52 or 53, and the rails go off. The bench build of U1401 has
-  no images, so it is refused with 51.
+  is code 51, 52 or 53, and the rails go off.
   - **Defaults:** a missing character ROM does not stop the start, as U1401's
     firmware has one of our own. The log says which images did not come from
     the EEPROM.
@@ -588,9 +598,10 @@ Without a file it takes `/firmware/<unit>.bin`: the `.ino.bin` of
 `firmware/build.sh`, renamed. **It has never run on a board.**
 
 1. The whole file is read and checked: an RP2350 image with the text
-   `compact64-firmware:<unit>:<version>;` in it
+   `compact64-firmware:<unit>:<version>;<board>,<clock>;` in it
    (`libraries/Compact64Link/src/c64fwtag.h`), for this controller, and with a
-   version that this supervisor accepts at the start-up. If it is wrong, the
+   version, board and clock that this supervisor accepts at the start-up
+   ([Board and clock](../README.md#board-and-clock)). If it is wrong, the
    command says so and the C64 goes on running.
 2. **The C64 is switched off** and starts for service: the rails and U301,
    `~RESET` low, and only this controller's `RUN` high.

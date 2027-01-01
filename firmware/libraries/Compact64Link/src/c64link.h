@@ -53,6 +53,12 @@
 //                      of the build options, as SOURCES
 //   0x18 SINK_OK   r   0x18 and 0x19: SINK blocks that were right
 //   0x1A SINK_BAD  r   0x1A and 0x1B: SINK blocks that were not
+//   0x1C TARGET    r   what the firmware was built for (#386): LINK_TARGET_BOARD
+//                      the main board, LINK_TARGET_BENCH a bench board, whose
+//                      pins it drives differently. 0: not said; 0xFF: a
+//                      firmware from before these registers
+//   0x1D MHZ       r   0x1D and 0x1E: the clock it was built for, in MHz, highest
+//                      byte first
 //   0x1F SINK      w   block: LINK_SINK_LEN bytes whose sum is 0 mod 256, for
 //                      tests of long writes (the bench, the supervisor's
 //                      self-test)
@@ -136,6 +142,8 @@ extern "C" {
 #define LINK_REG_OPTIONS 0x14  // #358, 4 bytes
 #define LINK_REG_SINK_OK 0x18
 #define LINK_REG_SINK_BAD 0x1A
+#define LINK_REG_TARGET 0x1C
+#define LINK_REG_MHZ 0x1D
 #define LINK_REG_SINK 0x1F
 #define LINK_REG_BULK_FIRST 0x20  // #97
 #define LINK_REG_BULK_LAST 0x2F
@@ -144,6 +152,8 @@ extern "C" {
 #define LINK_REG_STORE 0x2A  // #52
 
 #define LINK_ID 0xC6
+#define LINK_TARGET_BENCH 1  // TARGET
+#define LINK_TARGET_BOARD 2
 #define LINK_PROTOCOL 1
 #define LINK_UNIT_U1401 1
 #define LINK_UNIT_U1501 2
@@ -232,6 +242,9 @@ extern volatile bool link_busy;  // in a transaction: call link_service()
 // reports that it is ready. Not in link_config_t, whose copy would then move
 // the variables of the bus loops in RAM.
 void link_set_build(uint32_t sources, uint32_t options);
+// What the firmware was built for (LINK_TARGET_*) and F_CPU in MHz; at the
+// same place as link_set_build().
+void link_set_target(uint8_t target, uint32_t mhz);
 void link_set_status(uint8_t bits, bool on);
 // Sets bits of EVENTS (LINK_EVENT_*); the supervisor clears them. From
 // core 0, also with the I2C0 interrupt on. Runs from flash, as

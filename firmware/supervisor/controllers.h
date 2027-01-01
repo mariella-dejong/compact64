@@ -46,6 +46,7 @@ typedef struct {
     uint8_t addr, unit;
     uint8_t major, minor;  // expected (c64versions.h)
     uint8_t settings;      // the LINK_SETTINGS_... bits it takes
+    uint16_t min_mhz;      // the lowest clock it works with (c64versions.h, #386); 0: any
     uint32_t sources;      // its sources beside this supervisor's (c64build.h, #358); 0: not known
 } ct_unit_t;
 
@@ -67,7 +68,8 @@ typedef struct {
 sv_result_t ct_ready(const ct_link_t *l, uint8_t run, uint32_t now_ms, unsigned *which);
 
 // Compares the firmware of the controllers in `run` with ct_units and logs
-// every version. SV_FAIL with *which the first that does not match. Logs the
+// every version. SV_FAIL with *which the first that does not match, or that
+// was not built for the main board or for too slow a clock (#386). Logs the
 // build IDs too (#358), which never make it fail.
 sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which);
 
