@@ -31,6 +31,7 @@ the serial bus (#99, [Virtual drive](#virtual-drive)).
 | `dos.c`, `dos.h` | Virtual drive: channels, the command channel, the directory listing |
 | `d64.c`, `d64.h` | Virtual drive: the image interface and the `.d64` format |
 | `drive.cpp`, `drive.h` | Virtual drive: core 1's loop, the demo disk, the hooks for the image and the device number |
+| `drive_reset.h` | Virtual drive: finds a reset of the C64 from the level of `~RESET`, the latch of its falling edge and core 0's count, in plain C |
 | `usb_card.c`, `usb_card.h` | The SD card as a USB drive for a PC (#96), in plain C |
 | `video_card.c`, `video_card.h` | The video standard from the SD card's settings file (#156), in plain C |
 | `drive_card.c`, `drive_card.h` | Virtual drive: `CD:name`, `.d64` images from the SD card, in plain C |
@@ -139,8 +140,9 @@ They are in `sv_default_config()` in `startup.c`.
 
 **ACT:** the start-up sequence owns it for its own steps. In every other
 state it shows activity: on for at least 100 ms after each byte of the
-virtual drive (#99), later also SD card access (#96), and while a cold
-reset clears the RAM. During a LOAD it stays on.
+virtual drive (#99) and each step of its work on the SD card, for 0.5 s after
+a disk swap, later also other SD card access (#96), and while a cold reset
+clears the RAM. During a LOAD it stays on.
 
 **Error code:** ERR flashes the first digit, pauses 1 s, flashes the second
 digit, then pauses 2 s, and repeats. A flash is 0.25 s on and 0.25 s off.
@@ -306,8 +308,8 @@ loop runs from flash.
   `.tap` run that is under way is given up. While the line is low, and for
   20 ms after it, `tape play` answers "C64 NOT RUNNING" and a hotkey waits.
   A tape that already plays goes on, as after a soft reset. The virtual
-  drive watches the line by itself, see **Reset** in
-  [Virtual drive](#virtual-drive).
+  drive watches the line and the latch of its falling edge by itself, see
+  **Reset** in [Virtual drive](#virtual-drive).
 - **Short pulses from outside (#373):** the main loop can be away for about
   6.5 ms (one chunk of a load) or 20 ms (a page for the launcher; both
   worked out from the bus speed, not measured). A pulse that begins and ends
@@ -713,6 +715,10 @@ address 0x41, #229), which stays set until the supervisor clears it.
   too, it starts only once.
 - **While the launcher runs,** the hotkey starts it again. During a run it
   is logged, cleared and ignored.
+- **The swap key, Alt + F11,** comes the same way, as bit 1 of `EVENTS`: the
+  next disk of a game on several disks, see
+  [Swapping disks](#swapping-disks). It does not reset the C64, and a build
+  without the virtual drive only logs it.
 - **U1501 without the hotkey:** a firmware without the register reads 0xFF
   and is left alone. A build without the USB host always reads 0. Only a
   U1501 that does not answer at all (a build with `LINK=0`, no chip, or no
@@ -887,6 +893,7 @@ the tape is stopped or has ended.
 | `tape status` | state, file, counter, position, motor, `CASS_SENSE`, end, underruns, missed card locks, flash writes allowed and refused, last error |
 | `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |
 | `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
+| `drive swap` | the next disk of a game on several disks, as Alt + F11 on the USB keyboard, see [Swapping disks](#swapping-disks). An event line says which disk is in, or why not |
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 | `controllers`, `controllers <list>` | asks all controllers, or those in the list (`u1401`, `cia1`, `cia2`, with commas), the questions of the start-up over the I2C link, at any time and whatever the `RUN` lines are; for the bench |
 | `controllers clear` | only in `held` and `fault`: has U1401 clear its RAM and prints how long that took; for the bench (`cold` is the normal way) |
@@ -935,7 +942,8 @@ against a model of the C64.
   file by name with the 1541's patterns (`*` for the rest of the name, `?`
   for one character, an optional `0:` and `,P`, `,S`, `,U` for the type);
   LOAD"*" loads the file loaded last, or the first PRG file; LOAD":*" and
-  LOAD"0:*" always load the first PRG file. Files opened on
+  LOAD"0:*" always load the first PRG file. LOAD"$/" lists the SD card, see
+  [Images from the SD card](#images-from-the-sd-card). Files opened on
   channels 2 to 14 can be read with GET# and INPUT#.
 - **Command channel 15:** the status message, read once, then
   `00, OK,00,00`. At power-on and after a reset of the drive:
@@ -958,6 +966,29 @@ against a model of the C64.
   goes back to its jumpered number at reset, but here the number has no
   jumper, and a reset of the C64 should not move the drive away from the
   number the user gave it.
+- **Short reset pulses:** core 1 can be away from its loop for a while, in a
+  call of the DOS (`gap_max_us` was 78 to 93 us on the bench, #239), and a
+  pulse that is over by then still resets the drive.
+  - **How:** core 1 reads the latch of GPIO1's falling edge (#373) in every
+    pass, before the level. The RP2350 has one latch for both cores (only
+    the interrupt enables are separate), and core 0 clears it, up to about
+    20 ms later. So core 1 never clears it, and core 0 counts the edges that
+    it has cleared. Latch plus count goes up once per edge, at the edge
+    (`drive_reset.h`, with the order of the accesses).
+  - **Why not only a word from core 0:** the drive would then reset up to
+    20 ms late. The KERNAL tests the RAM first and is not back on the bus by
+    then, but a cartridge can be, and the late reset would end its transfer.
+    The host test shows this when the latch is left out.
+  - **The supervisor's own pulses** last 500 ms: the drive finds them by the
+    level, and the count that follows is not a second reset.
+  - **Another edge before core 0 has cleared the latch** is found by the
+    level only. That is within about 20 ms of a reset, as with a bouncing
+    button, and the drive has been reset already.
+  - **During a flash write** the drive lets go of the bus at once and resets
+    when the write is over (an erase takes about 45 ms, at most 400 ms).
+  - **A reset in the middle of a `CD:`:** core 0 finishes that `CD:`, and the
+    disk then changes. Until then the drive has no disk, and a LOAD gives
+    `74,DRIVE NOT READY`. A new `CD:` waits for the old one and then runs.
 
 ### Timing
 
@@ -1038,6 +1069,11 @@ The rules between the cores are in `drive.h`:
 - **Handing over an image:** `drive_set_image(img, timeout_ms)` on core 0
   waits until core 1 has switched to the new image between two bus steps.
   Only when it returns true may core 0 free or overwrite the old one.
+- **LOAD"$/":** goes the same way: core 1 asks, and core 0 reads the folder in
+  steps and makes the listing in a buffer of its own, which core 1 then sends.
+  The image and the files opened on it stay. Core 0 writes that buffer only
+  for the next `$/`, and core 1 closes the channel that reads it before it
+  asks. One request is under way at a time; a second one waits.
 - **`CD:name`:** the DOS lets go of the image at once, so that nothing on
   core 1 reads it any more, and asks core 0 with a sequence number.
   `drive_poll()` in core 0's main loop calls the mounter (`drive_card.c`),
@@ -1070,7 +1106,99 @@ The rules between the cores are in `drive.h`:
 room for 37 characters of name; a longer name needs a pattern.
 
 From BASIC: `OPEN 15,8,15,"CD:GAMES/NAME.D64":CLOSE 15`, then `LOAD"$",8`.
-There is no listing of the folders on the card yet.
+
+**The folders on the card:** `LOAD"$/",8` and then `LIST` shows the current
+folder. `LOAD"$",8` still shows the disk in the drive.
+
+| Name | What it lists |
+| ---- | ------------- |
+| `$/` | the current folder |
+| `$/GAMES`, `$/GAMES/RPG` | a folder in it |
+| `$//`, `$//GAMES` | from the root |
+| `$/..` | the folder above |
+| `$/G*`, `$/GAMES/G*` | only the folders and images that match |
+
+What follows `$/` is a name as after `CD:`. `$/:G*` and `$/GAMES/:G*`, as
+SD2IEC and CMD drives write it, work too. The disk in the drive, its open
+files and the current folder stay.
+
+```
+0 "GAMES           " SD 2A
+0    "RPG"              DIR
+689  "ELITE.D64"        PRG
+689  "MANIAC MANSION (SIDE 1).D64" PRG
+0 BLOCKS FREE.
+```
+
+- **Entries:** folders (`DIR`) and `.d64` files (`PRG`, as SD2IEC shows them),
+  in the order of the card. Other files are left out, as `CD:` cannot use them.
+- **Names:** each one works as it is after `CD:`. So up to 37 characters are
+  shown, more than the 16 of a disk. A longer name appears as its short name on
+  the card (`MANIAC~1.D64`), as on SD2IEC. The C64 shows `~` as the pi sign and
+  `CD:` takes that for it. A letter that the C64 does not have is `?`, which
+  matches it.
+- **Difference from SD2IEC:** there, `$` lists the card until an image is
+  mounted, and `CD:` with the left arrow takes the image out. Here the disk stays
+  in the drive when the folder changes, so the card has a name of its own.
+- **Limit:** the listing has 8 KB, about 190 entries with long names. If there
+  are more, the last line says how many (`111 MORE NOT LISTED.`); a pattern
+  shows them.
+- **Errors:** the same status as `CD:` gives, and `FILE NOT FOUND` for the LOAD.
+- **Blocks free** is 0, as nothing can be written.
+
+#### Swapping disks
+
+For a game on several disks: **Alt + F11** on the USB keyboard, or `drive swap`
+on the serial console, puts the next disk of the set into the drive. Press it
+when the game asks for the disk. In the host test the new disk is in after
+about 0.11 s.
+
+- **Which disk is next:** the `.d64` files in the folder of the disk that is in,
+  whose names differ from its name only in numbers, and in letters from A to H
+  that stand alone or at the end. They come in the order of the numbers and
+  letters, and after the last one the first one again.
+
+  | In the drive | Next |
+  | ------------ | ---- |
+  | `Quest (Disk 1).d64` | `Quest (Disk 2).d64` |
+  | `Duo side B.d64`, and there is no C | `Duo side A.d64` |
+  | `Flip1b.d64` | `Flip2a.d64` |
+
+- **Why by name and not by a list:** SD2IEC has a text file with the images
+  (`AUTOSWAP.LST`), which somebody has to write for each game. Images of one game
+  are mostly named like this already, so nothing has to be prepared, and the
+  other games in the folder are not in the way. Games whose names differ only
+  in a number (`1942`, `1943`) count as a set too; that matters only if the key
+  is pressed. Sets with other names need `CD:`.
+- **During a transfer** the swap waits: until no file is open, or, as some
+  programs leave files open, until the bus has been quiet for 1 s. So a LOAD
+  always comes to its end. Another press while one waits is ignored; during the
+  copy it counts, so two presses go two disks further.
+- **What the program sees:** nothing at the moment of the swap, and the new
+  disk at its next access: the directory, the disk name and the ID come from
+  the new image, and LOAD"*" loads its first program. An access during the copy
+  waits for the new disk.
+- **Files still open** on the old disk end: reading one gives no more data, and
+  the status is `29,DISK ID MISMATCH`, as when a 1541 finds another disk.
+- **Not there:** the write-protect signal, which changes on a real drive while
+  the disk is taken out. Programs can see it only with code of their own in the
+  drive or by reading the drive's memory, which this level of the drive does not
+  have.
+- **Feedback:** ACT lights for about 0.6 s after a swap, and only for a moment
+  if the disk stays. The event line is `drive swap status=0 disk=/GAMES/Quest (Disk 2).d64`.
+- **The old disk stays** if there is no other disk of the set (status 62 in the
+  event line), no card (74), the image is damaged (71), or the disk in the drive
+  is not from the card. The command channel does not change. If the card is taken
+  out during the copy, there is no disk, and the next press tries the same one
+  again.
+- **`CD:` from the program** during a swap comes after it, so the program's
+  disk is in at the end. **A reset** of the C64 drops a swap that still waits; one
+  that is being copied goes on.
+- **Names on the card** have to be known: a disk started with the launcher is
+  not in the drive, see [Launcher](#launcher-and-direct-ram-load-97). Put it in
+  with `CD:` first.
+
+#### Status
 
 The status on the command channel:
 
@@ -1136,21 +1264,32 @@ memory. It checks:
   channel still work, and no sector is read while it is held;
 - the timing on the bus (Tv, Ts, Tbb, the ATN answer) against the chart;
 - every phase of the bad lines with the C64's shortest bits;
+- a reset of the C64 at many points of a LOAD, a directory, a SAVE, a command, a
+  status read and with many files open, seen by core 1 as a level or only by
+  the latch: the drive is as after power-on when the C64 is back 1 ms later,
+  and core 0 clears the latch up to 20 ms late, in the next transfer;
+- the orders of the two cores' accesses around one pulse, with core 0 counting
+  within one pass of core 1: always one reset;
 - that the model catches a talker with bits that are too short;
 - how far apart the calls of `iec_step()` can be (20 us).
 
 `drive_sd_test.c` runs the same drive and C64 with images from the SD card,
 down to a model of the card behind SPI (`tools/sd/test/card_model.h`), with
 FatFs on two generated cards. It loads files from several images and
-checks the folders, the patterns and every status above, cards pulled out
-in the middle of a copy and swapped, a CRC error, a card that takes 0.9 s to
-start and one that never does, and bad lines meanwhile. It does not cover
-the handshake between the cores in `drive.cpp`.
+checks the folders, their listing, the patterns and every status above, cards
+pulled out in the middle of a copy and swapped, a CRC error, a card that takes 0.9 s to
+start and one that never does, and bad lines meanwhile. It also resets the
+C64 at many points of a `CD:`, and while the `CD:` waits for a card that is in
+use. For the disk swap it checks which disk is next, a program that loads from
+two disks, the key at many points of a LOAD and between a program's retries, open
+files, a `CD:` meanwhile, and the card out or a reset in each phase. It has a
+copy of a part of the handshake between the cores; the one in
+`drive.cpp` itself runs in the simulation of the whole computer
+(`tools/system`: `media_drive*`, `serial_*`).
 
 Images from the SD card have not run on a board yet.
 
-Fast loaders, writing and a listing of the card's folders are not there
-yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
+Fast loaders and writing are not there yet. ACT shows the drive's activity (see [Status LEDs](#status-leds-55)).
 
 ## WeAct board
 

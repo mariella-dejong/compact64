@@ -6,7 +6,7 @@
 // watcher. Only in the build with CIA_USB_HOST 1 (build.sh cia1-usbhost).
 //
 // The keyboards' keys go to the matrix and to RESTORE (usb_keys.h), and the
-// launcher hotkey to the supervisor. It also counts what the host stack
+// hotkeys (launcher, disk swap) to the supervisor. It also counts what the host stack
 // does and how long core 0 spends on it, for the bench (#228).
 
 #ifndef USB_HOST_H

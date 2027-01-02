@@ -66,5 +66,20 @@ extern const DriveBoard fw_drive = {
         drive_poll();
         rp::cur = nullptr;
     },
-    [](int (*fn)(const char *, bool, const void **)) { drive_set_mounter((drive_mounter_t)fn); },
+    drive_set_mounter,
+    drive_swap,
+    [](bool fell) {
+        const uint32_t bit = GPIO_IRQ_EDGE_FALL << 4 * SV_PIN_RESET_LINE;
+        io_bank0_regs.intr[0] = fell ? bit : 0;
+    },
+    drive_reset_taken,
+    [] { return (unsigned)resets; },
+    [] {
+        bool open = false;
+        for (const dos_channel_t &c : dos.ch) {
+            open = open || c.kind != DOS_CH_CLOSED;
+        }
+        return open;
+    },
+    [] { return iec_mode_name(iec.mode); },
 };

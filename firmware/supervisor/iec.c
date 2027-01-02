@@ -363,6 +363,10 @@ static void IEC_FAST(tx_step)(iec_t *d, uint32_t now, uint8_t low) {
     }
 }
 
+bool IEC_FAST(iec_idle)(const iec_t *d, uint32_t now, uint32_t us) {
+    return (d->mode == IEC_IDLE || d->mode == IEC_TX_DONE) && !d->rx_pending && !d->advance_pending && now - d->t0 >= us;
+}
+
 uint8_t IEC_FAST(iec_step)(iec_t *d, uint32_t now, uint8_t low) {
     if (d->started && now - d->last_now > d->stats.gap_max_us) {
         d->stats.gap_max_us = now - d->last_now;

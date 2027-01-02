@@ -126,7 +126,7 @@ typedef struct {
     uint32_t mounts, umounts, reports;
     uint32_t errors;     // panics and failed asserts of the host stack
     uint32_t restarts;   // ... after which it started again
-    uint32_t hotkeys;    // presses of the launcher hotkey (launch_hotkey.h)
+    uint32_t hotkeys;    // presses of the hotkeys (launch_hotkey.h)
     uint8_t last[8];     // the last report
     uint8_t last_len;
 } usb_stats_t;
@@ -731,8 +731,8 @@ void usb_host_clear(void) {
 }
 
 // TinyUSB's HID host callbacks, from its task: count the reports, keep the
-// last one, and watch a keyboard's reports for the launcher hotkey, which
-// goes to the supervisor through the link's EVENTS register. The same reports
+// last one, and watch a keyboard's reports for the hotkeys, which
+// go to the supervisor through the link's EVENTS register. The same reports
 // give the C64's keys and RESTORE (usb_keys.c, #12, #92). TinyUSB asks for
 // the boot protocol (its default), so a keyboard's reports have the boot
 // layout.
@@ -774,10 +774,13 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
     heard(dev_addr);
     if (tuh_hid_interface_protocol(dev_addr, instance) == HID_ITF_PROTOCOL_KEYBOARD &&
         tuh_hid_get_protocol(dev_addr, instance) == HID_PROTOCOL_BOOT) {
-        if (launch_hotkeys_report(&hotkeys, instance, report, len)) {
+        const uint8_t fired = launch_hotkeys_report(&hotkeys, instance, report, len);
+        if (fired) {
             st.hotkeys++;
 #if CIA_LINK
-            link_set_event(LINK_EVENT_HOTKEY);
+            static_assert(LAUNCH_HOTKEY_LAUNCHER == LINK_EVENT_HOTKEY && LAUNCH_HOTKEY_SWAP == LINK_EVENT_SWAP,
+                          "launch_hotkey.h and c64link.h agree");
+            link_set_event(fired);
 #endif
         }
         if (len >= 8) {
