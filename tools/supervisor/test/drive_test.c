@@ -408,7 +408,7 @@ static bool hung;            // a wait that the real KERNAL makes forever ran ou
 #define C64_TV_MIN 10u
 static unsigned c64_tv = C64_TV_KERNAL;
 
-#define HANG_US 200000u
+static uint32_t hang_us = 200000u;
 
 // One look at $DD00 (LDA), and the lines it reads.
 static uint8_t rd(void) {
@@ -430,7 +430,7 @@ static void atn_on(void) { lines(IEC_ATN, 0); }
 static void scatn(void) { lines(0, IEC_ATN); }
 
 // Polls every `loop` us until `mask` is pulled (or released); false on
-// `timeout` (0: none, as in the KERNAL, but HANG_US here).
+// `timeout` (0: none, as in the KERNAL, but hang_us here).
 static bool wait_line(uint8_t mask, bool pulled, unsigned loop, uint32_t timeout, uint8_t *seen) {
     const uint32_t t0 = now;
     for (;;) {
@@ -441,7 +441,7 @@ static bool wait_line(uint8_t mask, bool pulled, unsigned loop, uint32_t timeout
             }
             return true;
         }
-        if (now - t0 >= (timeout ? timeout : HANG_US)) {
+        if (now - t0 >= (timeout ? timeout : hang_us)) {
             if (!timeout) {
                 hung = true;
             }
@@ -1182,7 +1182,8 @@ static void t_save(void) {
         mem[0x1000 + i] = (uint8_t)i;
     }
     const int r = k_save(8, "NEW", 0x1000, 0x1064);
-    CHECK(r == K_OK && !(st & 0x83), "SAVE: error %d, ST $%02X", r, st);
+    // As a 1541: the drive lets go of the bus at the first byte.
+    CHECK(r == K_OK && (st & 0x83) == 0x80, "SAVE: error %d, ST $%02X", r, st);
     expect_status(8, "26,WRITE PROTECT ON,00,00\r");
     CHECK(d64_find(&image, "NEW", D64_DEL, &(d64_entry_t){0}) == 0, "SAVE wrote to a read-only image");
 }

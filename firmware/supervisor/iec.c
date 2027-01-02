@@ -119,6 +119,7 @@ static void IEC_FAST(command)(iec_t *d, uint8_t b) {
             dos_unlisten(dos);
         }
         d->listener = (b & 0x1F) == d->device;
+        dos->refuse = false;
         if (d->listener) {
             d->talker = false;
         } else {
@@ -155,6 +156,11 @@ static void IEC_FAST(received)(iec_t *d) {
         command(d, d->byte);
     } else if (d->mode == IEC_RX) {
         dos_byte_in(d->dos, d->byte, d->eoi);
+        if (d->dos->refuse) {  // the disk is full
+            d->listener = false;
+            d->pulls = 0;
+            d->mode = IEC_IDLE;
+        }
     }
 }
 
@@ -176,7 +182,10 @@ static void IEC_FAST(atn_start)(iec_t *d, uint32_t now) {
 }
 
 static void IEC_FAST(atn_end)(iec_t *d, uint32_t now) {
-    if (d->listener) {
+    if (d->listener && d->dos->refuse) {  // DEVICE NOT PRESENT for the C64, see dos.c
+        d->listener = false;
+        release_all(d, IEC_IDLE);
+    } else if (d->listener) {
         d->mode = IEC_RX;
         d->pulls = IEC_DATA;
         go(d, R_HOLD, now);
@@ -199,7 +208,7 @@ static void IEC_FAST(rx_step)(iec_t *d, uint32_t now, uint8_t low) {
         }
         break;
     case R_HOLD:
-        if (!(low & IEC_CLK)) {  // the talker is ready to send
+        if (!(low & IEC_CLK) && !d->dos->busy) {  // the talker is ready to send
             d->pulls &= (uint8_t)~IEC_DATA;
             d->eoi = false;
             d->byte = 0;

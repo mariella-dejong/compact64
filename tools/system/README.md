@@ -54,7 +54,7 @@ schematic.
 | CIA 1 and CIA 2 (U1501, U1601) | **Real source**, unmodified: `firmware/cia` and `Compact64Cia`, with their PIO programs, in the scenarios `*_firmware`, `bringup_edges` and `fault_aec_early`. The others use only the 6526 model `cia6526.c` from the same library, called directly, because that is faster |
 | U301 | **Real source**: `u301.v` and `casram_delay.v`, compiled by Verilator. The delay has no length here |
 | Supervisor | **Real source**: the state machine `startup.c`. Its hardware functions (`sv_hw.h`) are played by the simulation: the clock synthesizer always answers, and the load of U301 always works |
-| Virtual drive | **Real source**, in the scenarios `serial_*`: core 1 of the supervisor, `drive.cpp`, `iec.c`, `dos.c` and `d64.c`. The disk is an image in memory, made by `programs/make_d64.py` |
+| Virtual drive | **Real source**, in the scenarios `serial_*`: core 1 of the supervisor, `drive.cpp`, `iec.c`, `dos.c`, `disk_write.c` and `d64.c`. The disk is an image in memory, made by `programs/make_d64.py` |
 | I2C link to the supervisor | **Real source** in the controllers (`Compact64Link`), in the scenarios with their firmware. The I2C blocks are models that pass whole bytes, without bits or arbitration. The supervisor asks them with its own `controllers.c`; `link_firmware` is a test of ours |
 | Programs from the SD card | **Real source**, in the scenarios `media_*`: the supervisor's `launch.c`, `launch_card.c`, `u1401_load.c`, `tape.c`, `drive_card.c` and `controllers.c`, the SD card driver and FatFs, `Compact64Link` and `Compact64Load` in the controllers, `c64tape.c`, and the launcher that runs on the C64. `media.c` does what `loop()` in `supervisor.ino` does. The SD card, the I2C blocks (byte by byte, no bits) and the state machine of the tape output are models. `c64tape_rp2350.c`, which feeds that state machine by DMA, is not in here |
 | ROM images in the EEPROM | **Real source**: `Compact64RomStore` and `store.c` in U1401, and in the scenarios `roms_*` the supervisor's `rom_write.c`. The EEPROM (`eeprom.cpp`) is a model that takes whole transfers, with its write cycles of 5 ms. In the other scenarios none is fitted, and U1401 serves the images it was built with |
@@ -121,7 +121,10 @@ state machine does so. All other scenarios run as if the loader were there.
   gets its second one from `drive swap` or from the swap key in CIA 1's
   firmware; in `media_launch_disk*` the launcher starts such a game from the
   image of disk 1, and the game finds that disk in the drive that `$BA` names, or
-  starts without it if the card is pulled out; the reset button held for 5 s clears RAM; a `~RESET` from outside
+  starts without it if the card is pulled out; in `media_drive_save*` a program saves
+  a file to an image on the card and loads it again, also after a reset, with a
+  reset while the file goes to the card, and with the card pulled out during the
+  SAVE, and the scenario then reads the image on the card; the reset button held for 5 s clears RAM; a `~RESET` from outside
   in the middle of a start leaves the C64 alone, also one of 20 us that the
   supervisor's main loop does not see, and one that is held for longer than the
   start ends it.

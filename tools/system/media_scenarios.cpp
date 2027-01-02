@@ -602,6 +602,103 @@ void drive_reset() {
     t.end("media_drive_reset");
 }
 
+// SAVE"MINE",8 of a program of our own to an image on the card, and a LOAD of it
+// (programs/serial.s, -D SAVING). Then what is on the card is read there.
+enum class SaveWith { NOTHING, RESET_AFTER, RESET_IN_CLOSE, CARD_OUT_IN_SAVE, CARD_OUT_IN_CLOSE };
+
+void drive_save(const char *name, Config c, SaveWith event) {
+    c.drive = &fw_drive;
+    c.u1401 = &fw_u1401_save;
+    enum { OUTCOME = 0x0340, SAVED = 0x0348, AT = 0x3000, LEN = 0x0600 };
+    Media t(c);
+    const bool out = event == SaveWith::CARD_OUT_IN_SAVE || event == SaveWith::CARD_OUT_IN_CLOSE;
+    const auto text = [&](unsigned at) {
+        std::string s;
+        for (unsigned i = 0; i < 31 && t.m.ram((uint16_t)(at + i)) >= 0x20; i++) {
+            s += (char)t.m.ram((uint16_t)(at + i));
+        }
+        return s;
+    };
+    std::vector<uint8_t> want = {AT & 0xFF, AT >> 8};
+    uint8_t x = 1;
+    for (unsigned i = 0; i < LEN; i++, x = (uint8_t)(5 * x + 1)) {
+        want.push_back(x ^ (uint8_t)((AT + i) >> 8));
+    }
+    const auto in_ram = [&] {
+        unsigned wrong = 0;
+        for (unsigned i = 0; i < LEN; i++) {
+            wrong += t.m.ram((uint16_t)(AT + i)) != want[i + 2];
+        }
+        return wrong == 0;
+    };
+    check(t.m.boot(4000), "start-up: state %s, error %d", sv_state_name(t.m.sv.state), t.m.sv.error);
+    check(t.until(4000, [&] { return !strcmp(media_drive_disk(), "/DISKS/TEST.D64") && fw_drive.file_open(); }), "the SAVE begins");
+    t.m.run_ms(300);
+    check(media_card_written() == 0 && fw_drive.file_open() && t.m.ram(SAVED) != 0xA5, "in the SAVE, with nothing on the card yet");
+    const unsigned resets = fw_drive.resets();
+    if (event == SaveWith::CARD_OUT_IN_SAVE) {
+        media_card_out();
+    } else if (event == SaveWith::CARD_OUT_IN_CLOSE) {
+        media_card_out_after(2);
+    } else if (event == SaveWith::RESET_IN_CLOSE) {
+        const std::function<void()> cycle = t.m.each_cycle;
+        bool done = false;
+        t.m.each_cycle = [&] {
+            cycle();
+            if (!done && media_card_written() >= 2) {
+                done = true;
+                t.m.pulse_reset(20000, 20000);
+            }
+        };
+        check(t.until(9000, [&] { return done; }) && t.m.ram(SAVED) != 0xA5, "a reset while core 0 writes");
+        t.m.each_cycle = cycle;
+    }
+    const auto over = [&] { return t.m.ram(OUTCOME) != 0; };
+    check(t.until(12000, over), "the C64 comes to its end");
+    printf("  result %02x, SAVE: '%s', LOAD: '%s', %u blocks written\n", t.m.ram(OUTCOME), text(0x0390).c_str(), text(0x0350).c_str(),
+           media_card_written());
+    if (out) {
+        const std::string s = text(0x0390);
+        check(s.compare(0, 3, "74,") == 0 || s.compare(0, 3, "25,") == 0, "the C64 hears that the SAVE has failed");
+        check(t.m.ram(OUTCOME) == 0xF1 && text(0x0350).compare(0, 3, "62,") == 0, "the file is not in the directory");
+    } else {
+        // After a reset in the CLOSE the C64 saves again, and the file is there.
+        check(text(0x0390).compare(0, 3, event == SaveWith::RESET_IN_CLOSE ? "63," : "00,") == 0, "the status of the SAVE");
+        check(t.m.ram(OUTCOME) == 0xA5 && text(0x0350).compare(0, 3, "00,") == 0 && in_ram(), "the same bytes come back");
+    }
+    if (event == SaveWith::RESET_AFTER) {
+        t.m.pulse_reset(20000, 20000);
+        check(t.until(1000, [&] { return !over(); }) && t.until(9000, over), "once more after a reset");
+        check(t.m.ram(OUTCOME) == 0xA5 && in_ram(), "the same bytes come back after a reset");
+    }
+    check(fw_drive.resets() == resets + (event == SaveWith::RESET_AFTER || event == SaveWith::RESET_IN_CLOSE), "%u resets",
+          fw_drive.resets() - resets);
+    check(fw_drive.errors() == 0, "the drive counts %u errors", fw_drive.errors());
+    t.end(name);
+
+    // The image on the card: TEST as it was, and MINE whole or not there.
+    std::vector<uint8_t> d(200000);
+    check(media_card_read("/DISKS/TEST.D64", d.data(), (uint32_t)d.size()) == sizeof(image_card_d64), "the image's size");
+    const unsigned dir = 256 * (17 * 21 + 1);
+    check(!memcmp(&d[dir + 2], &image_card_d64[dir + 2], 30), "the entry of TEST");
+    std::vector<uint8_t> file;
+    unsigned blocks = 0;
+    if (!memcmp(&d[dir + 32 + 5], "MINE\xA0", 5) && d[dir + 32 + 2] == 0x82) {
+        for (unsigned track = d[dir + 32 + 3], sector = d[dir + 32 + 4]; track >= 1 && track <= 17 && blocks < 20; blocks++) {
+            const uint8_t *b = &d[256 * ((track - 1) * 21 + sector)];
+            file.insert(file.end(), b + 2, b + (b[0] ? 256 : b[1] + 1));
+            check(!(d[dir - 256 + 4 * track + 1 + sector / 8] >> (sector % 8) & 1), "%u/%u is free in the BAM", track, sector);
+            track = b[0];
+            sector = b[1];
+        }
+    }
+    if (out) {
+        check(blocks == 0 && !memcmp(&d[dir - 256], &image_card_d64[dir - 256], 512), "the directory and the BAM have changed");
+    } else {
+        check(file == want && d[dir + 32 + 30] == blocks, "MINE on the card: %u bytes, %u blocks", (unsigned)file.size(), blocks);
+    }
+}
+
 // A ~RESET from outside that lasts longer than the soft reset of a program
 // start (#368). The C64 stays on. A short one only delays the program; after a
 // long one the C64 is at READY and nothing starts by itself.
@@ -902,6 +999,16 @@ void media_scenarios(std::vector<Scenario> &s) {
     s.push_back({"media_launch_disk_no_card", "the card is pulled out as the game starts: it runs, without the disk",
                  [] { launch_from_disk("media_launch_disk_no_card", Config(), false, false); }});
     s.push_back({"media_drive_reset", "~RESET low for 20 us while the drive is busy with a CD:", drive_reset});
+    s.push_back({"media_drive_save", "SAVE to a .d64 on the SD card, LOAD of the file, and again after a reset",
+                 [] { drive_save("media_drive_save", Config(), SaveWith::RESET_AFTER); }});
+    s.push_back({"media_drive_save_firmware", "SAVE and LOAD with the CIA controllers' firmware",
+                 [=] { drive_save("media_drive_save_firmware", firmware, SaveWith::NOTHING); }});
+    s.push_back({"media_drive_save_reset", "~RESET low for 20 us while the file goes to the card: it is saved",
+                 [] { drive_save("media_drive_save_reset", Config(), SaveWith::RESET_IN_CLOSE); }});
+    s.push_back({"media_drive_save_no_card", "the card is pulled out in the middle of the SAVE",
+                 [] { drive_save("media_drive_save_no_card", Config(), SaveWith::CARD_OUT_IN_SAVE); }});
+    s.push_back({"media_drive_save_card_out", "... and while the file goes to the card",
+                 [] { drive_save("media_drive_save_card_out", Config(), SaveWith::CARD_OUT_IN_CLOSE); }});
     s.push_back({"fault_no_card", "CD: without a card in the slot", [] { drive_cd("", Config(), false); }});
     s.push_back({"fault_sda_open", "SDA not connected at U1401", no_sda});
     s.push_back({"fault_i2c_noise", "a wrong bit in every 700th byte on the I2C bus: sent again", [] { noise(700, true); }});

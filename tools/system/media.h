@@ -49,6 +49,12 @@ typedef struct {
 void media_init(sv_t *sv, const media_file_t *files, size_t n, const uint8_t *tape, uint32_t tape_len);
 // Takes the card out.
 void media_card_out(void);
+// The same once the card has taken so many more blocks.
+void media_card_out_after(unsigned blocks);
+unsigned media_card_written(void);  // blocks since the start
+// A file as it is on the card, whether that is in the slot or not. For the end of a
+// scenario: the supervisor has no card after that.
+uint32_t media_card_read(const char *path, uint8_t *buf, uint32_t size);
 // The main loop's part after sv_step().
 void media_loop(uint32_t now_ms);
 // The tape's state machine, up to now; returns true while it pulls CASS_RD low.

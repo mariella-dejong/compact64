@@ -35,7 +35,8 @@ extern "C" {
 typedef struct vd_image {
     void *ctx;
     int (*read_sector)(void *ctx, unsigned track, unsigned sector, uint8_t *buf256);
-    // Later (#96): writing (NULL: read-only, like a write-protected disk).
+    // Writes into the copy in RAM; the card gets it later, see disk_write.h.
+    // NULL: read-only, like a write-protected disk.
     int (*write_sector)(void *ctx, unsigned track, unsigned sector, const uint8_t *buf256);
 } vd_image_t;
 
@@ -71,6 +72,11 @@ typedef struct {
 unsigned d64_sectors(unsigned track);
 // Byte offset of a sector in a .d64 file, or -1.
 long d64_offset(unsigned track, unsigned sector);
+// The number of a sector, 0 for 1/0, or -1; and a set of sectors by it.
+int d64_index(unsigned track, unsigned sector);
+#define D64_SET_BYTES ((D64_MAX_SECTORS + 7u) / 8u)
+bool d64_in_set(const uint8_t *set, int index);
+void d64_add_to_set(uint8_t *set, int index);
 
 // Disk name (16 characters, padding as spaces), ID and DOS type ("ID 2A",
 // 5 characters) and the number of free blocks. Returns 0 or negative.
@@ -92,6 +98,15 @@ int d64_file_open(const vd_image_t *img, uint8_t track, uint8_t sector, d64_file
 int d64_file_read(d64_file_t *f, uint8_t *byte, bool *last);
 // The same without advancing.
 int d64_file_peek(d64_file_t *f, uint8_t *byte, bool *last);
+
+// Whether the BAM (sector 18/0) marks a sector of tracks 1 to 35 as free.
+// False for any other sector, as there is nothing about it in the BAM.
+bool d64_bam_free(const uint8_t *bam, unsigned track, unsigned sector);
+// The sector where a 1541 goes on writing after *track, *sector, or begins
+// (*track 0): next to the directory, then outwards, 10 sectors apart, the
+// directory itself (*track 18) 3 apart. `taken` is a set of sectors that are not free
+// although the BAM says so, or NULL. False: the disk, or track 18, is full.
+bool d64_next_free(const uint8_t *bam, const uint8_t *taken, uint8_t *track, uint8_t *sector);
 
 #ifdef __cplusplus
 }

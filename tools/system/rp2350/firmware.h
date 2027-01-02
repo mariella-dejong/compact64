@@ -53,7 +53,7 @@ struct Firmware {
 // programs/vector.s in place of the KERNAL; U1401 with programs/memmap.s,
 // programs/serial.s (several times) and programs/os.s in place of it; and with stubs for
 // BASIC and the KERNAL, as a build without ROM images.
-extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_vector, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_u1401_list, fw_u1401_swap,
+extern const Firmware fw_u1401, fw_u1401_writes, fw_u1401_vector, fw_u1401_map, fw_u1401_serial, fw_u1401_os, fw_u1401_cd, fw_u1401_list, fw_u1401_swap, fw_u1401_save,
     fw_u1401_stubs, fw_cia1, fw_cia2;
 
 #endif

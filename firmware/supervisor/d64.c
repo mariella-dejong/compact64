@@ -14,16 +14,26 @@ unsigned d64_sectors(unsigned track) {
     return track <= 17 ? 21 : track <= 24 ? 19 : track <= 30 ? 18 : 17;
 }
 
-long d64_offset(unsigned track, unsigned sector) {
+int d64_index(unsigned track, unsigned sector) {
     if (sector >= d64_sectors(track)) {
         return -1;
     }
-    long n = 0;
-    for (unsigned t = 1; t < track; t++) {
-        n += d64_sectors(t);
-    }
-    return (n + sector) * 256;
+    const unsigned t = track - 1;  // whole tracks before this one
+    const unsigned before = t <= 17   ? 21 * t
+                            : t <= 24 ? 357 + 19 * (t - 17)
+                            : t <= 30 ? 490 + 18 * (t - 24)
+                                      : 598 + 17 * (t - 30);
+    return (int)(before + sector);
 }
+
+long d64_offset(unsigned track, unsigned sector) {
+    const int i = d64_index(track, sector);
+    return i < 0 ? -1 : 256L * i;
+}
+
+bool d64_in_set(const uint8_t *set, int index) { return (set[index / 8] >> (index % 8)) & 1u; }
+
+void d64_add_to_set(uint8_t *set, int index) { set[index / 8] |= (uint8_t)(1u << (index % 8)); }
 
 static int read_sec(const vd_image_t *img, unsigned track, unsigned sector, uint8_t *buf) {
     if (!img || !img->read_sector || sector >= d64_sectors(track)) {
@@ -185,4 +195,75 @@ int d64_file_read(d64_file_t *f, uint8_t *byte, bool *last) {
         f->pos++;
     }
     return r;
+}
+
+// ---- Free sectors ----
+
+bool d64_bam_free(const uint8_t *bam, unsigned track, unsigned sector) {
+    return track <= D64_TRACKS && sector < d64_sectors(track) && ((bam[4 * track + 1 + sector / 8] >> (sector % 8)) & 1u);
+}
+
+// The first free sector of the track from `sector` on, then from 0.
+static bool free_on_track(const uint8_t *bam, const uint8_t *taken, unsigned track, uint8_t *sector) {
+    const unsigned n = d64_sectors(track);
+    for (unsigned k = 0; k < 2; k++) {
+        for (unsigned s = k ? 0 : *sector; s < n; s++) {
+            if (d64_bam_free(bam, track, s) && !(taken && d64_in_set(taken, d64_index(track, s)))) {
+                *sector = (uint8_t)s;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool d64_next_free(const uint8_t *bam, const uint8_t *taken, uint8_t *track, uint8_t *sector) {
+    uint8_t s = 0;
+    if (*track == 0) {  // a new file: the nearest track to the directory with room
+        for (unsigned d = 1; d < D64_DIR_TRACK; d++) {
+            for (unsigned k = 0; k < 2; k++) {
+                const unsigned t = k ? D64_DIR_TRACK + d : D64_DIR_TRACK - d;
+                s = 0;
+                if (free_on_track(bam, taken, t, &s)) {
+                    *track = (uint8_t)t;
+                    *sector = s;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+    const bool dir = *track == D64_DIR_TRACK;
+    s = *sector;
+    unsigned t = *track;
+    // To the edge of the disk, then the other side of the directory, then
+    // this side once more from the directory on.
+    for (unsigned turns = 0; turns < 3;) {
+        unsigned next = s + (dir ? 3u : 10u);
+        const unsigned n = d64_sectors(t);
+        if (next >= n) {
+            next -= n;
+            next -= next ? 1u : 0u;
+        }
+        uint8_t from = (uint8_t)next;
+        if (free_on_track(bam, taken, t, &from)) {
+            *track = (uint8_t)t;
+            *sector = from;
+            return true;
+        }
+        if (dir) {
+            return false;
+        }
+        if (t < D64_DIR_TRACK) {
+            t--;
+        } else {
+            t++;
+        }
+        if (t == 0 || t > D64_TRACKS) {
+            t = t ? D64_DIR_TRACK - 1u : D64_DIR_TRACK + 1u;
+            s = 0;
+            turns++;
+        }
+    }
+    return false;
 }

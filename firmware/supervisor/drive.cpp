@@ -43,6 +43,7 @@ bool core1_separate_stack = true;
 
 static dos_t dos;
 static iec_t iec;
+static dos_writer_t writer;
 
 // Core 0 to core 1. A request carries a sequence number; the other core
 // answers with the same number once it is done. __dmb() orders the data
@@ -66,6 +67,10 @@ static volatile uint32_t swap_seq, swap_taken;
 static volatile uint32_t insert_seq, insert_taken;  // drive_insert(), the same way
 #define SWAP_LIGHT_US 500000u  // ACT after a swap
 static uint32_t card_steps, swap_done_us;  // core 0
+// ACT while the DOS has an error to tell: every 500 ms activity for 150 ms, which
+// the LED shows for about 250 ms (act_hold_ms of startup.c).
+#define ERROR_BLINK_US 500000u
+#define ERROR_LIGHT_US 150000u
 static bool swap_light;
 
 // Flash writes (#111): core 0 asks with flash_hold; core 1 answers with
@@ -163,6 +168,7 @@ void drive_init(uint8_t device) {
         gpio_init(pin);
         gpio_disable_pulls(pin);
     }
+    dos_set_writer(&dos, &writer);
     dos_reset(&dos, drive_demo_image(), device);
     dos.can_mount = mounter != nullptr;
     iec_init(&iec, &dos, nullptr);
@@ -204,7 +210,14 @@ void drive_insert(void) {
     }
 }
 
+bool drive_busy(void) { return dos.busy; }
+
 void drive_poll(void) {
+    // As the LED of a 1541, which BASIC leaves to tell that a SAVE has failed.
+    const uint8_t code = dos.status_code;
+    if (code >= DOS_READ_ERROR && code != DOS_VERSION && dos.device && time_us_32() % ERROR_BLINK_US < ERROR_LIGHT_US) {
+        card_steps++;
+    }
     if (swap_light) {
         card_steps++;
         swap_light = time_us_32() - swap_done_us < SWAP_LIGHT_US;
@@ -238,11 +251,24 @@ void drive_poll(void) {
         if (device != DRIVE_LAUNCH_DEVICE) {
             sv_hw_log("drive insert: the program is told device 8, the drive has another number or is off");
         }
+    } else if (mount_request.op == DOS_REQ_WRITE) {
+        static const char *const ops[] = {"open", "save", "scratch", "rename", "validate", "format"};
+        const disk_op_t op = mount_request.job->op;
+        // (A file that was opened without an error says so at its end.)
+        snprintf(line, sizeof(line), "drive %s %s status=%d", ops[op],
+                 op == DISK_SCRATCH ? mount_request.job->text : op == DISK_VALIDATE ? "" : mount_request.job->name, r);
+        if (op == DISK_OPEN && r == DOS_OK) {
+            line[0] = '\0';
+        }
+    } else if (mount_request.op == DOS_REQ_RELOAD) {
+        snprintf(line, sizeof(line), "drive reload status=%d disk=%s", r, a.disk);
     } else {
         snprintf(line, sizeof(line), "drive %s %s status=%d", mount_request.op == DOS_REQ_LIST ? "list" : "cd",
                  mount_request.name, r);
     }
-    sv_hw_log(line);
+    if (line[0]) {
+        sv_hw_log(line);
+    }
     mount_answer = a;
     mount_status = (uint8_t)r;
     __dmb();
@@ -288,12 +314,12 @@ void drive_reset_taken(void) {
 void drive_print_status(void) {
     const iec_stats_t s = iec.stats;  // a copy; counters may be a step apart
     hw_printf("drive device=%u mode=%s listener=%d talker=%d atn=%lu rx=%lu tx=%lu eoi_rx=%lu eoi_tx=%lu "
-              "frame_errors=%lu aborts=%lu resets=%lu loops=%lu gap_max_us=%lu cd=%s swap=%s\n",
+              "frame_errors=%lu aborts=%lu resets=%lu loops=%lu gap_max_us=%lu cd=%s swap=%s saved=%lu lost=%lu\n",
               (unsigned)dos.device, iec_mode_name(iec.mode), (int)iec.listener, (int)iec.talker,
               (unsigned long)s.atn, (unsigned long)s.rx, (unsigned long)s.tx, (unsigned long)s.eoi_rx,
               (unsigned long)s.eoi_tx, (unsigned long)s.frame_errors, (unsigned long)s.aborts, (unsigned long)resets,
               (unsigned long)loops, (unsigned long)s.gap_max_us, mount_posted ? "pending" : "idle",
-              swap_seq != swap_taken ? "waiting" : "idle");
+              swap_seq != swap_taken ? "waiting" : "idle", (unsigned long)writer.saved, (unsigned long)writer.lost);
 }
 
 // Timing on core 0, for the CPU budget (README.md, Virtual drive): an idle
@@ -344,6 +370,7 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
         image_ack = iseq;
     }
     if (device_request >= 0) {
+        dos_forget_files(&dos);
         dos.device = (uint8_t)device_request;
         device_request = -1;
     }
@@ -362,10 +389,10 @@ static void __not_in_flash_func(handshakes)(bool *mount_stale) {
         dos_swap(&dos, iec_idle(&iec, time_us_32(), DRIVE_SWAP_QUIET_US))) {
         swap_taken = sseq;  // the rest is as for a CD:
     }
-    if ((dos.mount_pending || dos.list_pending) && !mount_posted) {
+    if (!mount_posted && dos_request(&dos, &mount_request)) {
         // For a CD:, dos.img is NULL from here on: core 1 has let go of the
         // old image. For a listing, no channel reads the last one any more.
-        (void)dos_request(&dos, &mount_request);
+        // For a change to the disk, the DOS is busy and leaves the image alone.
         __dmb();
         mount_posted = true;
         mount_seq = mount_seq + 1;

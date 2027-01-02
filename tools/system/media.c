@@ -104,11 +104,13 @@ static uint32_t bus_millis(void *ctx) {
 }
 
 static bool in_slot = true;
-static bool card_in(void) { return in_slot; }
+static bool card_in(void) { return in_slot && card_model.kind != MODEL_NONE; }
 void media_card_out(void) {
     in_slot = false;
     card_model.kind = MODEL_NONE;
 }
+void media_card_out_after(unsigned blocks) { card_model.dies_at = card_model.blocks_written + blocks; }
+unsigned media_card_written(void) { return card_model.blocks_written; }
 static void keepalive(void) {}
 
 // ---- The Datasette: the deck on the model of its state machine -----------------------
@@ -389,8 +391,13 @@ static uint32_t drive_now_ms(void *ctx) {
     (void)ctx;
     return (uint32_t)(media_hw_ns() / 1000000u);
 }
+static bool drive_may_write(void *ctx) {
+    (void)ctx;
+    return sv_flash_write_allowed(sv);
+}
 static void drive_card_start(void) {
-    const drive_card_hooks_t h = {NULL, mount, card_failed, card_generation, drive_card_in, drive_now_ms, log_line};
+    const drive_card_hooks_t h = {NULL, mount, card_failed, card_generation, drive_card_in,
+                                  drive_now_ms, log_line, drive_may_write};
     drive_card_init(&drive_card, &h, NULL);
 }
 int media_drive_mount(const dos_request_t *r, bool first, dos_answer_t *a) {
@@ -463,6 +470,20 @@ void media_init(sv_t *s, const media_file_t *files, size_t n, const uint8_t *prg
     launch_init(&lnch, &cfg);
     romw_start();
     drive_card_start();
+}
+
+uint32_t media_card_read(const char *path, uint8_t *buf, uint32_t size) {
+    static FATFS fs;
+    static c64sd_blockdev_t dev;
+    dev = (c64sd_blockdev_t){NULL, NULL, raw_read, raw_write, raw_blocks, false};
+    (void)f_unmount("");
+    c64sd_disk_attach(&dev);
+    FIL f;
+    UINT n = 0;
+    if (f_mount(&fs, "", 1) != FR_OK || f_open(&f, path, FA_READ) != FR_OK || f_read(&f, buf, size, &n) != FR_OK) {
+        return 0;
+    }
+    return n;
 }
 
 void media_loop(uint32_t now) {

@@ -9,6 +9,7 @@
 #include "sdk.h"
 
 #include "d64.c"
+#include "disk_write.c"
 #include "dos.c"
 #include "iec.c"
 #include "drive.cpp"

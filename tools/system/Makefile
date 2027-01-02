@@ -83,6 +83,10 @@ $(B)/swap-kernal.bin: programs/serial.s programs/kernal.cfg
 	@mkdir -p $(B)
 	$(CA65) -o $(@:.bin=.o) -D CHANGE -D SWAP $<
 	$(LD65) -C programs/kernal.cfg -o $@ $(@:.bin=.o)
+$(B)/save-kernal.bin: programs/serial.s programs/kernal.cfg
+	@mkdir -p $(B)
+	$(CA65) -o $(@:.bin=.o) -D CHANGE -D SAVING $<
+	$(LD65) -C programs/kernal.cfg -o $@ $(@:.bin=.o)
 $(B)/loaded.prg: programs/loaded.s programs/loaded.cfg
 	@mkdir -p $(B)
 	$(CA65) -o $(B)/loaded.o $<
@@ -161,17 +165,19 @@ $(B)/fw_u1401_os.o: ROM := rom-os
 $(B)/fw_u1401_cd.o: ROM := rom-cd
 $(B)/fw_u1401_list.o: ROM := rom-list
 $(B)/fw_u1401_swap.o: ROM := rom-swap
+$(B)/fw_u1401_save.o: ROM := rom-save
 $(B)/fw_u1401_stubs.o: ROM := rom-stubs
 $(B)/fw_u1401_stubs.o: $(B)/rom-stubs/u1401_rom_image.h
 $(B)/fw_u1401_cd.o: $(B)/rom-cd/u1401_rom_image.h
 $(B)/fw_u1401_list.o: $(B)/rom-list/u1401_rom_image.h
 $(B)/fw_u1401_swap.o: $(B)/rom-swap/u1401_rom_image.h
+$(B)/fw_u1401_save.o: $(B)/rom-save/u1401_rom_image.h
 $(B)/fw_u1401_os.o: $(B)/rom-os/u1401_rom_image.h
 $(B)/fw_u1401.o $(B)/fw_u1401_writes.o: $(B)/rom/u1401_rom_image.h
 $(B)/fw_u1401_map.o: $(B)/rom-map/u1401_rom_image.h
 $(B)/fw_u1401_vector.o: $(B)/rom-vector/u1401_rom_image.h
 $(B)/fw_u1401_serial.o: $(B)/rom-serial/u1401_rom_image.h
-$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_vector.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_list.o $(B)/fw_u1401_swap.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp $(B)/id/u1401/c64build_id.h eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
+$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_vector.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_list.o $(B)/fw_u1401_swap.o $(B)/fw_u1401_save.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp $(B)/id/u1401/c64build_id.h eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
 	$(CXX) $(FWFLAGS) $(FWINC) -I. -I$(FW)/u1401 -I$(B)/id/u1401 -I$(B)/$(ROM) -DU1401_BOARD=1 $(DEFS) -DFW_NAME=$(basename $(@F)) \
 	    -c -o $@.tmp.o $<
 	$(call seal,$(basename $(@F)))
@@ -229,12 +235,12 @@ SD := $(LIB)/Compact64Sd/src
 TAPE := $(LIB)/Compact64Tape/src
 SWD := $(LIB)/Compact64Swd/src
 SWDTEST := ../swd/test
-MEDIASRC := $(addprefix $(FW)/supervisor/,drive_card.c d64.c launch.c launch_card.c u1401_load.c tape.c rom_write.c) \
+MEDIASRC := $(addprefix $(FW)/supervisor/,drive_card.c disk_write.c d64.c launch.c launch_card.c u1401_load.c tape.c rom_write.c) \
             $(FW)/supervisor/firmware_write.c $(SWD)/c64swd.c $(SWD)/c64swd_flash.c $(FW)/swd-flash/flash.c \
             $(SWDTEST)/target.c $(TAPE)/c64tape.c \
             $(addprefix $(SD)/,c64img.c c64media.c c64sd_lock.c c64sd_disk.c c64sd_card.c c64sd_detect.c fatfs/ff.c \
             fatfs/ffunicode.c)
-MEDIAOBJS := $(addprefix $(B)/,media.o chips.o media_scenarios.o fw_u1401_os.o fw_u1401_cd.o fw_u1401_list.o fw_u1401_swap.o fw_u1401_stubs.o \
+MEDIAOBJS := $(addprefix $(B)/,media.o chips.o media_scenarios.o fw_u1401_os.o fw_u1401_cd.o fw_u1401_list.o fw_u1401_swap.o fw_u1401_save.o fw_u1401_stubs.o \
              $(addprefix media/,$(notdir $(MEDIASRC:.c=.o))))
 MEDIAINC := $(INC) -I$(SWD) -I$(SWDTEST) -I$(SWDTEST)/host -I$(FW)/swd-flash -I$(B)/launcher -I$(SD) -I$(TAPE) -I../sd/test -I../tape/test -DC64SD_MKFS=1 -pthread
 $(B)/media.o: media.c media.h $(B)/launcher/launcher.h $(HEADERS) ../sd/test/card_model.h $(wildcard ../tape/test/*.h)

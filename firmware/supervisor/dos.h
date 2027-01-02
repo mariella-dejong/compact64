@@ -5,8 +5,16 @@
 // SD2IEC): channels 0 to 15 by secondary address, the command channel 15
 // with the 1541's status messages, LOAD"$" as a directory listing, LOAD of
 // a file by name with the 1541's patterns, and files opened for reading on
-// channels 2 to 14. Read-only for now: writing gives "26,WRITE PROTECT ON".
-// Plain C, called by the bus layer (iec.c) at byte boundaries.
+// channels 2 to 14. Plain C, called by the bus layer (iec.c) at byte boundaries.
+//
+// Writing (SAVE, files opened with ",W" or ",A", and the commands S, R, V and
+// N) needs a dos_writer_t and an image with write_sector; without them it gives
+// "26,WRITE PROTECT ON". The DOS takes the bytes and puts them into free sectors
+// of the image in RAM. All the rest is core 0's (disk_write.h, drive_card.h): it
+// looks at the OPEN before the first byte, and at the CLOSE it writes the file to
+// the card. Until core 0 has answered, `busy` is set and the bus layer holds
+// DATA, which the C64 waits for without a timeout. So a CLOSE is over only when
+// the file is on the card, or the status says why it is not.
 
 #ifndef VD_DOS_H
 #define VD_DOS_H
@@ -15,6 +23,7 @@
 #include <stdint.h>
 
 #include "d64.h"
+#include "disk_write.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -32,11 +41,31 @@ typedef enum {
     DOS_CH_WAIT,  // opened while a CD: was pending: opened once it is done
     DOS_CH_LIST,  // "$/": core 0 makes the listing, then DOS_CH_DIR
     DOS_CH_GONE,  // a file that was open when the user changed the disk
+    DOS_CH_WRITE,
 } dos_ch_kind_t;
+
+// A file that is being written.
+typedef struct {
+    uint8_t buf[256];     // the sector at track, sector
+    uint16_t pos;         // its next byte, 256 when it is full
+    uint8_t track, sector;
+    bool in_tail;         // that is the last sector of the file that is added to
+    bool changed;
+    disk_mode_t mode;
+    uint8_t type;
+    uint8_t first[2];     // the first new sector
+    uint16_t blocks;      // new sectors so far
+    uint8_t target[2], tail_at[2];  // as in disk_job_t
+    char name[17];
+} dos_write_t;
 
 typedef struct {
     dos_ch_kind_t kind;
-    d64_file_t file;  // DOS_CH_FILE
+    union {
+        d64_file_t file;    // DOS_CH_FILE
+        dos_write_t write;  // DOS_CH_WRITE
+    };
+    uint8_t first[2];       // DOS_CH_FILE: its first sector
     const uint8_t *list;  // DOS_CH_DIR: the listing, dos_t.dir or core 0's
     uint16_t list_len;
     uint16_t pos;     // ... its next byte
@@ -48,12 +77,15 @@ typedef enum { DOS_LISTEN_NONE, DOS_LISTEN_OPEN, DOS_LISTEN_DATA } dos_listen_t;
 // What the DOS cannot do itself, as it needs the SD card (core 0): CD:name,
 // the listing of a folder of the card ("$/name"), the next disk of a set
 // (dos_swap()), and the disk of a program that is being started (dos_insert()),
-// these two without a name.
-typedef enum { DOS_REQ_CD, DOS_REQ_LIST, DOS_REQ_SWAP, DOS_REQ_INSERT } dos_req_op_t;
+// these two without a name. DOS_REQ_RELOAD is the command I when the card may
+// have something else than the image in RAM: the same image again from the card.
+// DOS_REQ_WRITE is a change to the disk, with a job.
+typedef enum { DOS_REQ_CD, DOS_REQ_LIST, DOS_REQ_SWAP, DOS_REQ_INSERT, DOS_REQ_RELOAD, DOS_REQ_WRITE } dos_req_op_t;
 
 typedef struct {
     dos_req_op_t op;
     char name[DOS_NAME_MAX];  // what follows "CD:" or "$/"
+    disk_job_t *job;          // DOS_REQ_WRITE: core 0's until it answers
 } dos_request_t;
 
 typedef struct {
@@ -63,6 +95,25 @@ typedef struct {
     uint16_t list_len;      // it is until the next DOS_REQ_LIST
 } dos_answer_t;
 
+// What writing needs, apart from dos_t, as it outlives a reset: a file that
+// core 0 is writing when the C64 is reset is written to its end.
+typedef struct {
+    disk_job_t job;
+    bool asked;            // it is with core 0 (or on its way)
+    bool forgotten;        // ... from before a reset: the C64 does not wait for it
+    uint8_t sa;            // ... for this channel
+    uint16_t closing;      // channels whose files are to be closed next, as bits
+    bool waits;            // then this OPEN or command, which has come meanwhile
+    uint8_t waits_sa;
+    char waits_name[DOS_NAME_MAX];
+    bool insert_next;      // then dos_insert()
+    uint8_t taken[D64_SET_BYTES];  // the sectors of files that are not closed yet
+    uint8_t append_sa;     // the one channel that adds to a file, or 0
+    uint8_t tail[256];     // the last sector of that file
+    bool unsure;           // the card may have something else than the image in RAM
+    volatile uint32_t saved, lost;  // files; for the `drive` command
+} dos_writer_t;
+
 typedef struct {
     const vd_image_t *img;  // NULL: no disk ("74,DRIVE NOT READY")
     uint8_t device;         // set by "U0>" on the command channel
@@ -71,10 +122,15 @@ typedef struct {
     uint8_t listen_sa;
     uint8_t name[DOS_NAME_MAX];
     uint8_t name_len;
+    bool name_over;   // more bytes came than name[] has room for
+    bool busy;        // core 0 has a job: the bus layer takes no byte
+    bool refuse;      // no file is open for the data that comes: the bus layer lets go of the bus
+    dos_writer_t *w;  // NULL: read-only
     dos_channel_t ch[16];
     // The status message of channel 15, sent once, then "00, OK,00,00".
     char status[48];
     uint8_t status_len, status_pos;
+    volatile uint8_t status_code;  // core 0 lets ACT blink for an error
     // Directory listing of the one channel that has it open.
     uint8_t dir[DOS_DIR_MAX];
     uint16_t dir_len;
@@ -103,9 +159,16 @@ typedef enum {
 } dos_out_t;
 
 // Power-on or bus reset: channels closed, status "73,...", no CD: pending
-// (can_mount is cleared too: the caller sets it again).
+// (can_mount is cleared too: the caller sets it again). Files that are open for
+// writing are forgotten; the disk does not change. A job that core 0 has goes on,
+// and until its answer the drive is busy.
 void dos_reset(dos_t *dos, const vd_image_t *img, uint8_t device);
 void dos_set_image(dos_t *dos, const vd_image_t *img);
+// From here on the DOS can write. Once, before or after dos_reset(), which keeps it.
+void dos_set_writer(dos_t *dos, dos_writer_t *w);
+// The drive is switched off, or gets another number: files that are open for
+// writing are forgotten, as the C64 cannot close them any more.
+void dos_forget_files(dos_t *dos);
 // The answer to mount_pending: `img` is the image to go on with (after a
 // failure the old one, or NULL), `status` the status code of the CD:. The channels opened
 // meanwhile are opened now. Also valid when nothing is pending any more
@@ -113,7 +176,8 @@ void dos_set_image(dos_t *dos, const vd_image_t *img);
 void dos_mount_done(dos_t *dos, const vd_image_t *img, unsigned status);
 // The user changes the disk, as by hand in a real drive: the bus layer calls
 // it when the bus is idle. False: not now, as a file is open and `quiet` (the
-// bus has been idle for long) is not set, or core 0 is busy. True: the image is
+// bus has been idle for long) is not set, or is open for writing, or core 0 is
+// busy. True: the image is
 // let go of and mount_pending set, as for CD:. With the new disk, a file that
 // was open can no longer be read: "29,DISK ID MISMATCH", as on a 1541. The
 // status is not touched: the program did not ask for anything. If there is no
@@ -122,7 +186,8 @@ bool dos_swap(dos_t *dos, bool quiet);
 // The disk of a program that is being started, after the reset of the C64 that
 // belongs to it: as dos_swap(), but without a look at open files, and also while
 // core 0 is busy with a listing or with a request from before the reset. From here
-// on the program's first access waits for the new disk. False: a CD: or a swap is
+// on the program's first access waits for the new disk. If a file is still being
+// written to the old one, the new one comes after that. False: a CD: or a swap is
 // pending.
 bool dos_insert(dos_t *dos);
 // The answer to list_pending; without one it does nothing.
@@ -148,14 +213,24 @@ void dos_advance(dos_t *dos, uint8_t sa);
 // Status codes (the 1541's numbers).
 enum {
     DOS_OK = 0,
-    DOS_READ_ERROR = 20,
+    DOS_SCRATCHED = 1,
+    DOS_READ_ERROR = 20,  // from here on errors, but for DOS_VERSION
+    DOS_WRITE_ERROR = 25,
     DOS_WRITE_PROTECT = 26,
     DOS_ID_MISMATCH = 29,
-    DOS_SYNTAX = 31,
-    DOS_SYNTAX_NAME = 34,
+    DOS_SYNTAX_ANY = 30,
+    DOS_SYNTAX = 31,       // no such command
+    DOS_SYNTAX_LONG = 32,
+    DOS_SYNTAX_PATTERN = 33,  // '*' or '?' where a name has to be
+    DOS_SYNTAX_NAME = 34,  // no name
+    DOS_WRITE_OPEN = 60,
+    DOS_NOT_OPEN = 61,
     DOS_NOT_FOUND = 62,
+    DOS_FILE_EXISTS = 63,
     DOS_TYPE_MISMATCH = 64,
+    DOS_NO_CHANNEL = 70,
     DOS_DIR_ERROR = 71,
+    DOS_DISK_FULL = 72,
     DOS_VERSION = 73,
     DOS_NOT_READY = 74,
 };
