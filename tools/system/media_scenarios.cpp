@@ -476,6 +476,44 @@ void external_reset() {
     t.end("media_external_reset");
 }
 
+// A short press of the reset button while a program or a tape is being started
+// (#405): the C64 stays at READY.
+void button_cancels() {
+    Media t(Config{});
+    if (!t.boot()) {
+        return;
+    }
+    const auto press = [&](const char *path, const char *state) {
+        printf("  %s, in '%s'\n", path, state);
+        const uint32_t resets = t.m.sv.soft_resets, failures = media_stats().failures;
+        check(media_run(path, false), "run: %s", media_error());
+        check(t.until(6000, [&] { return !strcmp(media_state(), state); }), "state %s, not %s", media_state(), state);
+        t.m.button = true;
+        t.m.run_ms(100);
+        t.m.button = false;
+        t.m.run_ms(600);
+        const uint64_t written = t.m.core0_writes;
+        bool play = false;
+        t.until(3000, [&] { return (play = play || media_sense_low()); });
+        check(!play, "PLAY is pressed");
+        check(t.m.core0_writes == written, "U1401 wrote %llu bytes after the reset",
+              (unsigned long long)(t.m.core0_writes - written));
+        check(!t.started() && t.on_screen("READY.") && !t.on_screen("LOAD"), "it is not at an empty READY.");
+        check(t.m.sv.state == SV_RUNNING && t.m.sv.soft_resets > resets, "state %s", sv_state_name(t.m.sv.state));
+        check(!strcmp(media_state(), "idle") && media_stats().failures == failures + 1 &&
+                  !strcmp(media_error(), "RESET BEFORE LOAD"),
+              "the run is given up (%s, '%s')", media_state(), media_error());
+    };
+    press("/GAMES/TEST.PRG", "reset");  // within the run's own reset
+    press("/GAMES/TEST.PRG", "commit");
+    // Not in "tape": the C64 may take the keys within the button's 20 ms.
+    press("/TAPES/TEST.TAP", "commit");
+    check(media_run("/GAMES/TEST.PRG", false), "run: %s", media_error());
+    check(t.until(6000, [&] { return t.started(); }), "the program starts (%s, '%s')", media_state(), media_error());
+    t.loaded(image_basic_prg, sizeof(image_basic_prg));
+    t.end("media_button_cancels");
+}
+
 // The same with pulses that begin and end between two looks of the supervisor
 // at the line (#373): 20 us, some 20 cycles of the 6510.
 void short_reset() {
@@ -967,6 +1005,7 @@ void media_scenarios(std::vector<Scenario> &s) {
     s.push_back({"media_tape_firmware", "the same with the CIA controllers' firmware",
                  [=] { tape("media_tape_firmware", firmware, true); }});
     s.push_back({"media_cold_reset", "the button for 5 s: RAM as after power-on", cold_reset});
+    s.push_back({"media_button_cancels", "a short press of the button while a program or a tape starts", button_cancels});
     s.push_back({"media_external_reset", "~RESET pulled from outside while a program or a tape starts", external_reset});
     s.push_back({"media_short_reset", "the same, 20 us long, also during an answer to the launcher", short_reset});
     s.push_back({"media_reset_held", "~RESET held from outside for longer than the reset of a program start", reset_held});

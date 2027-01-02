@@ -114,6 +114,12 @@ void launch_external_reset(launch_t *l) {
     }
 }
 
+void launch_user_reset(launch_t *l) {
+    if (l->state == LAUNCH_RESET || l->state == LAUNCH_SENT || l->state == LAUNCH_COMMIT || l->state == LAUNCH_TAPE) {
+        l->gone = l->external = true;
+    }
+}
+
 // The text of an error, kept in ASCII upper case; the launcher shows the
 // same in PETSCII.
 static void set_error(launch_t *l, const char *fmt, ...) {

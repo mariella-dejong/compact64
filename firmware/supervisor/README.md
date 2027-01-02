@@ -686,8 +686,9 @@ launcher itself:
 A reset from outside (user port, serial bus, cartridge) ends the run in
 each of these steps ("RESET BEFORE LOAD"): the supervisor sends ABORT, so
 that U1401 does not write the program at the READY of the C64 that has
-started again (#336). A short press of the reset button during a run does
-not end it: the program then starts at the READY after that reset. If
+started again (#336). So do a press of the reset button, also a short one,
+and the commands `reset` and `cold` (#405); the launcher still starts when a
+press of 2 s or more is released. If
 something outside holds `~RESET` low after the reset of step 2, the run
 ends 2 s after the file is sent ("RESET HELD LOW", #368).
 

@@ -343,6 +343,7 @@ static bool button_pressed(sv_t *sv, uint32_t now) {
     }
     if (raw != sv->button && now - sv->t_button >= sv->cfg.debounce_ms) {
         sv->button = raw;
+        sv->presses += raw;
         return raw;
     }
     return false;

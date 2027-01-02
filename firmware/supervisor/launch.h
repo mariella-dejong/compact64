@@ -252,6 +252,12 @@ void launch_c64_stopped(launch_t *l);
 // so it ends a run in every state, a program's too: RESET BEFORE LOAD, and
 // U1401 drops what it has. It only sets flags.
 void launch_external_reset(launch_t *l);
+// The user asks for a reset: a press of the button, also a short one, or
+// `reset` and `cold`. Call it at the start of the press. It ends a run as a
+// reset from outside does (#405). launch_c64_stopped() cannot, as it does not
+// know whose reset it is, and a run begins with one of its own. It only sets
+// flags.
+void launch_user_reset(launch_t *l);
 
 // Splits `<image> <file>` (the arguments of run and load) after the first
 // .d64 or .t64 that a space follows: line then ends after the image, and

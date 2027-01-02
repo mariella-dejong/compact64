@@ -210,6 +210,7 @@ typedef struct {
     uint32_t t_reset_low;   // ~RESET last found low, or fallen since the look before
     uint32_t ext_resets;    // count of those
     uint32_t soft_resets;
+    uint32_t presses;       // of the reset button, debounced
     uint32_t cold_resets;
     bool cold_request;      // cold reset asked for (USB)
     bool cold;              // this reset clears the RAM

@@ -101,7 +101,12 @@ static launch_t lnch;
 // alone; also when the user port, the serial bus or a cartridge pulls it low,
 // in `running` (#336), or has done so since the last step (#373).
 static void c64_step() {
+    static uint32_t presses;
     sv_step(&sv);
+    if (sv.presses != presses) {
+        presses = sv.presses;
+        launch_user_reset(&lnch);
+    }
     if (sv_c64_running(&sv)) {
         return;
     }
@@ -725,9 +730,11 @@ static void handle_command(const char *line) {
         hw_print_log();
         hw_printf("end\n");
     } else if (!strcmp(line, "reset")) {
+        launch_user_reset(&lnch);
         sv_request_reset(&sv);
         hw_printf("ok\n");
     } else if (!strcmp(line, "cold")) {
+        launch_user_reset(&lnch);
         sv_request_cold_reset(&sv);
         hw_printf("ok\n");
     } else if (!strcmp(line, "restart")) {
