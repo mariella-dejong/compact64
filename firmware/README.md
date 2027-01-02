@@ -178,6 +178,9 @@ link (#229), for comparisons; `LOAD=0` builds `u1401` with the link but
 without the direct RAM load (#97). (The CIA builds need `-DCIA_LINK=1
 -DCIA_WATCH_HOOK=1` for the link, as the library reads the second too;
 `build.sh` sets both.)
+`CCACHE=ccache` compiles through [ccache](https://ccache.dev) 4, if you have
+it: most of each build is the core, which is the same for most sketches. The
+images are the same with and without it.
 The port may be a link such as `/dev/serial/by-id/...`. `FREQ` sets the clock
 in MHz. Without it, `u1401-board` and the CIA controllers run at 300 MHz, and
 the bench build `u1401` at 150 MHz, the RP2350's rated speed, although the
@@ -841,7 +844,7 @@ the header stale, the next firmware build fails instead. It:
   the examples of the clock synthesizer (`clocksynth`), `Compact64Keys`
   (`keymap`), the SD card (`sdcard`), the ROM image store (`romstore`) and
   the virtual Datasette (`datasette`) and the card as a USB drive
-  (`usbdisk`), which are not published, each for the
+  (`usbdisk`), which are not published, two at a time, each for the
   RP2354B board and the WeAct board, with `CLEAN=1 build.sh`, and fails on any
   compiler warning that is not in the sketch's list in `warnings/` (only
   `cia1-usbhost` has one, for the core's Adafruit TinyUSB library);
@@ -883,6 +886,12 @@ modelled 6510 and VIC-II, and then the same with one wiring fault at a time,
 see [`tools/system`](../tools/system/README.md). It needs `g++` with C++20 and
 GNU binutils on the agent, uses the OSS CAD Suite and cc65 of the other jobs,
 and publishes nothing.
+
+The jobs `build` and `system` compile through ccache, a pinned release that
+they download once per agent (checked against its SHA-256). Its cache, at most
+500 MB, is in the agent's tools directory too. It looks at what the compiler
+gets to see, its options and the compiler itself, and repeats the warnings of
+a compilation that it skips, so `warnings/check.py` still sees them.
 
 ### Setting it up in Azure DevOps
 

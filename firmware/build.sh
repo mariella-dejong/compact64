@@ -63,6 +63,11 @@
 # of the sketch in a build cache, where a deleted source file would still be
 # compiled. The pipeline (azure-pipelines.yml) always sets it.
 #
+# CCACHE=<path of ccache> compiles through ccache (4.x), which the pipeline does:
+# nearly all of a build is the core, and it is the same in most sketches.
+# ccache compares what the compiler would get to see, and repeats the
+# warnings. CCACHE_DIR and its other settings work as usual.
+#
 # U1401 and the CIA controllers get a build ID (#358, build_id.py, README.md).
 #
 # Set ARDUINO_CLI to use an arduino-cli that is not on PATH. The sketches are
@@ -335,6 +340,20 @@ case $1 in
         flags="$flags -I$out/build-id"
         ;;
 esac
+if [ -n "${CCACHE:-}" ]; then
+    # The core's tools are all called as compiler.path and a name: a folder of
+    # links to them, in which the two compilers are ccache.
+    gcc_bin=$("$cli" compile --fqbn "$fqbn" --show-properties=expanded "$sketch" |
+        sed -n 's/^compiler\.path=//p')
+    test -x "${gcc_bin}arm-none-eabi-gcc"
+    rm -rf "$out/ccache-bin"
+    mkdir -p "$out/ccache-bin"
+    ln -s "$gcc_bin"* "$out/ccache-bin/"
+    ln -sf "$(command -v "$CCACHE")" "$out/ccache-bin/arm-none-eabi-gcc"
+    ln -sf "$(command -v "$CCACHE")" "$out/ccache-bin/arm-none-eabi-g++"
+    export CCACHE_PATH=${gcc_bin%/}
+    extra+=(--build-property "compiler.path=$out/ccache-bin/")
+fi
 if [ -n "$flags" ]; then
     extra+=(--build-property "compiler.c.extra_flags=$flags"
             --build-property "compiler.cpp.extra_flags=$flags")
