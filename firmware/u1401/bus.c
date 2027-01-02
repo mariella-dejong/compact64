@@ -393,7 +393,7 @@ static inline void take_back(uint32_t pa0, uint32_t seq0) {
 }
 #endif
 
-// Core 1, a KERNAL read of $FFFD right after one of $FFFC: the copies of
+// Core 1, a KERNAL read of $FFFD in the cycle after one of $FFFC: the copies of
 // PRA and DDRA as after a reset (bus.h). After the read is over.
 static void __not_in_flash_func(bank_vector)(void) {
     spin_lock_unsafe_blocking(bank_lock);
@@ -562,6 +562,7 @@ void __not_in_flash_func(bus_run)(void) {
     const uint8_t *const rom = bus_rom;
 #if BUS_BANK_SOURCE
     uint32_t last_kernal = 0;  // the address of the last KERNAL read (bank_vector())
+    uint32_t t_vector = 0;     // when that was $FFFC
 #endif
 
     (void)save_and_disable_interrupts();
@@ -616,7 +617,9 @@ void __not_in_flash_func(bus_run)(void) {
             bus_stats.rom_read++;
 #if BUS_BANK_SOURCE
             if (sel == C64_LO_KERNAL) {
-                if (a == 0x1FFDu && last_kernal == 0x1FFCu) {
+                if (a == 0x1FFCu) {
+                    t_vector = time_us_32();
+                } else if (a == 0x1FFDu && last_kernal == 0x1FFCu && time_us_32() - t_vector <= BUS_VECTOR_US) {
                     bank_vector();
                 }
                 last_kernal = a;

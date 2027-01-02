@@ -415,7 +415,7 @@ uint64_t Machine::u1401_pins() const {
     lo |= (uint32_t)ad << C64_GPIO_A0;
     lo |= (uint32_t)(u.n_casram != f.casram_inverted) << C64_GPIO_CASRAM;
     lo |= (uint32_t)(f.roms_swapped ? u.n_kernal : u.n_basic) << C64_GPIO_BASIC;
-    lo |= (uint32_t)(f.roms_swapped ? u.n_basic : u.n_kernal) << C64_GPIO_KERNAL;
+    lo |= (uint32_t)((f.roms_swapped ? u.n_basic : u.n_kernal) || (cfg.kernal_clean && !phi2)) << C64_GPIO_KERNAL;
     lo |= (uint32_t)(u.n_charom || f.charom_open) << C64_GPIO_CHAROM;
     lo |= (uint32_t)u.n_coloram << C64_GPIO_COLORAM;
     lo |= (uint32_t)(rw || f.rw_open_u1401) << C64_GPIO_RW;
@@ -705,6 +705,7 @@ void Machine::cycle() {
     const uint64_t whole = (uint64_t)ns_part;
     ns += whole;
     ns_part -= (double)whole;
+    cfg.u1401->chip->time_us = ns / 1000u;  // its core 1 looks at it too (bank_vector())
 }
 
 // The virtual drive in the supervisor, once per cycle: its loop looks at the
