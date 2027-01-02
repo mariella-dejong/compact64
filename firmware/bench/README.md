@@ -1378,3 +1378,32 @@ U301, the iCE40HX1K that replaces the PLA, is tested on its own small board:
 board that runs the iCE40 loader (#232) with the supervisor's GPIO numbers,
 and an exerciser side with the bench cable pinout and the GPIO map of its
 README. Both sides use the bench ribbon cables, GPIOn to GPIOn.
+
+## drive-speed
+
+[`drive-speed/`](drive-speed) measures whether the emulated 1541 (#408,
+`libraries/Compact64Drive`) keeps up with real time. Core 1 runs the whole
+drive with the ROM of its host test; core 0 plays the serial bus and the host,
+one step per microsecond, and checks every sector. One WeAct board, no wiring:
+all of it is in RAM and no pin is used.
+
+```sh
+FREQ=250 BOARD=weact firmware/build.sh drive-speed <port>   # needs cc65, see firmware/README.md
+```
+
+Commands: `info` also shows the time of the model alone, `run [n]` reads 9 n
+sectors and writes n. `bad` has to be 0. `DEFS=DS_PROFILE=1` adds the clocks by
+program address; that alone makes the drive slower.
+
+Results of 2027-01-01 on one board, `run 2` (18 sectors read, 2 written):
+
+| Clock | Wrong sectors | Clocks per drive cycle, reading / writing | Late outputs | Latest look at the bus |
+| - | - | - | - | - |
+| 150 MHz | the drive falls behind for good | more than 150 while it waits on the bus | | |
+| 200 MHz | 0 | 84 / 107 | 8 of 28,208, at most 1 us | 14 us |
+| 250 MHz | 0 | 83 / 106 | 1, at most 1 us | 11 us |
+| 300 MHz | 0 | 83 / 106 | 1, at most 1 us | 9 us |
+
+The model alone takes 96 clocks per cycle in a loop of the test ROM while
+interrupts by ATN are allowed, 78 when not. A late look does no harm by itself,
+as the bus is recorded; a late output does.

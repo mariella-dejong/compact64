@@ -9,7 +9,7 @@
 #   firmware/build.sh <sketch> <port>   compile and upload, for example
 #                                       /dev/ttyACM0
 #
-# <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost, swd-loader,
+# <sketch> is u1401, u1401-board, exerciser, cia1, cia2, cia1-usbhost, swd-loader, drive-speed,
 # clocksynth, keymap, ice40-loader, sdcard, romstore, supervisor,
 # supervisor-drive (the supervisor with the virtual drive, #99), datasette,
 # usbdisk, usbdisk-adafruit or instrument.
@@ -190,6 +190,13 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150}
         swd=1
         ;;
+    drive-speed)
+        # Bench sketch: the emulated 1541 in real time (#408), with the ROM of
+        # its host test, built with ca65 and ld65 (CC65 or PATH).
+        sketch=$here/bench/drive-speed
+        fqbn=$board,freq=${FREQ:-150}
+        driverom=1
+        ;;
     sdcard)
         # Example of the SD card library (#96).
         sketch=$here/libraries/Compact64Sd/examples/sdcard
@@ -220,7 +227,7 @@ case ${1:-} in
         fqbn=$board,freq=${FREQ:-150},usbstack=tinyusb
         ;;
     *)
-        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|swd-loader|sdcard|romstore|supervisor|supervisor-drive|datasette|usbdisk|usbdisk-adafruit|instrument [port]" >&2
+        echo "usage: [BOARD=rp2354b|weact] $0 u1401|u1401-board|exerciser|cia1|cia2|cia1-usbhost|clocksynth|keymap|ice40-loader|swd-loader|drive-speed|sdcard|romstore|supervisor|supervisor-drive|datasette|usbdisk|usbdisk-adafruit|instrument [port]" >&2
         exit 2
         ;;
 esac
@@ -275,6 +282,20 @@ if [ -n "${launcher:-}" ]; then
         python3 "$here/launcher/build.py" "$out/launcher"
     fi
     flags="$flags -I$out/launcher"
+fi
+# drive_rom.h (the emulated 1541's test ROM as a C array, #408), too.
+if [ -n "${driverom:-}" ]; then
+    make -C "$here/../tools/drive1541/test" build/rom.bin
+    mkdir -p "$out/drive-rom"
+    python3 - "$here/../tools/drive1541/test/build/rom.bin" > "$out/drive-rom/drive_rom.h" <<'EOF'
+import sys
+data = open(sys.argv[1], "rb").read()
+print("static uint8_t drive_rom[%d] = {" % len(data))
+for i in range(0, len(data), 16):
+    print("    " + ", ".join("0x%02X" % b for b in data[i:i + 16]) + ",")
+print("};")
+EOF
+    flags="$flags -I$out/drive-rom"
 fi
 # swd_flash.h (the program that writes the other chip's flash, #343) goes into
 # the output folder too.
@@ -358,6 +379,7 @@ ARDUINO_BUILD_CACHE_PATH="$out/cache" \
     --library "$here/libraries/Compact64Keys" \
     --library "$here/libraries/Compact64Tape" \
     --library "$here/libraries/Compact64SdUsb" \
+    --library "$here/libraries/Compact64Drive" \
     --output-dir "$out" "$sketch"
 
 if [ ${#build_id[@]} != 0 ]; then
