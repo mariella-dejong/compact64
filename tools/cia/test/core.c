@@ -97,12 +97,12 @@ static uint32_t data_word(uint8_t v) { return (rnd() & 0x07FFFF00u) | v; }
 static unsigned dut_clock(dut_t *d, uint32_t s, uint32_t edges) {
     uint32_t step = 0;
     if (edges & CIA_S_CNT) {
-        step = cia_core_cnt(&d->k, &d->cia, s & CIA_S_CNT, s & CIA_S_SP);
+        step = cia_core_cnt(&d->k, s & CIA_S_CNT, s & CIA_S_SP);
     }
     if (edges & ~s & CIA_S_FLAG) {
         cia_core_flag(&d->k);
     }
-    return cia_core_clock(&d->k, &d->cia, step);
+    return cia_core_clock(&d->k, step);
 }
 
 // One pass of the bus loop (cia_bus_run()), in its order. access: -1 none,
@@ -123,11 +123,10 @@ static void dut_cycle(dut_t *d, int access, bool write, uint8_t v, bool tod, boo
             ports = reg <= CIA_DDRB;
             if (!ports && cia_core_can_redo(reg) && (rnd() & 1u)) {
                 // First with other data than at the fall.
-                cia_core_saved_t before;
-                cia_core_save(&before, &d->k, &d->cia);
+                const cia_core_t before = d->k;
                 (void)cia_core_write(&d->k, &d->cia, reg, rnd() & CIA_S_D, s & CIA_S_CNT);
                 (void)dut_clock(d, s, edges);
-                cia_core_restore(&before, &d->k, &d->cia);
+                d->k = before;
             }
             if (!ports) {
                 chg = cia_core_write(&d->k, &d->cia, reg, data_word(v) & CIA_S_D, s & CIA_S_CNT);
@@ -185,7 +184,39 @@ static int compare(const dut_t *d, const cia_t *r, unsigned seed, unsigned cycle
     return 0;
 }
 
+// The next TOD time, worked out by both for every value of the hours, with
+// every value of the seconds and minutes that carry or do not.
+static int compare_tod(void) {
+    static cia_t a, b;
+    static cia_core_t k;
+    cia_init(&a, CIA_MODEL_6526);
+    cia_core_init(&k, &a);
+    for (unsigned i = 0; i < 0x20000; i++) {
+        // Bits 0 to 7 hours, and either the seconds or the minutes.
+        a.tod[3] = (uint8_t)(i & 0x9Fu);
+        a.tod[2] = (i & 0x10000u) ? 0x59 : (uint8_t)((i >> 8) & 0x7Fu);
+        a.tod[1] = (i & 0x10000u) ? (uint8_t)((i >> 8) & 0x7Fu) : 0x59;
+        a.tod[0] = (i & 0x8000u) ? 9 : (uint8_t)((i >> 3) & 0xFu);
+        a.tod_div = 5;
+        a.tod_stopped = false;
+        b = a;
+        cia_tod_tick(&a);
+        cia_core_tod_prepare(&b);
+        (void)cia_core_tod(&k, &b);
+        if (memcmp(a.tod, b.tod, sizeof(a.tod)) != 0 || a.tod_div != b.tod_div) {
+            printf("core: TOD differs after case %x\n", i);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (compare_tod()) {
+        printf("core: FAIL\n");
+        return 1;
+    }
+
     const unsigned seeds = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1000;
     const unsigned n = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 0) : 20000;
     unsigned long total = 0, underflows = 0, starts = 0, bytes = 0, alarms = 0;

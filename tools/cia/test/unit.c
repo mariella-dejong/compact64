@@ -3,7 +3,8 @@
 //
 // Unit tests of the 6526 model for what the Lorenz test suite does not cover:
 // reset state, ports, ~PC, ~FLAG, time of day and the serial port. Expected
-// behaviour from the 6526 data sheet (MOS, 1982).
+// behaviour from the 6526 data sheet (MOS, 1982), and where that says nothing
+// from measurements on real chips (tools/cia/README.md, "Status").
 
 #include <stdio.h>
 #include <string.h>
@@ -176,6 +177,7 @@ static void test_alarm(void) {
     cia_write(&c, CIA_TOD10, 0x00);
     cia_write(&c, CIA_CRB, 0x00);
     CHECK_EQ(cia_peek(&c, CIA_TODSEC), 0x00);  // the time is unchanged
+    cia_write(&c, CIA_TOD10, 0x00);            // start the clock
     // While the alarm is written one register at a time it passed through
     // the current time (1:00:00.0), which the comparator catches.
     (void)cia_read(&c, CIA_ICR);
@@ -189,6 +191,136 @@ static void test_alarm(void) {
     CHECK(!cia_irq(&c));
     cia_clock(&c);  // the pin one cycle after bit 7
     CHECK(cia_irq(&c));
+}
+
+// Edges of the TOD pin until the tenths change.
+static int edges_to_change(cia_t *c) {
+    const uint8_t before = c->tod[0];
+    int n = 0;
+    while (c->tod[0] == before && n < 100) {
+        cia_tod_tick(c);
+        n++;
+    }
+    return n;
+}
+
+// The divider of the TOD pin, and what starts and stops the clock.
+static void test_tod_divider(void) {
+    cia_t c;
+    cia_init(&c, CIA_MODEL_6526);
+    cia_write(&c, CIA_CRA, 0x80);
+    // After a reset it stands still at 1:00:00.0 until the tenths are written.
+    CHECK_EQ(edges_to_change(&c), 100);
+    cia_write(&c, CIA_TODSEC, 0x00);
+    cia_write(&c, CIA_TODMIN, 0x00);
+    CHECK_EQ(edges_to_change(&c), 100);
+    cia_write(&c, CIA_TOD10, 0x00);
+    CHECK_EQ(edges_to_change(&c), 5);
+    CHECK_EQ(edges_to_change(&c), 5);
+    // Tenths written while it runs: the divider goes on.
+    tod_ticks(&c, 1, 3);
+    cia_write(&c, CIA_TOD10, 0x00);
+    CHECK_EQ(edges_to_change(&c), 2);
+    // After a stop it begins again.
+    tod_ticks(&c, 1, 3);
+    cia_write(&c, CIA_TODHR, 0x01);
+    tod_ticks(&c, 1, 4);
+    cia_write(&c, CIA_TOD10, 0x00);
+    CHECK_EQ(edges_to_change(&c), 5);
+    // 50 or 60 Hz counts at the edge that ends the tenth.
+    cia_write(&c, CIA_CRA, 0x00);
+    CHECK_EQ(edges_to_change(&c), 6);
+    tod_ticks(&c, 1, 4);
+    cia_write(&c, CIA_CRA, 0x80);
+    CHECK_EQ(edges_to_change(&c), 1);
+    // Set to 50 Hz after the fifth edge: it goes round once more.
+    cia_write(&c, CIA_CRA, 0x00);
+    tod_ticks(&c, 1, 5);
+    cia_write(&c, CIA_CRA, 0x80);
+    CHECK_EQ(edges_to_change(&c), 1 + 5);
+    // With the alarm selected, writes neither stop nor start it.
+    cia_write(&c, CIA_CRB, 0x80);
+    cia_write(&c, CIA_TODHR, 0x05);
+    CHECK_EQ(edges_to_change(&c), 5);
+    cia_write(&c, CIA_CRB, 0x00);
+    cia_write(&c, CIA_TODHR, 0x01);
+    cia_write(&c, CIA_CRB, 0x80);
+    cia_write(&c, CIA_TOD10, 0x00);
+    CHECK_EQ(edges_to_change(&c), 100);
+}
+
+// Values that are no BCD, and 12 o'clock.
+static void test_tod_digits(void) {
+    cia_t c;
+    cia_init(&c, CIA_MODEL_6526);
+    cia_write(&c, CIA_CRA, 0x80);
+    // Written, read back, and one hour later.
+    static const uint8_t hours[][3] = {
+        {0x00, 0x00, 0x01}, {0x09, 0x09, 0x10}, {0x0A, 0x0A, 0x0B}, {0x0F, 0x0F, 0x00}, {0x10, 0x10, 0x11},
+        {0x11, 0x11, 0x92}, {0x12, 0x92, 0x81}, {0x13, 0x13, 0x14}, {0x19, 0x19, 0x1A}, {0x1F, 0x1F, 0x10},
+        {0x91, 0x91, 0x12}, {0x92, 0x12, 0x01}, {0x8F, 0x8F, 0x80}, {0xFF, 0x9F, 0x90},
+    };
+    for (unsigned i = 0; i < sizeof(hours) / sizeof(hours[0]); i++) {
+        cia_write(&c, CIA_TODHR, hours[i][0]);
+        cia_write(&c, CIA_TODMIN, 0x59);
+        cia_write(&c, CIA_TODSEC, 0x59);
+        cia_write(&c, CIA_TOD10, 0x09);
+        CHECK_EQ(cia_peek(&c, CIA_TODHR), hours[i][1]);
+        tod_ticks(&c, 1, 5);
+        CHECK_EQ(cia_peek(&c, CIA_TODHR), hours[i][2]);
+        CHECK_EQ(cia_peek(&c, CIA_TODMIN), 0x00);
+    }
+    // Seconds and minutes: written, one later, and the carry.
+    static const uint8_t sixty[][3] = {
+        {0x09, 0x10, 0}, {0x0A, 0x0B, 0}, {0x0F, 0x00, 0}, {0x1F, 0x10, 0}, {0x59, 0x00, 1},
+        {0x5F, 0x50, 0}, {0x69, 0x70, 0}, {0x79, 0x00, 0}, {0x7F, 0x70, 0}, {0xD9, 0x00, 1},
+    };
+    for (unsigned i = 0; i < sizeof(sixty) / sizeof(sixty[0]); i++) {
+        cia_write(&c, CIA_TODHR, 0x01);
+        cia_write(&c, CIA_TODMIN, 0x20);
+        cia_write(&c, CIA_TODSEC, sixty[i][0]);
+        cia_write(&c, CIA_TOD10, 0x09);
+        tod_ticks(&c, 1, 5);
+        CHECK_EQ(cia_peek(&c, CIA_TODSEC), sixty[i][1]);
+        CHECK_EQ(cia_peek(&c, CIA_TODMIN), 0x20 + sixty[i][2]);
+        cia_write(&c, CIA_TODMIN, sixty[i][0]);
+        cia_write(&c, CIA_TODSEC, 0x59);
+        cia_write(&c, CIA_TOD10, 0x09);
+        tod_ticks(&c, 1, 5);
+        CHECK_EQ(cia_peek(&c, CIA_TODMIN), sixty[i][1]);
+        CHECK_EQ(cia_peek(&c, CIA_TODHR), 0x01 + sixty[i][2]);
+    }
+    // Tenths.
+    cia_write(&c, CIA_TODSEC, 0x00);
+    cia_write(&c, CIA_TOD10, 0x0A);
+    tod_ticks(&c, 6, 5);
+    CHECK_EQ(cia_peek(&c, CIA_TOD10), 0x00);
+    CHECK_EQ(cia_peek(&c, CIA_TODSEC), 0x00);
+}
+
+// The alarm compares all the time, also when the time or the alarm is
+// written, and sets the flag when they become equal, not while they are.
+static void test_alarm_written(void) {
+    cia_t c;
+    cia_init(&c, CIA_MODEL_6526);
+    // Reset: the alarm is 0:00:00.0, which the clock never reaches itself.
+    cia_write(&c, CIA_TODHR, 0x00);
+    CHECK_EQ(cia_read(&c, CIA_ICR) & 0x04, 0x04);
+    cia_write(&c, CIA_TODMIN, 0x00);
+    cia_write(&c, CIA_TOD10, 0x00);
+    CHECK_EQ(cia_read(&c, CIA_ICR) & 0x04, 0x00);
+    cia_write(&c, CIA_TODMIN, 0x01);
+    CHECK_EQ(cia_read(&c, CIA_ICR) & 0x04, 0x00);
+    cia_write(&c, CIA_CRB, 0x80);
+    cia_write(&c, CIA_TODMIN, 0x01);
+    CHECK_EQ(cia_read(&c, CIA_ICR) & 0x04, 0x04);
+    // The alarm's 12 is not flipped: 12 written to it is 12 AM.
+    cia_write(&c, CIA_TODHR, 0x12);
+    cia_write(&c, CIA_CRB, 0x00);
+    cia_write(&c, CIA_TODHR, 0x12);
+    CHECK_EQ(cia_read(&c, CIA_ICR) & 0x04, 0x00);
+    cia_write(&c, CIA_TODHR, 0x92);
+    CHECK_EQ(cia_read(&c, CIA_ICR) & 0x04, 0x04);
 }
 
 static void test_serial_out(void) {
@@ -252,6 +384,179 @@ static void test_serial_in(void) {
     CHECK_EQ(cia_peek(&c, CIA_ICR) & CIA_INT_SP, CIA_INT_SP);
 }
 
+// Serial output, clock by clock after timer A's underflows.
+typedef struct {
+    int underflows;    // since the start
+    int last;          // clock of the last one
+    int now;
+    int interrupt;     // clock that set the interrupt, and the underflow before
+    int interrupt_at;
+    bool cnt;
+    uint8_t bits[8];   // bytes seen at rising CNT
+    int nbits;
+} serial_t;
+
+static void serial_clock(cia_t *c, serial_t *s) {
+    const bool sp_before = c->icr & CIA_INT_SP;
+    c->cnt_in = c->cnt_out;  // the line is the CIA's own
+    c->sp_in = !(c->ta.cr & 0x40) || c->sp_out;
+    cia_clock(c);
+    s->now++;
+    if (c->ta.underflow) {
+        s->underflows++;
+        s->last = s->now;
+    }
+    if (!sp_before && (c->icr & CIA_INT_SP)) {
+        s->interrupt = s->now;
+        s->interrupt_at = s->underflows;
+    }
+    if (c->cnt_out && !s->cnt) {
+        s->bits[s->nbits / 8] = (uint8_t)((s->bits[s->nbits / 8] << 1) | (c->sp_out ? 1 : 0));
+        s->nbits++;
+    }
+    s->cnt = c->cnt_out;
+}
+
+static void serial_start(cia_t *c, serial_t *s, uint8_t latch) {
+    memset(s, 0, sizeof(*s));
+    s->cnt = true;
+    cia_init(c, CIA_MODEL_6526);
+    cia_write(c, CIA_TALO, latch);
+    cia_write(c, CIA_TAHI, 0x00);
+    cia_clock(c);
+    cia_write(c, CIA_CRA, 0x51);
+    serial_clock(c, s);
+}
+
+static void test_serial_timing(void) {
+    cia_t c;
+    serial_t s;
+    // CNT changes three clocks after an underflow, and the interrupt comes
+    // four after the fifteenth, before the last rise of CNT.
+    serial_start(&c, &s, 9);
+    cia_write(&c, CIA_SDR, 0xA5);
+    int falls = 0;
+    while (s.now < 400) {
+        const bool cnt = c.cnt_out;
+        serial_clock(&c, &s);
+        if (c.cnt_out != cnt) {
+            CHECK_EQ(s.now - s.last, 3);
+            falls += cnt;
+        }
+        if (s.interrupt == s.now) {
+            CHECK_EQ(s.now - s.last, 4);
+            CHECK_EQ(s.interrupt_at, 15);
+            CHECK_EQ(falls, 8);
+            CHECK_EQ(s.nbits, 7);
+        }
+    }
+    CHECK(s.interrupt);
+    CHECK_EQ(falls, 8);  // and no more after the byte
+    CHECK_EQ(s.nbits, 8);
+    CHECK_EQ(s.bits[0], 0xA5);
+    CHECK(c.cnt_out);
+
+    // The first underflow that counts is that of the clock after the write's.
+    for (int wait = 0; wait < 2; wait++) {
+        serial_start(&c, &s, 9);
+        while (!c.ta.underflow) {
+            serial_clock(&c, &s);
+        }
+        for (int i = 0; i < 8 + wait; i++) {
+            serial_clock(&c, &s);
+        }
+        CHECK_EQ(s.now - s.last, 8 + wait);
+        cia_write(&c, CIA_SDR, 0x00);  // in the clock before the underflow's, or in it
+        while (c.cnt_out) {
+            serial_clock(&c, &s);
+        }
+        CHECK_EQ(s.underflows, 2 + wait);
+    }
+
+    // Latch 0 gives an underflow in every cycle, which is no clock.
+    serial_start(&c, &s, 0);
+    cia_write(&c, CIA_SDR, 0xA5);
+    while (s.now < 100) {
+        serial_clock(&c, &s);
+    }
+    CHECK_EQ(s.nbits, 0);
+    CHECK_EQ(s.interrupt, 0);
+}
+
+static void test_serial_second_byte(void) {
+    cia_t c;
+    // A byte written at any time while the first is shifted follows without
+    // a gap: CNT goes on at the same pace. Up to the fifteenth underflow.
+    for (int at = 5; at < 150; at++) {
+        serial_t s;
+        serial_start(&c, &s, 9);
+        cia_write(&c, CIA_SDR, 0xC3);
+        int rises = 0, last = 0;
+        while (s.now < 500) {
+            if (s.now == at) {
+                cia_write(&c, CIA_SDR, 0x5A);
+            }
+            const bool cnt = c.cnt_out;
+            serial_clock(&c, &s);
+            if (c.cnt_out && !cnt) {
+                CHECK(!last || s.now - last == 20);
+                last = s.now;
+                rises++;
+            }
+        }
+        CHECK_EQ(rises, 16);
+        CHECK_EQ(s.bits[0], 0xC3);
+        CHECK_EQ(s.bits[1], 0x5A);
+    }
+}
+
+// Switching CRA bit 6.
+static void test_serial_direction(void) {
+    cia_t c;
+    serial_t s;
+    // Between bytes: no interrupt.
+    serial_start(&c, &s, 9);
+    cia_write(&c, CIA_CRA, 0x01);
+    serial_clock(&c, &s);
+    cia_write(&c, CIA_CRA, 0x41);
+    serial_clock(&c, &s);
+    CHECK_EQ(cia_peek(&c, CIA_ICR) & CIA_INT_SP, 0);
+    // In a byte: the interrupt, and with CNT low its rise counts as a bit of
+    // an input, so the switch back sets the interrupt again.
+    for (int low = 0; low < 2; low++) {
+        serial_start(&c, &s, 9);
+        cia_write(&c, CIA_SDR, 0x00);
+        while (s.underflows < 4 - low || s.now - s.last < 6) {
+            serial_clock(&c, &s);
+        }
+        CHECK_EQ(c.cnt_out, !low);
+        CHECK_EQ(cia_read(&c, CIA_ICR) & CIA_INT_SP, 0);
+        cia_write(&c, CIA_CRA, 0x01);
+        CHECK(c.cnt_out);  // released at once
+        serial_clock(&c, &s);
+        CHECK_EQ(cia_read(&c, CIA_ICR) & CIA_INT_SP, CIA_INT_SP);
+        for (int i = 0; i < 50; i++) {
+            serial_clock(&c, &s);
+        }
+        CHECK_EQ(cia_read(&c, CIA_ICR) & CIA_INT_SP, 0);
+        cia_write(&c, CIA_CRA, 0x41);
+        serial_clock(&c, &s);
+        CHECK_EQ(cia_read(&c, CIA_ICR) & CIA_INT_SP, low ? CIA_INT_SP : 0);
+        // The byte that was cut short does not go on.
+        s.nbits = 0;
+        for (int i = 0; i < 300; i++) {
+            serial_clock(&c, &s);
+        }
+        CHECK_EQ(s.nbits, 0);
+        cia_write(&c, CIA_SDR, 0x3C);
+        for (int i = 0; i < 300; i++) {
+            serial_clock(&c, &s);
+        }
+        CHECK_EQ(s.nbits, 8);
+        CHECK_EQ(s.bits[0], 0x3C);
+    }
+}
+
 static void test_timer_basics(void) {
     cia_t c;
     cia_init(&c, CIA_MODEL_6526);
@@ -279,8 +584,14 @@ int main(void) {
     test_pc();
     test_flag();
     test_tod();
+    test_tod_divider();
+    test_tod_digits();
     test_alarm();
+    test_alarm_written();
     test_serial_out();
+    test_serial_timing();
+    test_serial_second_byte();
+    test_serial_direction();
     test_serial_own_cnt();
     test_serial_in();
     test_timer_basics();

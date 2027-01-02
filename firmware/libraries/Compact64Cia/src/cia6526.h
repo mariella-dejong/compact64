@@ -109,8 +109,13 @@ typedef struct {
     // Serial port.
     uint8_t sdr;          // data register
     uint8_t sr;           // shift register
-    uint8_t sr_count;     // bits (output: CNT half periods) left
+    uint8_t sr_count;     // bits shifted of this byte, 0 to 7
+    bool sr_busy;         // sr_count is not 0; in output mode one cycle later
+    bool sdr_new;         // output mode: SDR was written in this cycle
     bool sdr_full;        // output mode: a byte waits in SDR
+    bool tx_active;       // a byte is being shifted out
+    bool tx_clk;          // the bit clock, CNT inverted, before its delay
+    uint8_t tx_pipe;      // delay pipeline, see cia6526.c
     bool cnt_out, sp_out; // levels driven in output mode
 
     // Inputs, set by the caller before cia_clock().
