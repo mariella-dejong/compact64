@@ -57,7 +57,7 @@ void save_picture(const Machine &m, const char *name) {
 // ---- The bring-up ROM ------------------------------------------------------------
 
 static const char *const test_names[] = {"ZP", "RAM", "COLOR", "KERNAL", "CHAR", "BASIC", "VIC", "RASTER", "BANK",
-                                         "CIA1", "CIA2", "IRQ", "NMI", "TOD1", "TOD2", "SID", "PORTS", "CASS"};
+                                         "CIA1", "CIA2", "IRQ", "NMI", "TOD1", "TOD2", "SID", "PORTS", "CASS", "VADDR"};
 static_assert(sizeof(test_names) / sizeof(test_names[0]) == BRINGUP_T_COUNT, "test names");
 #define BIT(t) (1u << BRINGUP_T_##t)
 
@@ -123,6 +123,14 @@ void check_scoreboard(const Machine &m) {
     check(n == 0, "%u bytes of U1401's memory are not what the 6510 wrote\n%s", n, what.c_str());
 }
 
+static bool colour_bars(const Machine &m) {
+    bool bars = true;
+    for (unsigned i = 0; i < 32; i++) {
+        bars = bars && m.vic.colours[21 * 40 + 4 + i] == i / 2;
+    }
+    return bars;
+}
+
 static void bringup_good(const char *name, Config c) {
     Machine m(c);
     m.print_log = verbose;
@@ -153,13 +161,57 @@ static void bringup_good(const char *name, Config c) {
     check(row(9).find(c.ntsc ? "263 NTSC" : "312 PAL") != std::string::npos, "raster row in the picture: '%s'", row(9).c_str());
     check(row(10).find("1248") != std::string::npos, "bank row in the picture: '%s'", row(10).c_str());
     check(m.vic.colours[3 * 40 + 18] == 5, "PASS in green (%u)", m.vic.colours[3 * 40 + 18]);
-    bool bars = true;
-    for (unsigned i = 0; i < 32; i++) {
-        bars = bars && m.vic.colours[21 * 40 + 4 + i] == i / 2;
-    }
-    check(bars, "the 16 colour bars");
+    check(colour_bars(m), "the 16 colour bars");
     check_scoreboard(m);
     save_picture(m, name);
+}
+
+// The passes after the first (#398): the second one starts well, then VA5 is
+// low at U1401 until its end. The error is counted with its pass, the results
+// of the first pass stay, and the sense line of the cassette port stops the
+// repetition.
+static void bringup_repeat() {
+    Machine m{Config()};
+    m.print_log = verbose;
+    check(m.boot(), "start-up: state %s, error %d", sv_state_name(m.sv.state), m.sv.error);
+    check(run_bringup(m, 12000000, 100) && failed_tests(m).empty(), "the first pass: %s", failed_tests(m).c_str());
+    check(rb16(m, BRINGUP_RB_PASSES) == 1, "%u passes", rb16(m, BRINGUP_RB_PASSES));
+    const uint64_t start = m.cycles;
+    // Until the second pass is behind its RAM test, and has moved the screen
+    // and the result block away and back.
+    const auto border = [&] { return m.vic.peek(0x20) & 0xF; };
+    while (border() != 3 && m.cycles < start + 12000000) {
+        m.run_cycles(100);
+    }
+    check(m.ram(BRINGUP_RB_MAGIC) == 'B' && rb16(m, BRINGUP_RB_PASSES) == 1 && failed_tests(m).empty(), "the result block after the RAM test");
+    check_scoreboard(m);
+    m.cfg.f.va_u1401.low = 1u << 5;
+    while (rb16(m, BRINGUP_RB_PASSES) == 1 && m.cycles < start + 12000000) {
+        m.run_cycles(1000);
+    }
+    m.cfg.f.va_u1401.low = 0;
+    printf("  the second pass took %.1f s\n", (double)(m.cycles - start) / 985249.0);
+    m.sense_low = true;
+    m.run_cycles(2000000);  // longer than the picture stands between two passes
+    check(rb16(m, BRINGUP_RB_PASSES) == 2, "%u passes", rb16(m, BRINGUP_RB_PASSES));
+    check(failed_tests(m).empty(), "the results of the first pass: %s", failed_tests(m).c_str());
+    for (unsigned t = 0; t < BRINGUP_T_COUNT; t++) {
+        const bool hit = BIT(BANK) & (1u << t) || BIT(VADDR) & (1u << t);
+        const unsigned n = m.ram((uint16_t)(BRINGUP_RB_ERR_COUNT + t)), pass = rb16(m, BRINGUP_RB_ERR_PASS + 2 * t);
+        check(n == hit && pass == (hit ? 2 : 0), "%s: %u errors, first in pass %u", test_names[t], n, pass);
+    }
+    check(rb16(m, BRINGUP_RB_ERR_PASSES) == 1 && rb16(m, BRINGUP_RB_ERR_FIRST) == 2, "%u passes with errors, first %u",
+          rb16(m, BRINGUP_RB_ERR_PASSES), rb16(m, BRINGUP_RB_ERR_FIRST));
+    const auto row = [&](unsigned r) { return m.vic.row_from_pixels(r, bringup_char); };
+    if (verbose) {
+        for (unsigned r = 0; r < 25; r++) {
+            printf("  |%s\n", row(r).c_str());
+        }
+    }
+    check(row(1).substr(0, 7) == "HOLDING", "row 1 in the picture: '%s'", row(1).c_str());
+    check(row(10).substr(18, 4) == "PASS" && row(10).substr(33) == "01 0002", "bank row in the picture: '%s'", row(10).c_str());
+    check(row(22) == "PASSES 00002, WITH NEW ERRORS 00001", "row 22 in the picture: '%s'", row(22).c_str());
+    save_picture(m, "bringup_repeat");
 }
 
 // ---- The memory map ----------------------------------------------------------------
@@ -532,14 +584,29 @@ struct FaultCase {
     // not or need not see it; the scoreboard; the start-up.
     uint32_t rom;
     bool scoreboard;
+    bool bars = false;  // the colour bars on the screen show it
 };
 #define SET(field) [](Config &c) { c.f.field = true; }
+#define LINES(field, n) [](Config &c) { c.f.field = 1u << (n); }
 static const FaultCase faults[] = {
     {"bank_swap", "~VA14 and ~VA15 crossed at CIA 2", SET(bank_swap), BIT(BANK), true},
     {"bank_swap_u1401", "~VA14 and ~VA15 crossed at U1401", SET(bank_swap_u1401), BIT(BANK), true},
-    {"va45_swap_u1401", "VA4 and VA5 (A12, A13) crossed at U1401", SET(va45_swap_u1401), BIT(BANK), true},
-    {"va45_swap_u301", "VA4 and VA5 (A12, A13) crossed at U301", SET(va45_swap_u301), 0, true},
+    {"va45_swap_u1401", "VA4 and VA5 (A12, A13) crossed at U1401", SET(va45_swap_u1401), BIT(BANK) | BIT(VADDR), true},
+    {"va45_swap_u301", "VA4 and VA5 (A12, A13) crossed at U301", SET(va45_swap_u301), BIT(BANK), true},
     {"a1213_swap_u1401", "A12 and A13 crossed at U1401", SET(a1213_swap_u1401), 0, true},
+    {"va4_low_u1401", "VA4 (A12) stuck low at U1401", LINES(va_u1401.low, 4), BIT(BANK) | BIT(VADDR), true},
+    {"va4_high_u1401", "VA4 (A12) stuck high at U1401", LINES(va_u1401.high, 4), BIT(BANK) | BIT(VADDR), true},
+    {"va5_low_u1401", "VA5 (A13) stuck low at U1401", LINES(va_u1401.low, 5), BIT(BANK) | BIT(VADDR), true},
+    {"va5_high_u1401", "VA5 (A13) stuck high at U1401", LINES(va_u1401.high, 5), BIT(BANK) | BIT(VADDR), true},
+    {"va14_high_u1401", "~VA14 stuck high at U1401", LINES(bank_u1401.high, 0), BIT(BANK), true},
+    {"va15_high_u1401", "~VA15 stuck high at U1401", LINES(bank_u1401.high, 1), BIT(BANK), true},
+    {"a6_low_fetch", "A6 from U508 stuck low in the VIC-II's fetches", LINES(fetch_a.low, 6), BIT(VADDR), true},
+    {"a11_high_fetch", "A11 from the VIC-II stuck high in its fetches", LINES(fetch_a.high, 11), BIT(VADDR), true},
+    // The registers read back what was written, so only the fetches show it;
+    // the scoreboard looks at the bus, not at the VIC-II's pins.
+    {"d01_swap_vic", "D0 and D1 crossed at the VIC-II", [](Config &c) { c.f.vic_d.swap = 3; }, BIT(VADDR), false},
+    {"colord0_low", "COLORD0 stuck low at the VIC-II", LINES(colord.low, 0), 0, true, true},
+    {"colord3_high", "COLORD3 stuck high at the VIC-II", LINES(colord.high, 3), 0, true, true},
     {"d01_swap_u1401", "D0 and D1 crossed at U1401", SET(d01_swap_u1401), 0, true},
     {"casram_inverted", "~CASRAM active high at U1401", SET(casram_inverted), 0, true},
     {"roms_swapped", "~BASIC and ~KERNAL crossed at U1401", SET(roms_swapped), 0, true},
@@ -547,7 +614,7 @@ static const FaultCase faults[] = {
     {"grw_open", "GR/~W not connected at U1401", SET(grw_open), BIT(COLOR), true},
     {"rw_open_u1401", "R/~W not connected at U1401", SET(rw_open_u1401), 0, true},
     {"aec_u1401_low", "AEC stuck low at U1401", SET(aec_u1401_low), 0, true},
-    {"colord_reversed", "COLORD0 to COLORD3 reversed at the VIC-II", SET(colord_reversed), 0, true},
+    {"colord_reversed", "COLORD0 to COLORD3 reversed at the VIC-II", SET(colord_reversed), 0, true, true},
     {"cas_open_u1401", "~CAS does not reach U1401", SET(cas_open_u1401), 0, true},
     {"phi2_open_u1401", "PHI2 does not reach U1401", SET(phi2_open_u1401), 0, true},
     {"aec_inverted_u301", "AEC inverted at U301", SET(aec_inverted_u301), 0, true},
@@ -591,7 +658,7 @@ static void fault_case(const FaultCase &fc) {
         for (unsigned t = 0; t < BRINGUP_T_COUNT; t++) {
             caught = caught && (!(fc.rom & (1u << t)) || rom_sees(t));
         }
-        if (caught && !full_faults) {
+        if (caught && !full_faults && !fc.bars) {
             break;
         }
     }
@@ -613,6 +680,9 @@ static void fault_case(const FaultCase &fc) {
     }
     if (fc.scoreboard) {
         check(m.sb.bad() + differ > 0, "the scoreboard does not see: %s", fc.what);
+    }
+    if (fc.bars) {
+        check(done && !colour_bars(m), "the colour bars do not show: %s", fc.what);
     }
     save_picture(m, fc.name);
 }
@@ -655,6 +725,7 @@ static std::vector<Scenario> scenarios() {
         c.ends = Config::PHI2_FIRST;
         c.late_write_data = true;
     });
+    s.push_back({"bringup_repeat", "the second pass, with VA5 low at U1401 in a part of it", bringup_repeat});
     for (const MapMode &mode : modes) {
         const std::string n = std::string("map_") + (mode.exrom ? "none" : mode.game ? "8k" : "16k");
         s.push_back({n, std::string("the memory map, ") + mode.name, [&mode] { map_mode(mode, Config()); }});

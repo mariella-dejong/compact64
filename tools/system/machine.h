@@ -22,6 +22,17 @@
 #include "u301.h"
 #include "vic.h"
 
+// Lines of a bus, a bit each, that are stuck low or high, or two of them that
+// are exchanged (both bits set).
+struct Lines {
+    uint16_t low, high, swap;
+    unsigned operator()(unsigned v) const {
+        v = (v & ~(unsigned)low) | high;
+        const unsigned two = v & swap;
+        return two && two != swap ? v ^ swap : v;
+    }
+};
+
 // One thing wrong with the board, for the fault tests.
 struct Faults {
     bool serial_swap;       // CLK and DATA from the supervisor crossed at U1602
@@ -59,6 +70,12 @@ struct Faults {
     bool sda_open_u1401;    // SDA does not reach U1401: no ACK
     bool swd_swap_cias;     // the SWD lines of the two CIA controllers crossed
     bool cas_early;         // ... and ~CAS rises so long before AEC and PHI2 fall
+    // #398, the lines between the VIC-II and U1401.
+    Lines va_u1401;         // VA4 and VA5 (bits 4 and 5) at U1401
+    Lines bank_u1401;       // ~VA14 and ~VA15 (bits 0 and 1) at U1401
+    Lines fetch_a;          // A0 to A7 from U508, and A8 to A11 from the VIC-II
+    Lines vic_d;            // D0 to D7 at the VIC-II
+    Lines colord;           // COLORD0 to COLORD3 at the VIC-II
 };
 
 enum class CiaKind { MODEL, FIRMWARE };

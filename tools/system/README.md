@@ -90,7 +90,10 @@ state machine does so. All other scenarios run as if the loader were there.
   soft reset, and the start without a loader for U301.
 - `bringup_*`: the whole bring-up ROM. PAL, NTSC, with the CIA controllers'
   firmware, with `BUS_BANK_SOURCE=1` in U1401, and with the edges at the end of
-  the cycle far apart, in two orders, the second with late write data.
+  the cycle far apart, in two orders, the second with late write data. They
+  stop after the first pass of the ROM. `bringup_repeat` goes on with a second
+  pass (#398), in which VA5 is low at U1401 for a while: the ROM has to count
+  that with its pass and to keep the results of the first one.
 - `bank_vector*`: with `BUS_BANK_SOURCE=1`, U1401 takes the 6510's fetch of its
   reset vector for a reset. A program (`programs/vector.s`) reads `$FFFC` and
   `$FFFD` with other cycles in between, which must not change the VIC-II bank,
@@ -142,6 +145,9 @@ state machine does so. All other scenarios run as if the loader were there.
   the wrong polarity or a missing CIA. The table in `main.cpp` names what has to
   notice each of them: tests of the ROM, the scoreboard, or both. The scenario
   passes only if all of these do. They show that the checks above can fail.
+  Eleven are faults of single lines between the VIC-II and U1401 (#398).
+  The ROM cannot see those of `COLORD0` to `COLORD3`; for them the scenario
+  checks that the colour bars on the screen are wrong.
   The SID's socket is empty in two of them: in `fault_no_sid` its reads give
   what was left on the bus, in `fault_no_sid_noise` another byte each time
   (#372).

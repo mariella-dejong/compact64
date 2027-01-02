@@ -5,10 +5,15 @@
 ; or a debug probe (U1401's copy of RAM). build.py turns these lines into
 ; #defines (BRINGUP_*) for C. Statuses: ST_NONE not run or not a test,
 ; ST_PASS, ST_FAIL, ST_SKIP (a part it needs failed).
+;
+; The ROM repeats its tests until reset (#398). The results are those of the
+; first pass; RB_PASSES and what follows it count over all passes. While a
+; pass tests the RAM at $0200 (0.13 s) the block holds other bytes: read it
+; again if RB_MAGIC is not there. It comes back last.
 
 RB              = $0200
 RB_MAGIC        = RB + $00      ; "BRUP"
-RB_VERSION      = RB + $04      ; RB_VERSION_1
+RB_VERSION      = RB + $04      ; RB_VERSION_2
 RB_STATE        = RB + $05      ; STATE_*
 RB_STATUS       = RB + $08      ; one byte per test, T_*
 RB_RAM_ADDR     = RB + $20      ; 2 bytes: first bad RAM address
@@ -44,13 +49,24 @@ RB_ZP_ADDR      = RB + $4A      ; 2 bytes: zero page test, the bad address
 RB_ZP_BITS      = RB + $4C
 RB_ZP_RETRY     = RB + $4D      ; 1: the zero page test failed once, then passed
 RB_RAM_ALINES   = RB + $4E      ; 2 bytes: bit n for a bad address line An (no full RAM test then)
-RB_SIZE         = $50
+; From version 2 on:
+RB_VLINES       = RB + $50      ; 2 bytes: bit n for a wrong fetch of the VIC-II with An changed
+RB_RUN_SIZE     = $52           ; up to here: the results of the first pass
+RB_HOLD         = RB + $52      ; not 0: no more passes, the picture stands still; for a probe to write
+RB_PASSES       = RB + $54      ; 2 bytes: complete passes, 1 when the state is STATE_DONE
+RB_ERR_PASSES   = RB + $56      ; 2 bytes: passes with a new error: a test failed that passed in the first
+RB_ERR_FIRST    = RB + $58      ; 2 bytes: the first of these passes, 0: none
+RB_ERR_LAST     = RB + $5A      ; 2 bytes: the last
+RB_ERR_COUNT    = RB + $5C      ; a byte per test, T_*: passes in which it failed, up to 255
+RB_ERR_PASS     = RB + $74      ; 2 bytes per test: the first pass in which it failed
+RB_ERR_BLOCK    = RB + $A4      ; RB_RUN_SIZE bytes: all results of pass RB_ERR_FIRST
+RB_SIZE         = $F6
 
 ; A scope loop requested before reset: RB_MODE = n (1 to 14), RB_MODE + 1 =
 ; n EOR $FF. Cleared when taken.
 RB_MODE         = $02FE
 
-RB_VERSION_1    = 1
+RB_VERSION_2    = 2
 
 STATE_NONE      = 0
 STATE_RUNNING   = 1
@@ -80,4 +96,5 @@ T_TOD2          = 14
 T_SID           = 15
 T_PORTS         = 16
 T_CASS          = 17            ; reported only
-T_COUNT         = 18
+T_VADDR         = 18            ; from version 2 on
+T_COUNT         = 19

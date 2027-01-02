@@ -63,7 +63,7 @@ typedef struct {
     bool ntsc;
     uint16_t ram_lo, ram_hi;   // RAM bits stuck at 0 in this range
     uint8_t ram_mask;
-    bool alias_a13;            // RAM address line A13 stuck low
+    uint16_t alias;            // RAM address lines stuck low
     uint16_t col_addr;         // a colour RAM cell with a stuck bit
     uint8_t col_mask;
     uint8_t vic_reg, vic_mask; // a VIC-II register bit stuck at 0
@@ -73,6 +73,14 @@ typedef struct {
     bool raster_dead;
     bool bank_swap;            // VA14 and VA15 swapped
     bool char_all_banks;       // ~VA14 stuck high at U301: character ROM in banks 1 and 3 too
+    bool char_no_bank;         // ... stuck low: character ROM in no bank
+    uint8_t bank_low, bank_high; // ~VA14 (1) and ~VA15 (2) stuck at U1401
+    // Lines that only the VIC-II's fetches use: address bits as U1401 sees
+    // them, A12 and A13 as U301 sees them, and the data that come back. Stuck
+    // low, stuck high, and two exchanged (both bits set, or 0).
+    uint16_t va_low, va_high, va_swap;
+    uint16_t u301_low, u301_high, u301_swap;
+    uint8_t vd_low, vd_high, vd_swap;
     bool cia1_missing, cia2_missing;
     bool tod_dead;
     sid_kind_t sid;
@@ -80,6 +88,7 @@ typedef struct {
     uint8_t pb_stuck;          // CIA 1 port B bits held low
     bool kernal_bad, char_bad, char_swap, char_zero;
     bool fire;                 // fire held on control port 2
+    bool sense_low;            // the cassette port's sense line: PLAY, or a wire to ground
     uint8_t joy;               // other port 2 lines held low (bit 0 up, 1 down)
 } faults_t;
 
@@ -109,7 +118,7 @@ static unsigned n_dd00_7, n_dd00_6, n_col_r, n_col_w, n_c000_r, n_c000_w, n_e000
 static uint8_t last_port01, last_border, last_osc3;
 
 static uint8_t port_value(void) {
-    uint8_t in = 0xFF;  // bit 4: no cassette key
+    const uint8_t in = F.sense_low ? 0xEF : 0xFF;  // bit 4: the cassette keys
     return (uint8_t)((port_data & port_ddr) | (in & ~port_ddr));
 }
 
@@ -121,39 +130,57 @@ static unsigned raster(void) {
 static unsigned vic_bank(void) {
     unsigned pa = cia_pa_out(&cia2) & 3u;
     if (F.bank_swap) pa = ((pa & 1u) << 1) | (pa >> 1);
+    pa = (pa & ~(unsigned)F.bank_low) | F.bank_high;
     return 3u - pa;
 }
 
-// The VIC-II's view of memory in its bank: the character ROM at $1000 in
-// banks 0 and 2.
-static uint8_t vic_mem(unsigned bank, unsigned a) {
-    a &= 0x3FFF;
-    if ((!(bank & 1u) || F.char_all_banks) && (a & 0x3000) == 0x1000) return charrom[a & 0x0FFF];
-    return ram[bank * 0x4000u + a];
+// The bank as U301 sees it: only the exchange at CIA 2 reaches it.
+static unsigned vic_bank_u301(void) {
+    unsigned pa = cia_pa_out(&cia2) & 3u;
+    if (F.bank_swap) pa = ((pa & 1u) << 1) | (pa >> 1);
+    return 3u - pa;
 }
 
-// Sprite 0 against the characters under it.
-static bool collision(void) {
-    if (!(vic[0x15] & 1)) return false;
+static unsigned wrong(unsigned v, unsigned low, unsigned high, unsigned swap) {
+    v = (v & ~low) | high;
+    const unsigned two = v & swap;
+    return two && two != swap ? v ^ swap : v;
+}
+
+// The VIC-II's view of memory in its bank: the character ROM at $1000 in
+// banks 0 and 2. U301 selects it, U1401 answers.
+static uint8_t vic_mem(unsigned bank, unsigned a) {
+    a &= 0x3FFF;
+    const unsigned at_u301 = wrong(a, F.u301_low, F.u301_high, F.u301_swap);
+    const bool rom = !F.char_no_bank && (!(vic_bank_u301() & 1u) || F.char_all_banks) && (at_u301 & 0x3000) == 0x1000;
+    a = wrong(a, F.va_low, F.va_high, F.va_swap);
+    const uint8_t d = rom ? charrom[a & 0x0FFF] : ram[bank * 0x4000u + a];
+    return (uint8_t)wrong(d, F.vd_low, F.vd_high, F.vd_swap);
+}
+
+// The sprites, a bit each, that touch the characters under them.
+static uint8_t collisions(void) {
     const unsigned bank = vic_bank();
     const unsigned screen = ((vic[0x18] >> 4) & 15u) * 0x400u;
     const unsigned chars = ((vic[0x18] >> 1) & 7u) * 0x800u;
-    const unsigned ptr = vic_mem(bank, screen + 0x3F8);
-    bool solid = false;
-    for (unsigned i = 0; i < 63; i++) solid |= vic_mem(bank, ptr * 64u + i) != 0;
-    if (!solid) return false;
-    const int x = vic[0] | ((vic[0x10] & 1) << 8), y = vic[1];
-    for (int px = x; px < x + 24; px++) {
-        const int col = (px - 24) / 8;
-        if (px < 24 || col > 39) continue;
-        for (int ln = y + 1; ln <= y + 21; ln++) {
-            const int row = (ln - 51) / 8;
-            if (ln < 51 || row > 24) continue;
-            const unsigned code = vic_mem(bank, screen + (unsigned)row * 40u + (unsigned)col);
-            if (vic_mem(bank, chars + code * 8u + (unsigned)((ln - 51) % 8)) & (0x80 >> ((px - 24) % 8))) return true;
+    uint8_t hit = 0;
+    for (unsigned n = 0; n < 8; n++) {
+        if (!(vic[0x15] & (1u << n))) continue;
+        const unsigned ptr = vic_mem(bank, screen + 0x3F8 + n);
+        const int x = vic[2 * n] | (((vic[0x10] >> n) & 1) << 8), y = vic[2 * n + 1];
+        for (unsigned i = 0; i < 63; i++) {
+            const uint8_t bits = vic_mem(bank, ptr * 64u + i);
+            const int ln = y + 1 + (int)(i / 3);
+            if (!bits || ln < 51 || ln > 250) continue;
+            for (int b = 0; b < 8; b++) {
+                const int px = x + (int)(i % 3) * 8 + b - 24;
+                if (!(bits & (0x80 >> b)) || px < 0 || px > 319) continue;
+                const unsigned code = vic_mem(bank, screen + (unsigned)((ln - 51) / 8 * 40 + px / 8));
+                if (vic_mem(bank, chars + code * 8u + (unsigned)((ln - 51) % 8)) & (0x80 >> (px % 8))) hit |= (uint8_t)(1u << n);
+            }
         }
     }
-    return false;
+    return hit;
 }
 
 static uint8_t vic_read(unsigned r) {
@@ -166,7 +193,7 @@ static uint8_t vic_read(unsigned r) {
     case 0x19: return 0x70;
     case 0x1A: return vic[r] | 0xF0;
     case 0x1E: return 0;
-    case 0x1F: return collision() ? 1 : 0;
+    case 0x1F: return collisions();
     default: break;
     }
     if (r >= 0x20 && r <= 0x2E) return (vic[r] | 0xF0) | (r == F.vic_set_reg ? F.vic_set_mask : 0);
@@ -227,8 +254,7 @@ static void sid_write(unsigned r, uint8_t v) {
 }
 
 static uint16_t ram_addr(uint16_t a) {
-    if (F.alias_a13) a &= (uint16_t)~0x2000;
-    return a;
+    return (uint16_t)(a & ~F.alias);
 }
 
 static uint8_t ram_read(uint16_t a) {
@@ -328,6 +354,15 @@ static void bus_write(uint16_t a, uint8_t d) {
     ram[ram_addr(a)] = d;
 }
 
+// ~RESET, with what RAM holds.
+static void cpu_reset(void) {
+    port_ddr = 0;
+    port_data = 0;
+    m6502_desc_t desc;
+    memset(&desc, 0, sizeof(desc));
+    pins = m6502_init(&cpu, &desc);
+}
+
 static void machine_reset(void) {
     memset(ram, 0, sizeof(ram));
     for (unsigned i = 0; i < sizeof(ram); i++) ram[i] = (uint8_t)(i * 7u + (i >> 8));  // not zeros
@@ -360,9 +395,7 @@ static void machine_reset(void) {
     n_dd00_7 = n_dd00_6 = n_col_r = n_col_w = n_c000_r = n_c000_w = n_e000_r = n_a000_r = n_d000_char_r = 0;
     n_dc04_r = n_dd04_r = n_d41b_r = n_d012_r = n_motor_toggles = n_border_writes = n_gate_on = 0;
     n_voice3_loud = n_osc3_changes = 0;
-    m6502_desc_t desc;
-    memset(&desc, 0, sizeof(desc));
-    pins = m6502_init(&cpu, &desc);
+    cpu_reset();
 }
 
 static void step(void) {
@@ -435,7 +468,8 @@ static bool screen_has(const char *text) {
 }
 
 static const char *const names[] = {"ZP", "RAM", "COLOR", "KERNAL", "CHAR", "BASIC", "VIC", "RASTER", "BANK",
-                                    "CIA1", "CIA2", "IRQ", "NMI", "TOD1", "TOD2", "SID", "PORTS", "CASS"};
+                                    "CIA1", "CIA2", "IRQ", "NMI", "TOD1", "TOD2", "SID", "PORTS", "CASS",
+                                    "VADDR"};
 
 // Every test passes except those in `fail` (bit n: test n), which fail, and
 // those in `skip`, which are skipped. BASIC and the cassette keys have no
@@ -457,7 +491,7 @@ static void run_good(const char *what) {
     machine_reset();
     check(run_tests(40000000), "%s: done within 40 M cycles (at %llu)", what, (unsigned long long)cycle);
     check(RB(RB_STATE) == BRINGUP_STATE_DONE, "%s: state done", what);
-    check(RB(RB_VERSION) == BRINGUP_RB_VERSION_1, "%s: version", what);
+    check(RB(RB_VERSION) == BRINGUP_RB_VERSION_2, "%s: version", what);
 }
 
 static void test_good(bool ntsc) {
@@ -507,6 +541,8 @@ static void test_good(bool ntsc) {
     check(strstr(screen_row(9), ntsc ? "263 NTSC" : "312 PAL") != NULL, "%s: raster row '%s'", what, screen_row(9));
     check(strstr(screen_row(10), "1248") != NULL, "%s: bank row '%s'", what, screen_row(10));
     check(screen_has("FIRE ON PORT 2: SCOPE LOOPS"), "%s: menu hint", what);
+    check((RB(RB_PASSES) | RB(RB_PASSES + 1) << 8) == 1 && !strcmp(screen_row(22), "PASSES 00001, WITH NEW ERRORS 00000"),
+          "%s: one pass, row '%s'", what, screen_row(22));
     check((colram[3 * 40 + 18] & 0x0F) == 5, "%s: PASS in green", what);
     check(vic[0x15] == 0xFF, "%s: eight sprites on", what);
     // They do not cover the hint on row 23 (lines 235 to 242; a sprite at
@@ -532,7 +568,9 @@ static void test_faults(void) {
     const fault_case_t cases[] = {
         {"RAM bit 3 stuck in $8000-$8FFF", {.ram_lo = 0x8000, .ram_hi = 0x8FFF, .ram_mask = 0x08}, BIT(RAM), 0},
         {"RAM bit 0 stuck under the KERNAL", {.ram_lo = 0xF000, .ram_hi = 0xF0FF, .ram_mask = 0x01}, BIT(RAM), 0},
-        {"RAM address line A13 stuck", {.alias_a13 = true}, BIT(RAM), 0},
+        {"RAM address line A11 stuck", {.alias = 0x0800}, BIT(RAM), BIT(VADDR) | BIT(BANK)},
+        {"RAM address line A12 stuck", {.alias = 0x1000}, BIT(RAM), BIT(VADDR) | BIT(BANK)},
+        {"RAM address line A13 stuck", {.alias = 0x2000}, BIT(RAM), BIT(VADDR) | BIT(BANK)},
         {"colour RAM bit 2 stuck", {.col_addr = 0xD9A5, .col_mask = 0x04}, BIT(COLOR), 0},
         {"VIC-II register bit stuck", {.vic_reg = 0x05, .vic_mask = 0x08}, BIT(VIC), 0},
         {"border colour bit 0 stuck at 1", {.vic_set_reg = 0x20, .vic_set_mask = 0x01}, BIT(VIC), 0},
@@ -541,6 +579,7 @@ static void test_faults(void) {
         {"raster counter dead", {.raster_dead = true}, BIT(RASTER), 0},
         {"VA14 and VA15 swapped", {.bank_swap = true}, BIT(BANK), 0},
         {"~VA14 stuck high at U301", {.char_all_banks = true}, BIT(BANK), 0},
+        {"~VA14 stuck low at U301", {.char_no_bank = true}, BIT(BANK) | BIT(VADDR), 0},
         // The floating bus reads $FF: the port lines look idle.
         {"no CIA 1", {.cia1_missing = true}, BIT(CIA1) | BIT(IRQ) | BIT(TOD1), 0},
         {"no CIA 2", {.cia2_missing = true}, BIT(CIA2) | BIT(NMI) | BIT(TOD2), BIT(BANK)},
@@ -548,8 +587,8 @@ static void test_faults(void) {
         {"control port line stuck", {.pb_stuck = 0x01}, BIT(PORTS), 0},
         {"ROM image damaged", {.kernal_bad = true}, BIT(KERNAL), 0},
         {"character ROM damaged", {.char_bad = true}, BIT(CHAR), 0},
-        {"character ROM bytes swapped", {.char_swap = true}, BIT(CHAR) | BIT(BANK), 0},
-        {"character ROM missing (zeros)", {.char_zero = true}, BIT(CHAR) | BIT(BANK), 0},
+        {"character ROM bytes swapped", {.char_swap = true}, BIT(CHAR) | BIT(BANK) | BIT(VADDR), 0},
+        {"character ROM missing (zeros)", {.char_zero = true}, BIT(CHAR) | BIT(BANK) | BIT(VADDR), 0},
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
         F = cases[i].f;
@@ -574,13 +613,13 @@ static void test_faults(void) {
     check(strstr(screen_row(3), "FAIL") && strstr(screen_row(3), "08"), "stuck bit: RAM row '%s'", screen_row(3));
     // A13 stuck: found by the address line test, the full test skipped.
     memset(&F, 0, sizeof(F));
-    F.alias_a13 = true;
+    F.alias = 0x2000;
     machine_reset();
     run_tests(40000000);
     check((RB(RB_RAM_ALINES) | RB(RB_RAM_ALINES + 1) << 8) == 0x2000, "A13 stuck: address lines %02x%02x",
           RB(RB_RAM_ALINES + 1), RB(RB_RAM_ALINES));
     check(RB(RB_RAM_HIGH_SKIPPED) == 1, "A13 stuck: full test skipped");
-    check(strstr(screen_row(3), "FAIL LINES 2000") != NULL, "A13 stuck: RAM row '%s'", screen_row(3));
+    check(strstr(screen_row(3), "FAIL LINE 2000") != NULL, "A13 stuck: RAM row '%s'", screen_row(3));
     // ~IRQ held low: the handler masks IRQs after 32 entries, the test fails.
     memset(&F, 0, sizeof(F));
     F.irq_stuck = true;
@@ -595,6 +634,75 @@ static void test_faults(void) {
     machine_reset();
     run_tests(40000000);
     check(RB(RB_RAM_HIGH_SKIPPED) == 1 && STATUS(T_RAM) == BRINGUP_ST_FAIL, "bad $C800: high part skipped");
+}
+
+// Each line that the VIC-II's fetches use, stuck low, stuck high and exchanged
+// with the next one (#398).
+static void vic_line(const char *what, unsigned n, uint32_t fail) {
+    machine_reset();
+    const bool done = run_tests(80000000);
+    check(done && RB(RB_STATE) == BRINGUP_STATE_DONE, "%s %u: done (state %u)", what, n, RB(RB_STATE));
+    for (unsigned t = 0; t < BRINGUP_T_COUNT; t++)
+        if (fail & (1u << t))
+            check(ram[BRINGUP_RB_STATUS + t] == BRINGUP_ST_FAIL, "%s %u: %s does not see it", what, n, names[t]);
+    const unsigned got = RB(RB_VLINES) | RB(RB_VLINES + 1) << 8;
+    if (fail & BIT(VADDR)) {
+        char text[24];
+        snprintf(text, sizeof(text), "FAIL LINE %04X", got);
+        check(strstr(screen_row(20), text) != NULL, "%s %u: row '%s', expected %s", what, n, screen_row(20), text);
+    }
+}
+
+static void test_vic_lines(void) {
+    for (unsigned n = 0; n < 14; n++) {
+        const uint16_t bit = (uint16_t)(1u << n);
+        const uint32_t fail = BIT(VADDR) | (n >= 12 ? BIT(BANK) : 0);
+        memset(&F, 0, sizeof(F));
+        F.va_low = bit;
+        vic_line("VIC-II address low", n, fail);
+        memset(&F, 0, sizeof(F));
+        F.va_high = bit;
+        vic_line("VIC-II address high", n, fail);
+        if (n < 13) {
+            memset(&F, 0, sizeof(F));
+            F.va_swap = (uint16_t)(3u << n);
+            vic_line("VIC-II address exchanged from", n, n == 12 ? fail : BIT(VADDR));
+        }
+    }
+    for (unsigned n = 0; n < 8; n++) {
+        memset(&F, 0, sizeof(F));
+        F.vd_low = (uint8_t)(1u << n);
+        vic_line("VIC-II data low", n, BIT(VADDR));
+        memset(&F, 0, sizeof(F));
+        F.vd_high = (uint8_t)(1u << n);
+        vic_line("VIC-II data high", n, BIT(VADDR));
+        if (n < 7) {
+            memset(&F, 0, sizeof(F));
+            F.vd_swap = (uint8_t)(3u << n);
+            vic_line("VIC-II data exchanged from", n, BIT(VADDR));
+        }
+    }
+    // A12 and A13 at U301, which selects the character ROM with them.
+    for (unsigned n = 12; n < 14; n++) {
+        memset(&F, 0, sizeof(F));
+        F.u301_low = (uint16_t)(1u << n);
+        vic_line("U301 address low", n, BIT(BANK));
+        memset(&F, 0, sizeof(F));
+        F.u301_high = (uint16_t)(1u << n);
+        vic_line("U301 address high", n, BIT(BANK));
+    }
+    memset(&F, 0, sizeof(F));
+    F.u301_swap = 0x3000;
+    vic_line("U301 address exchanged from", 12, BIT(BANK));
+    // ~VA14 and ~VA15 at U1401.
+    for (unsigned n = 0; n < 2; n++) {
+        memset(&F, 0, sizeof(F));
+        F.bank_low = (uint8_t)(1u << n);
+        vic_line("bank line low", 14 + n, BIT(BANK));
+        memset(&F, 0, sizeof(F));
+        F.bank_high = (uint8_t)(1u << n);
+        vic_line("bank line high", 14 + n, BIT(BANK));
+    }
 }
 
 // The SID test (#372) with broken SIDs, and without one, whatever is left on
@@ -666,7 +774,7 @@ static void test_zero_page(void) {
     run_good("NMI in the zero page test");
     expect_statuses("NMI in the zero page test", 0, 0);
     check(RB(RB_ZP_RETRY) == 1, "NMI in the zero page test: second try reported");
-    check(strstr(screen_row(2), "PASS SECOND TRY") != NULL, "NMI in the zero page test: row '%s'", screen_row(2));
+    check(strstr(screen_row(2), "PASS 2ND TRY") != NULL, "NMI in the zero page test: row '%s'", screen_row(2));
     // NMIs that keep coming do halt it: two tries, not an endless loop.
     memset(&F, 0, sizeof(F));
     F.nmi_at = 3000;
@@ -750,14 +858,205 @@ static void test_menu(void) {
     check(screen_has("LOOP RUNNING, RESET TO END"), "menu: running line");
 }
 
+// ---- The passes after the first (#398) ----------------------------------------
+
+static unsigned rb16(unsigned a) { return ram[a] | (unsigned)ram[a + 1] << 8; }
+#define PASSES rb16(BRINGUP_RB_PASSES)
+#define ERR_COUNT(t) ram[BRINGUP_RB_ERR_COUNT + BRINGUP_##t]
+#define ERR_PASS(t) rb16(BRINGUP_RB_ERR_PASS + 2u * BRINGUP_##t)
+
+static bool block_there(void) { return !memcmp(&ram[BRINGUP_RB_MAGIC], "BRUP", 4); }
+
+// Until `n` passes are complete and shown: REPEATING or HOLDING is there.
+static bool run_passes(unsigned n) {
+    for (const uint64_t end = cycle + 12000000ull * n; cycle < end;) {
+        run_cycles(1000);
+        if (block_there() && PASSES >= n && (strstr(screen_row(1), "REPEATING") || strstr(screen_row(1), "HOLDING"))) return true;
+    }
+    return false;
+}
+
+static unsigned total_errors(void) {
+    unsigned n = 0;
+    for (unsigned t = 0; t < BRINGUP_T_COUNT; t++) n += ram[BRINGUP_RB_ERR_COUNT + t];
+    return n;
+}
+
+// The screen that the VIC-II shows now, row 2 to 20 with the results.
+static bool results_shown(const char *first) {
+    const unsigned at = (vic[0x18] >> 4) * 0x400u;
+    return vic_bank() == 0 && !memcmp(&ram[at + 80], first, 19 * 40);
+}
+
+static void test_repeat_good(void) {
+    memset(&F, 0, sizeof(F));
+    const char *what = "repeat";
+    run_good(what);
+    char first[19 * 40];
+    uint8_t block[BRINGUP_RB_RUN_SIZE];
+    memcpy(first, &ram[0x0400 + 80], sizeof(first));
+    check(run_passes(1), "%s: the first pass is shown", what);
+    memcpy(block, &ram[BRINGUP_RB], sizeof(block));
+    const uint64_t start = cycle;
+    unsigned looks = 0, shown = 0, gone = 0;
+    while (PASSES < 4 || !block_there()) {
+        run_cycles(1000);
+        looks++;
+        shown += results_shown(first);
+        gone += !block_there();
+        if (cycle > start + 40000000) break;
+    }
+    run_passes(4);
+    const double pass = (double)(cycle - start) / 3 / 985248.0;
+    printf("  a pass takes %.1f s; the results are on the screen %u %% of the time, the block is away %.2f s\n", pass,
+           100 * shown / looks, gone * 1000.0 / 3 / 985248.0);
+    check(PASSES == 4, "%s: %u passes", what, PASSES);
+    check(pass < 11.0, "%s: a pass takes %.1f s", what, pass);
+    check(shown * 100 > looks * 75, "%s: the results are shown in %u of %u looks", what, shown, looks);
+    check(!memcmp(block, &ram[BRINGUP_RB], sizeof(block)), "%s: the results of the first pass stay", what);
+    check(total_errors() == 0 && rb16(BRINGUP_RB_ERR_PASSES) == 0 && rb16(BRINGUP_RB_ERR_FIRST) == 0, "%s: no errors", what);
+    check(results_shown(first), "%s: the screen", what);
+    check(!strcmp(screen_row(22), "PASSES 00004, WITH NEW ERRORS 00000"), "%s: row '%s'", what, screen_row(22));
+    check(n_gate_on == 1 && n_voice3_loud == 0, "%s: one tone", what);
+    // ~RESET: everything from the start, and no old results meanwhile.
+    cpu_reset();
+    run_cycles(20000);
+    check(ram[BRINGUP_RB_STATE] == BRINGUP_STATE_NONE, "reset: no result yet");
+    check(run_passes(1) && PASSES == 1 && RB(RB_STATE) == BRINGUP_STATE_DONE, "reset: the first pass again (%u)", PASSES);
+    // The counters end at their limits.
+    ram[BRINGUP_RB_PASSES] = ram[BRINGUP_RB_PASSES + 1] = 0xFF;
+    ERR_COUNT(T_SID) = 0xFF;
+    F.sid = SID_OPEN_00;
+    const uint64_t at = cycle;
+    while (!(block_there() && rb16(BRINGUP_RB_ERR_PASSES)) && cycle < at + 12000000) run_cycles(1000);
+    run_cycles(300000);
+    check(PASSES == 0xFFFF && ERR_COUNT(T_SID) == 0xFF && rb16(BRINGUP_RB_ERR_LAST) == 0xFFFF, "limits: %u passes, %u errors",
+          PASSES, ERR_COUNT(T_SID));
+    check(!strcmp(screen_row(22), "PASSES 65535, WITH NEW ERRORS 00001") && !strncmp(screen_row(17) + 33, "99 ", 3),
+          "limits: '%s', '%s'", screen_row(22), screen_row(17));
+}
+
+// A fault in one pass only: counted with its pass, the first results stay.
+static void test_repeat_errors(void) {
+    const struct {
+        const char *what;
+        faults_t f;
+        unsigned test, row;
+        uint32_t also;  // other tests that see it
+    } cases[] = {
+        {"VA5 low for a pass", {.va_low = 0x2000}, BRINGUP_T_BANK, 10, BIT(VADDR)},
+        {"a RAM bit on the screen's page", {.ram_lo = 0x0650, .ram_hi = 0x0650, .ram_mask = 0x10}, BRINGUP_T_RAM, 3, 0},
+        {"a RAM bit in the result block", {.ram_lo = 0x02F8, .ram_hi = 0x02F8, .ram_mask = 0x10}, BRINGUP_T_RAM, 3, 0},
+        {"a RAM bit under the KERNAL", {.ram_lo = 0xF650, .ram_hi = 0xF650, .ram_mask = 0x10}, BRINGUP_T_RAM, 3, 0},
+        {"a colour RAM bit", {.col_addr = 0xD9A5, .col_mask = 0x04}, BRINGUP_T_COLOR, 4, 0},
+        {"no SID for a pass", {.sid = SID_OPEN_NOISE}, BRINGUP_T_SID, 17, 0},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        const char *what = cases[i].what;
+        const unsigned t = cases[i].test;
+        memset(&F, 0, sizeof(F));
+        run_good(what);
+        check(run_passes(2), "%s: two good passes", what);
+        uint8_t block[BRINGUP_RB_RUN_SIZE];
+        memcpy(block, &ram[BRINGUP_RB], sizeof(block));
+        F = cases[i].f;
+        check(run_passes(3), "%s: the third pass", what);
+        memset(&F, 0, sizeof(F));
+        check(run_passes(4) && PASSES == 4, "%s: the fourth pass", what);
+        check(!memcmp(block, &ram[BRINGUP_RB], sizeof(block)), "%s: the first results stay", what);
+        for (unsigned k = 0; k < BRINGUP_T_COUNT; k++) {
+            const bool hit = k == t || (cases[i].also & (1u << k));
+            check(ram[BRINGUP_RB_ERR_COUNT + k] == hit && rb16(BRINGUP_RB_ERR_PASS + 2 * k) == (hit ? 3 : 0),
+                  "%s: %s failed %u times, first in pass %u", what, names[k], ram[BRINGUP_RB_ERR_COUNT + k],
+                  rb16(BRINGUP_RB_ERR_PASS + 2 * k));
+        }
+        check(rb16(BRINGUP_RB_ERR_PASSES) == 1 && rb16(BRINGUP_RB_ERR_FIRST) == 3 && rb16(BRINGUP_RB_ERR_LAST) == 3,
+              "%s: %u passes with errors, first %u, last %u", what, rb16(BRINGUP_RB_ERR_PASSES),
+              rb16(BRINGUP_RB_ERR_FIRST), rb16(BRINGUP_RB_ERR_LAST));
+        const uint8_t *const kept = &ram[BRINGUP_RB_ERR_BLOCK];
+        check(kept[BRINGUP_RB_STATUS - BRINGUP_RB + t] == BRINGUP_ST_FAIL, "%s: the results of pass 3 are kept", what);
+        if (t == BRINGUP_T_RAM) {
+            const unsigned a = BRINGUP_RB_RAM_ADDR - BRINGUP_RB;
+            check((kept[a] | kept[a + 1] << 8) == cases[i].f.ram_lo && kept[a + 2] == 0x10, "%s: address %02x%02x, bits %02x",
+                  what, kept[a + 1], kept[a], kept[a + 2]);
+        }
+        check(!strncmp(screen_row(cases[i].row) + 18, "PASS", 4) && !strcmp(screen_row(cases[i].row) + 33, "01 0003"),
+              "%s: row '%s'", what, screen_row(cases[i].row));
+        check(!strcmp(screen_row(22), "PASSES 00004, WITH NEW ERRORS 00001"), "%s: row '%s'", what, screen_row(22));
+    }
+    // A chip that was never there is counted, but is no new error.
+    memset(&F, 0, sizeof(F));
+    F.cia1_missing = F.cia2_missing = true;
+    F.sid = SID_OPEN_NOISE;
+    machine_reset();
+    check(run_passes(3), "no CIAs, no SID: three passes");
+    check(ERR_COUNT(T_CIA1) == 3 && ERR_PASS(T_CIA1) == 1 && ERR_COUNT(T_SID) == 3 && ERR_COUNT(T_RAM) == 0 &&
+              ERR_COUNT(T_VADDR) == 0 && ERR_COUNT(T_BANK) == 0 && rb16(BRINGUP_RB_ERR_PASSES) == 0,
+          "no CIAs, no SID: %u %u %u, new errors in %u passes", ERR_COUNT(T_CIA1), ERR_COUNT(T_SID), ERR_COUNT(T_RAM),
+          rb16(BRINGUP_RB_ERR_PASSES));
+    // ... and VA5 is tested without CIA 2.
+    F.va_low = 0x2000;
+    run_passes(4);
+    check(ERR_COUNT(T_VADDR) == 1 && ERR_PASS(T_VADDR) == 4 && rb16(BRINGUP_RB_ERR_FIRST) == 4, "no CIA 2: VA5 low in pass %u",
+          ERR_PASS(T_VADDR));
+    // The zero page test: a second try is an error now, and two failures halt.
+    memset(&F, 0, sizeof(F));
+    run_good("repeat, zero page");
+    run_passes(1);
+    while (strstr(screen_row(1), "REPEATING") && last_border != 5) run_cycles(100);
+    F.nmi_at = (unsigned)cycle + 2000;
+    run_passes(2);
+    check(ERR_COUNT(T_ZP) == 1 && ERR_PASS(T_ZP) == 2 && STATUS(T_ZP) == BRINGUP_ST_PASS, "second try in pass 2: %u errors",
+          ERR_COUNT(T_ZP));
+    F.ram_lo = F.ram_hi = 0x0042;
+    F.ram_mask = 0x01;
+    for (const uint64_t end = cycle + 12000000; cycle < end && RB(RB_STATE) != BRINGUP_STATE_HALTED;) run_cycles(1000);
+    check(RB(RB_STATE) == BRINGUP_STATE_HALTED && PASSES == 2 && RB(RB_ZP_ADDR) == 0x42 && RB(RB_ZP_BITS) == 1,
+          "zero page bad in pass 3: state %u, %u passes, $%02x", RB(RB_STATE), PASSES, RB(RB_ZP_ADDR));
+}
+
+// The picture stands still while the sense line is low or RB_HOLD is set.
+static void test_hold(void) {
+    for (unsigned way = 0; way < 2; way++) {
+        const char *what = way ? "RB_HOLD" : "sense line low";
+        memset(&F, 0, sizeof(F));
+        F.cia1_missing = F.cia2_missing = true;
+        machine_reset();
+        F.sense_low = way == 0;
+        if (way) {
+            run_cycles(300000);
+            RB(RB_HOLD) = 1;  // during the first pass
+        }
+        check(run_passes(1), "%s: first pass", what);
+        const unsigned border = n_border_writes;
+        run_cycles(20000000);
+        check(PASSES == 1 && n_border_writes == border && !strncmp(screen_row(1), "HOLDING", 7), "%s: %u passes, row '%s'", what,
+              PASSES, screen_row(1));
+        F.sense_low = false;
+        RB(RB_HOLD) = 0;
+        check(run_passes(2) && PASSES == 2, "%s ends: %u passes", what, PASSES);
+    }
+    // Fire opens the menu between later passes, too.
+    memset(&F, 0, sizeof(F));
+    run_good("menu");
+    run_passes(2);
+    F.fire = true;
+    run_cycles(200000);
+    check(!strcmp(screen_row(0), "SCOPE LOOPS: UP, DOWN, FIRE") && PASSES == 2, "menu after pass 2: '%s'", screen_row(0));
+}
+
 int main(void) {
     test_good(false);
     test_good(true);
     test_faults();
+    test_vic_lines();
     test_sid();
     test_zero_page();
     test_loops();
     test_menu();
+    test_repeat_good();
+    test_repeat_errors();
+    test_hold();
     printf("bring-up ROM: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

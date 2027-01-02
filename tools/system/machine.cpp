@@ -419,12 +419,14 @@ uint64_t Machine::u1401_pins() const {
     lo |= (uint32_t)(u.n_charom || f.charom_open) << C64_GPIO_CHAROM;
     lo |= (uint32_t)u.n_coloram << C64_GPIO_COLORAM;
     lo |= (uint32_t)(rw || f.rw_open_u1401) << C64_GPIO_RW;
-    lo |= bit(va, f.va45_swap_u1401 ? 5 : 4) << C64_GPIO_VA4;
-    lo |= bit(va, f.va45_swap_u1401 ? 4 : 5) << C64_GPIO_VA5;
+    const unsigned va_in = f.va_u1401(va);
+    lo |= bit(va_in, f.va45_swap_u1401 ? 5 : 4) << C64_GPIO_VA4;
+    lo |= bit(va_in, f.va45_swap_u1401 ? 4 : 5) << C64_GPIO_VA5;
     uint32_t hi = 0;
     if (u.gr_w || f.grw_open) hi |= C64_HI_GRW;
-    if (f.bank_swap_u1401 ? va15n : va14n) hi |= C64_HI_VA14N;
-    if (f.bank_swap_u1401 ? va14n : va15n) hi |= C64_HI_VA15N;
+    const unsigned bank = f.bank_u1401(va14n | (unsigned)va15n << 1);
+    if (bit(bank, f.bank_swap_u1401 ? 1 : 0)) hi |= C64_HI_VA14N;
+    if (bit(bank, f.bank_swap_u1401 ? 0 : 1)) hi |= C64_HI_VA15N;
     if ((aec || f.aec_u1401_high) && !f.aec_u1401_low) hi |= C64_HI_AEC;
     if (phi2 && !f.phi2_open_u1401) hi |= C64_HI_PHI2;
     if (cas && !f.cas_open_u1401) hi |= C64_HI_CAS;
@@ -550,7 +552,7 @@ void Machine::drive_d() {
         add("U1401", oe, v);
     }
     if (buf && !u.n_vic && rw && phi2) {
-        add("VIC-II", 0xFF, vic.peek(vic_reg));
+        add("VIC-II", 0xFF, (uint8_t)cfg.f.vic_d(vic.peek(vic_reg)));
     }
     const bool sid_read = buf && !u.n_sid && rw && phi2;
     if (sid_read && !cfg.f.no_sid) {
@@ -637,6 +639,9 @@ bool Machine::settle_once(bool chips) {
         if (!u.aec_n_oe) {
             a = (uint16_t)((a & 0xFF00u) | latch);  // U508
         }
+        if (!aec) {
+            a = (uint16_t)f.fetch_a(a);
+        }
     }
     // VA0 to VA7: U505 and U506 from the 6510's address, or the VIC-II.
     if (!u.n_aec) {
@@ -673,7 +678,8 @@ bool Machine::settle_once(bool chips) {
     cia_lines();
     const uint64_t oe = m->out_enable(), lv = m->out_level();
     const uint8_t col = (uint8_t)(((oe & lv) >> C64_GPIO_COLORD0) & 0xFu);
-    colord = f.colord_reversed ? (uint8_t)(bit(col, 0) << 3 | bit(col, 1) << 2 | bit(col, 2) << 1 | bit(col, 3)) : col;
+    colord = f.colord_reversed ? (uint8_t)(bit(col, 0) << 3 | bit(col, 1) << 2 | bit(col, 2) << 1 | bit(col, 3))
+                               : (uint8_t)f.colord(col);
 
     // Settled if what each part has just worked with is still so.
     return a == a0 && va == va0 && latch == latch0 && d == d0 && va14n == va14_0 && va15n == va15_0 && irq_n == irq0 &&
@@ -743,7 +749,7 @@ void Machine::phase1() {
     cas = false;
     settle();
     check_vic(f, false);
-    vic.got(f, d, colord);
+    vic.got(f, (uint8_t)cfg.f.vic_d(d), colord);
     ras = cas = true;
     settle();
 }
@@ -778,7 +784,7 @@ void Machine::phase2() {
             complain("the 6510 reads $%04x in a cycle that the VIC-II has", cpu_a);
         }
         check_vic(f, f.kind == Vic::Fetch::SCREEN);
-        vic.got(f, d, colord);
+        vic.got(f, (uint8_t)cfg.f.vic_d(d), colord);
     } else {
         check_cpu();
     }
@@ -870,7 +876,7 @@ void Machine::end_of_access() {
     }
     if (buf && !u.n_vic) {
         if (!rw) {
-            vic.write(vic_reg, d);
+            vic.write(vic_reg, (uint8_t)cfg.f.vic_d(d));
         } else if (rdy_seen) {
             vic.read_effects(vic_reg);
         }
