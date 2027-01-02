@@ -19,7 +19,7 @@
 #define PROGRAM_NS 6400000u   // its 16 pages
 #define TAG_AT (3u * SWF_SECTOR - 10u)  // across two sectors
 
-#define V(major, minor) C64FWTAG_STR(major) "." C64FWTAG_STR(minor) ";"
+#define V(major, minor) C64FWTAG_STR(major) "." C64FWTAG_STR(minor) ";board,300000000L;"
 static const char *const tags[CHIPS] = {
     C64FWTAG_START "u1401:" V(U1401_VERSION_MAJOR, U1401_VERSION_MINOR),
     C64FWTAG_START "cia1:" V(CIA_VERSION_MAJOR, CIA_VERSION_MINOR),
