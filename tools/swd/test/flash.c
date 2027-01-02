@@ -54,20 +54,62 @@ static struct {
 } m;
 static bool started;
 
+// The power goes in the operation with this number, counted from 0: -1, never.
+// An operation is the erase of a sector or the programming of one page.
+typedef enum { TEAR_NOTHING, TEAR_RANDOM, TEAR_MOSTLY, TEAR_END, TEAR_ALL, TEARS } tear_t;
+static long cut_at = -1;
+static tear_t tear;
+static bool dead;
+static unsigned ops;
+
+// Whether a bit that the cut operation should change has changed. TEAR_END:
+// those in the second half have.
+static bool bit_changes(bool second_half) {
+    return tear == TEAR_ALL || (tear == TEAR_END && second_half) || (tear == TEAR_RANDOM && (rand() >> 7 & 1)) || (tear == TEAR_MOSTLY && (rand() >> 7 & 31));
+}
+
+// False once the power is off. `to` is what the operation should leave.
+static bool operation(uint8_t *at, const uint8_t *to, uint32_t n) {
+    if (dead) {
+        return false;
+    }
+    dead = cut_at >= 0 && (long)ops == cut_at;
+    ops++;
+    for (uint32_t i = 0; i < n; i++) {
+        for (unsigned bit = 1; bit < 256; bit <<= 1) {
+            if (((at[i] ^ to[i]) & bit) && (!dead || bit_changes(i >= n / 2))) {
+                at[i] ^= (uint8_t)bit;
+            }
+        }
+    }
+    return !dead;
+}
+
+// Programming only clears bits.
+static void program_page(uint32_t addr, const uint8_t *data) {
+    uint8_t to[256];
+    for (unsigned i = 0; i < 256; i++) {
+        to[i] = flash[addr + i] & data[i];
+    }
+    (void)operation(&flash[addr], to, 256);
+}
+
 const volatile uint32_t *hw_flash(uint32_t addr) { return (const volatile uint32_t *)(const void *)&flash[addr]; }
 bool hw_flash_start(void) { return !m.no_rom; }
 
 void hw_flash_erase(uint32_t addr) {
     m.erases++;
     if (!m.no_erase) {
-        memset(&flash[addr], 0xFF, SWF_SECTOR);
+        static uint8_t ones[SWF_SECTOR];
+        memset(ones, 0xFF, sizeof(ones));
+        (void)operation(&flash[addr], ones, SWF_SECTOR);
     }
 }
 
 void hw_flash_program(uint32_t addr, const uint32_t *data) {
     m.programs++;
-    for (unsigned i = 0; i < SWF_SECTOR; i++) {
-        flash[addr + i] &= ((const uint8_t *)data)[i];  // programming only clears bits
+    for (unsigned i = 0; i < SWF_SECTOR; i += 256) {
+        program_page(addr + i, (const uint8_t *)data + i);
     }
     if (m.bad_sector && addr == m.bad_sector) {
         flash[addr + 100] |= 1;
@@ -80,7 +122,18 @@ void hw_flash_program(uint32_t addr, const uint32_t *data) {
     }
 }
 
+void hw_flash_program_word(uint32_t addr, uint32_t value) {
+    uint8_t page[256];
+    memset(page, 0xFF, sizeof(page));
+    memcpy(&page[addr % 256u], &value, 4);
+    program_page(addr & ~255u, page);
+}
+
 static void core0(void) {
+    if (dead) {
+        t.present = false;
+        return;
+    }
     if (!started) {
         started = true;
         CHECK(!memcmp(t.ram, program, sizeof(program)), "the program is in the RAM");
@@ -269,6 +322,87 @@ static void test_errors(void) {
     CHECK(d.parity_errors == 2 && !memcmp(flash, image, n), "%u parity errors", d.parity_errors);
 }
 
+// ---- Power loss (#111) ----
+
+#define BLOCK_START 0xFFFFDED3u
+#define CUT_SECTORS 4u
+
+// A block as the SDK makes it: start marker, IMAGE_DEF, last item, link, end marker.
+static const uint32_t block[5] = {BLOCK_START, 0x10210142u, 0x000001FFu, 0, 0xAB123579u};
+
+// What the boot ROM looks for in the first 4 KB: such a block. That the rest of
+// the firmware is there is not checked.
+static bool starts(void) {
+    for (unsigned i = 0; i + sizeof(block) <= SWF_SECTOR; i += 4) {
+        if (!memcmp(&flash[i], block, sizeof(block))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void power_on(void) {
+    dead = started = false;
+    cut_at = -1;
+    ops = 0;
+    t.present = true;
+    t.rescues = 0;
+    target_reset(&t);
+}
+
+// The power goes at every step of a write over an older firmware, and leaves the
+// sector or page of that moment in several states. Then the chip may only start
+// with the whole old or the whole new firmware, and a second write works.
+static void test_power_cut(void) {
+    static uint8_t old[CUT_SECTORS * SWF_SECTOR], saved[CUT_SECTORS * SWF_SECTOR];
+    const uint32_t n = sizeof(old) - 1000u;
+    memcpy(saved, image, sizeof(saved));
+    for (unsigned i = 0; i < sizeof(old); i++) {
+        old[i] = (uint8_t)(rand() >> 7);
+    }
+    memcpy(&old[0x124], block, sizeof(block));  // where the SDK has it
+    memcpy(&old[0xF00], block, 4);              // the same number in a program's data
+    memcpy(&image[0x124], block, sizeof(block));
+    memcpy(&image[0xFFC], block, 4);
+    unsigned cuts = 0, is_old = 0, is_new = 0, none = 0, bad = 0;
+    for (unsigned how = 0; how < TEARS; how++) {
+        bool done = false;
+        for (long at = 0; !done; at++) {
+            fresh();
+            power_on();
+            memcpy(flash, old, sizeof(old));
+            c64swd_image_t img = of(n);
+            EXPECT(begin(), C64SWD_FLASH_OK);
+            tear = how;
+            cut_at = at;
+            const c64swd_flash_error_t e = c64swd_flash_write(&f, &img);
+            done = !dead;
+            CHECK((e == C64SWD_FLASH_OK) == done, "cut at %ld: %s", at, c64swd_flash_error_name(e));
+            const bool whole_old = !memcmp(flash, old, sizeof(old)), whole_new = !memcmp(flash, image, n);
+            if (!done) {
+                cuts++;
+                is_old += starts() && whole_old;
+                is_new += starts() && whole_new;
+                none += !starts();
+                if (starts() && !whole_old && !whole_new && bad++ < 5) {
+                    printf("    tear %u, cut at %ld: starts with a part of a firmware\n", how, at);
+                }
+                power_on();
+                img = of(n);
+                EXPECT(begin(), C64SWD_FLASH_OK);
+                EXPECT(c64swd_flash_write(&f, &img), C64SWD_FLASH_OK);
+            }
+            CHECK(starts() && !memcmp(flash, image, n), "cut at %ld: written at last", at);
+        }
+    }
+    memcpy(image, saved, sizeof(saved));
+    printf("%u power cuts: %u old firmware, %u new, %u none\n", cuts, is_old, is_new, none);
+    CHECK(bad == 0, "%u cuts left a part of a firmware that starts", bad);
+    CHECK(is_old && is_new && none, "the cuts cover all three");
+    // 2 markers off, 1 + 4 erases, 4 sectors of 16 pages, 2 markers on.
+    CHECK(cuts == TEARS * (2 + 5 + 64 + 2), "%u cuts", cuts);
+}
+
 static void test_commands(void) {
     fresh();
     EXPECT(begin(), C64SWD_FLASH_OK);
@@ -293,6 +427,7 @@ int main(void) {
     test_write();
     test_start();
     test_errors();
+    test_power_cut();
     test_commands();
     fresh();
     printf("flash: %d checks, %d failures\n", checks, failures);

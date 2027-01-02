@@ -47,6 +47,7 @@ const volatile uint32_t *hw_flash(uint32_t addr) { return (const volatile uint32
 bool hw_flash_start(void) { return true; }
 void hw_flash_erase(uint32_t addr) { memset(&flash[addr], 0xFF, SWF_SECTOR); }
 void hw_flash_program(uint32_t addr, const uint32_t *data) { memcpy(&flash[addr], data, SWF_SECTOR); }
+void hw_flash_program_word(uint32_t addr, uint32_t value) { memcpy(&flash[addr], &value, 4); }
 
 static void core0(void) {
     if (!started) {

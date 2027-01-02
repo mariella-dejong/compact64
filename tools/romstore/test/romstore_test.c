@@ -65,9 +65,27 @@ static struct {
     long cut_at;            // power cut during this page write (-1: never)
     int cut_bytes;          // bytes of that page that are already written
     bool cut_garbage;       // the next byte of the page is half written
+    int cut_torn;           // the whole page is half written: 1 to TORN_KINDS, 0 not
     long worn;              // a cell that keeps bit 0 at 0 (-1: none)
 } m;
 static jmp_buf power_cut;
+
+// The part erases and writes all bytes of a page at the same time, so a cut can
+// leave each of them as it was, erased, written, or with some of its bits done.
+#define TORN_KINDS 4
+static uint8_t torn(uint8_t was, uint8_t to) {
+    const unsigned r = (unsigned)rand() >> 7;
+    switch (m.cut_torn) {
+    case 1:  // in the erase
+        return was | (uint8_t)r;
+    case 2:  // after the erase
+        return to | (uint8_t)r;
+    case 3:  // nearly done: one byte in 32 is not
+        return r % 32u ? to : 0xFF;
+    default:
+        return r & 0x100 ? (uint8_t)r : r & 0x200 ? was : r & 0x400 ? to : 0xFF;
+    }
+}
 
 uint32_t time_us_32(void) {
     m.now++;
@@ -172,6 +190,10 @@ int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size
     const uint32_t page = m.counter & ~63u;
     for (size_t i = 0; i < sent - 2 && !m.protect; i++) {
         uint8_t *cell = &m.mem[page | ((m.counter + i) & 63)];
+        if (cut && m.cut_torn) {
+            *cell = torn(*cell, src[2 + i]);
+            continue;
+        }
         if (cut && (int)i >= m.cut_bytes) {
             if (m.cut_garbage) {
                 *cell ^= 0x5A;
@@ -225,6 +247,7 @@ static void heal(void) {
     m.fail_n = m.flip_n = 0;
     m.page_writes = 0;
     m.cut_garbage = false;
+    m.cut_torn = 0;
 }
 
 static void fresh(void) {
@@ -368,6 +391,59 @@ static void test_power_cut(void) {
         }
     }
     printf("power cuts: %u old set, %u no set, %u new set\n", old, none, complete);
+}
+
+// Stores one of two sets, and the power goes in this page. False: it was done
+// before.
+static bool store_cut(bool second, long page, int kind) {
+    heal();
+    m.cut_at = page;
+    m.cut_torn = kind;
+    m.cut_bytes = 0;  // kind 0: nothing of the page
+    if (!setjmp(power_cut)) {
+        CHECK(c64rs_store(I2C, second ? set_b : set_a, second ? id_b : id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
+        heal();
+        return false;
+    }
+    heal();
+    m.busy_until = 0;
+    c64rs_bus_init(I2C, 0);
+    return true;
+}
+
+// The same with a page that is torn as a whole, for every page, and with a
+// second cut in the store that follows. What loads is one of the two sets.
+static void test_torn_pages(void) {
+    static uint8_t before[0x8000];
+    volatile unsigned whole = 0, none = 0;
+    fresh();
+    CHECK(c64rs_store(I2C, set_a, id_a, C64RS_ALL, 0, NULL) == C64RS_OK);
+    memcpy(before, m.mem, sizeof(before));
+    for (volatile long page = 0; page < 322; page++) {
+        for (volatile int kind = 0; kind <= TORN_KINDS; kind++) {
+            memcpy(m.mem, before, sizeof(before));
+            CHECK(store_cut(true, page, kind));
+            for (volatile int again = 0; again < 2; again++) {
+                const c64rs_error_t e = c64rs_load(I2C, got, &info, &r);
+                if (e == C64RS_OK) {
+                    CHECK((!memcmp(got, set_a, sizeof(got)) && !memcmp(info.id, id_a, 8)) ||
+                          (!memcmp(got, set_b, sizeof(got)) && !memcmp(info.id, id_b, 8)));
+                    whole = whole + 1;
+                } else {
+                    CHECK(e == C64RS_EMPTY || e == C64RS_BAD_HEADER || e == C64RS_BAD_LAYOUT);
+                    none = none + 1;
+                }
+                if (!again) {
+                    (void)store_cut(rand() >> 7 & 1, rand() % 324, rand() % (TORN_KINDS + 1));
+                }
+            }
+            if (page % 40 == 0 || page == 321) {
+                CHECK(c64rs_store(I2C, set_b, id_b, C64RS_ALL, 0, NULL) == C64RS_OK && holds(set_b, id_b));
+            }
+        }
+    }
+    printf("torn pages: %u times a whole set, %u times no set\n", whole, none);
+    CHECK(whole && none);
 }
 
 // One to three failed transfers in a row, at any point of a load and at many
@@ -553,6 +629,7 @@ int main(void) {
     test_store_again();
     test_damage();
     test_power_cut();
+    test_torn_pages();
     test_transfer_errors();
     test_bus();
     test_wrong_parts();

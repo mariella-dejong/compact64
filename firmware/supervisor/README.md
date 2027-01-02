@@ -449,17 +449,39 @@ is built to lose power at any moment.
     the page (#100).
   - The USB drive (#96) stops for the write: its interrupt reads and writes
     the card only between two writes to the flash, and the PC waits.
-- **Later writers:**
-  - the SD card (#96): a writer that makes or replaces files there should write
-    a temporary file and rename it. The virtual drive does not need that: it
-    writes inside an image, in an order that a cut cannot harm (see
-    [Saving](#saving));
-  - firmware updates (#53) and U301's configuration (#86): keep the old
-    image until the new one is verified, check versions at the next
-    start-up and retry.
+- **Later writers:** one that makes or replaces files on the SD card (#96)
+  should write a temporary file and rename it. The firmware has none yet: the
+  virtual drive writes inside an image, in an order that a cut cannot harm (see
+  [Saving](#saving)). Every writer starts only when `sv_flash_write_allowed()`
+  says so, and has to survive a cut anyway.
 
-  They have to follow the same rules: start only when
-  `sv_flash_write_allowed()` says so, and survive a cut anyway.
+### What a sudden loss of power can leave behind
+
+No write that was cut off goes on by itself: give the command again.
+
+| The power goes ... | Afterwards | What to do |
+| ------------------ | ---------- | ---------- |
+| while nothing is written | everything as before. Programs and data in the C64's RAM are gone, as on any C64 | |
+| while a setting is stored (`pal`, `drive 9`, ...) | the old or the new settings, never a mix. After `ok later=...` the old ones, until the log says `settings saved` | look at `status`, give the command again |
+| during `roms write` | the old set, the new one, or none, never a mix. With none, U1401 uses the images in its firmware and the log says so (`not usable from the EEPROM`); if it has none, the start-up stops with code 51 | `roms write` again |
+| during `firmware write` | that controller has no firmware, and the start-up stops with code 41, 42 or 43. The old firmware is gone as soon as the write begins. In the first and the last moment it can also be the whole old or the whole new one | `firmware write` again. It needs a PC on the USB port and the file on the card |
+| while the C64 saves to a disk image | see [Saving](#what-a-loss-of-power-can-do) and, for the 1541, [Saving sectors](#saving-sectors) | |
+| while a PC writes to the card (`usb on`) | the same as when a USB stick is pulled out: files, and the card's file system, can be damaged | let the PC check the card; eject it first the next time |
+| while the supervisor's own firmware is written over USB | a part of a firmware, which may start or not. No test covers this | hold BOOTSEL (see the board's README) and write it again |
+
+The clock synthesizer and U301 keep nothing without power: both are set up again
+at every start-up.
+
+**A short dip** can leave the computer off, with code 12, 13 or 14 (a rail
+dropped) or 11 (a rail was still up after 1 s). It starts again by itself only
+after a run of at least 10 s and at most three times. Otherwise press the reset
+button.
+
+**What was tested:** all of this is from tests on a PC, with models of the
+flash, the EEPROM, the card and the rails. They cut the power at every erase, page
+or block, leave that one half done in several ways, and then start the
+same code again. A real flash or EEPROM can do more: a bit that was cut off in
+the middle can read well once and badly later. No board has been tested.
 
 ## Video standard (#156)
 
@@ -620,7 +642,9 @@ It takes about 5 s. `roms` and `log` say how it went. If the power goes during
 step 3, the EEPROM counts as empty, never as half written: write again.
 
 `make -C tools/supervisor/test` runs it against U1401's side of the
-registers, with every single transfer failing once. Not run on a board yet.
+registers, with every single transfer failing once. `power_loss_test.c` cuts the
+power at every page of the EEPROM and follows it to the next start-up. Not run on
+a board yet.
 
 ## Controller firmware from the SD card (#343)
 
@@ -645,16 +669,18 @@ Without a file it takes `/firmware/<unit>.bin`: the `.ino.bin` of
 
 `firmware` and `log` say how it went. If the power goes or the card is pulled
 during step 3, that controller has no firmware that starts: the start-up stops
-with code 41, 42 or 43. Give the command again.
+with code 41, 42 or 43. Give the command again. For this, the number by which the
+boot ROM knows a firmware is cleared before anything else and written last, when
+all the rest is in the flash and compared (#111).
 
 **Not with a debug probe connected** to the same controller (J1401, J1504 or
 J1603): both would drive the lines. The supervisor's SWD pins are only
 outputs during the command.
 
 `make -C tools/supervisor/test` runs it against a model of the chip, and cuts
-it off at every sector. The [simulation of the whole
-computer](../../tools/system) runs it with the real start-up sequence, for each
-of the three controllers.
+it off at every sector; `make -C tools/swd/test` cuts the power at every erase
+and every page. The [simulation of the whole computer](../../tools/system) runs
+it with the real start-up sequence, for each of the three controllers.
 
 ## Launcher and direct RAM load (#97)
 

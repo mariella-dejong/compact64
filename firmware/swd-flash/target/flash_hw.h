@@ -12,7 +12,7 @@
 #include "c64swd_mailbox.h"
 
 #define MAILBOX ((volatile swf_mailbox_t *)SWF_MAILBOX)
-#define BUFFER ((const uint32_t *)SWF_BUFFER)
+#define BUFFER ((uint32_t *)SWF_BUFFER)
 
 // Not cached and without address translation.
 static inline const volatile uint32_t *hw_flash(uint32_t addr) {
@@ -22,6 +22,7 @@ static inline void hw_barrier(void) { __asm volatile("dmb" ::: "memory"); }
 
 bool hw_flash_start(void);
 void hw_flash_erase(uint32_t addr);
-void hw_flash_program(uint32_t addr, const uint32_t *data);
+void hw_flash_program(uint32_t addr, const uint32_t *data);  // a sector
+void hw_flash_program_word(uint32_t addr, uint32_t value);
 
 #endif

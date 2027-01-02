@@ -28,6 +28,8 @@
 #   #52) against U1401's real side of it;
 # - tape_test: the virtual Datasette (tape.c, #100) on the PIO model of
 #   tools/tape/test, and the settings in flash while a tape plays.
+# - power_loss_test: a power cut while U1401 writes ROM images into the EEPROM,
+#   and what the next start-up makes of it (#111);
 # - firmware_write_test: writing a controller's firmware (firmware_write.c,
 #   #343) into the model of an RP2350 of tools/swd/test.
 #   make                    build and run the tests
@@ -52,7 +54,7 @@ SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $
 
 all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/drive_save_test build/drive_1541_test build/drive_mode_test build/settings_test \
 		build/controllers_test build/launch_test build/rom_write_test build/video_card_test \
-		build/usb_card_test build/tape_test build/firmware_write_test
+		build/usb_card_test build/tape_test build/firmware_write_test build/power_loss_test
 	./build/startup_test $(if $(V),-v)
 	./build/u301_test $(if $(V),-v) $(U301_BIN)
 	./build/drive_test $(if $(V),-v)
@@ -68,6 +70,7 @@ all: build/startup_test build/u301_test build/drive_test build/drive_sd_test bui
 	./build/rom_write_test
 	./build/tape_test $(if $(V),-v)
 	./build/firmware_write_test
+	./build/power_loss_test
 
 build/startup_test: startup_test.c $(SV)/startup.c $(SV)/startup.h $(SV)/sv_hw.h $(HEARTBEAT) | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ startup_test.c $(SV)/startup.c
@@ -152,6 +155,16 @@ build/firmware_write_test: firmware_write_test.c $(SV)/firmware_write.c $(SV)/fi
 	$(CC) $(CPPFLAGS) -I$(SD) -I$(LINK) -I$(SWD) -I$(SWDFLASH) -I$(SWDTEST) -I$(SWDTEST)/host -DC64SD_MKFS=1 $(CFLAGS) \
 		-pthread -o $@ firmware_write_test.c $(SV)/firmware_write.c $(SWD)/c64swd.c $(SWD)/c64swd_flash.c \
 		$(SWDFLASH)/flash.c $(SWDTEST)/target.c $(SDSRC)
+
+# A power cut while the ROM images are written (#111): Compact64RomStore on the
+# model of the EEPROM in tools/romstore/test, whose test file is included for it,
+# U1401's choice of the images (roms.c) and the supervisor's check (controllers.c).
+ROMSTORE := ../../../firmware/libraries/Compact64RomStore/src
+ROMTEST := ../../romstore/test
+build/power_loss_test: power_loss_test.c $(ROMTEST)/romstore_test.c $(ROMSTORE)/c64romstore.c $(ROMSTORE)/c64romstore.h \
+		$(U1401)/roms.c $(U1401)/roms.h $(SV)/controllers.c $(SV)/controllers.h $(wildcard $(LINK)/*.h) | build
+	$(CC) $(CPPFLAGS) -I../../clock/test/stub -I$(ROMSTORE) -I$(LINK) -I$(U1401) -I$(ROMTEST) $(CFLAGS) -Wno-unused-function \
+		-o $@ power_loss_test.c $(ROMSTORE)/c64romstore.c $(U1401)/roms.c $(SV)/controllers.c
 
 # The SD card as a USB drive (#96): usb_card.c with a model of the card.
 build/usb_card_test: usb_card_test.c $(SV)/usb_card.c $(SV)/usb_card.h $(SV)/launch_card.c $(SV)/launch_card.h \

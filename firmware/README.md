@@ -446,7 +446,7 @@ hardware.
 `make -C tools/romstore/test` runs host tests against a model of the EEPROM:
 the layout, damaged headers and images, transfer errors, a stuck bus, write
 protect, a worn cell, parts that are too small, and a power cut in every page write of a
-store. In the model a load takes 0.47 s and a store 2.6 s, at 400 kHz and
+store, with that page partly written in several ways. In the model a load takes 0.47 s and a store 2.6 s, at 400 kHz and
 with write cycles of 5 ms, the longest that the part may take.
 
 ## Heartbeat LEDs

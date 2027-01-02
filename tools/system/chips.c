@@ -57,6 +57,13 @@ void hw_flash_program(uint32_t addr, const uint32_t *data) {
     }
     chips_hw_wait_ns(PROGRAM_NS);
 }
+void hw_flash_program_word(uint32_t addr, uint32_t value) {
+    const uint8_t *const from = (const uint8_t *)&value;
+    for (unsigned i = 0; i < 4; i++) {
+        chip[active].flash[addr + i] &= from[i];
+    }
+    chips_hw_wait_ns(PROGRAM_NS / (SWF_SECTOR / 256u));  // one page
+}
 
 static void core0(void) {
     if (!program_started) {
