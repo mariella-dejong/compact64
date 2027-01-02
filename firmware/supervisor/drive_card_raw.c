@@ -54,3 +54,5 @@ uint8_t DISK_FAST(drive_card_sector_error)(void *ctx, unsigned track, unsigned s
 bool DISK_FAST(drive_card_protected)(const drive_card_t *c) {
     return !c->raw.on || c->raw.read_only || c->raw.status != DOS_OK || disk_queue_far(&c->raw.queue);
 }
+
+bool DISK_FAST(drive_card_all_saved)(const drive_card_t *c) { return disk_queue_empty(&c->raw.queue); }

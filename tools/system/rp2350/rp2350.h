@@ -108,6 +108,7 @@ struct SmConfig {
     uint8_t push_thresh, pull_thresh;
     uint8_t join;
     uint8_t status_sel, status_n;
+    bool slow;  // one instruction per microsecond, by Chip::tick()
 };
 
 struct Fifo {
@@ -157,6 +158,8 @@ struct Pio {
 
 struct DmaCh {
     bool claimed, busy, endless;
+    bool again;        // triggers itself at its end
+    uint32_t ring;     // the write address wraps in so many bytes, or 0
     uint8_t size;      // bytes
     bool rinc, winc;
     uint8_t dreq;
@@ -210,6 +213,9 @@ struct Chip {
     void settle();
     // Only so many PIO clocks, and nothing else of the chip.
     void clocks(unsigned n);
+    // A microsecond for the state machines whose clock divider makes that: the only
+    // thing in here that goes by time. False: there are none.
+    bool tick();
     // Core 1 alone, until it only looks at the same pins again.
     void settle_core1();
     // What it drives: levels and enables per pin.
@@ -225,7 +231,7 @@ struct Chip {
     void sm_exec(Pio &p, Sm &s, uint16_t ins);
     void sm_sens(Pio &p, Sm &s);
     void wake(Sm &s) {
-        awake |= s.enabled ? s.bit : 0;
+        awake |= s.enabled && !s.c.slow ? s.bit : 0;
         version++;
     }
     void dma_trigger(unsigned ch);

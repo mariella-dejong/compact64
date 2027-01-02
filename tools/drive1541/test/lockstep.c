@@ -79,6 +79,8 @@ typedef struct {
     uint32_t latest;
     uint32_t pulls;  // a hash
     bool traced;
+    d1541_t *model;  // that has the record of the lines, or NULL
+    uint8_t ring[D1541_RING];
 } world_t;
 
 static uint32_t longest_back, most_over;
@@ -97,6 +99,16 @@ static uint8_t on_sync(void *ctx, uint32_t cycle) {
     if (k < -(int32_t)MARGIN || k >= (int32_t)(CYCLES + MARGIN)) {
         printf("sync asks about cycle %d\n", k);
         exit(1);
+    }
+    if (w->model) {
+        // The record, up to some cycles later, and nothing right before and after it.
+        const uint32_t more = (cycle * 2654435761u) >> 26;
+        for (int32_t i = -(int32_t)D1541_RING_BACK - 2; i <= (int32_t)more + 4; i++) {
+            const int32_t at = (int32_t)MARGIN + k + i;
+            const bool valid = at >= 0 && at < (int32_t)sizeof(bus) && i >= -(int32_t)D1541_RING_BACK && i <= (int32_t)more;
+            w->ring[(cycle + (uint32_t)i + 77u) % D1541_RING] = (uint8_t)(valid ? bus[at] ^ 0xA5u : rnd32());
+        }
+        w->model->seen = cycle + more;
     }
     return bus[(int32_t)MARGIN + k];
 }
@@ -204,14 +216,15 @@ static void code(uint8_t *mem, uint32_t size) {
     }
 }
 
-static void lines(void) {
+static void lines(bool pulses) {
     uint8_t now = 0;
     uint32_t atn_left = MARGIN + 20, other_left = 20;
     for (uint32_t i = 0; i < sizeof(bus); i++) {
         if (--atn_left == 0) {
             now ^= D1541_ATN;
-            // Shorter than the model's longest look is not seen by it.
-            atn_left = D1541_AHEAD + 8u + rnd(rnd(2) ? 8 : 200);
+            // Without a record the model does not see what is shorter than its
+            // longest time between two looks.
+            atn_left = (pulses ? 1u : D1541_AHEAD + 8u) + rnd(rnd(2) ? 8 : 200);
         }
         if (--other_left == 0) {
             now ^= (uint8_t)(rnd(4) << 1);
@@ -252,7 +265,10 @@ static uint32_t run_program(void) {
         seen[i] = NONE;
     }
     memset(outs, 0, sizeof(outs));
-    lines();
+    // A record of the lines must not change anything: for 1 the traced model has
+    // it, for 2 the other one, for 3 both. Then ATN may have short pulses.
+    const uint32_t record = rnd(4);
+    lines(record == 3 && rnd(2));
     code(rom, 0x3FF0);
     code(first_ram + 0x200, 0x600);
     for (uint32_t i = 0; i < 0x200; i += 2) {
@@ -284,6 +300,14 @@ static uint32_t run_program(void) {
     memcpy(m.ram, first_ram, 2048);
     memcpy(plain.ram, first_ram, 2048);
     plain.ahead = 1u + rnd(D1541_AHEAD);  // must not change anything
+    if (record & 1u) {
+        w.model = &m;
+        d1541_record(&m, w.ring, 77u, 0xA5u);
+    }
+    if (record & 2u) {
+        plain_w.model = &plain;
+        d1541_record(&plain, plain_w.ring, 77u, 0xA5u);
+    }
     traced_reset(&m, base);
     d1541_reset(&plain, base);
     for (int i = 0; i < 7; i++) {

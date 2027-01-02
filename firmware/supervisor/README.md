@@ -426,7 +426,8 @@ is built to lose power at any moment.
   the answer is then `ok later=state-or-power`. While a tape plays in the
   virtual Datasette, the write also waits for a moment that does not
   disturb it, and the answer is `ok later=tape` (see [Virtual
-  Datasette](#virtual-datasette-100)). A flash error answers `ok
+  Datasette](#virtual-datasette-100)), and while the emulated 1541 ends its work
+  before a change of `drive mode` it waits for that (`ok later=drive`). A flash error answers `ok
   not-saved=flash-error`.
 - **What a write stops:** while the flash erases or programs, nothing may
   run from it.
@@ -944,7 +945,8 @@ the tape is stopped or has ended.
 | `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |
 | `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
 | `drive swap` | the next disk of a game on several disks, as Alt + F11 on the USB keyboard, see [Swapping disks](#swapping-disks). An event line says which disk is in, or why not |
-| `drive mode dos`, `drive mode 1541` | the drive's own DOS (default), or the emulated 1541; kept in flash. The emulation is not in the firmware yet: `1541` checks the drive's ROM on the card, says what it found, and the drive stays with its own DOS. See [The 1541](#the-1541-408-not-connected-yet) |
+| `drive mode dos`, `drive mode 1541` | the drive's own DOS (default), or the emulated 1541 with the drive's ROM from the card; kept in flash. See [The emulated 1541](#the-emulated-1541-408) |
+| `drive insert <path>` | puts a `.d64` from the card into the drive, as if by hand; the way to change disks for the emulated 1541, which has no `CD:` |
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 | `controllers`, `controllers <list>` | asks all controllers, or those in the list (`u1401`, `cia1`, `cia2`, with commas), the questions of the start-up over the I2C link, at any time and whatever the `RUN` lines are; for the bench |
 | `controllers clear` | only in `held` and `fault`: has U1401 clear its RAM and prints how long that took; for the bench (`cold` is the normal way) |
@@ -1406,19 +1408,104 @@ once, a `SAVE` of 1200 bytes takes 0.8 s, nearly all of it on the bus.
 - **The comparison with the card** is needed once after the card was out, a PC had it, or a write
   failed. Then the first write takes about as long as a `CD:`.
 
-### The 1541 (#408, not connected yet)
+### The emulated 1541 (#408)
 
 Level 3 of #99 is a complete, emulated 1541 that runs the drive's own ROM on
-core 1. **It is not in the firmware yet.** This section is about core 0's part,
-which is there and has run only in the host tests: saving single sectors, the ROM
-from the card, and the setting.
+core 1 of `supervisor-drive`, in place of the DOS above. Fast loaders and copy
+protections that count cycles then find the chips that they expect. The model is
+[`Compact64Drive`](../libraries/Compact64Drive/src/drive1541.h): the 6502, both 6522s, and
+the disk under the head as GCR, each exact to the cycle. `drive_1541.cpp` connects it to
+the pins, `drive.cpp` does what core 0 asks for.
+
+**Not tried with a ROM of Commodore's, nor on a real bus.** What has run is a ROM of our own
+(`tools/drive1541/test/rom.s`), on a board without a bus
+([drive-speed](../bench/README.md#drive-speed)) and in the
+[system simulation](../../tools/system/README.md).
+
+#### Real time
+
+The drive has its own 1 MHz, as a 1541 has its own crystal. It comes from the supervisor's
+clock and does not follow PHI2.
+
+- **Inputs.** A PIO state machine samples ATN, CLK and DATA once per microsecond, and a DMA channel puts
+  the samples into a ring of 256. The DMA's count is the time: cycle n of
+  the drive is sample n. So the drive sees the bus of the right cycle also when core 1
+  is behind. The model reads the ring by itself, including short pulses of ATN.
+- **Outputs.** The model runs ahead where nobody can see it, and waits with each output until
+  its cycle has come. If it is behind, the output is late; that is the only harm.
+- **The ATN gate.** A 1541 pulls DATA by hardware when ATN changes. A second state machine
+  does this: it chooses between two values for the outputs, one for ATN low and one for high, which core 1
+  writes ahead. From the edge to the output it takes at most 8 clocks, 32 ns at 250 MHz, whatever core 1 does.
+
+Falling behind is never hidden: core 1 then catches up and leaves out no cycle. `drive` shows
+
+```
+drive device=8 pc=.... track=18 motor=0 led=0 cycles=... behind_max_us=.. late=.. out_max_us=.. lost=0 ...
+```
+
+| | |
+| - | - |
+| `behind_max_us` | the most that the drive was behind when it asked for the bus |
+| `late` | how often it was behind by more than 5 us |
+| `out_max_us` | the most that an output came too late. Above 1 or 2, a fast loader may fail |
+| `lost` | how often it was behind by more than the 212 us that the ring covers, so that it read wrong samples |
+
+**The clock.** At 150 MHz a board does not keep up. `supervisor-drive` therefore runs at
+250 MHz with 1.20 V (the limit is 1.30 V), and the flash at 83 MHz; `supervisor` stays at 150 MHz.
+What else depends on the clock:
+
+| Part | At 250 MHz |
+| ---- | ---------- |
+| SD card (SPI0) | 24 MHz in place of 25: above 150 MHz the Arduino core runs the peripheral clock from the USB PLL, at 48 MHz. `spi_set_baudrate()` works it out |
+| U301's loader (SPI) | the same function, never above what is asked for |
+| I2C | `i2c_init()` works it out from the clock |
+| SWD | half a clock is `delayMicroseconds(1)`, by the timer |
+| Datasette (PIO2) | words and spin-up are computed from the clock |
+| Edge counter (PIO0) | counts for a time by the timer; the PIO only samples more often |
+| 1 MHz of the 1541 (PIO1) | divider from the clock: 250 |
+| Other waits | `busy_wait_us()`, by the timer |
+| UART, ADC, PWM | not used |
+| Flash | the boot ROM's divider of 3 stays: 83 MHz, below the 100 MHz that the firmware allows |
+
+**What it takes:** PIO1 with two state machines and 4 instructions, one DMA channel, and in RAM 16 KB for
+the ROM, 11 KB for the drive and its disk, and about 12 KB of code. The benchmark of the DOS mode shares the
+place of the ROM, so it is refused while the emulation runs. About 39 KB stay free, 8 KB of them core 1's stack.
+
+#### What it does as a device
+
+- **Reset of the C64** resets the drive, also for a pulse that core 1 was too busy to see
+  ([above](#virtual-drive) for the latch). The head stays where it is, as in a 1541.
+- **Another disk** (launcher, swap key, `drive insert`): the light barrier is covered for 100 ms, then
+  open, then covered again for 100 ms with the new disk, as by hand, so that the DOS notices. It waits while the
+  head writes. With the launcher the drive stays in reset until the disk is in.
+- **No image** is a drive without a disk.
+- **Flash writes** of core 0 (settings) stop the whole drive, and it goes on where it was. A transfer at that moment fails.
+- **Device number:** 8 to 11, as with the jumpers of a 1541. For another number it is 8, and an event line says so.
+- **`drive mode`** may have to wait ([below](#the-mode-and-the-rom)).
+  The image comes again from the card, as the two modes keep it differently, so the card has to be in.
+- **LED:** the activity LED shows the drive's own.
+- **A fault on core 1** lets go of the bus.
 
 #### The mode and the ROM
 
 `drive mode 1541` chooses the emulation, `drive mode dos` the DOS above (the default).
-The choice is kept in flash. For now, and later whenever the ROM is missing or wrong,
+The choice is kept in flash. When the ROM is missing or wrong,
 the drive stays with its own DOS and an event line says why, once after power-on
-and after the command. `drive` shows both (`runs=dos set=1541`).
+and after the command. `drive` shows both (`runs=dos set=1541`), and after `waits:` why they
+still differ.
+
+The change happens when the drive has nothing to do (`drive_mode.c`):
+
+| To | It waits until |
+| -- | -------------- |
+| the 1541 | the DOS has no work on the card, no file is open for writing, and none for reading or the bus has been quiet for 1 s |
+| the DOS | the motor is off, all sectors are on the card, and ATN, CLK and DATA have been high for 0.5 s |
+
+After 10 s an event line says what it waits for. A fast loader that stays in the drive may
+keep the motor on or a line low for good. Resetting the C64 then lets the change happen at once; only
+sectors that the card does not have yet still count. To give those up, put in another disk.
+Until the change has happened, the other `drive mode` calls it off. While the 1541 has to end its
+work, settings are written to the flash later (`ok later=drive`), as that would stop the drive in the middle of it.
 
 The ROM is not part of this project. Put it on the card, beside the
 [C64's ROM images](#rom-images-from-the-sd-card-52):
@@ -1440,6 +1527,7 @@ yours is meant to be an original one, the file is damaged.
 
 | Event line `drive mode 1541: ...` | What to do |
 | --------------------------------- | ---------- |
+| `waits, the drive's motor runs; a reset of the C64 ends that` (also `drive mode dos: ...`) | wait, or reset the C64 |
 | `the ROM is good (/roms/1541.bin)` | |
 | `WARNING: /roms/1541.bin is modified or damaged: checksum $12, not $C0; used anyway` | nothing for a modified ROM, else another file |
 | `no ROM on the SD card: /roms/1541.bin (16384 bytes) is missing`, `/roms/1541-e000.bin is missing` | copy the file |
@@ -1509,10 +1597,9 @@ two threads; random writes, also while core 0 uses the card, with the supply cut
 blocks torn and the image changed at random; a card model with errors, pulled out and swapped;
 and made-up ROMs. Turns and threads on a PC do not show a missing memory barrier of the RP2350.
 
-What is left for #408: the calls from core 1 (`gcr_disk_t` from `drive_card_sector()`,
-`drive_card_write_sector()` and `drive_card_sector_error()`, the write protect sensor from
-`drive_card_protected()`), the buffer for the ROM, and `drive_card_raw()` with a reload of the image when
-the mode changes.
+The system simulation runs the firmware of core 1 with a fast loader of our own (`media_drive_1541*`): it loads a
+program, writes a sector that is then in the `.d64` on the card, gets another disk, and is disturbed by a
+reset, a stop of core 1 and a flash write.
 
 ### Host test
 

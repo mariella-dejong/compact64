@@ -67,9 +67,8 @@ static inline void spin_unlock(spin_lock_t *, uint32_t) {}
 static inline uint32_t time_us_32() { return (uint32_t)chip.time_us; }
 static inline uint64_t time_us_64() { return chip.time_us; }
 static inline uint32_t millis() { return (uint32_t)(chip.time_us / 1000u); }
-static inline void busy_wait_at_least_cycles(uint32_t) {}
 static inline void busy_wait_us_32(uint32_t) {}
-static inline void tight_loop_contents() {}
+static inline void tight_loop_contents() { chip.access(); }  // a core that waits for the other one
 
 // The loops of delay_loops() in bus.c, `__asm volatile("..." ...)`, are Arm
 // code. They only wait, which has no meaning here.
@@ -90,6 +89,9 @@ typedef pio_hw_t *PIO;
 #define pio1 pio1_hw
 #define pio2 pio2_hw
 #define dma_hw (&chip.regs.dma)
+enum { clk_sys };
+static inline uint32_t clock_get_hz(int) { return F_CPU; }
+static inline void busy_wait_at_least_cycles(uint32_t) {}
 
 #define SIO_FIFO_ST_VLD_BITS 1u
 #define SIO_FIFO_ST_RDY_BITS 2u
@@ -396,7 +398,9 @@ static inline void sm_config_set_mov_status(pio_sm_config *c, pio_mov_status_typ
     c->status_sel = (uint8_t)t;
     c->status_n = (uint8_t)n;
 }
-static inline void sm_config_set_clkdiv_int_frac8(pio_sm_config *, uint, uint8_t) {}
+static inline void sm_config_set_out_pin_count(pio_sm_config *c, uint n) { c->out_count = (uint8_t)n; }
+// Everything settles here, whatever its clock, but for a divider to 1 MHz.
+static inline void sm_config_set_clkdiv_int_frac8(pio_sm_config *c, uint n, uint8_t) { c->slow = n == F_CPU / 1000000u; }
 
 static inline void pio_claim_sm_mask(PIO p, uint mask) {
     if (pio_of(p).claimed & mask) {
@@ -404,6 +408,16 @@ static inline void pio_claim_sm_mask(PIO p, uint mask) {
     }
     pio_of(p).claimed |= (uint8_t)mask;
 }
+static inline int pio_claim_unused_sm(PIO p, bool) {
+    for (uint i = 0; i < 4; i++) {
+        if (!(pio_of(p).claimed & (1u << i))) {
+            pio_claim_sm_mask(p, 1u << i);
+            return (int)i;
+        }
+    }
+    rp::die("PIO%u: no state machine left", pio_index(p));
+}
+static inline bool pio_can_add_program(PIO, const pio_program_t *) { return true; }  // else pio_add_program() ends it
 static inline void pio_set_gpio_base(PIO p, uint base) {
     if (pio_of(p).used) {
         rp::die("PIO%u: GPIO base set after a program was loaded", pio_index(p));
@@ -507,6 +521,7 @@ enum dma_channel_transfer_size { DMA_SIZE_8, DMA_SIZE_16, DMA_SIZE_32 };
 typedef struct {
     uint8_t size, dreq;
     bool rinc, winc;
+    uint32_t ring;
 } dma_channel_config;
 #define DREQ_FORCE rp::DREQ_NONE
 
@@ -519,12 +534,19 @@ static inline int dma_claim_unused_channel(bool) {
     }
     rp::die("no DMA channel left");
 }
-static inline dma_channel_config dma_channel_get_default_config(uint) { return {DMA_SIZE_32, DREQ_FORCE, true, false}; }
+static inline dma_channel_config dma_channel_get_default_config(uint) { return {DMA_SIZE_32, DREQ_FORCE, true, false, 0}; }
 static inline void channel_config_set_transfer_data_size(dma_channel_config *c, dma_channel_transfer_size s) { c->size = (uint8_t)s; }
 static inline void channel_config_set_read_increment(dma_channel_config *c, bool on) { c->rinc = on; }
 static inline void channel_config_set_write_increment(dma_channel_config *c, bool on) { c->winc = on; }
 static inline void channel_config_set_dreq(dma_channel_config *c, uint d) { c->dreq = (uint8_t)d; }
 static inline void channel_config_set_high_priority(dma_channel_config *, bool) {}
+static inline void channel_config_set_ring(dma_channel_config *c, bool write, uint bits) {
+    if (!write) {
+        rp::die("a DMA ring of read addresses is not modelled");
+    }
+    c->ring = 1u << bits;
+}
+static inline uint32_t dma_encode_transfer_count_with_self_trigger(uint32_t n) { return n | 1u << 28; }
 static inline uint32_t dma_encode_endless_transfer_count() { return 0xF0000000u; }
 static inline void dma_channel_configure(uint ch, const dma_channel_config *c, volatile void *to, const volatile void *from,
                                          uint32_t count, bool start) {
@@ -534,7 +556,9 @@ static inline void dma_channel_configure(uint ch, const dma_channel_config *c, v
     d.rinc = c->rinc;
     d.winc = c->winc;
     d.endless = (count >> 28) == 0xFu;
-    d.reload = d.count = count;
+    d.again = (count >> 28) == 1u;
+    d.ring = c->ring;
+    d.reload = d.count = d.again ? count & 0x0FFFFFFFu : count;
     chip.regs.dma.ch[ch].write_addr.raw = (uint32_t)(uintptr_t)to;
     chip.regs.dma.ch[ch].read_addr.raw = (uint32_t)(uintptr_t)from;
     if (start) {

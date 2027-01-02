@@ -14,7 +14,11 @@ run on the host. It prints, per 6502 program:
                 a taken branch or call, 3 more for a table branch or a return
                 from memory, 1 per further register of a multiple load or store,
                 11 more for a division. Arm publishes no table for the M33;
-                these are meant to be a little too high. Waits for SRAM
+                these are meant to be a little too high: for a loop that waits for
+                the bus they gave 119 and 95 (with and without interrupts by ATN)
+                where a board took 96 and 78 (firmware/bench/drive-speed).
+                What a program needs depends on its accesses to the 6522s, so
+                look at the line that fits, not at the lowest. Waits for SRAM
                 that the DMA or the other core uses are not in it.
 
 Without --cc it takes the compiler of the Arduino core that env ARDUINO_CLI and
@@ -287,9 +291,11 @@ class Cpu:
                     out.append(f"F[2] = {a} >> {32 - n if base == 'lsl' else n - 1} & 1")
                 out.append(f"v = {self.shift(base, a, n)}")
             else:
-                if sets:
-                    raise NotImplementedError("shift by a register with flags")
                 out.append(f"n = {self.reg(p[2])} & 255")
+                if sets:
+                    bit = {"lsl": "32 - n", "lsr": "n - 1", "asr": "min(n, 32) - 1", "ror": "n - 1 & 31"}[base]
+                    past = "n <= 32 and " if base in ("lsl", "lsr") else ""
+                    out.append(f"F[2] = F[2] if n == 0 else {past}{a} >> ({bit}) & 1")
                 out.append(f"v = {self.shift(base, a, 'n')}")
             out.append(f"{self.reg(p[0])} = v")
             if sets:
@@ -462,6 +468,12 @@ PROGRAMS = {
         again: lda 7C; beq none; lda# 00; sta 7C
         none: ldx# 05; scan: lda,x 00; bmi job; next: dex; bpl scan; lda 20; eor 21; sta 30; JMP again
         job: inc 31; JMP next""", 14),
+    # Waiting for a line of the bus, in the two shortest ways.
+    "bus wait": (START + """lda# 82; STA 180E; lda# 01; STA 180C; lda# C0; STA 1C0E; lda# 40; STA 1C0B
+        lda# 3A; STA 1C05; cli
+        again: BIT 1800; bpl again; JMP again""", 31),
+    "wait, no ATN": (START + """lda# 40; STA 1C0B; lda# 3A; STA 1C05; lda# C0; STA 1C0E; cli
+        again: BIT 1800; bpl again; JMP again""", 31),
     # Bytes from the disk at the highest density.
     "read a sector": (START + MOTOR + """lda# 00; sta 30; lda# 03; sta 31; ldy# 00
         byte: bvc byte; clv; LDA 1C01; sta(),y 30; iny; bne byte
@@ -584,16 +596,18 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cc")
     ap.add_argument("--cycles", type=int, default=20000, help="drive cycles per program")
+    ap.add_argument("--no-record", action="store_true", help="call hooks.sync for every look at the bus")
     ap.add_argument("--budget", type=int, default=150, help="clocks per drive cycle")
     args = ap.parse_args()
     cc = args.cc or find_cc()
     sources = [os.path.join(HERE, "target.c"), os.path.join(LIB, "drive1541.c")]
     with tempfile.TemporaryDirectory() as tmp:
+        record = [] if args.no_record else ["-DRECORD"]
         elf, binary, lib = f"{tmp}/t.elf", f"{tmp}/t.bin", f"{tmp}/t.so"
-        subprocess.run([cc, *FLAGS, f"-I{LIB}", "-nostdlib", "-Wl,--no-warn-rwx-segments",
+        subprocess.run([cc, *FLAGS, *record, f"-I{LIB}", "-nostdlib", "-Wl,--no-warn-rwx-segments",
                         f"-Wl,-T,{HERE}/target.ld,-e,setup", *sources, "-o", elf], check=True)
         subprocess.run([tool(cc, "objcopy"), "-O", "binary", elf, binary], check=True)
-        subprocess.run(["cc", "-O1", "-shared", "-fPIC", "-DD1541_FETCH=note_fetch", f"-I{LIB}", *sources, "-o", lib], check=True)
+        subprocess.run(["cc", "-O1", "-shared", "-fPIC", "-DD1541_FETCH=note_fetch", *record, f"-I{LIB}", *sources, "-o", lib], check=True)
         listing = subprocess.run([tool(cc, "objdump"), "-d", "--no-show-raw-insn", elf], check=True,
                                  capture_output=True, text=True).stdout
         names = subprocess.run([tool(cc, "nm"), "-S", elf], check=True, capture_output=True, text=True).stdout

@@ -43,7 +43,7 @@ all: $(B)/system
 	./$(B)/system -j $(JOBS) $(RUN)
 
 # ---- The headers of the SDK, one line each ------------------------------------
-SDK := Arduino.h pico.h pico/error.h pico/platform.h pico/time.h hardware/dma.h hardware/gpio.h hardware/pio.h \
+SDK := Arduino.h pico.h pico/error.h pico/platform.h pico/time.h hardware/clocks.h hardware/dma.h hardware/gpio.h hardware/pio.h \
        hardware/pwm.h hardware/sync.h hardware/timer.h hardware/vreg.h hardware/structs/busctrl.h \
        hardware/address_mapped.h hardware/i2c.h hardware/irq.h hardware/structs/i2c.h hardware/structs/io_bank0.h \
        hardware/structs/pads_bank0.h hardware/structs/resets.h pico/bootrom.h \
@@ -87,6 +87,17 @@ $(B)/save-kernal.bin: programs/serial.s programs/kernal.cfg
 	@mkdir -p $(B)
 	$(CA65) -o $(@:.bin=.o) -D CHANGE -D SAVING $<
 	$(LD65) -C programs/kernal.cfg -o $@ $(@:.bin=.o)
+$(B)/fast-kernal.bin: programs/fast.s programs/kernal.cfg
+	@mkdir -p $(B)
+	$(CA65) -o $(@:.bin=.o) $<
+	$(LD65) -C programs/kernal.cfg -o $@ $(@:.bin=.o)
+# Our own ROM for the emulated 1541 (#408).
+ROM1541 := ../drive1541/test
+$(B)/1541.bin: $(ROM1541)/rom.s $(ROM1541)/rom.cfg programs/drive_rom.py
+	@mkdir -p $(B)
+	$(CA65) -o $(B)/1541.o $<
+	$(LD65) -C $(ROM1541)/rom.cfg -o $(B)/1541-raw.bin $(B)/1541.o
+	python3 -I programs/drive_rom.py $(B)/1541-raw.bin $@
 $(B)/loaded.prg: programs/loaded.s programs/loaded.cfg
 	@mkdir -p $(B)
 	$(CA65) -o $(B)/loaded.o $<
@@ -115,8 +126,8 @@ $(B)/loaded-basic.prg $(B)/loaded-tape.prg: programs/loaded.s programs/loaded-ba
 	$(CA65) -o $(@:.prg=.o) -D BASIC $(if $(findstring tape,$@),-D SHORT) $<
 	$(LD65) -C programs/loaded-basic.cfg -o $@ $(@:.prg=.o)
 $(B)/media_images.h: $(B)/test.d64 $(B)/disk1.d64 $(B)/disk2.d64 $(B)/game.prg $(B)/loaded.prg $(B)/loaded-basic.prg $(B)/loaded-tape.prg $(B)/os-char.bin $(B)/os-kernal.bin \
-		$(B)/basic.bin programs/c_arrays.py
-	python3 -I programs/c_arrays.py $@ image_basic_prg=$(B)/loaded-basic.prg image_tape_prg=$(B)/loaded-tape.prg \
+		$(B)/basic.bin $(B)/1541.bin programs/c_arrays.py
+	python3 -I programs/c_arrays.py $@ image_rom_1541=$(B)/1541.bin image_basic_prg=$(B)/loaded-basic.prg image_tape_prg=$(B)/loaded-tape.prg \
 	    image_os_font=$(B)/os-char.bin image_card_d64=$(B)/test.d64 image_disk2_d64=$(B)/disk2.d64 \
 	    image_part=$(B)/loaded.prg image_disk1_d64=$(B)/disk1.d64 image_game=$(B)/game.prg \
 	    image_rom_basic=$(B)/basic.bin image_rom_kernal=$(B)/os-kernal.bin image_rom_char=$(B)/os-char.bin
@@ -149,7 +160,7 @@ FWDEPS := Makefile rp2350/rp2350.h rp2350/sdk.h rp2350/firmware.h $(STUBS)
 FWINC := -Irp2350 -I$(B)/sdk -I$(BUS) -I$(LIB)/Compact64Link/src -I$(LIB)/Compact64RomStore/src \
          -I$(LIB)/Compact64Load/src
 define seal
-	ld -r --force-group-allocation -o $@.all.o $@.tmp.o
+	ld -r --force-group-allocation -o $@.all.o $@.tmp.o $(2)
 	objcopy --keep-global-symbol=$(1) --rename-section .data=fwdata_$(1) --rename-section .bss=fwbss_$(1) $@.all.o $@
 	rm $@.tmp.o $@.all.o
 endef
@@ -166,18 +177,20 @@ $(B)/fw_u1401_cd.o: ROM := rom-cd
 $(B)/fw_u1401_list.o: ROM := rom-list
 $(B)/fw_u1401_swap.o: ROM := rom-swap
 $(B)/fw_u1401_save.o: ROM := rom-save
+$(B)/fw_u1401_fast.o: ROM := rom-fast
 $(B)/fw_u1401_stubs.o: ROM := rom-stubs
 $(B)/fw_u1401_stubs.o: $(B)/rom-stubs/u1401_rom_image.h
 $(B)/fw_u1401_cd.o: $(B)/rom-cd/u1401_rom_image.h
 $(B)/fw_u1401_list.o: $(B)/rom-list/u1401_rom_image.h
 $(B)/fw_u1401_swap.o: $(B)/rom-swap/u1401_rom_image.h
 $(B)/fw_u1401_save.o: $(B)/rom-save/u1401_rom_image.h
+$(B)/fw_u1401_fast.o: $(B)/rom-fast/u1401_rom_image.h
 $(B)/fw_u1401_os.o: $(B)/rom-os/u1401_rom_image.h
 $(B)/fw_u1401.o $(B)/fw_u1401_writes.o: $(B)/rom/u1401_rom_image.h
 $(B)/fw_u1401_map.o: $(B)/rom-map/u1401_rom_image.h
 $(B)/fw_u1401_vector.o: $(B)/rom-vector/u1401_rom_image.h
 $(B)/fw_u1401_serial.o: $(B)/rom-serial/u1401_rom_image.h
-$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_vector.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_list.o $(B)/fw_u1401_swap.o $(B)/fw_u1401_save.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp $(B)/id/u1401/c64build_id.h eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
+$(B)/fw_u1401.o $(B)/fw_u1401_writes.o $(B)/fw_u1401_vector.o $(B)/fw_u1401_map.o $(B)/fw_u1401_serial.o $(B)/fw_u1401_os.o $(B)/fw_u1401_cd.o $(B)/fw_u1401_list.o $(B)/fw_u1401_swap.o $(B)/fw_u1401_save.o $(B)/fw_u1401_fast.o $(B)/fw_u1401_stubs.o: rp2350/fw_u1401.cpp $(B)/id/u1401/c64build_id.h eeprom.h $(wildcard $(LIB)/Compact64RomStore/src/*) $(U1401) $(FWDEPS)
 	$(CXX) $(FWFLAGS) $(FWINC) -I. -I$(FW)/u1401 -I$(B)/id/u1401 -I$(B)/$(ROM) -DU1401_BOARD=1 $(DEFS) -DFW_NAME=$(basename $(@F)) \
 	    -c -o $@.tmp.o $<
 	$(call seal,$(basename $(@F)))
@@ -187,9 +200,14 @@ $(B)/fw_cia1.o $(B)/fw_cia2.o: $(B)/fw_cia%.o: rp2350/fw_cia.cpp $(B)/id/cia/c64
 	    -DCIA_UNIT=$* -DFW_NAME=fw_cia$* -c -o $@.tmp.o $<
 	$(call seal,fw_cia$*)
 SVSRC := $(wildcard $(FW)/supervisor/*)
-$(B)/fw_drive.o: rp2350/fw_drive.cpp rp2350/drive_board.h $(SVSRC) $(FWDEPS)
-	$(CXX) $(FWFLAGS) $(FWINC) -I$(FW)/supervisor -c -o $@.tmp.o $<
-	$(call seal,fw_drive)
+DRV := $(LIB)/Compact64Drive/src
+DRVOBJS := $(addprefix $(B)/,drive1541.o disk1541.o gcr1541.o)
+$(DRVOBJS): $(B)/%.o: $(DRV)/%.c $(wildcard $(DRV)/*.h)
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) -c -o $@ $<
+$(B)/fw_drive.o: rp2350/fw_drive.cpp rp2350/drive_board.h $(SVSRC) $(DRVOBJS) $(FWDEPS)
+	$(CXX) $(FWFLAGS) $(FWINC) -DSV_DRIVE=1 -I$(FW)/supervisor -I$(DRV) -c -o $@.tmp.o $<
+	$(call seal,fw_drive,$(DRVOBJS))
 
 # ---- U301 ------------------------------------------------------------------------------
 $(B)/u301/Vu301.mk: $(CPLD)/u301.v $(CPLD)/casram_delay.v
@@ -206,7 +224,7 @@ $(B)/libu301.a: $(B)/u301/Vu301.mk
 	ar rcs $@ $(B)/u301/*.o
 
 # ---- The rest -----------------------------------------------------------------------------
-INC := -I. -I$(B) -I$(B)/id/supervisor -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src
+INC := -DSV_DRIVE=1 -I. -I$(B) -I$(B)/id/supervisor -I$(CIA) -I$(BUS) -I$(CHIPS) -I$(FW)/supervisor -I$(LIB)/Compact64Link/src
 HEADERS := machine.h eeprom.h vic.h u301.h rp2350/rp2350.h rp2350/firmware.h rp2350/drive_board.h $(wildcard $(FW)/supervisor/*.h) $(CIA)/cia6526.h
 $(B)/main.o $(B)/controllers.o: $(B)/id/supervisor/c64build_id.h
 $(B)/main.o: $(B)/bringup.h $(B)/images.h
@@ -235,12 +253,12 @@ SD := $(LIB)/Compact64Sd/src
 TAPE := $(LIB)/Compact64Tape/src
 SWD := $(LIB)/Compact64Swd/src
 SWDTEST := ../swd/test
-MEDIASRC := $(addprefix $(FW)/supervisor/,drive_card.c drive_card_raw.c disk_queue.c disk_write.c d64.c launch.c launch_card.c u1401_load.c tape.c rom_write.c) \
+MEDIASRC := $(addprefix $(FW)/supervisor/,drive_card.c drive_card_raw.c drive_rom.c drive_mode.c disk_queue.c disk_write.c d64.c launch.c launch_card.c u1401_load.c tape.c rom_write.c) \
             $(FW)/supervisor/firmware_write.c $(SWD)/c64swd.c $(SWD)/c64swd_flash.c $(FW)/swd-flash/flash.c \
             $(SWDTEST)/target.c $(TAPE)/c64tape.c \
             $(addprefix $(SD)/,c64img.c c64media.c c64sd_lock.c c64sd_disk.c c64sd_card.c c64sd_detect.c fatfs/ff.c \
             fatfs/ffunicode.c)
-MEDIAOBJS := $(addprefix $(B)/,media.o chips.o media_scenarios.o fw_u1401_os.o fw_u1401_cd.o fw_u1401_list.o fw_u1401_swap.o fw_u1401_save.o fw_u1401_stubs.o \
+MEDIAOBJS := $(addprefix $(B)/,media.o chips.o media_scenarios.o fw_u1401_os.o fw_u1401_cd.o fw_u1401_list.o fw_u1401_swap.o fw_u1401_save.o fw_u1401_fast.o fw_u1401_stubs.o \
              $(addprefix media/,$(notdir $(MEDIASRC:.c=.o))))
 MEDIAINC := $(INC) -I$(SWD) -I$(SWDTEST) -I$(SWDTEST)/host -I$(FW)/swd-flash -I$(B)/launcher -I$(SD) -I$(TAPE) -I../sd/test -I../tape/test -DC64SD_MKFS=1 -pthread
 $(B)/media.o: media.c media.h $(B)/launcher/launcher.h $(HEADERS) ../sd/test/card_model.h $(wildcard ../tape/test/*.h)

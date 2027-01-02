@@ -13,6 +13,14 @@
 ;      bytes of the data block as they are on the disk
 ;   2  takes 325 bytes in the same way as the command, writes them as the data
 ;      block and sends the status
+;   3  sends how often the light barrier of the write protect sensor has changed
+;      since the reset: 4 times for a new disk by drive.cpp. Track and header do not
+;      matter
+;   4  moves the head to the stop at track 1 and sends 0. After a reset the ROM takes it
+;      to be at track 18, where it is after power-on
+;   5  sends 0, and leaves ATNA at 0 until CLK has been high, low and high again. Then ATNA is 1,
+;      also until CLK has been low and high. Meanwhile the host looks at what the gate makes of
+;      ATN. Then it sends how often ATN has gone low or high, whichever its 6522 notes
 ; To send a byte the drive pulls DATA low and waits until the host lets go of CLK.
 ; 6 to 12 cycles later the four pairs of bits begin, 14 cycles each, CLK with the
 ; higher bit (low: 1). The host pulls CLK low again after the last one.
@@ -25,6 +33,7 @@ DSK     = $1C00                 ; 0-1 phase, 2 motor, 3 LED, 4 write protect,
 HEAD    = $1C01                 ; 5-6 density, 7 no sync mark
 DDRDSK  = $1C02
 DDRHEAD = $1C03
+IFRBUS  = $180D
 IERBUS  = $180E
 T1L     = $1C04
 T1H     = $1C05
@@ -48,6 +57,9 @@ p0:     .res 1
 p1:     .res 1
 p3:     .res 1
 keep:   .res 1
+light:  .res 1                  ; the light barrier, as last seen
+moves:  .res 1                  ; ... and how often it has changed
+atns:   .res 1                  ; edges of ATN
 
 .bss
 block:  .res SIZE
@@ -77,6 +89,11 @@ reset:  sei
         sta T1L
         lda #>995
         sta T1H
+        lda DSK
+        and #$10
+        sta light
+        lda #0
+        sta moves
         lda #$7F
         sta IER
         lda #$C0
@@ -101,8 +118,16 @@ main:   lda #$04                ; CLK low and high again: a command begins
         bne :-
         lda command
         cmp #2
-        beq write
-
+        bne :+
+        jmp write
+:       cmp #3
+        beq hand
+        cmp #4
+        beq bump
+        cmp #5
+        bne :+
+        jmp gate
+:
         jsr seek
         jsr read
         jsr send
@@ -121,6 +146,75 @@ main:   lda #$04                ; CLK low and high again: a command begins
         cpx #SIZE-256
         bne :-
         jmp main
+
+; The head to the stop at track 1. That is a whole number of turns of the coils when
+; it ends with phase 0.
+bump:   lda DSK
+        ora #$0C
+        sta DSK
+        lda #80
+        sta tries
+@step:  lda DSK
+        sec
+        sbc #1
+        and #$03
+        sta t
+        lda DSK
+        and #$FC
+        ora t
+        sta DSK
+        lda #6
+        jsr wait
+        lda tries
+        beq @last
+        dec tries
+        bne @step
+@last:  lda DSK
+        and #$03
+        bne @step
+        lda #2
+        sta half
+        lda #0
+        jsr send
+        jmp main
+
+hand:   lda moves
+        jsr send
+        jmp main
+
+gate:   lda #0
+        sta atns
+        bit BUS+1               ; forget earlier edges
+        jsr send
+        sei                     ; the edges are counted here, not by interrupts
+        lda #$04
+:       bit BUS                 ; the host still has CLK low from the byte
+        bne :-
+        jsr edges
+        lda #$10
+        sta BUS
+        jsr edges
+        lda #0
+        sta BUS
+        lda BUS+1               ; no interrupt is left
+        cli
+        lda atns
+        jsr send
+        jmp main
+
+; Counts until CLK has been low and high.
+edges:  lda IFRBUS
+        and #$02
+        beq :+
+        lda BUS+1               ; clears the flag
+        inc atns
+:       lda BUS
+        and #$04
+        beq edges
+:       lda BUS
+        and #$04
+        bne :-
+        rts
 
 write:  ldx #0
 :       jsr take
@@ -272,17 +366,20 @@ mark:   lda ticks
 :       lda ticks
         cmp t
         beq @none
+        cli                     ; interrupts only here: one between the look at the
+        nop                     ; sync mark and the first byte could take longer than
+        sei                     ; the rest of the mark
         bit DSK
         bmi :-
-        sei                     ; an interrupt takes longer than a byte
         lda HEAD
         clv
         clc
         rts
-@none:  sec
+@none:  cli
+        sec
         rts
 
-; Waits for the header. Carry set: not found.
+; Waits for the header, and returns with interrupts off. Carry set: not found.
 find:   lda #90
         sta tries
 @next:  cli
@@ -299,8 +396,7 @@ find:   lda #90
         iny
         cpy #5
         bne :-
-        cli
-        clc
+        clc                     ; still without interrupts: save counts bytes from here
         rts
 @none:  sec
         rts
@@ -375,7 +471,13 @@ save:   jsr find
 irq:    pha
         lda T1L
         inc ticks
-        pla
+        lda DSK
+        and #$10
+        cmp light
+        beq :+
+        sta light
+        inc moves
+:       pla
 nmi:    rti
 
 .segment "TABLES"

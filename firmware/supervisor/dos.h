@@ -183,6 +183,8 @@ void dos_mount_done(dos_t *dos, const vd_image_t *img, unsigned status);
 // status is not touched: the program did not ask for anything. If there is no
 // new disk and the old image comes back, everything goes on as before.
 bool dos_swap(dos_t *dos, bool quiet);
+// A file is open, for writing if `writing`.
+bool dos_file_open(const dos_t *dos, bool writing);
 // The disk of a program that is being started, after the reset of the C64 that
 // belongs to it: as dos_swap(), but without a look at open files, and also while
 // core 0 is busy with a listing or with a request from before the reset. From here

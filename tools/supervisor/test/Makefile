@@ -14,6 +14,8 @@
 # - drive_1541_test: what core 0 does for the emulated 1541 (#408): single
 #   sectors to the card (disk_queue.c, drive_card.c) and the drive's ROM
 #   (drive_rom.c);
+# - drive_mode_test: the change between the two (drive_mode.c), with both cores
+#   in any order;
 # - settings_test: the settings in flash (settings.c), with the power cut
 #   at every point of a write;
 # - controllers_test: the readiness and version checks of the controllers
@@ -48,7 +50,7 @@ SDSRC := $(SD)/c64img.c $(SD)/c64media.c $(SD)/c64sd_lock.c $(SD)/c64sd_disk.c $
          $(SD)/c64sd_detect.c \
          $(SD)/fatfs/ff.c $(SD)/fatfs/ffunicode.c
 
-all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/drive_save_test build/drive_1541_test build/settings_test \
+all: build/startup_test build/u301_test build/drive_test build/drive_sd_test build/drive_save_test build/drive_1541_test build/drive_mode_test build/settings_test \
 		build/controllers_test build/launch_test build/rom_write_test build/video_card_test \
 		build/usb_card_test build/tape_test build/firmware_write_test
 	./build/startup_test $(if $(V),-v)
@@ -57,6 +59,7 @@ all: build/startup_test build/u301_test build/drive_test build/drive_sd_test bui
 	./build/drive_sd_test
 	./build/drive_save_test
 	./build/drive_1541_test
+	./build/drive_mode_test
 	./build/settings_test
 	./build/controllers_test
 	./build/launch_test $(if $(V),-v)
@@ -105,6 +108,9 @@ build/drive_1541_test: drive_1541_test.c drive_save_test.c drive_sd_test.c drive
 		$(SV)/launch_card.h ../../sd/test/card_model.h $(SDSRC) | build
 	$(CC) $(CPPFLAGS) -I$(SD) -I../../sd/test -DC64SD_MKFS=1 $(CFLAGS) -Wno-unused-function -pthread \
 		-o $@ drive_1541_test.c $(DRIVE) $(SV)/drive_card.c $(SV)/drive_card_raw.c $(SV)/drive_rom.c $(SV)/launch_card.c $(SDSRC)
+
+build/drive_mode_test: drive_mode_test.c $(SV)/drive_mode.c $(SV)/drive_mode.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ drive_mode_test.c $(SV)/drive_mode.c
 
 # The launcher's supervisor side (#97): launch.c and u1401_load.c against a
 # model of U1401 and a FAT RAM disk (Compact64Sd, images from tools/sd/test).

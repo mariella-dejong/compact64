@@ -18,7 +18,7 @@
 #   supervisor-firmware  the supervisor U1301 (#48) at 150 MHz, RP2354B and WeAct,
 #                        with u301.bin (#86) and the launcher (#97) embedded,
 #                        without and with the virtual drive (#99,
-#                        supervisor-drive); its start-up, the drive and the
+#                        supervisor-drive, at 250 MHz for #408); its start-up, the drive and the
 #                        launcher service are tested on the host first
 #                        (tools/supervisor/test)
 #   (not published)      the example of the clock synthesizer library
@@ -319,7 +319,7 @@ stages:
               for pio in firmware/u1401/bus.pio firmware/bench/exerciser/exerciser.pio \
                          firmware/bench/exerciser/u301.pio \
                          firmware/libraries/Compact64Cia/src/cia_bus.pio firmware/cia/cia_bank.pio \
-                         firmware/supervisor/edge_count.pio \
+                         firmware/supervisor/edge_count.pio firmware/supervisor/drive_1541.pio \
                          firmware/libraries/Compact64Tape/src/c64tape.pio; do
                 "${PIOASM}" -v 1 -o c-sdk "${pio}" "$(Agent.TempDirectory)/check.pio.h"
                 if ! diff -u "${pio}.h" "$(Agent.TempDirectory)/check.pio.h"; then
@@ -482,8 +482,8 @@ stages:
                       weact/ice40-loader:ice40-loader:ice40-loader-firmware:ice40-loader-weact-150mhz
                       rp2354b/supervisor:supervisor:supervisor-firmware:supervisor-rp2354b-150mhz
                       weact/supervisor:supervisor:supervisor-firmware:supervisor-weact-150mhz
-                      rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-150mhz
-                      weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-150mhz
+                      rp2354b/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-rp2354b-250mhz
+                      weact/supervisor-drive:supervisor:supervisor-firmware:supervisor-drive-weact-250mhz
                       weact/instrument:instrument:exerciser-firmware:instrument-weact-300mhz)
               for i in "${IMAGES[@]}"; do
                 IFS=: read -r FROM SKETCH ARTIFACT NAME <<< "${i}"

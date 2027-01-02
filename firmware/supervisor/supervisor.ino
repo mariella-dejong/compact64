@@ -43,8 +43,9 @@
 // commands `drive` (its counters), `drive <4-30>` (device number),
 // `drive off`, `drive swap` (the next disk of a game on several disks, as
 // Alt + F11 on the USB keyboard) and `drive bench` (timing of its code).
-// `drive mode 1541` chooses the emulated 1541 (#408), which is not in this
-// firmware yet, `drive mode dos` the drive's own DOS.
+// `drive mode 1541` chooses the emulated 1541 (#408, drive_1541.h), which needs its
+// ROM on the card, `drive mode dos` the drive's own DOS. `drive insert <path>`
+// puts an image of the card into either.
 //
 // `roms write [folder]` writes the C64's ROM images from the SD card into
 // U1401's EEPROM (#52, rom_write.c), `roms` says how it went.
@@ -63,6 +64,10 @@
 #include <Compact64Clock.h>
 #include <Compact64Sd.h>
 #include <Compact64SdUsb.h>
+
+#if SV_DRIVE
+#include <c64bus_clock.h>
+#endif
 
 #include "drive.h"
 #include "drive_card.h"
@@ -94,6 +99,11 @@ static_assert(LAUNCHER_MB_REQ == LAUNCH_MB_REQ && LAUNCHER_MB_RSP == LAUNCH_MB_R
                   LAUNCHER_TEXT_LEN == LAUNCH_TEXT_LEN && LAUNCHER_NAME_LEN == LAUNCH_NAME_LEN &&
                   LAUNCHER_MB_VERSION == LAUNCH_MB_VERSION,
               "launch.h and mailbox.inc agree");
+
+#if SV_DRIVE
+// Above 150 MHz, which the emulated 1541 needs: 1.20 V, and the flash at 100 MHz or less.
+C64BUS_CORE_VOLTAGE()
+#endif
 
 static sv_t sv;
 static sv_settings_t settings;
@@ -451,6 +461,9 @@ static drive_card_t drive_card;
 static_assert(DRIVE_CARD_BUSY == DRIVE_MOUNT_BUSY, "drive_card.h and drive.h agree");
 
 static int drive_card_step(const dos_request_t *r, bool first, dos_answer_t *a) {
+    if (first) {
+        drive_card_raw(&drive_card, drive_runs_1541());
+    }
     return drive_card_mount(&drive_card, r, first, a);
 }
 
@@ -476,45 +489,107 @@ static bool drive_saving() {
     return drive_card_busy(&drive_card);
 }
 
-// What `drive mode 1541` means for this firmware (#408): it has no emulation
-// yet. The drive's ROM on the card is checked, and the DOS of dos.c goes on.
-static void drive_mode_report() {
-    char rom[DRIVE_ROM_TEXT];
-    char line[DRIVE_ROM_TEXT + 80];
-    const drive_rom_t r = drive_rom_load(&drive_hooks, nullptr, rom, sizeof(rom));
-    snprintf(line, sizeof(line), "drive mode 1541: %s", rom);
-    sv_hw_log(line);
-    sv_hw_log(r == DRIVE_ROM_OK ? "drive mode 1541: not in this firmware yet, the drive stays with its own DOS"
-                                : "drive mode 1541: the drive stays with its own DOS");
+// Core 1's side of the card, for the emulated 1541.
+static bool __not_in_flash_func(drive_protected)(void *) {
+    return drive_card_protected(&drive_card);
 }
 
-// Once after power-on, when the C64 runs, as it may have to start the card.
-static void drive_mode_first() {
-    static bool done;
-    if (!done && sv_c64_running(&sv)) {
-        done = true;
-        if (settings.drive_mode) {
-            drive_mode_report();
-        }
+static bool __not_in_flash_func(drive_unsaved)(void *) {
+    return !drive_card_all_saved(&drive_card);
+}
+
+static const drive_1541_disk_t drive_disk = {&drive_card,           drive_card_sector, drive_card_write_sector,
+                                             drive_card_sector_error, drive_protected,   drive_unsaved};
+
+// The drive with its own DOS or the emulated 1541 (#408), as the setting says:
+// drive_mode.h. The 1541 needs its ROM from the card.
+static drive_mode_t drive_mode;
+
+static bool drive_load_rom(void *) {
+    char rom[DRIVE_ROM_TEXT];
+    char line[DRIVE_ROM_TEXT + 80];
+    const drive_rom_t r = drive_rom_load(&drive_hooks, drive_rom_buffer(), rom, sizeof(rom));
+    snprintf(line, sizeof(line), "drive mode 1541: %s", rom);
+    sv_hw_log(line);
+    return r == DRIVE_ROM_OK;
+}
+
+static drive_disk_kind_t drive_disk_kind(void *) {
+    return drive_card.current == nullptr                ? DRIVE_DISK_NONE
+           : drive_card.current != &drive_card.loaded ? DRIVE_DISK_DEMO
+           : drive_card.raw.on                         ? DRIVE_DISK_1541
+                                                        : DRIVE_DISK_DOS;
+}
+
+static void drive_insert_again(void *, bool emulates) {
+    drive_card_insert(&drive_card, drive_card.image);
+    if (emulates) {
+        drive_insert();  // in reset until it is in
+    } else {
+        drive_change();
     }
 }
+
+static void drive_no_disk(void *) {
+    (void)drive_set_image(nullptr, 20);
+}
+
+static void drive_number_report() {
+    const unsigned n = drive_1541_number(settings.drive_device);
+    if (drive_runs_1541() && n != settings.drive_device) {
+        char line[80];
+        snprintf(line, sizeof(line), "drive mode 1541: its number is %u, as it can only be 8 to 11, not %u", n,
+                 (unsigned)settings.drive_device);
+        sv_hw_log(line);
+    }
+}
+
+static void drive_mode_log(void *, const char *line) {
+    sv_hw_log(line);
+    if (!strcmp(line, "drive mode 1541: on")) {
+        drive_number_report();
+    }
+}
+
+static const drive_mode_hooks_t drive_mode_hooks = {
+    nullptr,
+    drive_load_rom,
+    [](void *) { return drive_changes_disk(); },
+    [](void *) { return drive_disk_answered(); },
+    drive_disk_kind,
+    drive_insert_again,
+    drive_no_disk,
+    drive_mode_log,
+};
 
 static void drive_setup() {
     drive_card_init(&drive_card, &drive_hooks, drive_demo_image());
     drive_set_mounter(drive_card_step);
+    drive_set_1541(&drive_disk);
+    drive_mode_init(&drive_mode, &drive_mode_hooks, drive_mode_link(), drive_has_1541(), settings.drive_mode != 0);
     drive_init(settings.drive_device);  // starts core 1
 }
 
+// The emulated 1541 still has to end its work: a flash write would stop it in the
+// middle of a transfer.
+static bool drive_mode_ends() {
+    return drive_runs_1541() && *drive_mode_waiting(&drive_mode);
+}
+
 static void print_drive_card() {
-    hw_printf("drive disk=%s folder=%s/ card=%s runs=dos set=%s unsaved=%u\n",
-              drive_card.current == nullptr                ? "none"
+    const char *const waits = drive_mode_waiting(&drive_mode);
+    hw_printf("drive disk=%s folder=%s/ card=%s runs=%s set=%s unsaved=%u%s%s\n",
+              !drive_mode_shows_disk(&drive_mode)          ? "none"
               : drive_card.current == &drive_card.loaded ? drive_card.image
                                                            : "demo",
-              drive_card.folder, sd_hw_mounted() ? "mounted" : "-", settings.drive_mode ? "1541" : "dos",
-              drive_card_unsaved(&drive_card));
+              drive_card.folder, sd_hw_mounted() ? "mounted" : "-", drive_runs_1541() ? "1541" : "dos",
+              settings.drive_mode ? "1541" : "dos", drive_card_unsaved(&drive_card), *waits ? " waits: " : "", waits);
 }
 #else
 #define SV_DRIVE_HELP ""
+static bool drive_mode_ends() {
+    return false;
+}
 #endif
 
 static void save_settings();
@@ -723,6 +798,11 @@ static void save_settings() {
         hw_printf("ok later=tape\n");
         return;
     }
+    if (drive_mode_ends()) {
+        settings_pending = true;
+        hw_printf("ok later=drive\n");
+        return;
+    }
     settings_pending = false;
     if (hw_settings_save(&settings) < 0) {
         hw_printf("ok not-saved=flash-error\n");
@@ -732,7 +812,7 @@ static void save_settings() {
 }
 
 static void save_settings_pending() {
-    if (settings_pending && sv_flash_write_allowed(&sv) && tape_hw_flash_ok(SV_TAPE_ERASE_US)) {
+    if (settings_pending && !drive_mode_ends() && sv_flash_write_allowed(&sv) && tape_hw_flash_ok(SV_TAPE_ERASE_US)) {
         settings_pending = false;
         sv_hw_log(hw_settings_save(&settings) < 0 ? "settings not saved: flash error" : "settings saved");
     }
@@ -800,12 +880,15 @@ static void handle_command(const char *line) {
         }
     } else if (!strcmp(line, "drive bench")) {
         drive_bench();
+    } else if (!strncmp(line, "drive insert ", 13)) {
+        drive_card_insert(&drive_card, line + 13);
+        drive_change();
+        hw_printf("ok\n");  // the event line tells how it went
     } else if (!strcmp(line, "drive mode dos") || !strcmp(line, "drive mode 1541")) {
-        settings.drive_mode = line[11] == '1' ? 1 : 0;
-        save_settings();
-        if (settings.drive_mode) {
-            drive_mode_report();
-        }
+        const bool emulate = line[11] == '1';
+        settings.drive_mode = emulate;
+        drive_mode_set(&drive_mode, emulate);
+        save_settings();  // the event lines tell what comes of the mode
     } else if (!strcmp(line, "drive off")) {
         drive_set_device(0);
         settings.drive_device = 0;
@@ -815,9 +898,10 @@ static void handle_command(const char *line) {
         if (n >= 4 && n <= 30) {
             drive_set_device((uint8_t)n);
             settings.drive_device = (uint8_t)n;
+            drive_number_report();
             save_settings();
         } else {
-            hw_printf("error drive: device 4 to 30, off, swap, bench, mode dos or mode 1541\n");
+            hw_printf("error drive: device 4 to 30, off, insert <path>, swap, bench, mode dos or mode 1541\n");
         }
 #endif
     } else {
@@ -878,8 +962,8 @@ void loop() {
     }
 #if SV_DRIVE
     drive_poll();  // CD: from the C64, on this core
-    (void)drive_card_save(&drive_card);  // nothing to do without the emulated 1541
-    drive_mode_first();
+    (void)drive_card_save(&drive_card);  // the sectors that the emulated 1541 wrote
+    drive_mode_step(&drive_mode, now, sv_c64_running(&sv));
     static bool core1_logged;
     if (!core1_logged && hw_core1_faulted()) {
         core1_logged = true;
