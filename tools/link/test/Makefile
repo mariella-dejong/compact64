@@ -3,8 +3,9 @@
 #
 # Host tests of the supervisor's link (firmware/libraries/Compact64Link,
 # target_test.c, #229) and of the launcher hotkey with the link's EVENTS
-# register (firmware/cia/launch_hotkey.c, link_test.c, #12, #97):
-# and of the build ID that the link reports (firmware/build_id.py, #358):
+# register (firmware/cia/launch_hotkey.c, link_test.c, #12, #97),
+# and of the build ID that the link reports (firmware/build_id.py, #358),
+# and of the clock and the image tag in firmware/build.sh (#386):
 #   make -C tools/link/test
 
 LINK := ../../../firmware/libraries/Compact64Link/src
@@ -24,6 +25,7 @@ test: target_test link_test
 	./target_test
 	./link_test
 	python3 -B build_id_test.py
+	python3 -B build_sh_test.py
 
 clean:
 	rm -f target_test link_test

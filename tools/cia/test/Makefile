@@ -16,6 +16,7 @@
 #                 lines (keyboard.cpp)
 #   make handover only how core 1 takes up CIA 1's keys (handover.c, #290)
 #   make restore  only RESTORE's pulse (restore.c)
+#   make clock    only that a build below 300 MHz is an error (#386)
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
@@ -31,7 +32,17 @@ PROGRAMS := cia1ta cia1tb cia1tab cia1tb123 cia1pb6 cia1pb7 \
             cia2ta cia2tb cia2tb123 cia2pb6 cia2pb7 \
             cntdef cnto2 flipos icr01 imr loadth oneshot
 
-all: unit lorenz core busrules matrix drive gate usbhost keyboard restore handover
+all: unit lorenz core busrules matrix drive gate usbhost keyboard restore handover clock
+
+# usage: $(call compiles,<-D options>): cia/build_check.h with them.
+compiles = $(CC) -I../../../firmware/libraries/Compact64Link/src $(1) -fsyntax-only -x c $(FW)/build_check.h
+clock:
+	$(call compiles,-DF_CPU=300000000L)
+	$(call compiles,-DF_CPU=330000000L)
+	$(call compiles,-DF_CPU=150000000L -DCIA_ALLOW_SLOW=1)
+	! $(call compiles,-DF_CPU=150000000L) 2>/dev/null
+	! $(call compiles,-DF_CPU=299000000L -DCIA_ALLOW_SLOW=0) 2>/dev/null
+	@grep -q '^#include "build_check.h"' $(FW)/cia.ino && echo "clock: builds below 300 MHz are errors"
 
 unit: build/unit
 	./build/unit
@@ -129,4 +140,4 @@ build:
 clean:
 	rm -rf build
 
-.PHONY: all unit lorenz core busrules matrix drive gate usbhost keyboard restore handover clean
+.PHONY: all unit lorenz core busrules matrix drive gate usbhost keyboard restore handover clock clean

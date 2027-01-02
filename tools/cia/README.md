@@ -16,6 +16,7 @@ make -C tools/cia/test keyboard # the USB keyboard, from its reports to the port
 make -C tools/cia/test handover # how core 1 takes up CIA 1's keys
 make -C tools/cia/test restore  # RESTORE's pulse on ~NMI
 make -C tools/cia/test gate     # the board builds' driver gate
+make -C tools/cia/test clock    # a build below 300 MHz does not compile
 ```
 
 | Test | What it checks |

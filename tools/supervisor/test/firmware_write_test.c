@@ -170,17 +170,23 @@ static void put(const char *path, const void *data, uint32_t len) {
     }
 }
 
-static void put_tagged(const char *path, const char *tag) {
+static void put_tagged_at(const char *path, const char *tag, uint32_t at) {
     static uint8_t copy[SIZE];
     memcpy(copy, image, SIZE);
-    memset(copy + TAG_AT, 0, 48);
-    memcpy(copy + TAG_AT, tag, strlen(tag));
+    memset(copy + at, 0, C64FWTAG_MAX);
+    memcpy(copy + at, tag, strlen(tag));
     put(path, copy, SIZE);
+}
+static void put_tagged(const char *path, const char *tag) {
+    put_tagged_at(path, tag, TAG_AT);
 }
 
 #define V(major, minor) C64FWTAG_STR(major) "." C64FWTAG_STR(minor) ";"
-#define U1401_TAG C64FWTAG_START "u1401:" V(U1401_VERSION_MAJOR, U1401_VERSION_MINOR)
-#define CIA_TAG(unit) C64FWTAG_START unit ":" V(CIA_VERSION_MAJOR, CIA_VERSION_MINOR)
+#define U1401_OLD C64FWTAG_START "u1401:" V(U1401_VERSION_MAJOR, U1401_VERSION_MINOR)  // as before #386
+#define CIA_OLD(unit) C64FWTAG_START unit ":" V(CIA_VERSION_MAJOR, CIA_VERSION_MINOR)
+#define BOARD_300 "board,300000000L;"
+#define U1401_TAG U1401_OLD BOARD_300
+#define CIA_TAG(unit) CIA_OLD(unit) BOARD_300
 
 static void make_card(void) {
     static BYTE work[FF_MAX_SS * 8];
@@ -206,10 +212,21 @@ static void make_card(void) {
     put_tagged("/firmware/cia1.bin", CIA_TAG("cia1"));
     put_tagged("/firmware/cia2.bin", CIA_TAG("cia2"));
     put("/bad/notag.bin", image, SIZE);
-    put_tagged("/bad/old.bin", C64FWTAG_START "u1401:0.1;");
-    put_tagged("/bad/newer.bin", C64FWTAG_START "u1401:0.99;");
-    put_tagged("/bad/major.bin", C64FWTAG_START "u1401:9.99;");
+    put_tagged("/bad/old.bin", C64FWTAG_START "u1401:0.1;" BOARD_300);
+    put_tagged("/bad/newer.bin", C64FWTAG_START "u1401:0.99;" BOARD_300);
+    put_tagged("/bad/major.bin", C64FWTAG_START "u1401:9.99;" BOARD_300);
     put_tagged("/bad/cut.bin", C64FWTAG_START "u1401:0.99");
+    // What it was built for (#386).
+    put_tagged("/bad/u_bench.bin", U1401_OLD "bench,300000000L;");
+    put_tagged("/bad/u_none.bin", U1401_OLD);
+    put_tagged("/bad/u_150.bin", U1401_OLD "board,150000000L;");
+    put_tagged("/bad/c_old.bin", C64FWTAG_START "cia1:0.1;");
+    put_tagged("/bad/c_none.bin", CIA_OLD("cia1"));
+    put_tagged("/bad/c_cut.bin", CIA_OLD("cia1") "board,300000000L");
+    put_tagged("/bad/c_bench.bin", CIA_OLD("cia1") "bench,300000000L;");
+    put_tagged("/bad/c_150.bin", CIA_OLD("cia1") "board,150000000L;");
+    put_tagged("/bad/c_299.bin", CIA_OLD("cia1") "board,299999999L;");
+    put_tagged("/bad/c_330.bin", CIA_OLD("cia1") "board,330000000;");
     put("/bad/short.bin", image, 4000);
     image[0x124] ^= 1;
     put_tagged("/bad/noblock.bin", U1401_TAG);
@@ -250,6 +267,47 @@ static void test_write(void) {
         CHECK(!strncmp(w.result, "done, 85004 bytes", 17) && w.written == SIZE, "%s", w.result);
         CHECK(in_flash(path) && !t.host_drives, "%s is in the flash", path);
     }
+}
+
+// Board and clock (#386): refused before anything is switched off or erased.
+static void test_target(void) {
+    static const struct {
+        const char *path, *why;  // NULL: accepted
+        fw_unit_t unit;
+    } c[] = {{"/bad/u_bench.bin", "this is a bench build", FW_U1401},
+             {"/bad/u_none.bin", "this firmware does not say", FW_U1401},
+             {"/bad/u_150.bin", "this firmware was built for 150 MHz, u1401 needs at least 300", FW_U1401},
+             {"/bad/c_old.bin", "version 0.1 does", FW_CIA1},
+             {"/bad/c_none.bin", "this firmware does not say", FW_CIA1},
+             {"/bad/c_cut.bin", "this firmware does not say", FW_CIA1},
+             {"/bad/c_bench.bin", "this is a bench build", FW_CIA1},
+             {"/bad/c_150.bin", "this firmware was built for 150 MHz, cia1 needs at least 300", FW_CIA1},
+             {"/bad/c_299.bin", "this firmware was built for 299 MHz", FW_CIA1},
+             {"/bad/c_330.bin", NULL, FW_CIA1}};
+    for (unsigned i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+        setup();
+        const bool begun = fw_begin(&w, c[i].unit, c[i].path, now);
+        if (c[i].why) {
+            CHECK(!begun && !strncmp(w.result, c[i].why, strlen(c[i].why)), "%s: %s", c[i].path, w.result);
+            CHECK(b.starts == 0 && !fw_busy(&w) && flash[0] == 0x5A, "%s: nothing was started", c[i].path);
+        } else {
+            CHECK(begun && finish() && in_flash(c[i].path), "%s: %s", c[i].path, w.result);
+        }
+    }
+    // The tag at every place around the border of two reads, and at the end
+    // of the file: found whole, never as one without the board.
+    for (uint32_t at = 2 * SWF_SECTOR - C64FWTAG_MAX - 2; at <= 2 * SWF_SECTOR + 2; at++) {
+        setup();
+        put_tagged_at("/bad/border.bin", CIA_TAG("cia1"), at);
+        CHECK(fw_begin(&w, FW_CIA1, "/bad/border.bin", now), "tag at %u: %s", (unsigned)at, w.result);
+        setup();
+        put_tagged_at("/bad/border.bin", CIA_OLD("cia1") "bench,300000000L;", at);
+        CHECK(!fw_begin(&w, FW_CIA1, "/bad/border.bin", now) && strstr(w.result, "bench"), "tag at %u: %s",
+              (unsigned)at, w.result);
+    }
+    setup();
+    put_tagged_at("/bad/border.bin", CIA_TAG("cia1"), SIZE - C64FWTAG_MAX);
+    CHECK(fw_begin(&w, FW_CIA1, "/bad/border.bin", now), "tag at the end: %s", w.result);
 }
 
 // The other core has the card.
@@ -370,6 +428,7 @@ int main(int argc, char **argv) {
     make_card();
     test_write();
     test_refused();
+    test_target();
     test_broken_off();
     for (int i = 1; i < argc; i++) {
         test_real(argv[i]);

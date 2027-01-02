@@ -31,7 +31,7 @@ static int failures, checks;
 
 static struct {
     bool present;
-    uint8_t regs[LINK_REG_OPTIONS + 4];
+    uint8_t regs[LINK_REG_MHZ + 2];
     unsigned deaf;   // so many of the next writes to SETTINGS are dropped
     unsigned writes; // to SETTINGS
     uint8_t roms[LINK_ROMS_LEN];
@@ -159,6 +159,12 @@ static void set_build(unsigned i, uint32_t sources, uint32_t options) {
     }
 }
 
+static void set_target(unsigned i, uint8_t what, unsigned mhz) {
+    target[i].regs[LINK_REG_TARGET] = what;
+    target[i].regs[LINK_REG_MHZ] = (uint8_t)(mhz >> 8);
+    target[i].regs[LINK_REG_MHZ + 1] = (uint8_t)mhz;
+}
+
 static void all_good(void) {
     static const uint8_t versions[3][2] = {{U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
                                            {CIA_VERSION_MAJOR, CIA_VERSION_MINOR},
@@ -173,6 +179,7 @@ static void all_good(void) {
         target[i].regs[LINK_REG_PROTOCOL] = LINK_PROTOCOL;
         target[i].regs[LINK_REG_STATUS] = LINK_STATUS_READY;
         set_build(i, ct_units[i].sources, 0xB0B1B2B3u + i);
+        set_target(i, LINK_TARGET_BOARD, 300);
     }
     set_roms(LINK_ROMS_ALL);
     log_text[0] = '\0';
@@ -339,6 +346,56 @@ static void test_versions(void) {
     CHECK(strstr(log_text, "cia2 firmware="), "log: %s", log_text);
 }
 
+// What the firmware was built for (#386): the log says it, and a wrong one
+// makes the check fail, with the code of the version check.
+static void test_target(void) {
+    static const struct {
+        uint8_t what;
+        unsigned mhz;
+        bool fine;
+        const char *shown, *why;
+    } cases[] = {
+        {LINK_TARGET_BOARD, 300, true, "target=board,300MHz", NULL},
+        {LINK_TARGET_BOARD, 320, true, "target=board,320MHz", NULL},
+        {LINK_TARGET_BOARD, 299, false, "target=board,299MHz", "was built for 299 MHz and needs at least 300"},
+        {LINK_TARGET_BOARD, 150, false, "target=board,150MHz", "was built for 150 MHz and needs at least 300"},
+        {LINK_TARGET_BENCH, 300, false, "target=bench,300MHz", "is a bench build"},
+        {LINK_TARGET_BENCH, 150, false, "target=bench,150MHz", "is a bench build"},
+        // A firmware without the registers, one that never set them, nonsense.
+        {0xFF, 0xFFFF, false, "target=none", "does not say what it was built for"},
+        {0, 0, false, "target=none", "does not say what it was built for"},
+        {3, 300, false, "target=none", "does not say what it was built for"},
+    };
+    unsigned which;
+    char want[96];
+    for (unsigned c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        for (unsigned i = 0; i < 3; i++) {
+            const bool ok = cases[c].fine;
+            all_good();
+            set_target(i, cases[c].what, cases[c].mhz);
+            const sv_result_t r = ct_versions(&link, SV_RUN_ALL, &which);
+            CHECK(r == (ok ? SV_PASS : SV_FAIL) && which == (ok ? 0 : i + 1), "case %u, %u: result %d, which=%u", c, i,
+                  (int)r, which);
+            CHECK(strstr(log_text, cases[c].shown), "case %u, %u: log: %s", c, i, log_text);
+            snprintf(want, sizeof(want), "controllers: %s %s", ct_units[i].name, ok ? "" : cases[c].why);
+            CHECK(ok || (strstr(log_text, want) && strstr(log_text, " refused\n")), "case %u, %u: log: %s", c, i,
+                  log_text);
+            CHECK(!ok || !strstr(log_text, "refused"), "case %u, %u: log: %s", c, i, log_text);
+            CHECK(ct_versions(&link, (uint8_t)(SV_RUN_ALL & ~(1u << i)), &which) == SV_PASS, "%u not in the mask", i);
+        }
+    }
+    // Lost transfers, in the first question and after it.
+    all_good();
+    target[1].lose = CT_TRIES - 1;
+    CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS, "lost transfers: which=%u", which);
+    // Another register map: these registers may be something else.
+    all_good();
+    target[1].regs[LINK_REG_PROTOCOL]++;
+    set_target(1, LINK_TARGET_BENCH, 150);
+    CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_FAIL && strstr(log_text, "target=not-asked") &&
+          !strstr(log_text, "bench"), "log: %s", log_text);
+}
+
 // The build ID (#358) is in the log, and never makes the check fail.
 static void test_build_id(void) {
     unsigned which = 9;
@@ -348,7 +405,7 @@ static void test_build_id(void) {
           ct_units[2].sources == 0x0C1AA0A1u, "the sources in ct_units");
     all_good();
     CHECK(ct_versions(&link, SV_RUN_ALL, &which) == SV_PASS && which == 0, "same sources: which=%u", which);
-    snprintf(want, sizeof(want), "controllers: u1401 firmware=%u.%u protocol=1 build=1401a0a1-b0b1b2b3\n",
+    snprintf(want, sizeof(want), "controllers: u1401 firmware=%u.%u protocol=1 target=board,300MHz build=1401a0a1-b0b1b2b3\n",
              U1401_VERSION_MAJOR, U1401_VERSION_MINOR);
     CHECK(!strncmp(log_text, want, strlen(want)), "log: %s", log_text);
     CHECK(strstr(log_text, "build=0c1aa0a1-b0b1b2b4\n") && strstr(log_text, "build=0c1aa0a1-b0b1b2b5\n"), "log: %s",
@@ -738,6 +795,7 @@ int main(void) {
     test_poll_rate();
     test_ready_log();
     test_versions();
+    test_target();
     test_build_id();
     test_roms();
     test_settings();

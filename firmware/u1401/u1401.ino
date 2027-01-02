@@ -59,12 +59,21 @@
 
 #if U1401_BOARD
 #include "u1401_rom_image.h"
+// As cia/build_check.h (#386). DEFS=U1401_ALLOW_SLOW=1 allows it, for
+// measurements; the supervisor refuses such an image all the same.
+#if F_CPU < U1401_MIN_MHZ * 1000000 && !U1401_ALLOW_SLOW
+#error "U1401's board build needs a CPU clock of 300 MHz: with less, its reads for the VIC-II come too late"
+#endif
 #endif
 
 C64BUS_CORE_VOLTAGE()
 
-// Which controller this image is for (#343).
-C64FWTAG("u1401", U1401_VERSION_MAJOR, U1401_VERSION_MINOR);
+// Which controller (#343), board and clock (#386) this image is for.
+#if U1401_BOARD
+C64FWTAG("u1401", U1401_VERSION_MAJOR, U1401_VERSION_MINOR, "board");
+#else
+C64FWTAG("u1401", U1401_VERSION_MAJOR, U1401_VERSION_MINOR, "bench");
+#endif
 
 // A fault of either core: the heartbeat LED steady on (#132). The gate
 // stops with core 0; the bus loop on core 1 goes on, until the supervisor
@@ -623,6 +632,7 @@ void setup() {
 #endif
     link_start(&lc);  // ready once core 1 has its pins (loop())
     link_set_build(C64BUILD_SOURCES, C64BUILD_OPTIONS);
+    link_set_target(U1401_BOARD ? LINK_TARGET_BOARD : LINK_TARGET_BENCH, F_CPU / 1000000);
 #endif
 }
 

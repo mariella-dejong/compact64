@@ -467,6 +467,12 @@ static void link_all(bool sda_open, bool ntsc) {
         check(want && id[0] == want && id[1] && m.log.find(text) != std::string::npos, "%s, sources %08x expected, log: %s",
               text, want, m.log.c_str());
     }
+    // What they were built for (#386).
+    for (const char *unit : {"u1401", "cia1", "cia2"}) {
+        const size_t at = m.log.find(std::string("controllers: ") + unit + " firmware=");
+        check(at != std::string::npos && m.log.substr(at, m.log.find('\n', at) - at).find("target=board,300MHz") !=
+              std::string::npos, "%s: target=board,300MHz expected, log: %s", unit, m.log.c_str());
+    }
     m.cfg.f.sda_open_u1401 = sda_open;
     unsigned good[3] = {}, tries = 60;
     const uint64_t before = m.cpu_cycles;

@@ -54,8 +54,9 @@ Then, from the repository root:
 firmware/build.sh u1401                    # compile
 firmware/build.sh exerciser /dev/ttyACM0   # compile and upload
 BOARD=weact firmware/build.sh u1401        # for a WeAct RP2350B board
-FREQ=300 firmware/build.sh cia1            # CIA 1 controller; cia2 for CIA 2
-FREQ=300 BOARD=weact firmware/build.sh cia1-usbhost  # CIA 1 with the USB keyboard host (#228)
+firmware/build.sh cia1                     # CIA 1 controller, 300 MHz; cia2 for CIA 2
+firmware/build.sh cia1-usbhost             # CIA 1 with the USB keyboard host (#228), for the main board
+BOARD=weact firmware/build.sh cia1-usbhost # the same for the bench, not for the main board
 firmware/build.sh clocksynth                # the clock synthesizer example
 firmware/build.sh romstore                  # the example of the ROM image store
 FREQ=300 firmware/build.sh u1401-board     # U1401's board build, stub ROM images
@@ -173,11 +174,12 @@ link (#229), for comparisons; `LOAD=0` builds `u1401` with the link but
 without the direct RAM load (#97). (The CIA builds need `-DCIA_LINK=1
 -DCIA_WATCH_HOOK=1` for the link, as the library reads the second too;
 `build.sh` sets both.)
-The port may be a link such as `/dev/serial/by-id/...`. U1401 and the CIA
-controllers run at 150 MHz, the RP2350's rated speed, unless `FREQ` (in MHz)
-says otherwise; the bench needs about 300 (bench/README.md). The exerciser
-runs at 250 MHz, for 4 ns steps. Above 150 MHz they all raise the core
-voltage from 1.10 to 1.20 V before they switch the clock (`c64bus_clock.h`):
+The port may be a link such as `/dev/serial/by-id/...`. `FREQ` sets the clock
+in MHz. Without it, `u1401-board` and the CIA controllers run at 300 MHz, and
+the bench build `u1401` at 150 MHz, the RP2350's rated speed, although the
+bench needs about 300 for it too (bench/README.md). The exerciser runs at
+250 MHz, for 4 ns steps. Above 150 MHz they all raise the core voltage from
+1.10 to 1.20 V before they switch the clock (`c64bus_clock.h`):
 at 300 MHz and 1.10 V, U1401 failed 5 to 17 % of its starts.
 `BOARD` selects the board:
 
@@ -194,7 +196,7 @@ In the Arduino IDE, link or copy `libraries/Compact64Bus`,
 `libraries/Compact64Tape` and `libraries/Compact64SdUsb` into the
 `libraries` folder of your sketchbook. For
 an RP2354B board select "Generic RP2350" with chip variant RP2350B and 2 MB
-flash; then the CPU speed above, and open the sketch. `supervisor` and
+flash; then the CPU speed above (300 MHz for `cia`), and open the sketch. `supervisor` and
 `ice40-loader` need the generated `u301_image.h`, so build them with
 `build.sh`.
 
@@ -226,6 +228,35 @@ The supervisor reads the ID over the I2C link and logs it, for example
   shows `build=unknown`.
 
 `tools/link/test` tests the script.
+
+## Board and clock
+
+Two kinds of controller image cannot work on the main board, although they
+start (#386):
+
+- **Below 300 MHz:** at 150 MHz the read data comes about 520 ns after `PHI2`
+  rises, when `PHI2` has already fallen. `build.sh` builds the CIA sketches
+  for 300 MHz, and a lower `FREQ` does not compile (`cia/build_check.h`).
+  `DEFS=CIA_ALLOW_SLOW=1` allows it, for measurements on the bench.
+  The same goes for `u1401-board`, whose reads for the VIC-II are too slow at
+  150 MHz; there it is `DEFS=U1401_ALLOW_SLOW=1`. The bench build `u1401` has
+  no such check.
+- **A bench build** (`BOARD=weact`): it always drives the data bus when it is
+  selected, without the driver gate, and drives the interrupt line, `CNT` and
+  `SP` push-pull, against other outputs on the main board.
+
+So each image of U1401, U1501 and U1601 says what it was built for:
+
+- **In the image:** the text `compact64-firmware:cia1:0.2;board,300000000L;`
+  (`libraries/Compact64Link/src/c64fwtag.h`). `build.sh` checks it after the
+  build.
+- **Over the I2C link:** the registers `TARGET` and `MHZ` (`c64link.h`).
+
+The supervisor **refuses a wrong image twice**: at the start-up, with code 44,
+45 or 46, and in `firmware write` before it switches anything off. `board`
+means the build for the main board: for U1401 that is `u1401-board`, on
+either `BOARD`. The lowest clocks are in `c64versions.h` (`U1401_MIN_MHZ`,
+`CIA_MIN_MHZ`).
 
 ## Loading U301
 
@@ -787,7 +818,7 @@ the header stale, the next firmware build fails instead. It:
 - checks that the generated `.pio.h` files match their `.pio` sources;
 - checks that the clock synthesizer header `c64clock_regs.h` matches the
   main board README (`tools/clock/si5351_check.py --check`);
-- runs the host tests of the supervisor's link, the build ID and the launcher hotkey
+- runs the host tests of the supervisor's link, the build ID, `build.sh`'s clock and image tag, and the launcher hotkey
   (`make -C tools/link/test`);
 - runs the host tests of the ROM image store (`make -C tools/romstore/test`);
 - runs the host tests of the clock synthesizer library

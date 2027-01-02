@@ -51,6 +51,7 @@
 // The firmware version in the link's VERSION and MINOR registers (#229).
 #include <c64fwtag.h>
 #include <c64versions.h>
+#include "build_check.h"  // no builds that are too slow (#386)
 #include "usb_host.h"
 
 #if CIA_USB_HOST
@@ -67,11 +68,21 @@
 
 C64BUS_CORE_VOLTAGE()
 
-// Which controller this image is for (#343).
-#if CIA_UNIT == 2
-C64FWTAG("cia2", CIA_VERSION_MAJOR, CIA_VERSION_MINOR);
+// 1: the bench build. It drives pins that the main board drives or pulls up
+// itself, so the supervisor refuses it (#386).
+#if defined(ARDUINO_WEACT_RP2350B)
+#define BENCH 1
+#define BUILT_FOR "bench"
 #else
-C64FWTAG("cia1", CIA_VERSION_MAJOR, CIA_VERSION_MINOR);
+#define BENCH 0
+#define BUILT_FOR "board"
+#endif
+
+// Which controller (#343), board and clock (#386) this image is for.
+#if CIA_UNIT == 2
+C64FWTAG("cia2", CIA_VERSION_MAJOR, CIA_VERSION_MINOR, BUILT_FOR);
+#else
+C64FWTAG("cia1", CIA_VERSION_MAJOR, CIA_VERSION_MINOR, BUILT_FOR);
 #endif
 
 // A fault of either core: the heartbeat LED steady on (#132). Core 0 alone
@@ -81,11 +92,6 @@ C64_FAULT_HANDLER(board_heartbeat_gpio)
 static cia_t __scratch_x("cia") cia;  // core 1's own bank: its instruction fetches do not get in the way
 static volatile bool core1_ready = false;
 static cia_model_t model = CIA_MODEL_6526;
-#if defined(ARDUINO_WEACT_RP2350B)
-#define BENCH 1
-#else
-#define BENCH 0
-#endif
 
 // The longest core 0 stays in cia_bus_watch_ports() while PHI2 runs: 1 s on
 // the bench, so that it still answers if PHI2 never stops; 0, no limit, on
@@ -505,6 +511,7 @@ void setup() {
     lc.cycles = cia_bus_passes;  // in SCRATCH_Y, as the watcher
     link_start(&lc);
     link_set_build(C64BUILD_SOURCES, C64BUILD_OPTIONS);
+    link_set_target(BENCH ? LINK_TARGET_BENCH : LINK_TARGET_BOARD, F_CPU / 1000000);
     cia_bus_fast_low_hi = 1u << (LINK_GPIO_SCL - 32);
     cia_bus_watch_fast = link_turn;
 #endif

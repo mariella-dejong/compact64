@@ -17,15 +17,16 @@
 static const struct {
     const char *name;
     uint8_t major, minor;
-} units[FW_UNITS] = {{"u1401", U1401_VERSION_MAJOR, U1401_VERSION_MINOR},
-                     {"cia1", CIA_VERSION_MAJOR, CIA_VERSION_MINOR},
-                     {"cia2", CIA_VERSION_MAJOR, CIA_VERSION_MINOR}};
+    uint16_t min_mhz;
+} units[FW_UNITS] = {{"u1401", U1401_VERSION_MAJOR, U1401_VERSION_MINOR, U1401_MIN_MHZ},
+                     {"cia1", CIA_VERSION_MAJOR, CIA_VERSION_MINOR, CIA_MIN_MHZ},
+                     {"cia2", CIA_VERSION_MAJOR, CIA_VERSION_MINOR, CIA_MIN_MHZ}};
 
 // The start of an RP2350 image: the vector table (stack in RAM, reset vector
 // in flash), and the first marker of a boot ROM block within the first 4 KB
 // (datasheet, 5.9).
 #define BLOCK_START 0xFFFFDED3u
-#define TAG_MAX 40u  // the tag with its version is shorter
+#define TAG_MAX ((uint32_t)C64FWTAG_MAX)
 
 static void result(fw_t *w, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void result(fw_t *w, const char *fmt, ...) {
@@ -116,32 +117,50 @@ static c64swd_image_t image(fw_t *w) {
     return (c64swd_image_t){w, w->size, image_read, image_progress};
 }
 
-// The tag (c64fwtag.h) in `text`, which ends in a zero: its unit and version.
-static bool parse_tag(const char *text, char unit[8], unsigned *major, unsigned *minor) {
+typedef struct {
+    char unit[8];
+    unsigned major, minor;
+    char target[8];  // "board" or "bench"; empty: an image from before #386
+    unsigned long hz;
+} tag_t;
+
+// The tag (c64fwtag.h) in `text`, which ends in a zero.
+static bool parse_tag(const char *text, tag_t *t) {
     int end = 0;
-    return sscanf(text, C64FWTAG_START "%7[a-z0-9]:%3u.%3u;%n", unit, major, minor, &end) == 3 && end > 0;
+    if (sscanf(text, C64FWTAG_START "%7[a-z0-9]:%3u.%3u;%n", t->unit, &t->major, &t->minor, &end) != 3 || !end) {
+        return false;
+    }
+    text += end;
+    end = 0;
+    // F_CPU is a long constant in Arduino-Pico, so its text ends in an L.
+    if (sscanf(text, "%7[a-z],%9lu%n", t->target, &t->hz, &end) != 2 || !end ||
+        text[end + (text[end] == 'L')] != ';') {
+        t->target[0] = '\0';
+        t->hz = 0;
+    }
+    return true;
 }
 
-// Looks for the tag in the buffer: `have` bytes of the last sector's end,
-// then the new ones.
+// Looks for the tag in the buffer: the last sector's end, then the new bytes.
 typedef struct {
     char tail[TAG_MAX + SWF_SECTOR + 1];
     uint32_t len;
     bool found;
-    char unit[8];
-    unsigned major, minor;
+    tag_t tag;
 } tag_search_t;
 
-static void search(tag_search_t *t, const void *data, uint32_t n) {
+// `last`: no more bytes follow. Before that, a tag whose end may be missing
+// waits for the next call.
+static void search(tag_search_t *t, const void *data, uint32_t n, bool last) {
     const uint32_t keep = t->len < TAG_MAX ? t->len : TAG_MAX;
     memmove(t->tail, t->tail + t->len - keep, keep);
     memcpy(t->tail + keep, data, n);
     t->len = keep + n;
     t->tail[t->len] = '\0';
     static const char start[] = C64FWTAG_START;
-    for (uint32_t i = 0; i + sizeof(start) - 1 < t->len && !t->found; i++) {
+    for (uint32_t i = 0; i + (last ? sizeof(start) - 1 : TAG_MAX) <= t->len && !t->found; i++) {
         if (t->tail[i] == start[0] && !memcmp(t->tail + i, start, sizeof(start) - 1)) {
-            t->found = parse_tag(t->tail + i, t->unit, &t->major, &t->minor);
+            t->found = parse_tag(t->tail + i, &t->tag);
         }
     }
 }
@@ -149,6 +168,7 @@ static void search(tag_search_t *t, const void *data, uint32_t n) {
 static bool check_file(fw_t *w) {
     static tag_search_t t;
     memset(&t, 0, sizeof(t));
+    const tag_t *const tag = &t.tag;
     bool block = false;
     w->size = 1;
     for (uint32_t at = 0; at < w->size; at += SWF_SECTOR) {
@@ -179,21 +199,28 @@ static bool check_file(fw_t *w) {
                 return false;
             }
         }
-        search(&t, w->buf, n);
+        search(&t, w->buf, n, at + n >= w->size);
     }
     const char *const name = units[w->unit].name;
+    const unsigned mhz = (unsigned)(tag->hz / 1000000u);
     if (!t.found) {
         result(w, "no Compact 64 firmware, or one from before #343");
-    } else if (strcmp(t.unit, name)) {
-        result(w, "this firmware is for %s, not %s", t.unit, name);
-    } else if (t.major != units[w->unit].major || t.minor < units[w->unit].minor) {
-        // The start-up would refuse it (#53).
-        result(w, "version %u.%u does not fit this supervisor, which needs %u.%u", t.major, t.minor,
+    } else if (strcmp(tag->unit, name)) {
+        result(w, "this firmware is for %s, not %s", tag->unit, name);
+    } else if (tag->major != units[w->unit].major || tag->minor < units[w->unit].minor) {
+        // The start-up would refuse it (#53), and what follows (#386).
+        result(w, "version %u.%u does not fit this supervisor, which needs %u.%u", tag->major, tag->minor,
                units[w->unit].major, units[w->unit].minor);
+    } else if (!tag->target[0]) {
+        result(w, "this firmware does not say what it was built for");
+    } else if (strcmp(tag->target, "board")) {
+        result(w, "this is a %s build, not one for the main board", tag->target);
+    } else if (mhz < units[w->unit].min_mhz) {
+        result(w, "this firmware was built for %u MHz, %s needs at least %u", mhz, name, units[w->unit].min_mhz);
     } else {
         char line[96];
-        snprintf(line, sizeof(line), "firmware write: %s version %u.%u, %lu bytes", name, t.major, t.minor,
-                 (unsigned long)w->size);
+        snprintf(line, sizeof(line), "firmware write: %s version %u.%u for %u MHz, %lu bytes", name, tag->major,
+                 tag->minor, mhz, (unsigned long)w->size);
         w->cfg.log(w->cfg.ctx, line);
         return true;
     }

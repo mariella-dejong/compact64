@@ -13,11 +13,11 @@
 
 const ct_unit_t ct_units[] = {
     {"u1401", SV_RUN_U1401, LINK_ADDR_U1401, LINK_UNIT_U1401, U1401_VERSION_MAJOR, U1401_VERSION_MINOR, 0,
-     C64BUILD_U1401_SOURCES},
+     U1401_MIN_MHZ, C64BUILD_U1401_SOURCES},
     {"cia1", SV_RUN_CIA1, LINK_ADDR_U1501, LINK_UNIT_U1501, CIA_VERSION_MAJOR, CIA_VERSION_MINOR,
-     LINK_SETTINGS_NTSC, C64BUILD_CIA_SOURCES},
+     LINK_SETTINGS_NTSC, CIA_MIN_MHZ, C64BUILD_CIA_SOURCES},
     {"cia2", SV_RUN_CIA2, LINK_ADDR_U1601, LINK_UNIT_U1601, CIA_VERSION_MAJOR, CIA_VERSION_MINOR,
-     LINK_SETTINGS_NTSC, C64BUILD_CIA_SOURCES},
+     LINK_SETTINGS_NTSC, CIA_MIN_MHZ, C64BUILD_CIA_SOURCES},
 };
 #define UNITS (sizeof(ct_units) / sizeof(ct_units[0]))
 const unsigned ct_unit_count = UNITS;
@@ -121,8 +121,39 @@ static bool build_id(const ct_link_t *l, const ct_unit_t *u, char *text, size_t 
     return u->sources && sources != u->sources;
 }
 
+// What the firmware was built for (#386), as text. False if that is not the
+// main board, or too slow a clock for this controller: `why` says so.
+static bool target_ok(const ct_link_t *l, const ct_unit_t *u, char *text, size_t size, char *why, size_t why_size) {
+    uint8_t r[3];
+    bool answered = false;
+    for (unsigned n = 0; n < CT_TRIES && !answered; n++) {
+        answered = l->read(u->addr, LINK_REG_TARGET, r, sizeof(r)) >= 0;
+    }
+    if (!answered) {
+        snprintf(text, size, "no-answer");
+        snprintf(why, why_size, "does not say what it was built for");
+        return false;
+    }
+    if (r[0] != LINK_TARGET_BOARD && r[0] != LINK_TARGET_BENCH) {  // 0xFF: older than these registers
+        snprintf(text, size, "none");
+        snprintf(why, why_size, "does not say what it was built for");
+        return false;
+    }
+    const unsigned mhz = (unsigned)r[1] << 8 | r[2];
+    snprintf(text, size, "%s,%uMHz", r[0] == LINK_TARGET_BOARD ? "board" : "bench", mhz);
+    if (r[0] != LINK_TARGET_BOARD) {
+        snprintf(why, why_size, "is a bench build, not one for the main board");
+        return false;
+    }
+    if (mhz < u->min_mhz) {
+        snprintf(why, why_size, "was built for %u MHz and needs at least %u", mhz, (unsigned)u->min_mhz);
+        return false;
+    }
+    return true;
+}
+
 static bool version_ok(const ct_link_t *l, const ct_unit_t *u) {
-    char line[112];
+    char line[128];
     uint8_t r[LINK_REG_PROTOCOL + 1];
     bool answered = false;
     for (unsigned n = 0; n < CT_TRIES && !answered; n++) {
@@ -135,11 +166,12 @@ static bool version_ok(const ct_link_t *l, const ct_unit_t *u) {
     }
     const uint8_t major = r[LINK_REG_VERSION], minor = r[LINK_REG_MINOR], protocol = r[LINK_REG_PROTOCOL];
     const bool ok = protocol == LINK_PROTOCOL && major == u->major && minor >= u->minor;
-    // Another register map may have something else in the build ID's place.
-    char build[20] = "not-asked";
+    // Another register map may have something else in the place of these.
+    char build[20] = "not-asked", target[20] = "not-asked", why[64] = "";
+    const bool fits = protocol != LINK_PROTOCOL || target_ok(l, u, target, sizeof(target), why, sizeof(why));
     const bool other = protocol == LINK_PROTOCOL && build_id(l, u, build, sizeof(build));
-    snprintf(line, sizeof(line), "controllers: %s firmware=%u.%u protocol=%u build=%s%s", u->name, major, minor,
-             protocol, build, ok ? "" : " refused");
+    snprintf(line, sizeof(line), "controllers: %s firmware=%u.%u protocol=%u target=%s build=%s%s", u->name, major,
+             minor, protocol, target, build, ok && fits ? "" : " refused");
     l->log(line);
     if (other) {
         snprintf(line, sizeof(line), "controllers: %s is from other sources than this supervisor's (%08lx)", u->name,
@@ -151,7 +183,11 @@ static bool version_ok(const ct_link_t *l, const ct_unit_t *u) {
                  u->major, u->minor, u->major, (unsigned)LINK_PROTOCOL);
         l->log(line);
     }
-    return ok;
+    if (!fits) {
+        snprintf(line, sizeof(line), "controllers: %s %s", u->name, why);
+        l->log(line);
+    }
+    return ok && fits;
 }
 
 sv_result_t ct_versions(const ct_link_t *l, uint8_t run, unsigned *which) {

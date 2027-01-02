@@ -116,7 +116,7 @@ typedef enum {
     SV_ERR_U1401_READY = 41,     // RAM and ROM controller not ready
     SV_ERR_CIA1_READY = 42,
     SV_ERR_CIA2_READY = 43,
-    SV_ERR_U1401_VERSION = 44,   // firmware version (#53)
+    SV_ERR_U1401_VERSION = 44,   // firmware version (#53), board or clock (#386)
     SV_ERR_CIA1_VERSION = 45,
     SV_ERR_CIA2_VERSION = 46,
     SV_ERR_ROM_BASIC = 51,       // ROM image missing or invalid (#52)
