@@ -578,6 +578,107 @@ static void test_timer_basics(void) {
     CHECK_EQ(cia_peek(&c, CIA_ICR), 0x00);
 }
 
+// Starts a timer in one-shot mode with the given latch. Returns how many
+// clocks from here set its flag.
+static int clocks_to_flag(cia_t *c, unsigned reg, uint8_t latch) {
+    cia_write(c, reg, latch);
+    cia_write(c, reg + 1, 0);
+    cia_clock(c);
+    cia_write(c, reg == CIA_TALO ? CIA_CRA : CIA_CRB, 0x19);
+    cia_t d = *c;
+    int n = 0;
+    while (!d.icr && n < 1000) {
+        cia_clock(&d);
+        n++;
+    }
+    return n;
+}
+
+// The Makefile builds this file twice: as the firmware is by default, which
+// must be without the timer B bug, and with it. WANT_TIMER_B_BUG is what the
+// model has to do, so that a wrong default fails too.
+#ifndef WANT_TIMER_B_BUG
+#define WANT_TIMER_B_BUG 0
+#endif
+
+// Reads of ICR around the cycle in which a timer's flag is set.
+static void test_icr_read(void) {
+    for (int model = 0; model < 2; model++) {
+        const bool old = model == 0;
+        for (int b = 0; b < 2; b++) {
+            const uint8_t bit = b ? CIA_INT_TB : CIA_INT_TA;
+            for (int masked = 0; masked < 2; masked++) {
+                for (int at = -2; at <= 2; at++) {
+                    // One read in cycle n + at; the flag is set by the clock
+                    // of cycle n - 1, so the read in cycle n is the first
+                    // that sees it.
+                    cia_t c;
+                    cia_init(&c, old ? CIA_MODEL_6526 : CIA_MODEL_8521);
+                    if (!masked) {
+                        cia_write(&c, CIA_ICR, 0x80 | bit);
+                    }
+                    const int n = clocks_to_flag(&c, b ? CIA_TBLO : CIA_TALO, 20);
+                    for (int i = 0; i < n + at; i++) {
+                        cia_clock(&c);
+                    }
+                    const uint8_t v = cia_read(&c, CIA_ICR);
+                    bool irq = false;
+                    for (int i = 0; i < 6; i++) {
+                        cia_clock(&c);
+                        irq |= cia_irq(&c);
+                    }
+                    const uint8_t later = cia_peek(&c, CIA_ICR);
+                    const uint8_t ir = masked ? 0 : 0x80;
+                    if (at < 0) {
+                        // With the timer B bug the 6526 loses timer B's flag,
+                        // but not its interrupt, to a read in the cycle that
+                        // sets it.
+                        const bool lost = WANT_TIMER_B_BUG && old && b && at == -1;
+                        CHECK_EQ(v, 0);
+                        CHECK_EQ(later, (lost ? 0 : bit) | ir);
+                        CHECK_EQ(irq, !masked);
+                    } else {
+                        // Bit 7 one cycle after the source, or with it.
+                        CHECK_EQ(v, bit | (old && at == 0 ? 0 : ir));
+                        CHECK_EQ(later, 0);
+                        CHECK_EQ(irq, !masked && !(old && at == 0));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Timer B counts an underflow of timer A if it is started and set to do so
+// in the cycle of the underflow; a write to CRB in the next one is too late.
+static void test_cascade_write(void) {
+    static const uint8_t count = 0x41, modes[][2] = {
+        // CRB before the write and after it
+        {0x40, 0x41}, {0x41, 0x40}, {0x21, 0x41}, {0x41, 0x21},
+    };
+    for (unsigned m = 0; m < sizeof(modes) / sizeof(modes[0]); m++) {
+        for (int at = -2; at <= 3; at++) {
+            cia_t c;
+            cia_init(&c, CIA_MODEL_6526);
+            cia_write(&c, CIA_TBLO, 9);
+            cia_write(&c, CIA_TBHI, 0);
+            cia_clock(&c);
+            cia_write(&c, CIA_CRB, modes[m][0]);
+            const int n = clocks_to_flag(&c, CIA_TALO, 20);
+            // Clock n is the underflow's, so the write before it is in its
+            // cycle.
+            for (int i = 1; i < n + 8; i++) {
+                if (i == n + at) {
+                    cia_write(&c, CIA_CRB, modes[m][1]);
+                }
+                cia_clock(&c);
+            }
+            const bool counts = modes[m][at <= 0 ? 1 : 0] == count;
+            CHECK_EQ(cia_peek(&c, CIA_TBLO), counts ? 8 : 9);
+        }
+    }
+}
+
 int main(void) {
     test_reset();
     test_ports();
@@ -595,6 +696,9 @@ int main(void) {
     test_serial_own_cnt();
     test_serial_in();
     test_timer_basics();
-    printf("unit: %d of %d checks passed\n", checks - failures, checks);
+    test_icr_read();
+    test_cascade_write();
+    printf("unit, timer B bug %s: %d of %d checks passed\n", WANT_TIMER_B_BUG ? "on" : "off", checks - failures,
+           checks);
     return failures ? 1 : 0;
 }

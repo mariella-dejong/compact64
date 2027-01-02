@@ -52,7 +52,7 @@ typedef struct {
     uint32_t ctrl;      // registers 12 to 15: SDR, ICR with bit 7, CRA, CRB
     uint32_t mask;      // ICR mask, in the place of ICR in ctrl
     uint32_t irq_now;   // CIA_CORE_IRQ on the 8521, which does not wait for it
-    uint32_t b_counts;  // CIA_P_RELOAD if timer B counts timer A's underflows
+    uint32_t b_counts;  // timer B's COUNT2 if it counts timer A's underflows
     uint32_t toggles;   // PB6, PB7 toggle flip-flops, in the place of RELOAD
     uint32_t ports;     // cia_pa_out(), and cia_pb_out() << 8, without the timers
     uint32_t on_pb;     // RELOAD of the timers shown on PB6, PB7 (PBON)
@@ -63,6 +63,7 @@ typedef struct {
 // More bits in pipes: what the next clock has to do besides the timers.
 #define CIA_CORE_P_IRQ 0x200u     // ICR bit 7 is set
 #define CIA_CORE_P_CHECK 0x400u   // a source or the mask changed: may start the interrupt
+#define CIA_CORE_P_ICR_READ 0x04000000u  // ICR is read in this cycle (only with CIA_TIMER_B_BUG)
 // Serial output (cia_core_serial_out()), T_* in cia6526.c. T_COUNTED is DONE
 // for the eighth bit and FELL, for which the clock has nothing to do, before.
 #define CIA_CORE_P_TX_WRITTEN 0x100u  // SDR was written
@@ -150,7 +151,7 @@ CIA_INLINE uint32_t cia_core_load_b(uint32_t counters, uint32_t latches) {
 CIA_INLINE unsigned cia_core_read_effects(cia_core_t *k, cia_t *cia, unsigned reg) {
     if (reg == CIA_ICR) {
         k->ctrl &= ~CIA_CORE_ICR(0xFF);
-        k->pipes &= ~CIA_CORE_P_IRQ;
+        k->pipes = (k->pipes & ~CIA_CORE_P_IRQ) | (CIA_TIMER_B_BUG ? CIA_CORE_P_ICR_READ : 0);
     } else if (reg == CIA_TOD10 || reg == CIA_TODHR) {
         cia_read_effects(cia, reg);
         return CIA_CORE_TOD;
@@ -257,7 +258,7 @@ CIA_INLINE unsigned cia_core_write(cia_core_t *k, cia_t *cia, unsigned reg, uint
         k->pipes |= (d & 0x10u) << 14;
         d &= ~0x10u;
         k->feed = (k->feed & 0xFFFFu) | ((d & 0x61u) == 0x01u ? CIA_CORE_B(CIA_P_COUNT2) : 0) | ((d & 0x08u) << 17);
-        k->b_counts = ((d & 0x41u) == 0x41u && (cnt || !(d & 0x20u))) ? CIA_P_RELOAD : 0;
+        k->b_counts = ((d & 0x41u) == 0x41u && (cnt || !(d & 0x20u))) ? CIA_CORE_B(CIA_P_COUNT2) : 0;
         k->ctrl = (old & ~CIA_CORE_CRB(0xFF)) | CIA_CORE_CRB(d);
         const uint32_t on_pb = k->on_pb;
         k->on_pb = (on_pb & 0xFFFFu) | ((d & 0x02u) << 20);
@@ -320,7 +321,7 @@ CIA_INLINE void cia_core_flag(cia_core_t *k) {
 CIA_INLINE uint32_t cia_core_cnt(cia_core_t *k, bool cnt, bool sp) {
     const uint32_t ctrl = k->ctrl;
     if ((ctrl & CIA_CORE_CRB(0x61)) == CIA_CORE_CRB(0x61)) {
-        k->b_counts = cnt ? CIA_P_RELOAD : 0;
+        k->b_counts = cnt ? CIA_CORE_B(CIA_P_COUNT2) : 0;
     }
     uint32_t step = 0;
     if (cnt) {
@@ -358,11 +359,9 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, uint32_t step) {
     uint32_t check = p & CIA_CORE_P_CHECK;
     if (p & (CIA_CORE_BOTH(CIA_P_RELOAD) | CIA_CORE_P_TX | CIA_CORE_P_IRQ)) {
         uint32_t tx = p & CIA_CORE_P_TX;
-        // The reload lasts into the cycle after the underflow. Timer B may
-        // count timer A's: RELOAD to COUNT3.
+        // The reload lasts into the cycle after the underflow.
         if (p & CIA_P_RELOAD) {
             c = cia_core_load_a(c, k->latches);
-            n |= k->b_counts << 12;
             tx |= k->sr_out & (CIA_CORE_TX_ACTIVE | CIA_CORE_TX_CLK);
         }
         if (p & CIA_CORE_B(CIA_P_RELOAD)) {
@@ -387,7 +386,8 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, uint32_t step) {
     if ((n & CIA_P_COUNT3) && !(c & 0xFFFFu)) {
         // Timer A underflows.
         c = cia_core_load_a(c, k->latches);
-        n = (n & ~(uint32_t)CIA_P_COUNT3) | CIA_P_RELOAD;
+        // Timer B may count this, in the next clock: COUNT2 to COUNT3.
+        n = (n & ~(uint32_t)CIA_P_COUNT3) | CIA_P_RELOAD | k->b_counts;
         k->toggles ^= CIA_P_RELOAD;
         ctrl |= CIA_CORE_ICR(CIA_INT_TA);
         if ((k->feed | p) & CIA_P_ONESHOT0) {
@@ -401,7 +401,14 @@ CIA_INLINE unsigned cia_core_clock(cia_core_t *k, uint32_t step) {
         c = cia_core_load_b(c, k->latches);
         n = (n & ~CIA_CORE_B(CIA_P_COUNT3)) | CIA_CORE_B(CIA_P_RELOAD);
         k->toggles ^= CIA_CORE_B(CIA_P_RELOAD);
-        ctrl |= CIA_CORE_ICR(CIA_INT_TB);
+        if (CIA_TIMER_B_BUG && __builtin_expect((p & CIA_CORE_P_ICR_READ) && !k->irq_now, 0)) {
+            // The "timer B bug" of the 6526: the interrupt, without the flag.
+            if (k->mask & CIA_CORE_ICR(CIA_INT_TB)) {
+                n |= CIA_CORE_P_IRQ;
+            }
+        } else {
+            ctrl |= CIA_CORE_ICR(CIA_INT_TB);
+        }
         if ((k->feed | p) & CIA_CORE_B(CIA_P_ONESHOT0)) {
             ctrl &= ~CIA_CORE_CRB(0x01);
             k->feed &= ~CIA_CORE_B(CIA_P_COUNT2);

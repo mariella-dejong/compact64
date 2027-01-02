@@ -17,6 +17,8 @@
 #   make handover only how core 1 takes up CIA 1's keys (handover.c, #290)
 #   make restore  only RESTORE's pulse (restore.c)
 #   make clock    only that a build below 300 MHz is an error (#386)
+# unit, lorenz and core run twice: as the firmware is built by default, and with
+# the timer B bug of the old chips (CIA_TIMER_B_BUG=1).
 
 CIA := ../../../firmware/libraries/Compact64Cia/src
 EX := ../../../firmware/bench/exerciser
@@ -44,23 +46,35 @@ clock:
 	! $(call compiles,-DF_CPU=299000000L -DCIA_ALLOW_SLOW=0) 2>/dev/null
 	@grep -q '^#include "build_check.h"' $(FW)/cia.ino && echo "clock: builds below 300 MHz are errors"
 
-unit: build/unit
+unit: build/unit build/unit-bug
 	./build/unit
+	./build/unit-bug
 
 build/unit: unit.c $(CIA)/cia6526.c $(CIA)/cia6526.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ unit.c $(CIA)/cia6526.c
 
-lorenz: build/lorenz
+build/unit-bug: unit.c $(CIA)/cia6526.c $(CIA)/cia6526.h | build
+	$(CC) $(CPPFLAGS) -DCIA_TIMER_B_BUG=1 -DWANT_TIMER_B_BUG=1 $(CFLAGS) -o $@ unit.c $(CIA)/cia6526.c
+
+lorenz: build/lorenz build/lorenz-bug
 	./build/lorenz $(addprefix $(SUITE)/,$(PROGRAMS))
+	./build/lorenz-bug $(addprefix $(SUITE)/,$(PROGRAMS))
 
 build/lorenz: lorenz.c $(CIA)/cia6526.c $(CIA)/cia6526.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -Wno-unused-parameter -o $@ lorenz.c $(CIA)/cia6526.c
 
-core: build/core
+build/lorenz-bug: lorenz.c $(CIA)/cia6526.c $(CIA)/cia6526.h | build
+	$(CC) $(CPPFLAGS) -DCIA_TIMER_B_BUG=1 $(CFLAGS) -Wno-unused-parameter -o $@ lorenz.c $(CIA)/cia6526.c
+
+core: build/core build/core-bug
 	./build/core
+	./build/core-bug
 
 build/core: core.c $(CIA)/cia_core.c $(CIA)/cia_core.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ core.c $(CIA)/cia_core.c $(CIA)/cia6526.c
+
+build/core-bug: core.c $(CIA)/cia_core.c $(CIA)/cia_core.h $(CIA)/cia6526.c $(CIA)/cia6526.h | build
+	$(CC) $(CPPFLAGS) -DCIA_TIMER_B_BUG=1 $(CFLAGS) -o $@ core.c $(CIA)/cia_core.c $(CIA)/cia6526.c
 
 busrules: build/busrules
 	./build/busrules

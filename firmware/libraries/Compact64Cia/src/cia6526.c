@@ -12,7 +12,8 @@
 //   - A force load (CR bit 4) loads the latch into the counter at the end of
 //     the cycle after the write (FLOAD, then LOAD1). A write to the latch high
 //     byte of a stopped timer loads at the end of the same cycle.
-//   - Timer B counts an underflow of timer A one cycle after it (CIA1TAB).
+//   - Timer B counts an underflow of timer A one cycle after it (CIA1TAB),
+//     if CRB says so in the cycle of the underflow.
 //   - At an underflow the counter is reloaded, and the cycle after a load
 //     does not count, so a timer with latch N underflows every N + 1 cycles.
 //     The reload lasts into that next cycle: a latch written then is still
@@ -349,7 +350,7 @@ static void timer_clock(cia_timer_t *t, bool phi2, bool step) {
     if (start && phi2) {
         next |= P_COUNT2;
     }
-    if ((pipe & P_COUNT2) || (start && step)) {
+    if ((pipe & P_COUNT2) || step) {
         next |= P_COUNT3;
     }
     if (pipe & P_FLOAD) {
@@ -433,28 +434,18 @@ void cia_clock(cia_t *cia) {
     cia->cnt_prev = cnt_in;
 
     // Timer A: PHI2 or CNT.
-    const bool ta_cnt = cia->ta.cr & CRA_INMODE;
-    timer_clock(&cia->ta, !ta_cnt, ta_cnt && cnt_rise);
+    const uint8_t cra = cia->ta.cr, crb = cia->tb.cr;
+    timer_clock(&cia->ta, !(cra & CRA_INMODE), (cra & CRA_INMODE) && (cra & CR_START) && cnt_rise);
 
     // Timer B: PHI2, CNT, timer A underflows, or those while CNT is high.
-    bool tb_phi2 = false, tb_step = false;
-    switch (cia->tb.cr & CRB_INMODE) {
-    case 0x00:
-        tb_phi2 = true;
-        break;
-    case 0x20:
-        tb_step = cnt_rise;
-        break;
-    case 0x40:
-        tb_step = cia->ta_underflow_prev;
-        break;
-    default:
-        tb_step = cia->ta_underflow_prev && cnt_in;
-        break;
-    }
-    timer_clock(&cia->tb, tb_phi2, tb_step);
+    const bool tb_cnt = (crb & CRB_INMODE) == 0x20 && (crb & CR_START) && cnt_rise;
+    timer_clock(&cia->tb, !(crb & CRB_INMODE), tb_cnt || cia->tb_step);
     const bool ta_underflow = cia->ta_underflow_prev;
     cia->ta_underflow_prev = cia->ta.underflow;
+    // Whether timer B counts it is settled now, although it does so in the
+    // next cycle: a write to CRB then is too late (ciavarious, CIA6).
+    cia->tb_step = cia->ta.underflow && (cia->tb.cr & CR_START) && (cia->tb.cr & 0x40) &&
+                   (!(cia->tb.cr & 0x20) || cnt_in);
 
     if (cia->ta.underflow) {
         cia->icr |= CIA_INT_TA;
@@ -499,6 +490,14 @@ void cia_clock(cia_t *cia) {
         }
     }
     cia->irq_prev = cia->irq_out;
+
+    // The "timer B bug" of the 6526, if built with it: a read of ICR in the
+    // cycle that sets timer B's flag loses it, but not its interrupt: ICR is
+    // 0x80 then.
+    if (CIA_TIMER_B_BUG && cia->icr_read && cia->tb.underflow && cia->model == CIA_MODEL_6526) {
+        cia->icr &= (uint8_t)~CIA_INT_TB;
+    }
+    cia->icr_read = false;
 
     cia->pc = cia->pc_next;
     cia->pc_next = false;

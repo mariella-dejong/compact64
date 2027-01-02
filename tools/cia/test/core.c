@@ -219,7 +219,7 @@ int main(int argc, char **argv) {
 
     const unsigned seeds = argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1000;
     const unsigned n = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 0) : 20000;
-    unsigned long total = 0, underflows = 0, starts = 0, bytes = 0, alarms = 0;
+    unsigned long total = 0, underflows = 0, starts = 0, bytes = 0, alarms = 0, raced = 0;
     int failed = 0;
     for (unsigned seed = 1; seed <= seeds && !failed; seed++) {
         rng = seed * 2654435761u | 1u;
@@ -233,6 +233,9 @@ int main(int argc, char **argv) {
         // Every fourth other one writes the timers' control registers and
         // latches back to back, with fast CNT edges.
         const bool controls = seed % 4u == 2;
+        // And every fourth other one reads ICR most of the time, also in
+        // cycles in a row, with short timers and the interrupts on.
+        const bool polls = seed % 4u == 1;
         const cia_model_t model = (seed % 3u) ? CIA_MODEL_6526 : CIA_MODEL_8521;
         dut_t d;
         cia_t r;
@@ -258,6 +261,22 @@ int main(int argc, char **argv) {
                     reg = regs[rnd() & 7u];
                     write = true;
                     v = value_for((unsigned)reg);
+                }
+            } else if (polls) {
+                // The high bytes too: after a reset the latches are 0xFFFF.
+                static const uint8_t regs[16] = {CIA_CRA,  CIA_CRB,  CIA_CRB,  CIA_TALO, CIA_TBLO, CIA_ICR,
+                                                 CIA_ICR,  CIA_TOD10, CIA_CRA, CIA_CRB,  CIA_TAHI, CIA_TBHI,
+                                                 CIA_TAHI, CIA_TBHI, CIA_TBLO, CIA_ICR};
+                const uint32_t x = rnd();
+                if (x & 1u) {
+                    reg = CIA_ICR;
+                } else if (!(x & 0xEu)) {
+                    reg = regs[(x >> 8) & 15u];
+                    write = true;
+                    v = value_for((unsigned)reg);
+                    if (reg == CIA_ICR) {
+                        v |= (x & 0x100000u) ? 0x80u : 0;
+                    }
                 }
             } else if (rnd() % access_in == 0) {
                 reg = (int)(rnd() & 0xFu);
@@ -295,6 +314,7 @@ int main(int argc, char **argv) {
             cia_clock(&r);
             dut_cycle(&d, reg, write, v, tod, cnt_in, sp, flag);
             underflows += r.ta.underflow + r.tb.underflow;
+            raced += model == CIA_MODEL_6526 && reg == CIA_ICR && !write && r.tb.underflow;
             starts += r.irq_out && !r.irq_prev;
             bytes += (r.icr & ~icr & CIA_INT_SP) != 0;
             alarms += (r.icr & CIA_INT_ALARM) != 0;
@@ -303,8 +323,15 @@ int main(int argc, char **argv) {
         }
     }
     (void)starts;
-    printf("core: %lu cycles, %lu underflows, %lu serial bytes, %lu cycles with an alarm\n", total, underflows, bytes,
-           alarms);
+    // The cycles that CIA_TIMER_B_BUG is about; the Makefile builds this file
+    // with it off and on.
+    if (!raced) {
+        printf("core: no read of ICR in the cycle of an underflow of timer B\n");
+        failed = 1;
+    }
+    printf("core, timer B bug %s: %lu cycles, %lu underflows, %lu reads of ICR in the cycle of timer B's, "
+           "%lu serial bytes, %lu cycles with an alarm\n",
+           CIA_TIMER_B_BUG ? "on" : "off", total, underflows, raced, bytes, alarms);
     printf(failed ? "core: FAIL\n" : "core: all cycles match the reference\n");
     return failed;
 }
