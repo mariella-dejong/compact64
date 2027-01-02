@@ -1,7 +1,8 @@
 # Third-party test material
 
-Used only by the host tests in [`../test`](../test); none of it is built into
-the firmware. Each part keeps its own licence, see also
+Used only by the host tests in [`../test`](../test), and `m6502.h` also by those in
+[`tools/drive1541/test`](../../drive1541/test); none of it is built into the
+firmware. Each part keeps its own licence, see also
 [NOTICE.md](../../../NOTICE.md).
 
 | Folder | What | Origin | Licence |

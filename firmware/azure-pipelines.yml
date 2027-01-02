@@ -110,6 +110,8 @@ trigger:
       - tools/romstore/**
       # Host tests of U1401's side of the direct RAM load (Compact64Load).
       - tools/load/**
+      # Host tests of the 1541 model (Compact64Drive).
+      - tools/drive1541/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
       # The host tests of the CIA firmware, with the driver gate's.
@@ -152,6 +154,8 @@ pr:
       - tools/romstore/**
       # Host tests of U1401's side of the direct RAM load (Compact64Load).
       - tools/load/**
+      # Host tests of the 1541 model (Compact64Drive).
+      - tools/drive1541/**
       # Host tests of the supervisor's start-up state machine.
       - tools/supervisor/**
       # The host tests of the CIA firmware, with the driver gate's.
@@ -377,6 +381,9 @@ stages:
               # U1401's side of the direct RAM load (#97) against the
               # supervisor's client over a fake link.
               make -C tools/load/test
+              # The 1541 model (#408) against a model that steps every cycle;
+              # some seconds.
+              make -C tools/drive1541/test
             displayName: Run the host tests
 
           - bash: |
@@ -693,6 +700,13 @@ stages:
               set -euo pipefail
               make -C firmware/bringup-rom/test
             displayName: Build the bring-up ROM and test it
+            env:
+              CC65: $(CC65)
+
+          - bash: |
+              set -euo pipefail
+              make -C tools/drive1541/test drive
+            displayName: Test the emulated 1541 with a ROM of our own
             env:
               CC65: $(CC65)
 
