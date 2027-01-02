@@ -645,6 +645,23 @@ static void __attribute__((noinline)) __not_in_flash_func(look_keyed)(uint32_t i
     } while (P.state != state);
 }
 
+bool (*volatile __scratch_y("cia_watch_data") cia_bus_watch_stay)(void);
+
+// run_us is over while PHI2 runs: what the watcher does now. On its own, not
+// inlined, as watch_hooks() below, and like that only in the high half of PHI2.
+// In RAM, as look_keyed(): SCRATCH_Y is full, and this is rare.
+enum { WATCH_LEAVE, WATCH_STAY, WATCH_LATER };
+static uint32_t __attribute__((noinline)) __not_in_flash_func(watch_over)(void) {
+    bool (*const stay)(void) = cia_bus_watch_stay;
+    if (!stay) {
+        return WATCH_LEAVE;
+    }
+    if (!(sio_hw->gpio_in & (1u << CIA_GPIO_PHI2))) {
+        return WATCH_LATER;
+    }
+    return stay() ? WATCH_STAY : WATCH_LEAVE;
+}
+
 #if CIA_WATCH_HOOK
 static bool __scratch_y("cia_watch_data") fast_busy;
 
@@ -676,7 +693,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     static uint32_t __scratch_y("cia_watch_data") last_in, last_in_hi, t_poll, t_beat;
     static uint32_t (*__scratch_y("cia_watch_data") pins_fn)(uint32_t, uint32_t, uint32_t);
     const uint32_t in_mask = board->in_mask, in_mask_hi = board->in_mask_hi, pins_only = board->pins_only;
-    const uint32_t t0 = time_us_32();
+    uint32_t t0 = time_us_32();
     // Interrupts wait while PHI2 runs: they would take core 0 away for
     // microseconds, and a read in that time would see old pins. They run
     // when the bus stands still (between the bench's batches). What core 0
@@ -684,7 +701,7 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
     // looks between them, as all of it at once takes about 85 clocks: the
     // time and whether the bus runs; a TOD edge; one of cia_bus_poll() (every
     // cia_bus_poll_run_us), the heartbeat and the hooks (CIA_WATCH_HOOK,
-    // watch_hooks()); and whether to return.
+    // watch_hooks()); and whether to return (watch_over()).
 #if CIA_BUS_AWAY
     static uint32_t __scratch_y("cia_watch_data") c_left;
     static bool __scratch_y("cia_watch_data") left_running;
@@ -776,12 +793,18 @@ void __attribute__((noinline, section(".scratch_y.cia_watch"))) cia_bus_watch_po
         } else if (idle ? (nvic_hw->ispr[0] & nvic_hw->iser[0]) || (nvic_hw->ispr[1] & nvic_hw->iser[1]) ||
                               now - t0 >= us
                         : run_us && now - t0 >= run_us) {
+            const uint32_t over = idle ? WATCH_LEAVE : watch_over();
+            if (over == WATCH_LEAVE) {
 #if CIA_BUS_AWAY
-            left_running = !idle;
-            c_left = DWT_CYCCNT;
+                left_running = !idle;
+                c_left = DWT_CYCCNT;
 #endif
-            restore_interrupts(irqs);
-            return;
+                restore_interrupts(irqs);
+                return;
+            }
+            if (over == WATCH_STAY) {
+                t0 = now;
+            }
         }
 #if CIA_BUS_AWAY
         if (!idle && DWT_CYCCNT - c0 > cia_bus_stats.away) {

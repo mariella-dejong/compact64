@@ -161,6 +161,21 @@ void ex_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *stats);
 void ex_cia_go_idle(void);
 void ex_cia_run_batches(uint32_t batches, uint32_t seed, ex_stats_t *stats);
 
+// The batch `seed` again and again for `ms`, as one long run of PHI2 (#385):
+// the controller must take the few microseconds between two rounds for PHI2
+// running (CIA_BUS_IDLE_US, 50 us). Checks the reads of PRA and PRB in every
+// round, and everything, into `stats`, in the last. False if the batch does
+// not fit.
+typedef struct {
+    uint32_t rounds;
+    uint32_t reads, late;  // reads of PRA and PRB, and wrong ones
+    uint32_t bad;          // rounds that stalled, not checked
+    uint32_t max_gap_us;   // the longest time between two rounds
+    uint32_t run_us;       // from the first round's start to the last one's end
+} ex_hold_t;
+#define EX_HOLD_MAX_GAP_US 50u
+bool ex_cia_hold(uint32_t ms, uint32_t seed, ex_hold_t *h, ex_stats_t *stats);
+
 // Trace: one batch with extra samples every `step` clocks, starting `phase`
 // clocks into the batch, during its first `cycles` cycles, as a logic
 // analyser on the exerciser's inputs. The DMA keeps up with a step of 6

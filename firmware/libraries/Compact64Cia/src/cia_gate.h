@@ -57,7 +57,8 @@ extern "C" {
 // (core 0 was in the watcher while PHI2 ran) never counts towards opening.
 // If its rate is not plausible, it counts as a bad one: an open gate closes
 // at once, and a closed one starts again with its on_ms. Edges on PHI2 that
-// are not a clock can keep the watcher from seeing it stop.
+// are not a clock can keep the watcher from seeing it stop, so the watcher
+// itself checks the rate now and then (cia_gate_keep()).
 #define CIA_GATE_WINDOW_US 1000u
 #define CIA_GATE_WINDOW_MAX_US 10000u
 
@@ -85,6 +86,24 @@ void cia_gate_init(cia_gate_t *g);
 // than CIA_GATE_WINDOW_MAX_US can only close the gate. Returns true if the gate
 // changed (opened or closed); g->open is the new state.
 bool cia_gate_step(cia_gate_t *g, const cia_gate_config_t *c, uint32_t cycles, uint32_t elapsed_us);
+
+// For a long window, without leaving the watcher (#385): true if its rate is
+// plausible, which then counts as in cia_gate_step(): `skipped` and `rate`.
+// False if cia_gate_step() has to see this window; nothing changes then.
+// Inline and without a 64-bit division, whose function may be in flash: core 0
+// calls it while it watches the port pins.
+static inline bool cia_gate_keep(cia_gate_t *g, const cia_gate_config_t *c, uint32_t cycles, uint32_t elapsed_us) {
+    // The same rounding as there.
+    const uint64_t n = (uint64_t)cycles * 1000u + elapsed_us / 2u;
+    if (elapsed_us == 0 || n < (uint64_t)c->min_rate * elapsed_us || n >= (uint64_t)(c->max_rate + 1u) * elapsed_us) {
+        return false;
+    }
+    g->skipped++;
+    if (!(n >> 32)) {  // up to 3 s
+        g->rate = (uint32_t)n / elapsed_us;
+    }
+    return true;
+}
 
 #ifdef __cplusplus
 }
