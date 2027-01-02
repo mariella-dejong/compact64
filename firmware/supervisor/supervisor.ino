@@ -226,6 +226,8 @@ static const char *lnch_tape_play(void *) {
 static bool lnch_swap_disk(void *) {
     return drive_swap();
 }
+
+static void lnch_insert_disk(void *, const char *path);  // below, with drive_card
 #endif
 
 static void launch_setup() {
@@ -250,6 +252,7 @@ static void launch_setup() {
     }
 #if SV_DRIVE
     cfg.swap_disk = lnch_swap_disk;
+    cfg.insert_disk = lnch_insert_disk;
 #endif
     launch_init(&lnch, &cfg);
 }
@@ -434,13 +437,18 @@ static int drive_card_step(const dos_request_t *r, bool first, dos_answer_t *a) 
     return drive_card_mount(&drive_card, r, first, a);
 }
 
+static void lnch_insert_disk(void *, const char *path) {
+    drive_card_insert(&drive_card, path);
+    drive_insert();
+}
+
 static uint32_t drive_card_now(void *) {
     return millis();
 }
 
 static void drive_setup() {
-    static const drive_card_hooks_t hooks = {nullptr,       sd_hw_mount,    sd_hw_card_failed,
-                                             sd_hw_card_generation, sd_hw_card_in, drive_card_now};
+    static const drive_card_hooks_t hooks = {nullptr,       sd_hw_mount,    sd_hw_card_failed, sd_hw_card_generation,
+                                             sd_hw_card_in, drive_card_now, lnch_log};
     drive_card_init(&drive_card, &hooks, drive_demo_image());
     drive_set_mounter(drive_card_step);
     drive_init(settings.drive_device);  // starts core 1

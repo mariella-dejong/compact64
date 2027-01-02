@@ -91,6 +91,12 @@ $(B)/test.d64: programs/make_d64.py $(B)/loaded.prg
 	python3 -I $< $(B)/loaded.prg $@
 $(B)/disk2.d64: programs/make_d64.py $(B)/loaded.prg
 	python3 -I $< $(B)/loaded.prg $@ PART2 D2
+$(B)/game.prg: programs/serial.s programs/loaded-basic.cfg
+	@mkdir -p $(B)
+	$(CA65) -o $(@:.prg=.o) -D SWAP -D LAUNCHED $<
+	$(LD65) -C programs/loaded-basic.cfg -o $@ $(@:.prg=.o)
+$(B)/disk1.d64: programs/make_d64.py $(B)/game.prg $(B)/loaded.prg
+	python3 -I $< $(B)/game.prg $@ GAME D1 $(B)/loaded.prg TEST
 $(B)/images.h: $(B)/basic.bin $(B)/map-ultimax.bin $(B)/loaded.prg $(B)/test.d64 programs/c_arrays.py
 	python3 -I programs/c_arrays.py $@ image_roml=$(B)/roml.bin image_romh=$(B)/romh.bin image_ultimax=$(B)/map-ultimax.bin \
 	    image_loaded=$(B)/loaded.prg image_d64=$(B)/test.d64
@@ -104,11 +110,11 @@ $(B)/loaded-basic.prg $(B)/loaded-tape.prg: programs/loaded.s programs/loaded-ba
 	@mkdir -p $(B)
 	$(CA65) -o $(@:.prg=.o) -D BASIC $(if $(findstring tape,$@),-D SHORT) $<
 	$(LD65) -C programs/loaded-basic.cfg -o $@ $(@:.prg=.o)
-$(B)/media_images.h: $(B)/test.d64 $(B)/disk2.d64 $(B)/loaded.prg $(B)/loaded-basic.prg $(B)/loaded-tape.prg $(B)/os-char.bin $(B)/os-kernal.bin \
+$(B)/media_images.h: $(B)/test.d64 $(B)/disk1.d64 $(B)/disk2.d64 $(B)/game.prg $(B)/loaded.prg $(B)/loaded-basic.prg $(B)/loaded-tape.prg $(B)/os-char.bin $(B)/os-kernal.bin \
 		$(B)/basic.bin programs/c_arrays.py
 	python3 -I programs/c_arrays.py $@ image_basic_prg=$(B)/loaded-basic.prg image_tape_prg=$(B)/loaded-tape.prg \
 	    image_os_font=$(B)/os-char.bin image_card_d64=$(B)/test.d64 image_disk2_d64=$(B)/disk2.d64 \
-	    image_part=$(B)/loaded.prg \
+	    image_part=$(B)/loaded.prg image_disk1_d64=$(B)/disk1.d64 image_game=$(B)/game.prg \
 	    image_rom_basic=$(B)/basic.bin image_rom_kernal=$(B)/os-kernal.bin image_rom_char=$(B)/os-char.bin
 $(B)/launcher/launcher.h: $(wildcard $(FW)/launcher/*.*)
 	@mkdir -p $(@D)

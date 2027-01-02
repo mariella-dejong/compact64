@@ -19,6 +19,9 @@
 ;   With -D CHANGE -D SWAP it is a game on two disks: it loads TEST from disk 1,
 ;   sets STEP to 1, wipes what it has loaded, sets STEP to 2 and asks for the
 ;   file PART2 until the user has put in disk 2. TRIES counts that.
+;   With -D SWAP -D LAUNCHED it is the same game as a program at $0801, which the
+;   launcher starts from disk 1. It sends no CD:, and it loads from the device that
+;   it was loaded from itself ($BA).
 
 .setcpu "6502"
 
@@ -38,8 +41,40 @@ RESULT  = $0340
 ENDING  = $0342
 STEP    = $0341
 TRIES   = $0346
+BEGAN   = $0347                 ; -D LAUNCHED: $A5 once it runs
+FA      = $BA
 MESSAGE = $0350
 CD_MESSAGE = $0370
+
+.macro  listen
+.ifdef LAUNCHED
+        lda #$20
+        ora FA
+.else
+        lda #$28                ; LISTEN 8
+.endif
+        jsr command
+.endmacro
+
+.macro  talk
+.ifdef LAUNCHED
+        lda #$40
+        ora FA
+.else
+        lda #$48                ; TALK 8
+.endif
+        jsr command
+.endmacro
+
+.ifdef LAUNCHED
+.segment "LOADADDR"
+        .word stub
+.segment "STUB"                 ; 10 SYS2061
+stub:   .word @next, 10
+        .byte $9E, "2061", 0
+@next:  .word 0
+        .assert * = 2061, error
+.endif
 
 .segment "CODE"
 
@@ -77,6 +112,10 @@ reset:  sei
         inx
         bne @col
         stx RESULT
+.ifdef LAUNCHED
+        lda #$A5
+        sta BEGAN
+.endif
         lda #$1B
         sta $D011
         lda #$08
@@ -91,8 +130,7 @@ reset:  sei
 
 .ifdef CHANGE
         ; Another disk: CD: on the command channel, then its status
-        lda #$28
-        jsr command
+        listen
         lda #$6F                ; channel 15
         jsr second
         ldy #$00
@@ -160,8 +198,7 @@ reset:  sei
         jmp (START)
 .endif
 
-open:   lda #$28                ; LISTEN 8
-        jsr command
+open:   listen
         lda #$F0                ; OPEN channel 0
         jsr second
         ldy #$00
@@ -187,8 +224,7 @@ open:   lda #$28                ; LISTEN 8
         jmp unlisten
 
         ; The file, and CLOSE
-load:   lda #$48                ; TALK 8
-        jsr command
+load:   talk
         lda #$60                ; channel 0
         jsr talk_second
         jsr receive
@@ -218,8 +254,7 @@ load:   lda #$48                ; TALK 8
         sta ENDING
         lda PTR+1
         sta ENDING+1
-        lda #$28
-        jsr command
+        listen
         lda #$E0                ; CLOSE channel 0
         jsr second
         jmp unlisten
@@ -230,8 +265,7 @@ nofile: jsr untalk
         jmp fail
 
 ; The status message of channel 15
-status: lda #$48
-        jsr command
+status: talk
         lda #$6F
         jsr talk_second
         ldx #$00
@@ -418,7 +452,9 @@ part2_end:
 name_end:
 .endif
 
+.ifndef LAUNCHED
 rti_:   rti
 
 .segment "VECTORS"
         .word rti_, reset, rti_
+.endif

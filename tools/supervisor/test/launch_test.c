@@ -1462,6 +1462,95 @@ static void test_swap_key(void) {
     keys_reset();
 }
 
+// The .d64 that a program comes from, into the virtual drive (#99).
+static unsigned disks, disks_early;
+static char disk_path[LAUNCH_PATH_MAX];
+static void insert_disk(void *ctx, const char *path) {
+    (void)ctx;
+    disks++;
+    // ~RESET is high again, and U1401 has not been told to start anything.
+    disks_early += !m.resets || !m.running || m.reset_asked || m.state != UL_STATE_COMPLETE;
+    snprintf(disk_path, sizeof(disk_path), "%s", path);
+}
+
+static void tape_service(void);
+static void disk_service(void) {
+    model_reset();
+    tape_service();
+    l.cfg.insert_disk = insert_disk;
+    disks = disks_early = 0;
+    disk_path[0] = '\0';
+}
+
+static void disk_was(const char *what, const char *path) {
+    CHECK(run_until_state(LAUNCH_IDLE, 10000) && !l.error_text[0], "%s: %s \"%s\"", what, launch_state_name(l.state),
+          l.error_text);
+    CHECK(disks == (path[0] ? 1u : 0u) && !strcmp(disk_path, path), "%s: %u disks, \"%s\"", what, disks, disk_path);
+    CHECK(!disks_early, "%s: between the reset and the start", what);
+}
+
+static void test_disk(void) {
+    disk_service();
+    CHECK(launch_run_path(&l, "/Games/disk.d64", "DISK GAME", false, now) && !disks, "run from a .d64");
+    disk_was("run", "/Games/disk.d64");
+    CHECK(!strcmp(m.typed, "RUN\r") && m.ram[0xBA] == 8, "it runs, and the last device is 8");
+    disk_service();
+    CHECK(launch_run_path(&l, "/Games/disk.d64", "TOOL", true, now), "load from a .d64");
+    disk_was("load", "/Games/disk.d64");
+
+    // The launcher: RUN and LOAD in the image that is open.
+    for (unsigned cmd = 4; cmd <= 5; cmd++) {
+        disk_service();
+        fill(fake_launcher, sizeof(fake_launcher), 77);
+        strcpy(l.path, "/Games");
+        strcpy(l.image, "disk.d64");
+        start_launcher();
+        CHECK(ask(1, 0xFFFF) && r16(2) == 3 && !disks, "the image is open, no disk for the launcher itself");
+        CHECK(ask(4, 1) && r8(1) == 1 && !disks, "a SEQ file does not start");
+        lseq++;
+        m.ram[LAUNCH_MB_REQ + 1] = (uint8_t)cmd;
+        m.ram[LAUNCH_MB_REQ + 2] = 2;
+        m.ram[LAUNCH_MB_REQ] = lseq;
+        CHECK(run_until_state(LAUNCH_RESET, 200), "cmd %u", cmd);
+        disk_was(cmd == 4 ? "RUN" : "LOAD", "/Games/disk.d64");
+    }
+
+    // Programs that do not come from a .d64 leave the drive as it is, also
+    // after one that does.
+    l.error_text[0] = '\0';
+    disks = 0;
+    disk_path[0] = '\0';
+    CHECK(launch_run_path(&l, "/zork.prg", NULL, false, now), "run a .prg");
+    disk_was(".prg", "");
+    disk_service();
+    CHECK(launch_run_path(&l, "/Games/tape.t64", "TAPE ONE", false, now), "run from a .t64");
+    disk_was(".t64", "");
+    disk_service();
+    CHECK(launch_run_path(&l, "/Games/A_tape.tap", NULL, false, now), "run a .tap");
+    disk_was(".tap", "");
+
+    // A start that fails before the C64 is back changes nothing in the drive.
+    disk_service();
+    m.held = true;
+    CHECK(launch_run_path(&l, "/Games/disk.d64", "DISK GAME", false, now) && run_until_state(LAUNCH_IDLE, 10000) &&
+              !strcmp(l.error_text, "RESET HELD LOW"),
+          "~RESET held: \"%s\"", l.error_text);
+    m.held = false;
+    run_ms(1000);
+    CHECK(!disks, "no disk: %u", disks);
+    disk_service();
+    CHECK(!launch_run_path(&l, "/Games/disk.d64", "NOPE", false, now), "no such file");
+    run_ms(1000);
+    CHECK(!disks && !m.resets, "no disk and no reset");
+
+    // A build without the virtual drive.
+    disk_service();
+    l.cfg.insert_disk = NULL;
+    CHECK(launch_run_path(&l, "/Games/disk.d64", "DISK GAME", false, now), "without a drive");
+    disk_was("without a drive", "");
+    (void)sv_tape_eject(&tape);
+}
+
 // The main loop as in supervisor.ino, with the reset button held for ms (and
 // ~RESET low all the while, a cold reset from 5 s on), then let go. Alt + F12
 // is pressed at key_ms.
@@ -2332,7 +2421,7 @@ int main(int argc, char **argv) {
         {"card", test_card},         {"tape entries", test_tape},
         {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"external reset", test_external_reset},
         {"short external reset", test_short_external_reset}, {"~RESET held from outside", test_reset_held},
-        {"PETSCII names", test_petscii},
+        {"the disk of a program", test_disk}, {"PETSCII names", test_petscii},
     };
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         const int before = failures;
