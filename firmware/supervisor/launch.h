@@ -84,6 +84,14 @@ extern "C" {
 #define LAUNCH_NAME_LEN 28u
 #define LAUNCH_MB_VERSION 1u
 
+// The result of the launcher's SID test (#50): LAUNCHER_SID_* of mailbox.inc.
+typedef enum {
+    LAUNCH_SID_NOT_RUN = 0,  // the launcher has not asked for anything yet, or has no such test
+    LAUNCH_SID_PRESENT = 1,
+    LAUNCH_SID_MISSING = 2,  // nothing at $D400 behaves as a SID
+    LAUNCH_SID_FAULTY = 3,   // OSC3 answers, ENV3 does not follow the gate
+} launch_sid_t;
+
 typedef enum {
     LAUNCH_IDLE = 0,
     LAUNCH_RESET,    // soft reset asked for, sending the file meanwhile
@@ -179,6 +187,7 @@ typedef struct {
     uint8_t last_req;        // REQ_SEQ answered last
     bool served;             // last_req is valid
     bool magic_seen;
+    launch_sid_t sid;        // from the launcher started last; only reported, never an error
     uint32_t t_poll;
     // Results
     char error_text[LAUNCH_TEXT_LEN + 1];  // ASCII, the last error, "" if none
@@ -247,6 +256,7 @@ void launch_external_reset(launch_t *l);
 const char *launch_split_image(char *line);
 
 const char *launch_state_name(launch_state_t s);
+const char *launch_sid_name(launch_sid_t s);
 // The start mode for a program at load..end-1 (end = load + data bytes).
 ul_mode_t launch_mode_for(uint16_t load, uint32_t end, bool load_only);
 // A file name (UTF-8) as PETSCII for the launcher's upper case character

@@ -351,11 +351,11 @@ static void handle_firmware(const char *arg) {
 
 static void print_launch() {
     hw_printf("launch state=%s path=%s image=%s select=%u runs=%lu failures=%lu requests=%lu card=%s "
-              "usb_hotkeys=%lu keys_errors=%lu error=\"%s\"\n",
+              "usb_hotkeys=%lu keys_errors=%lu sid=%s error=\"%s\"\n",
               launch_state_name(lnch.state), lnch.path, lnch.image[0] ? lnch.image : "-", lnch.select,
               (unsigned long)lnch.runs, (unsigned long)lnch.failures, (unsigned long)lnch.requests,
               sd_hw_mounted() ? "mounted" : "-", (unsigned long)lnch.usb_hotkeys,
-              (unsigned long)lnch.keys_errors, lnch.error_text);
+              (unsigned long)lnch.keys_errors, launch_sid_name(lnch.sid), lnch.error_text);
 }
 
 // `run <path>` or `run <image> <file>` (also `load`): the file straight

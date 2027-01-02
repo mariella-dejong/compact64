@@ -5,8 +5,8 @@
 // from build.py) from reset in the m6502 emulator, in a model of the C64:
 // RAM with the 6510 port's banking, the ROMs, colour RAM, a VIC-II model
 // (registers, raster counter, banks and the sprite-to-background
-// collision), a SID model (OSC3, ENV3) and two CIAs from the 6526 model of
-// the CIA controllers (firmware/libraries/Compact64Cia). Checks the result
+// collision), a SID model (OSC3, ENV3 of voice 3) and two CIAs from the 6526
+// model of the CIA controllers (firmware/libraries/Compact64Cia). Checks the result
 // block and the screen on a good model, then injects one fault at a time and
 // checks that the ROM finds it. Also runs every scope loop, from the result
 // block request and from the menu.
@@ -41,6 +41,24 @@ static void check(bool ok, const char *fmt, ...) {
 
 // ---- Faults ----------------------------------------------------------------
 
+// The SID, a broken one, or an empty socket: then a read gives the byte that
+// is left on the data bus, and nobody knows which that is on the board (#372).
+typedef enum {
+    SID_GOOD,
+    SID_ENV_DEAD,     // ENV3 stays 0
+    SID_ENV_STUCK,    // ENV3 stays $FF
+    SID_LINE_LOW,     // D3 of the SID stuck low
+    SID_NO_WRITES,    // reads work, no write arrives
+    SID_OPEN_FF,      // from here on: no SID
+    SID_OPEN_00,
+    SID_OPEN_FETCH,   // the last byte of the instruction, $D4
+    SID_OPEN_WRITE,   // the last byte written
+    SID_OPEN_NOISE,   // another byte each time
+    SID_OPEN_NOISE2,  // $00 or $FF at random
+    SID_OPEN_TOGGLE,  // $00 and $FF in turn
+    SID_OPEN_COUNT,   // counting up
+} sid_kind_t;
+
 typedef struct {
     bool ntsc;
     uint16_t ram_lo, ram_hi;   // RAM bits stuck at 0 in this range
@@ -57,7 +75,8 @@ typedef struct {
     bool char_all_banks;       // ~VA14 stuck high at U301: character ROM in banks 1 and 3 too
     bool cia1_missing, cia2_missing;
     bool tod_dead;
-    bool sid_missing;
+    sid_kind_t sid;
+    uint32_t noise_seed;       // for SID_OPEN_NOISE and SID_OPEN_NOISE2 (0: the default)
     uint8_t pb_stuck;          // CIA 1 port B bits held low
     bool kernal_bad, char_bad, char_swap, char_zero;
     bool fire;                 // fire held on control port 2
@@ -79,12 +98,15 @@ static uint64_t pins;
 static uint64_t cycle;
 static uint64_t gate_cycle;
 static uint32_t lfsr = 0x7FFFF8;
+static uint32_t sid_acc, open_rnd;  // voice 3's phase; the noise on the open bus
+static unsigned open_reads;
+static uint8_t last_write;
 static unsigned lines, cpl, tod_cycles;
 
 // Access counts for the scope loops.
 static unsigned n_dd00_7, n_dd00_6, n_col_r, n_col_w, n_c000_r, n_c000_w, n_e000_r, n_a000_r, n_d000_char_r,
-    n_dc04_r, n_dd04_r, n_d41b_r, n_d012_r, n_motor_toggles, n_border_writes, n_gate_on;
-static uint8_t last_port01, last_border;
+    n_dc04_r, n_dd04_r, n_d41b_r, n_d012_r, n_motor_toggles, n_border_writes, n_gate_on, n_voice3_loud, n_osc3_changes;
+static uint8_t last_port01, last_border, last_osc3;
 
 static uint8_t port_value(void) {
     uint8_t in = 0xFF;  // bit 4: no cassette key
@@ -154,30 +176,54 @@ static uint8_t vic_read(unsigned r) {
     return v;
 }
 
+static uint8_t open_bus(void) {
+    open_rnd ^= open_rnd << 13;
+    open_rnd ^= open_rnd >> 17;
+    open_rnd ^= open_rnd << 5;
+    open_reads++;
+    switch (F.sid) {
+    case SID_OPEN_FF: return 0xFF;
+    case SID_OPEN_FETCH: return 0xD4;
+    case SID_OPEN_WRITE: return last_write;
+    case SID_OPEN_NOISE: return (uint8_t)(open_rnd >> 11);
+    case SID_OPEN_NOISE2: return open_rnd & 0x800 ? 0xFF : 0;
+    case SID_OPEN_TOGGLE: return open_reads & 1 ? 0xFF : 0;
+    case SID_OPEN_COUNT: return (uint8_t)open_reads;
+    default: return 0;
+    }
+}
+
 static uint8_t sid_read(unsigned r) {
     r &= 0x1F;
-    if (F.sid_missing) return 0xFF;
-    if (r == 0x1B) {
-        if (!(sid[0x12] & 0x80)) return 0;
+    if (F.sid >= SID_OPEN_FF) return open_bus();
+    uint8_t v = 0;  // write-only registers read back as the last bus value; 0 here
+    if (r == 0x1B && (sid[0x12] & 0x80)) {
         for (int i = 0; i < 8; i++) {
             const uint32_t b = ((lfsr >> 22) ^ (lfsr >> 17)) & 1u;
             lfsr = ((lfsr << 1) | b) & 0x7FFFFF;
         }
-        return (uint8_t)lfsr;
-    }
-    if (r == 0x1C) {
-        if (!(sid[0x12] & 1)) return 0;
+        v = (uint8_t)lfsr;
+    } else if (r == 0x1B && (sid[0x12] & 0x40)) {
+        // Pulse: high while the phase is at or past the width, and with the test bit.
+        const unsigned width = sid[0x10] | (sid[0x11] & 0xFu) << 8;
+        v = (sid[0x12] & 8) || (sid_acc >> 12) >= width ? 0xFF : 0;
+    } else if (r == 0x1C) {
         const uint64_t e = (cycle - gate_cycle) / 8u;
-        return (uint8_t)(e > 255 ? 255 : e);
+        v = !(sid[0x12] & 1) ? 0 : e > 255 ? 255 : (uint8_t)e;
+        if (F.sid == SID_ENV_DEAD) v = 0;
+        if (F.sid == SID_ENV_STUCK) v = 0xFF;
     }
-    return 0;  // write-only registers read back as the last bus value; 0 here
+    return F.sid == SID_LINE_LOW ? v & 0xF7 : v;
 }
 
 static void sid_write(unsigned r, uint8_t v) {
     r &= 0x1F;
+    if (F.sid == SID_NO_WRITES) return;
     if (r == 0x12 && (v & 1) && !(sid[0x12] & 1)) gate_cycle = cycle;
     if (r == 0x04 && (v & 1) && !(sid[0x04] & 1)) n_gate_on++;
     sid[r] = v;
+    // Voice 3 is only for the SID test, which is silent; the tone is voice 1's.
+    n_voice3_loud += sid[0x12] && (sid[0x18] & 0x0F);
 }
 
 static uint16_t ram_addr(uint16_t a) {
@@ -214,8 +260,13 @@ static uint8_t bus_read(uint16_t a) {
             return vic_read(a);
         }
         if (a < 0xD800) {
-            n_d41b_r += (a & 0x1F) == 0x1B;
-            return sid_read(a);
+            const uint8_t v = sid_read(a);
+            if ((a & 0x1F) == 0x1B) {
+                n_d41b_r++;
+                n_osc3_changes += v != last_osc3;
+                last_osc3 = v;
+            }
+            return v;
         }
         if (a < 0xDC00) {
             const unsigned i = a - 0xD800u;
@@ -239,6 +290,7 @@ static uint8_t bus_read(uint16_t a) {
 }
 
 static void bus_write(uint16_t a, uint8_t d) {
+    last_write = d;
     const uint8_t p = port_value();
     const bool lo = p & 1, hi = p & 2, ch = p & 4;
     if (a == 0) port_ddr = d;
@@ -293,6 +345,9 @@ static void machine_reset(void) {
     memset(colram, 0, sizeof(colram));
     memset(vic, 0, sizeof(vic));
     memset(sid, 0, sizeof(sid));
+    sid_acc = 0;
+    open_rnd = F.noise_seed ? F.noise_seed : 0x2545F491u;
+    open_reads = 0;
     port_ddr = 0;
     port_data = 0;
     last_port01 = 0xFF;
@@ -304,6 +359,7 @@ static void machine_reset(void) {
     cycle = 0;
     n_dd00_7 = n_dd00_6 = n_col_r = n_col_w = n_c000_r = n_c000_w = n_e000_r = n_a000_r = n_d000_char_r = 0;
     n_dc04_r = n_dd04_r = n_d41b_r = n_d012_r = n_motor_toggles = n_border_writes = n_gate_on = 0;
+    n_voice3_loud = n_osc3_changes = 0;
     m6502_desc_t desc;
     memset(&desc, 0, sizeof(desc));
     pins = m6502_init(&cpu, &desc);
@@ -330,6 +386,7 @@ static void step(void) {
     }
     cia_clock(&cia1);
     cia_clock(&cia2);
+    sid_acc = (sid[0x12] & 8) ? 0 : (sid_acc + (sid[0x0E] | (unsigned)sid[0x0F] << 8)) & 0xFFFFFFu;
     cycle++;
     pins &= ~(M6502_IRQ | M6502_NMI);
     if ((!F.cia1_missing && cia_irq(&cia1)) || F.irq_stuck) pins |= M6502_IRQ;
@@ -434,7 +491,15 @@ static void test_good(bool ntsc) {
     check(RB(RB_NMIS) >= 8 && RB(RB_NMIS) <= 14, "%s: %u NMIs", what, RB(RB_NMIS));
     check(RB(RB_TOD1) >= 2 && RB(RB_TOD1) <= 3, "%s: TOD %u tenths", what, RB(RB_TOD1));
     check(RB(RB_PA) == 0xFF && RB(RB_PB) == 0xFF, "%s: ports idle", what);
-    check(RB(RB_ENV3) >= 0xF0, "%s: ENV3 %02x", what, RB(RB_ENV3));
+    check(RB(RB_OSC3) == 32 && RB(RB_ENV3_OFF) == 0 && RB(RB_ENV3) == 0xFF, "%s: SID %02x %02x %02x", what,
+          RB(RB_OSC3), RB(RB_ENV3_OFF), RB(RB_ENV3));
+    check(strstr(screen_row(17), "PASS 20 00 FF") != NULL, "%s: SID row '%s'", what, screen_row(17));
+    // The SID test makes no sound and leaves the registers 0; the tone then
+    // uses voice 1.
+    unsigned set = 0;
+    for (unsigned r = 0x07; r < 0x18; r++) set += sid[r] != 0;
+    check(n_voice3_loud == 0 && set == 0 && sid[0x18] == 0x0F, "%s: voice 3 loud %u times, %u registers left, volume %02x",
+          what, n_voice3_loud, set, sid[0x18]);
     // The screen.
     check(!strcmp(screen_row(0), "COMPACT 64 BRING-UP ROM 1"), "%s: title '%s'", what, screen_row(0));
     check(!strncmp(screen_row(3), "RAM", 3) && !strncmp(screen_row(3) + 18, "PASS", 4), "%s: RAM row '%s'", what,
@@ -449,7 +514,7 @@ static void test_good(bool ntsc) {
     bool below = true;
     for (unsigned i = 0; i < 8; i++) below &= vic[0x01 + 2 * i] >= 242 && vic[0x01 + 2 * i] + 1 <= 250;
     check(below, "%s: the sprites are below the hint, on row 24", what);
-    check(n_gate_on >= 1, "%s: a tone", what);
+    check(n_gate_on == 1, "%s: a tone", what);
     check((vic[0x11] & 0x10) && vic[0x18] == 0x14, "%s: display on, screen $0400", what);
     // The colour bars: colours 0 to 15 from column 4.
     bool bars = true;
@@ -480,7 +545,6 @@ static void test_faults(void) {
         {"no CIA 1", {.cia1_missing = true}, BIT(CIA1) | BIT(IRQ) | BIT(TOD1), 0},
         {"no CIA 2", {.cia2_missing = true}, BIT(CIA2) | BIT(NMI) | BIT(TOD2), BIT(BANK)},
         {"no TOD clock", {.tod_dead = true}, BIT(TOD1) | BIT(TOD2), 0},
-        {"no SID", {.sid_missing = true}, BIT(SID), 0},
         {"control port line stuck", {.pb_stuck = 0x01}, BIT(PORTS), 0},
         {"ROM image damaged", {.kernal_bad = true}, BIT(KERNAL), 0},
         {"character ROM damaged", {.char_bad = true}, BIT(CHAR), 0},
@@ -531,6 +595,45 @@ static void test_faults(void) {
     machine_reset();
     run_tests(40000000);
     check(RB(RB_RAM_HIGH_SKIPPED) == 1 && STATUS(T_RAM) == BRINGUP_ST_FAIL, "bad $C800: high part skipped");
+}
+
+// The SID test (#372) with broken SIDs, and without one, whatever is left on
+// the data bus: it has to fail, and nothing else.
+static void test_sid(void) {
+    const struct {
+        const char *what;
+        sid_kind_t kind;
+        uint32_t seed;
+        int osc3;  // right values of OSC3, -1: any but 32
+    } cases[] = {
+        {"SID: ENV3 stays 0", SID_ENV_DEAD, 0, 32},
+        {"SID: ENV3 stays $FF", SID_ENV_STUCK, 0, 32},
+        {"SID: D3 stuck low", SID_LINE_LOW, 0, 15},
+        {"SID: no writes", SID_NO_WRITES, 0, 15},
+        {"no SID, $FF", SID_OPEN_FF, 0, 17},
+        {"no SID, $00", SID_OPEN_00, 0, 15},
+        {"no SID, the last fetch", SID_OPEN_FETCH, 0, 0},
+        {"no SID, the last write", SID_OPEN_WRITE, 0, -1},
+        {"no SID, $00 and $FF at random", SID_OPEN_NOISE2, 0, -1},
+        {"no SID, $00 and $FF in turn", SID_OPEN_TOGGLE, 0, -1},
+        {"no SID, counting up", SID_OPEN_COUNT, 0, -1},
+        // With these two the ROM's first test, which looked for changes of
+        // OSC3 and an ENV3 of at least $F0, saw a SID.
+        {"no SID, noise", SID_OPEN_NOISE, 4 * 0x9E3779B9u, -1},
+        {"no SID, other noise", SID_OPEN_NOISE, 7 * 0x9E3779B9u, -1},
+        {"no SID, one more noise", SID_OPEN_NOISE, 0, -1},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        memset(&F, 0, sizeof(F));
+        F.sid = cases[i].kind;
+        F.noise_seed = cases[i].seed;
+        run_good(cases[i].what);
+        expect_statuses(cases[i].what, BIT(SID), 0);
+        const int n = RB(RB_OSC3);
+        check(cases[i].osc3 < 0 ? n < 32 : n == cases[i].osc3, "%s: %d right values of OSC3", cases[i].what, n);
+        check(strstr(screen_row(17), "FAIL") != NULL, "%s: row '%s'", cases[i].what, screen_row(17));
+        check(n_voice3_loud == 0, "%s: silent", cases[i].what);
+    }
 }
 
 // Zero page or stack bad: the border flashes and the ROM stops.
@@ -600,6 +703,10 @@ static void test_loops(void) {
         }
         const unsigned want = n == 13 ? 8000u : (n == 1 ? 5000u : 20000u);
         check(count >= want, "loop %u: %u accesses in 200000 cycles", n, count);
+        if (n == 11) {
+            check(n_osc3_changes >= 20000 && !(sid[0x18] & 0x0F), "loop 11: the data changes (%u times), silent",
+                  n_osc3_changes);
+        }
         check(ram[BRINGUP_RB_MODE] == 0 && ram[BRINGUP_RB_MODE + 1] == 0, "loop %u: request cleared", n);
         check(ram[BRINGUP_RB_STATE] != BRINGUP_STATE_DONE, "loop %u: no tests run", n);
     }
@@ -647,6 +754,7 @@ int main(void) {
     test_good(false);
     test_good(true);
     test_faults();
+    test_sid();
     test_zero_page();
     test_loops();
     test_menu();

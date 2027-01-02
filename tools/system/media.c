@@ -477,5 +477,6 @@ const char *media_error(void) { return lnch.error_text; }
 
 media_stats_t media_stats(void) {
     return (media_stats_t){lnch.requests,          lnch.runs,         lnch.failures, card_model.violations,
-                           (uint32_t)t.sim.nfalls, t.deck.underruns, launcher_code, LAUNCHER_SIZE};
+                           (uint32_t)t.sim.nfalls, t.deck.underruns, launcher_code, LAUNCHER_SIZE,
+                           launch_sid_name(lnch.sid)};
 }

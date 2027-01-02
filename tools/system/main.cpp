@@ -139,6 +139,8 @@ static void bringup_good(const char *name, Config c) {
     for (unsigned b = 0; b < 4; b++) {
         check(m.ram((uint16_t)(BRINGUP_RB_BANKS + b)) == (1u << b), "bank %u: %02x", b, m.ram((uint16_t)(BRINGUP_RB_BANKS + b)));
     }
+    check(m.ram(BRINGUP_RB_OSC3) == 32 && m.ram(BRINGUP_RB_ENV3_OFF) == 0 && m.ram(BRINGUP_RB_ENV3) == 0xFF, "SID: %02x %02x %02x",
+          m.ram(BRINGUP_RB_OSC3), m.ram(BRINGUP_RB_ENV3_OFF), m.ram(BRINGUP_RB_ENV3));
     // The picture, from the pixels.
     const auto row = [&](unsigned r) { return m.vic.row_from_pixels(r, bringup_char); };
     if (verbose) {
@@ -554,6 +556,9 @@ static const FaultCase faults[] = {
     {"cias_swapped", "~CIA1 and ~CIA2 crossed", SET(cias_swapped), BIT(BANK), true},
     {"no_cia1", "CIA 1 missing", SET(no_cia1), BIT(CIA1) | BIT(IRQ) | BIT(TOD1), true},
     {"no_cia2", "CIA 2 missing", SET(no_cia2), BIT(CIA2) | BIT(NMI) | BIT(TOD2) | BIT(BANK), true},
+    {"no_sid", "SID missing", SET(no_sid), BIT(SID), false},
+    {"no_sid_noise", "SID missing, and its reads give another byte each time",
+     [](Config &c) { c.f.no_sid = c.f.open_noise = true; }, BIT(SID), false},
     {"irq_nmi_swapped", "~IRQ and ~NMI crossed at the CIAs", SET(irq_nmi_swapped), BIT(IRQ) | BIT(NMI), false},
     {"reset_high_cias", "the CIAs held in reset", SET(reset_high_cias), BIT(CIA1) | BIT(CIA2), true},
     {"pla_enable_low", "PLA_ENABLE does not reach U301", SET(pla_enable_low), 0, true},

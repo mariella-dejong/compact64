@@ -12,6 +12,9 @@
 ; COLOR ($0286), and the colour RAM. It times with the jiffy clock, which
 ; ticks 60 times a second on PAL and NTSC machines alike, so it runs the
 ; same on both. Zero page: only $FB to $FE, which are free for programs.
+;
+; At its start it also tests the SID (#50), silently, and leaves the result
+; in the mailbox for the supervisor, which cannot read the SID itself.
 
         .include "mailbox.inc"
 
@@ -21,6 +24,13 @@ RDTIM   = $FFDE
 HIBASE  = $0288                 ; page of the screen memory
 COLOR   = $0286                 ; text colour
 COLRAM  = $D800                 ; colour RAM, always here
+SID     = $D400
+SID_PWHI3 = SID+$11             ; voice 3: pulse width, high nibble
+SID_CTRL3 = SID+$12             ; ... waveform, test bit, gate
+SID_SR3   = SID+$14             ; ... sustain and release
+SID_VOL   = SID+$18             ; volume; bit 7 takes voice 3 off the output
+SID_OSC3  = SID+$1B             ; the upper 8 bits of voice 3's waveform
+SID_ENV3  = SID+$1C             ; voice 3's envelope
 
 ptr     = $FB                   ; screen pointer
 src     = $FD                   ; mailbox pointer
@@ -95,6 +105,7 @@ start:  tsx
         dex
 @seq:   stx     seq
         jsr     draw_help
+        jsr     sid_test        ; before the first request, which brings the result along
         ; Where the supervisor was: the page with its selection.
         lda     #$FF
         sta     want
@@ -636,6 +647,89 @@ put_number:
         bne     @put
         rts
 
+; ---- The SID test (#50) ----------------------------------------------------------
+
+; Leaves SID_* in REQ_SID and all SID registers 0. Silent: the volume stays
+; 0, and voice 3, the only one used, is off the output.
+;
+; Without a SID nobody drives the data bus in a read, and the 6510 gets what
+; is left on it, such as the VIC-II's last fetch. That can change from read to
+; read, so changing values prove nothing. OSC3 has to follow a pattern
+; instead: at frequency 0 and phase 0 the pulse waveform is all ones for
+; pulse width 0 and all zeros for any other, so the program sets each value
+; itself. No timing is involved, so bad lines and interrupts do not matter.
+; Then ENV3, which needs the clock: 0 with the gate off, $FF after the gate.
+sid_test:
+        jsr     sid_clear       ; frequency, pulse width and envelope 0
+        lda     #$80
+        sta     SID_VOL
+        lda     #$48            ; pulse with the test bit: phase 0
+        sta     SID_CTRL3
+        lda     #$40
+        sta     SID_CTRL3
+        ldx     #SID_BYTES-1
+@byte:  lda     sid_bits,x
+        sta     tmp
+        ldy     #8
+@bit:   lda     #0
+        asl     tmp
+        bcs     @width          ; 1: OSC3 has to be $FF, 0: $00
+        lda     #$0F
+@width: sta     SID_PWHI3
+        lda     #0
+        sbc     #0              ; the opposite: $00 for 1, $FF for 0
+        eor     SID_OSC3
+        cmp     #$FF
+        bne     @none
+        dey
+        bne     @bit
+        dex
+        bpl     @byte
+        lda     #0
+        jsr     wait_env3
+        bcs     @bad
+        lda     #$F0            ; attack 0 (2 ms), sustain 15
+        sta     SID_SR3
+        lda     #$41            ; the gate
+        sta     SID_CTRL3
+        lda     #$FF
+        jsr     wait_env3
+        bcs     @bad
+        lda     #SID_PRESENT
+        bne     @end
+@none:  lda     #SID_MISSING
+        bne     @end
+@bad:   lda     #SID_FAULTY
+@end:   sta     REQ_SID
+        ; fall through
+; Volume first, so that nothing is heard.
+sid_clear:
+        ldx     #$18
+        lda     #0
+@c:     sta     SID,x
+        dex
+        bpl     @c
+        rts
+
+; Waits until ENV3 is A; carry set if it is not after 20 * 256 reads of at
+; least 11 cycles, 57 ms. Usually it takes 0 or 2.3 ms. The limit is for a
+; start with SYS after a program that used voice 3: then the envelope's rate
+; counter may first run through its 32768 cycles, and the envelope fall from
+; $FF (6804 cycles).
+wait_env3:
+        ldx     #0
+        ldy     #20
+@w:     cmp     SID_ENV3
+        beq     @ok
+        dex
+        bne     @w
+        dey
+        bne     @w
+        sec
+        rts
+@ok:    clc
+        rts
+
 ; ---- Helpers ---------------------------------------------------------------------
 
 ; ptr = the start of screen row X.
@@ -760,6 +854,10 @@ handlers_hi:
         .hibytes key_return-1, key_load-1, key_back-1, key_f1-1, quit-1
 
 magic:  .byte   "LNCH"
+; The values of OSC3 in the SID test, a bit each: no short period, and
+; neither all the same nor alternating.
+sid_bits: .byte $1A, $6E, $C5, $D3
+SID_BYTES = * - sid_bits
 kinds:  .byte   "   DIRD64T64TAPPRGSEQUSRREL???"
 pow_lo: .byte   <10000, <1000, <100, <10, <1
 pow_hi: .byte   >10000, >1000, >100, >10, >1

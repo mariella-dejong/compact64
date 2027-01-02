@@ -22,7 +22,7 @@ in [`../supervisor`](../supervisor/README.md#launcher-and-direct-ram-load-97)
 
 ## The program
 
-- **Size and place:** about 1.5 KB at `$C000` to `$C5FF`, started with
+- **Size and place:** about 1.7 KB at `$C000` to `$C6FF`, started with
   `SYS 49152`. The supervisor's answer goes to `$CC00`, the requests to
   `$CF00`; the program stays below `$CC00` (`build.py` checks that). BASIC
   memory from `$0801` is not touched, nor is anything below `$C000` except
@@ -33,7 +33,11 @@ in [`../supervisor`](../supervisor/README.md#launcher-and-direct-ram-load-97)
   the screen memory) and `COLOR` (`$0286`, the text colour). It writes the
   screen memory and the colour RAM directly. The KERNAL's interrupt keeps
   running and scans the keyboard.
-- **PAL and NTSC:** the program has no timing loops. Its only timeout counts
+- **SID test:** at its start the program tests the SID for the supervisor
+  (#50), see [below](#the-sid-test-50). It writes the SID's registers and
+  leaves them all 0.
+- **PAL and NTSC:** the program does not depend on the clock rate. The SID
+  test only has an upper limit on its waiting. The timeout for an answer counts
   jiffies with `RDTIM`, and the KERNAL makes the jiffy clock tick 60 times a
   second on both. The host test checks the timeout at both clock rates.
 - **Screen:** row 0 is the title (the folder's path, from the supervisor),
@@ -74,7 +78,8 @@ turns every line of it into a `#define LAUNCHER_<name>` in `launcher.h`.
 | 2 | 2 | `REQ_ARG` | Argument: an entry index in the current folder |
 | 4 | 4 | `REQ_MAGIC` | `LNCH` while the launcher runs, zeros after it ends |
 | 8 | 1 | `REQ_VERSION` | Mailbox version, 1 |
-| 9 | 7 | | Reserved |
+| 9 | 1 | `REQ_SID` | Result of the SID test, written before the first request |
+| 10 | 6 | | Reserved |
 
 | `REQ_CMD` | Name | Argument | Answer |
 | --------- | ---- | -------- | ------ |
@@ -87,6 +92,19 @@ turns every line of it into a `#define LAUNCHER_<name>` in `launcher.h`.
 
 The launcher starts with `LIST $FFFF`, so that it opens where the user was
 the last time; the supervisor keeps the current folder and selection.
+
+| `REQ_SID` | Name | Meaning |
+| --------- | ---- | ------- |
+| 0 | `SID_NOT_RUN` | No result: the test has not run, or this launcher has none |
+| 1 | `SID_PRESENT` | A SID answers |
+| 2 | `SID_MISSING` | `OSC3` does not follow voice 3: nothing answers, or not a working SID |
+| 3 | `SID_FAULTY` | `OSC3` does, but `ENV3` does not follow the gate |
+
+`REQ_SID` came after the first launchers, without a new `REQ_VERSION`,
+because a supervisor drops the requests of a version it does not know. The
+supervisor clears the request area before it starts the launcher, so an
+older launcher leaves 0, "not run", and not "missing". An older supervisor
+ignores the byte. A supervisor takes a value it does not know as "not run".
 
 ### Answer, `$CC00`, written by the supervisor
 
@@ -148,6 +166,36 @@ The answer takes 688 bytes, `$CC00` to `$CEAF`.
   page and `RSP_FIRST - 20` (at least 0) for the previous one, and stops at
   `RSP_TOTAL`. A `LIST` past the end may be answered with the last page.
 
+## The SID test (#50)
+
+The supervisor cannot read the SID, so the launcher does it, before its
+first request. A missing SID changes nothing else: the launcher and the
+programs work as before.
+
+- **Without a SID the data bus is not driven** in a read of `$D41B`. The
+  6510 then gets what is left on the bus, for example the byte that the
+  VIC-II fetched in the same cycle, and that can change from read to read.
+  So changing values do not prove that there is a SID. (In the simulation of
+  the whole computer it is always `$FF`, a byte of the KERNAL that U1401
+  drives for a moment when AEC rises. What the board gives is not known yet.)
+- **`OSC3` has to follow a pattern:** with the frequency at 0 and the phase
+  reset by the test bit, the pulse waveform is constant: `$FF` for pulse
+  width 0, `$00` for a larger one. The program sets 32 values this way, in
+  an irregular order, and reads each one back. One wrong bit ends the test
+  with `SID_MISSING`. Nothing is timed here, so bad lines and interrupts do
+  not matter.
+- **`ENV3` has to follow the gate:** 0 before it, then `$FF` (attack 0,
+  sustain 15). This needs the SID's clock.
+- **Silent:** the volume stays 0, voice 3 is taken off the output (bit 7 of
+  `$D418`), and voices 1 and 2 are not used. Afterwards registers `$D400` to
+  `$D418` are 0.
+- **Time** (host test, PAL): 4 ms with a SID, below 1 ms without one. If
+  `ENV3` never moves it gives up after 57 ms for each of the two values.
+  After a program that used voice 3, a start with `SYS 49152` can take some
+  30 ms, until the envelope has run down.
+- **Not tested:** the sound output, the filter, voices 1 and 2, the paddle
+  inputs, and whether it is an 8580 or a 6581.
+
 ## Building
 
 It needs `ca65` and `ld65` from [cc65](https://cc65.github.io/) (zlib
@@ -201,8 +249,13 @@ It checks:
 - RUN/STOP from the key loop and while waiting: the `QUIT` request, the
   magic cleared, the return to the caller with the stack as it was;
 - a screen moved to `$0800`, and that the program writes nowhere except the
-  screen, the colour RAM, the stack, `$FB` to `$FE`, its own variables and
-  the request area.
+  screen, the colour RAM, the stack, `$FB` to `$FE`, its own variables, the
+  SID and the request area;
+- the SID test's result in the first request, with a model of voice 3, with
+  broken SIDs, and without one: the open data bus as a constant, the last
+  byte fetched or written, noise, `$00` and `$FF` in turn, a counter, and
+  the VIC-II's fetches. That the test is silent, short, and leaves the
+  registers 0.
 
 ## Licence
 

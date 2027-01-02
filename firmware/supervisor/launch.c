@@ -13,7 +13,7 @@
 #include "c64sd_lock.h"
 
 // mailbox.inc: offsets in the request and the answer, commands and kinds.
-enum { REQ_SEQ = 0, REQ_CMD = 1, REQ_ARG = 2, REQ_MAGIC = 4, REQ_VERSION = 8 };
+enum { REQ_SEQ = 0, REQ_CMD = 1, REQ_ARG = 2, REQ_MAGIC = 4, REQ_VERSION = 8, REQ_SID = 9 };
 enum { RSP_SEQ = 0, RSP_STATUS = 1, RSP_TOTAL = 2, RSP_FIRST = 4, RSP_COUNT = 6, RSP_FLAGS = 7, RSP_SELECT = 8 };
 enum { RSP_TEXT = 16, RSP_ENTRIES = 48, E_KIND = 0, E_FLAGS = 1, E_SIZE = 2, E_NAME = 4 };
 enum { CMD_LIST = 1, CMD_OPEN = 2, CMD_BACK = 3, CMD_RUN = 4, CMD_LOAD = 5, CMD_QUIT = 6 };
@@ -42,6 +42,9 @@ _Static_assert(LAUNCHER_MB_REQ == LAUNCH_MB_REQ && LAUNCHER_MB_RSP == LAUNCH_MB_
                    LAUNCHER_RSP_SIZE == LAUNCH_RSP_SIZE && LAUNCHER_PAGE_ENTRIES == LAUNCH_PAGE &&
                    LAUNCHER_RSP_TEXT == LAUNCH_MB_RSP + RSP_TEXT && LAUNCHER_RSP_ENTRIES == LAUNCH_MB_RSP + RSP_ENTRIES &&
                    LAUNCHER_REQ_MAGIC == LAUNCH_MB_REQ + REQ_MAGIC && LAUNCHER_MB_VERSION == LAUNCH_MB_VERSION &&
+                   LAUNCHER_REQ_SID == LAUNCH_MB_REQ + REQ_SID && LAUNCHER_SID_NOT_RUN == LAUNCH_SID_NOT_RUN &&
+                   LAUNCHER_SID_PRESENT == LAUNCH_SID_PRESENT && LAUNCHER_SID_MISSING == LAUNCH_SID_MISSING &&
+                   LAUNCHER_SID_FAULTY == LAUNCH_SID_FAULTY &&
                    LAUNCHER_CMD_QUIT == CMD_QUIT && LAUNCHER_KIND_OTHER == KIND_OTHER,
                "launch.c and mailbox.inc agree");
 #endif
@@ -74,6 +77,11 @@ const char *launch_state_name(launch_state_t s) {
         return "tape";
     }
     return "unknown";
+}
+
+const char *launch_sid_name(launch_sid_t s) {
+    static const char *const names[] = {"not_run", "present", "missing", "faulty"};
+    return (unsigned)s < 4 ? names[s] : "unknown";
 }
 
 void launch_default_config(launch_config_t *cfg) {
@@ -800,6 +808,16 @@ static int find_entry(const launch_t *l, const char *name, uint8_t kind) {
     return -1;
 }
 
+// The SID test's result (#50) comes with every request. A launcher without
+// the test leaves the 0 that launch_start_launcher() wrote.
+static void sid_result(launch_t *l, uint8_t v) {
+    const launch_sid_t s = v <= LAUNCH_SID_FAULTY ? (launch_sid_t)v : LAUNCH_SID_NOT_RUN;
+    if (s != l->sid) {
+        l->sid = s;
+        logf_(l, "launch sid=%s", launch_sid_name(s));
+    }
+}
+
 static void request(launch_t *l, const uint8_t *req, uint32_t now) {
     const uint8_t seq = req[REQ_SEQ], cmd = req[REQ_CMD];
     const uint16_t arg = (uint16_t)(req[REQ_ARG] | req[REQ_ARG + 1] << 8);
@@ -1028,6 +1046,7 @@ static void serve(launch_t *l, uint32_t now) {
     if (!req[REQ_CMD]) {
         return;  // the launcher is starting: its magic is there, its first request is not
     }
+    sid_result(l, req[REQ_SID]);
     request(l, req, now);
 }
 
@@ -1101,6 +1120,7 @@ void launch_step(launch_t *l, uint32_t now) {
                       (l->status.flags & UL_FLAG_STARTED) ? 1 : 0);
                 if (l->is_launcher) {
                     l->magic_seen = false;
+                    l->sid = LAUNCH_SID_NOT_RUN;
                     l->served = false;
                     enter(l, LAUNCH_SERVE, now);
                 } else if (l->tape_keys) {

@@ -47,6 +47,8 @@ struct Faults {
     bool cia_cs_inverted;   // ~CIA1 active high at CIA 1
     bool cias_swapped;      // ~CIA1 and ~CIA2 crossed
     bool no_cia1, no_cia2;
+    bool no_sid;            // the SID's socket is empty
+    bool open_noise;        // ... and its reads give another byte each time, the worst case (#50)
     bool irq_nmi_swapped;   // the CIAs' interrupt outputs crossed
     bool reset_high_cias;   // ~RESET does not reach the CIAs
     bool pla_enable_low;    // PLA_ENABLE does not reach U301
@@ -254,7 +256,7 @@ struct Machine {
     void end_of_access();
 
     // SID
-    uint32_t noise = 0x7FFFF8;
+    uint32_t noise = 0x7FFFF8, acc3 = 0;  // voice 3
     uint64_t gate_at = 0;
     uint8_t sid_peek(unsigned r) const;
 

@@ -517,7 +517,11 @@ void Machine::cia_lines() {
 uint8_t Machine::sid_peek(unsigned r) const {
     r &= 0x1F;
     if (r == 0x1B) {
-        return (sid[0x12] & 0x80) ? (uint8_t)noise : 0;
+        // Noise, or pulse: high while the phase is at or past the width, and
+        // with the test bit.
+        const unsigned width = sid[0x10] | (sid[0x11] & 0xFu) << 8;
+        return (sid[0x12] & 0x80) ? (uint8_t)noise
+               : (sid[0x12] & 0x40) && ((sid[0x12] & 8) || (acc3 >> 12) >= width) ? 0xFF : 0;
     }
     if (r == 0x1C) {
         const uint64_t e = (cycles - gate_at) / 8u;
@@ -548,7 +552,8 @@ void Machine::drive_d() {
     if (buf && !u.n_vic && rw && phi2) {
         add("VIC-II", 0xFF, vic.peek(vic_reg));
     }
-    if (buf && !u.n_sid && rw && phi2) {
+    const bool sid_read = buf && !u.n_sid && rw && phi2;
+    if (sid_read && !cfg.f.no_sid) {
         add("SID", 0xFF, sid_peek(a));
     }
     if (buf && !u.n_roml && rw && cfg.roml) {
@@ -569,7 +574,7 @@ void Machine::drive_d() {
             add(name, 0xFF, cia_peek(&cia[n], a & 0xFu));
         }
     }
-    uint8_t v = d;
+    uint8_t v = sid_read && cfg.f.open_noise ? (uint8_t)noise : d;
     for (int i = 0; i < d_drivers; i++) {
         v = (uint8_t)((v & ~driver[i].mask) | (driver[i].value & driver[i].mask));
     }
@@ -879,6 +884,7 @@ void Machine::end_of_access() {
             sid[r] = d;
         }
     }
+    acc3 = (sid[0x12] & 8) ? 0 : (acc3 + (sid[0x0E] | (unsigned)sid[0x0F] << 8)) & 0xFFFFFFu;
     for (int i = 0; i < 3; i++) {
         noise = ((noise << 1) | (((noise >> 22) ^ (noise >> 17)) & 1u)) & 0x7FFFFFu;
     }
@@ -1055,7 +1061,10 @@ void Machine::check_cpu() {
     uint8_t want_mask = 0xFF;
     switch (f) {
     case From::VIC: want = "VIC-II"; break;
-    case From::SID: want = "SID"; break;
+    case From::SID:
+        want = cfg.f.no_sid ? "nobody" : "SID";
+        want_mask = cfg.f.no_sid ? 0 : 0xFF;
+        break;
     case From::CIA1: want = "CIA 1"; break;
     case From::CIA2: want = "CIA 2"; break;
     case From::ROML: want = "ROML"; break;

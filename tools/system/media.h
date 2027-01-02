@@ -70,6 +70,7 @@ typedef struct {
     uint32_t tape_edges, tape_underruns;
     const uint8_t *launcher;
     uint32_t launcher_len;
+    const char *sid;            // the launcher's SID test (#50)
 } media_stats_t;
 media_stats_t media_stats(void);
 

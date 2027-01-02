@@ -704,8 +704,16 @@ static const char *hook_play(void *ctx) {
 static launch_t l;
 static uint8_t fake_launcher[600];
 
+// The log lines about the SID test (#50).
+static unsigned sid_logs;
+static char sid_log[80];
+
 static void log_line(void *ctx, const char *line) {
     (void)ctx;
+    if (!strncmp(line, "launch sid=", 11)) {
+        sid_logs++;
+        snprintf(sid_log, sizeof(sid_log), "%s", line);
+    }
     if (verbose) {
         printf("    t=%u %s\n", now, line);
     }
@@ -1231,6 +1239,43 @@ static void test_launcher(void) {
 }
 
 // Holds the button for ms, with `cancel` (a cold reset) from cancel_ms on.
+// The launcher's SID test (#50): its result is only reported, whatever it is.
+static void test_sid(void) {
+    const struct {
+        uint8_t byte;
+        launch_sid_t sid;
+        const char *log;  // NULL: nothing to log
+    } runs[] = {
+        {LAUNCH_SID_PRESENT, LAUNCH_SID_PRESENT, "launch sid=present"},
+        // An older launcher: the byte stays as the supervisor cleared it. Not
+        // "missing", and not the result of the run before.
+        {0, LAUNCH_SID_NOT_RUN, NULL},
+        {LAUNCH_SID_MISSING, LAUNCH_SID_MISSING, "launch sid=missing"},
+        {LAUNCH_SID_FAULTY, LAUNCH_SID_FAULTY, "launch sid=faulty"},
+        // A newer launcher with a result that this supervisor does not know.
+        {4, LAUNCH_SID_NOT_RUN, NULL},
+        {0xFF, LAUNCH_SID_NOT_RUN, NULL},
+    };
+    model_reset();
+    service_reset();
+    CHECK(l.sid == LAUNCH_SID_NOT_RUN && !strcmp(launch_sid_name(l.sid), "not_run"), "not run at first");
+    for (size_t i = 0; i < sizeof(runs) / sizeof(runs[0]); i++) {
+        m.ram[LAUNCH_MB_REQ + 9] = LAUNCH_SID_MISSING;  // left in RAM by an earlier run
+        start_launcher();
+        sid_logs = 0;
+        run_ms(100);
+        CHECK(l.sid == LAUNCH_SID_NOT_RUN && !sid_logs, "run %u: no result before the first request: %s", (unsigned)i,
+              launch_sid_name(l.sid));
+        m.ram[LAUNCH_MB_REQ + 9] = runs[i].byte;
+        CHECK(ask(1, 0xFFFF) && r8(1) == 0, "run %u: the page comes", (unsigned)i);
+        CHECK(l.sid == runs[i].sid, "run %u: %s", (unsigned)i, launch_sid_name(l.sid));
+        CHECK(ask(1, 0) && r8(1) == 0 && l.state == LAUNCH_SERVE && !l.error_text[0] && !l.failures,
+              "run %u: and the next one, without an error", (unsigned)i);
+        CHECK(sid_logs == (runs[i].log ? 1u : 0u) && (!runs[i].log || !strcmp(sid_log, runs[i].log)),
+              "run %u: logged %u times, \"%s\"", (unsigned)i, sid_logs, sid_log);
+    }
+}
+
 static void press(unsigned ms, unsigned cancel_ms) {
     for (unsigned i = 0; i <= ms; i++) {
         launch_button(&l, true, i >= cancel_ms, now);
@@ -2271,7 +2316,7 @@ int main(int argc, char **argv) {
         void (*fn)(void);
     } tests[] = {
         {"CRC", test_crc},           {"load client", test_client}, {"run flow", test_run},
-        {"launcher service", test_launcher}, {"reset during card work", test_reset_in_card_wait},
+        {"launcher service", test_launcher}, {"SID test result", test_sid}, {"reset during card work", test_reset_in_card_wait},
         {"hotkey", test_hotkey},     {"USB keyboard hotkey", test_usb_hotkey}, {"both hotkeys", test_both_hotkeys},
         {"card", test_card},         {"tape entries", test_tape},
         {"reset during a tape's card work", test_tape_reset_in_card_wait}, {"external reset", test_external_reset},
