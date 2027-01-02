@@ -31,6 +31,7 @@ typedef struct {
     uint8_t bringup_run;   // the RUN lines raised (SV_RUN_... of startup.h), 7: all
     uint8_t bringup_hold;  // 1: stop in `held`
     uint8_t bringup_stubs; // 1: start with stub ROM images (#52)
+    uint8_t drive_mode;    // virtual drive: 0 the DOS of dos.c, 1 an emulated 1541 (#408)
 } sv_settings_t;
 
 void sv_settings_default(sv_settings_t *s);

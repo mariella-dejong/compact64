@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Compact 64 contributors
 //
 // .d64 images from the SD card for the virtual drive, see drive_card.h.
+// Core 1's part for the emulated 1541 is in drive_card_raw.c.
 
 #include "drive_card.h"
 
@@ -27,7 +28,7 @@ static int read_sector(void *ctx, unsigned track, unsigned sector, uint8_t *buf)
 static int write_sector(void *ctx, unsigned track, unsigned sector, const uint8_t *buf) {
     drive_card_t *c = ctx;
     const long o = d64_offset(track, sector);
-    if (o < 0 || (uint32_t)o + 256u > c->size) {
+    if (c->raw.on || o < 0 || (uint32_t)o + 256u > c->size) {
         return -1;
     }
     memcpy(&c->data[o], buf, 256);
@@ -41,6 +42,7 @@ void drive_card_init(drive_card_t *c, const drive_card_hooks_t *hooks, const vd_
     c->loaded.ctx = c;
     c->loaded.read_sector = read_sector;
     c->loaded.write_sector = write_sector;
+    c->raw.doubt = RAW_NO_BLOCK;
 }
 
 void drive_card_insert(drive_card_t *c, const char *path) {
@@ -333,7 +335,8 @@ static void list_end(drive_card_t *c) {
 
 // ---- Steps ----
 
-static void answer(const drive_card_t *c, dos_answer_t *a) {
+static void answer(drive_card_t *c, dos_answer_t *a) {
+    c->raw.on = c->raw.on && c->current == &c->loaded;
     a->img = c->current;
     a->disk = c->image;
     a->list = c->list;
@@ -434,9 +437,9 @@ static int skip(drive_card_t *c, int status) {
 
 // ---- Writing ----
 
-// Opens the image's file to write into it. Only for reading, so that FatFs
-// never touches its directory entry.
-static int write_open(drive_card_t *c) {
+// Opens the image's file to write into it, if that is allowed. Only for reading,
+// so that FatFs never touches its directory entry.
+static int image_open(drive_card_t *c) {
     if (c->current != &c->loaded) {
         return DOS_WRITE_PROTECT;
     }
@@ -454,7 +457,9 @@ static int write_open(drive_card_t *c) {
     if (r != FR_OK) {
         return file_error(c, r);
     }
-    if (c->file_size > c->size) {  // one byte per sector, 0 or 1 for a good one
+    // One byte per sector, 0 or 1 for a good one. Not if a write to the block that
+    // it shares with the last sector has failed: raw_repair() writes it again.
+    if (c->file_size > c->size && !(c->raw.on && c->raw.doubt == c->size / 512u)) {
         uint8_t errors[64];
         UINT got;
         r = f_lseek(&c->file.fil, c->size);
@@ -471,6 +476,17 @@ static int write_open(drive_card_t *c) {
                 }
             }
         } while (got == sizeof(errors));
+    }
+    return DRIVE_CARD_BUSY;
+}
+
+static int write_open(drive_card_t *c) {
+    if (c->raw.on) {
+        return DOS_WRITE_PROTECT;  // the disk is the emulation's
+    }
+    const int r = image_open(c);
+    if (r != DRIVE_CARD_BUSY) {
+        return r;
     }
     c->pos = 0;
     c->state = c->same && c->same_as == c->generation ? DRIVE_CARD_PLAN : DRIVE_CARD_COMPARE;
@@ -515,23 +531,27 @@ static int compare(drive_card_t *c) {
     return DRIVE_CARD_BUSY;
 }
 
-// One block of the card: the two sectors that share it (NULL: as it is). FatFs
-// finds the block and reads it; its number and contents are then in the FIL.
-static int write_block(drive_card_t *c, unsigned block, const uint8_t *const half[2]) {
+// FatFs finds a block of the image on the card and reads it; its number and contents
+// are then in the FIL.
+static int read_block(drive_card_t *c, unsigned block) {
 #if FF_FS_TINY
-#error "write_block() needs the sector buffer in each FIL"
+#error "read_block() needs the sector buffer in each FIL"
 #endif
+    uint8_t byte;
+    UINT got = 0;
+    FRESULT r = f_lseek(&c->file.fil, 512u * block);
+    if (r == FR_OK) {
+        r = f_read(&c->file.fil, &byte, 1, &got);
+    }
+    return r == FR_OK && got == 1 ? DRIVE_CARD_BUSY : file_error(c, r != FR_OK ? r : FR_INT_ERR);
+}
+
+// The block that read_block() has read, with other contents for the two sectors that
+// share it (NULL: as it is). `always`: also if they are the same.
+static int put_block(drive_card_t *c, const uint8_t *const half[2], bool always) {
     FIL *f = &c->file.fil;
     uint8_t back[FF_MAX_SS];
-    UINT got = 0;
-    FRESULT r = f_lseek(f, 512u * block);
-    if (r == FR_OK) {
-        r = f_read(f, back, 1, &got);
-    }
-    if (r != FR_OK || got != 1) {
-        return file_error(c, r != FR_OK ? r : FR_INT_ERR);
-    }
-    bool same = true;
+    bool same = !always;
     for (unsigned i = 0; i < 2; i++) {
         if (half[i] && memcmp(&f->buf[256 * i], half[i], 256)) {
             memcpy(&f->buf[256 * i], half[i], 256);
@@ -547,6 +567,11 @@ static int write_block(drive_card_t *c, unsigned block, const uint8_t *const hal
         return status == DOS_READ_ERROR ? DOS_WRITE_ERROR : status;
     }
     return DRIVE_CARD_BUSY;
+}
+
+static int write_block(drive_card_t *c, unsigned block, const uint8_t *const half[2]) {
+    const int r = read_block(c, block);
+    return r == DRIVE_CARD_BUSY ? put_block(c, half, false) : r;
 }
 
 // The next blocks of c->change: first data[], then block[], one after the other.
@@ -585,6 +610,373 @@ static int write_change(drive_card_t *c) {
     }
     return DRIVE_CARD_BUSY;
 }
+
+// ---- The emulated 1541 (#408), core 0's part ----
+
+// Of a sector and its place: these are combined with XOR, so that the hash of the
+// image can follow each change. Not against an attacker.
+static uint32_t sector_hash(unsigned index, const uint8_t *b) {
+    uint32_t h = (index + 1u) * 0x9E3779B1u;
+    for (unsigned i = 0; i < 256; i += 4) {
+        uint32_t w;
+        memcpy(&w, b + i, 4);
+        h = (h ^ w) * 0x85EBCA6Bu;
+        h ^= h >> 15;
+    }
+    return h;
+}
+
+// Of half a block; 0 for the one behind the last sector of an odd number.
+static uint32_t half_hash(const drive_card_t *c, unsigned index, const uint8_t *b) {
+    return index < c->size / 256u ? sector_hash(index, b) : 0;
+}
+
+void drive_card_raw(drive_card_t *c, bool on) { c->raw.wanted = on; }
+
+unsigned drive_card_unsaved(const drive_card_t *c) {
+    return disk_queue_any(&c->raw.queue) ? disk_queue_count(&c->raw.queue) : 0;
+}
+
+bool drive_card_busy(const drive_card_t *c) {
+    return c->raw.status == DOS_OK && disk_queue_any(&c->raw.queue);
+}
+
+// An image for the emulation is in data[], and core 1 does not have it yet.
+static int raw_begin(drive_card_t *c) {
+    drive_card_raw_t *w = &c->raw;
+    w->hash = 0;
+    for (unsigned i = 0; i < c->size / 256u; i++) {
+        w->hash ^= sector_hash(i, &c->data[256u * i]);
+    }
+    w->doubt = RAW_NO_BLOCK;
+    w->known = true;
+    w->same_as = c->generation;
+    w->state = RAW_OPEN;
+    c64media_image_close(&c->file);
+    const int r = image_open(c);
+    if (r != DRIVE_CARD_BUSY && r != DOS_WRITE_PROTECT) {
+        c->current = NULL;  // as for an error in the copy
+        c->image[0] = '\0';
+        return r;
+    }
+    w->read_only = r == DOS_WRITE_PROTECT;
+    return DOS_OK;
+}
+
+// put_block() for the block in doubt, with `rest` for all others. It stays in doubt
+// until it is known to be on the card.
+static int raw_put(drive_card_t *c, const uint8_t *const half[2], bool always) {
+    drive_card_raw_t *w = &c->raw;
+    uint32_t hash = w->rest;
+    for (unsigned k = 0; k < 2; k++) {
+        hash ^= half_hash(c, 2u * w->doubt + k, half[k] ? half[k] : &c->file.fil.buf[256 * k]);
+    }
+    const int r = put_block(c, half, always);
+    if (r == DRIVE_CARD_BUSY) {
+        w->hash = hash;
+        w->doubt = RAW_NO_BLOCK;
+    }
+    return r;
+}
+
+// The next sector, from `b`.
+static int raw_write_sector(drive_card_t *c, unsigned index, const uint8_t *b) {
+    drive_card_raw_t *w = &c->raw;
+    const uint8_t *half[2] = {NULL, NULL};
+    half[index % 2] = b;
+    // From the card, also if it is the block that was written last. If the card is
+    // out, this fails, and the block is not in doubt: a PC's change to it is found.
+    c->file.fil.sect = 0;
+    const int r = read_block(c, index / 2);
+    if (r != DRIVE_CARD_BUSY) {
+        return r;
+    }
+    w->rest = w->hash;
+    for (unsigned k = 0; k < 2; k++) {
+        w->there[k] = half_hash(c, (index & ~1u) + k, &c->file.fil.buf[256 * k]);
+        w->rest ^= w->there[k];
+    }
+    w->sent = sector_hash(index, b);
+    w->doubt = (uint16_t)(index / 2);
+    return raw_put(c, half, false);
+}
+
+// Where a block of the image is on the card, without reading it. f_lseek() to the
+// end of a block follows the FAT from the file's first cluster to the one with that
+// block, checks each step, and reads no data, as the next byte is at the start of a
+// block. For that the last block counts as full: its cluster has room for it. Only
+// after success is FIL.clust that cluster.
+static int find_block(drive_card_t *c, unsigned block, LBA_t *at) {
+    FIL *f = &c->file.fil;
+    const FSIZE_t size = f->obj.objsize, end = 512u * (FSIZE_t)(block + 1u);
+    FRESULT r = f_lseek(f, 0);
+    if (r == FR_OK) {
+        f->obj.objsize = (size + 511u) / 512u * 512u;
+        r = f_lseek(f, end);
+        f->obj.objsize = size;
+    }
+    const FATFS *fs = f->obj.fs;
+    if (r != FR_OK || f_tell(f) != end || f->clust < 2 || f->clust >= fs->n_fatent) {
+        return file_error(c, r != FR_OK ? r : FR_INT_ERR);
+    }
+    *at = fs->database + (LBA_t)fs->csize * (f->clust - 2u) + block % fs->csize;
+    return DRIVE_CARD_BUSY;
+}
+
+// After a write that failed, before anything else: the block may have rubbish. Its
+// sectors get what is in RAM, but for one that waits for its turn and still has
+// what was there before the write, or what the write was to bring. Some cards
+// cannot read such a block until it is written again: then both come from RAM.
+static int raw_repair(drive_card_t *c) {
+    drive_card_raw_t *w = &c->raw;
+    FIL *f = &c->file.fil;
+    const uint8_t *half[2] = {NULL, NULL};
+    LBA_t at;
+    const int r = find_block(c, w->doubt, &at);
+    if (r != DRIVE_CARD_BUSY) {
+        return r;
+    }
+    f->sect = at;
+    const bool readable = disk_read(0, f->buf, at, 1) == RES_OK || disk_read(0, f->buf, at, 1) == RES_OK;
+    if (!readable) {
+        memset(f->buf, 0, sizeof(f->buf));  // what is behind the end of the file
+    }
+    for (unsigned k = 0; k < 2; k++) {
+        const unsigned i = 2u * w->doubt + k;
+        if (i >= c->size / 256u) {  // the first 256 bytes of the error table, if there is one
+            half[k] = c->file_size > c->size ? &c->data[c->size] : NULL;
+            continue;
+        }
+        const bool waits = disk_queue_has(&w->queue, i);
+        const uint32_t h = half_hash(c, i, &f->buf[256 * k]);
+        if (readable && waits && (h == w->there[k] || h == w->sent)) {
+            continue;
+        }
+        uint8_t *b = c->change.block[k].b;
+        if (!disk_queue_copy_now(&w->queue, i, &c->data[256u * i], b) || disk_queue_has(&w->queue, i) != waits) {
+            return DRIVE_CARD_BUSY;  // being written: look again in the next step
+        }
+        half[k] = b;
+    }
+    return raw_put(c, half, !readable);
+}
+
+static int raw_compare(drive_card_t *c) {
+    drive_card_raw_t *w = &c->raw;
+    uint8_t *b = c->change.block[0].b;
+    for (const unsigned end = c->pos + DRIVE_CARD_CHUNK / 256u; c->pos < end && 256u * c->pos < c->size; c->pos++) {
+        if (c->pos / 2 == w->doubt) {
+            continue;  // it may have anything, and may not be readable
+        }
+        UINT got = 0;
+        FRESULT r = f_lseek(&c->file.fil, 256u * c->pos);
+        if (r == FR_OK) {
+            r = f_read(&c->file.fil, b, 256, &got);
+        }
+        if (r != FR_OK || got != 256) {
+            return file_error(c, r != FR_OK ? r : FR_INT_ERR);
+        }
+        w->sum ^= sector_hash(c->pos, b);
+    }
+    if (256u * c->pos < c->size) {
+        return DRIVE_CARD_BUSY;
+    }
+    if (w->sum != (w->doubt == RAW_NO_BLOCK ? w->hash : w->rest)) {
+        return DOS_ID_MISMATCH;
+    }
+    w->known = true;
+    w->same_as = w->generation;
+    w->state = RAW_WRITE;
+    return DRIVE_CARD_BUSY;
+}
+
+static int raw_step(drive_card_t *c) {
+    drive_card_raw_t *w = &c->raw;
+    if (w->state != RAW_OPEN && c->hooks.card_generation(c->hooks.ctx) != w->generation) {
+        w->state = RAW_OPEN;  // the file is of a card that was taken out or started again
+    }
+    switch (w->state) {
+    case RAW_OPEN: {
+        if (c->hooks.mount(c->hooks.ctx) != FR_OK) {
+            return DOS_NOT_READY;
+        }
+        w->generation = c->hooks.card_generation(c->hooks.ctx);
+        const int r = image_open(c);
+        if (r != DRIVE_CARD_BUSY) {
+            return r;
+        }
+        c->pos = 0;
+        w->sum = 0;
+        w->state = w->known && w->same_as == w->generation ? RAW_WRITE : RAW_COMPARE;
+        return DRIVE_CARD_BUSY;
+    }
+
+    case RAW_COMPARE:
+        return raw_compare(c);
+
+    case RAW_WRITE:
+        break;
+    }
+    for (unsigned n = 0; n < DRIVE_CARD_SAVES; n++) {
+        uint8_t *b = c->change.block[0].b;
+        unsigned index;
+        uint16_t stamp;
+        if (c->hooks.may_write && !c->hooks.may_write(c->hooks.ctx)) {
+            break;
+        }
+        if (w->doubt != RAW_NO_BLOCK) {
+            const int r = raw_repair(c);
+            if (r != DRIVE_CARD_BUSY) {
+                return r;
+            }
+            continue;
+        }
+        if (!disk_queue_next(&w->queue, &index, &stamp)) {
+            break;
+        }
+        if (!disk_queue_copy(&w->queue, index, stamp, &c->data[256u * index], b)) {
+            continue;
+        }
+        const int r = raw_write_sector(c, index, b);
+        if (r != DRIVE_CARD_BUSY) {
+            return r;
+        }
+        disk_queue_done(&w->queue, stamp);
+        w->saved++;
+        w->fails = 0;
+        w->refused = false;
+        if (w->status != DOS_OK) {
+            w->status = DOS_OK;  // and the disk can be written again
+            if (c->hooks.log) {
+                c->hooks.log(c->hooks.ctx, "drive 1541: the card takes the disk again");
+            }
+        }
+    }
+    return DRIVE_CARD_BUSY;
+}
+
+static void raw_log(const drive_card_t *c, const char *what, int status) {
+    if (c->hooks.log) {
+        char line[120];
+        const int n = snprintf(line, sizeof(line), "drive 1541: %u sectors are not on the card, %s status=%d",
+                               drive_card_unsaved(c), what, status);
+        if (c->raw.refused && c->raw.doubt != RAW_NO_BLOCK && n > 0 && (size_t)n < sizeof(line)) {
+            unsigned track = 1, sector = 2u * c->raw.doubt;
+            while (sector >= d64_sectors(track)) {
+                sector -= d64_sectors(track++);
+            }
+            snprintf(&line[n], sizeof(line) - (size_t)n, ", %u/%u and the next may be damaged", track, sector);
+        }
+        c->hooks.log(c->hooks.ctx, line);
+    }
+}
+
+static int raw_failed(drive_card_t *c, int status) {
+    drive_card_raw_t *w = &c->raw;
+    const bool news = w->status != status;
+    w->status = (uint8_t)status;
+    w->state = RAW_OPEN;
+    w->known = false;
+    w->out = false;
+    w->fails += w->fails < 6;
+    w->failed_ms = c->hooks.now_ms(c->hooks.ctx);
+    w->failed_as = c->hooks.card_generation(c->hooks.ctx);
+    if (news) {
+        raw_log(c, "the disk is write protected:", status);
+    }
+    return status;
+}
+
+// Whether to try again after a failure: with a card that may be another one at
+// once, with the same one only if a second look can give something else.
+static bool raw_retry(drive_card_t *c) {
+    drive_card_raw_t *w = &c->raw;
+    const uint32_t now = c->hooks.now_ms(c->hooks.ctx);
+    if (!c->hooks.card_in(c->hooks.ctx)) {
+        w->out = true;
+        w->failed_ms = now;
+        return false;
+    }
+    if (w->out) {
+        w->fails = 0;
+        return now - w->failed_ms >= DRIVE_CARD_SETTLE_MS;
+    }
+    if (c->hooks.card_generation(c->hooks.ctx) != w->failed_as) {
+        return true;
+    }
+    return w->status != DOS_ID_MISMATCH && w->status != DOS_WRITE_PROTECT &&
+           now - w->failed_ms >= DRIVE_CARD_RETRY_MS << (w->fails ? w->fails - 1 : 0);
+}
+
+int drive_card_save(drive_card_t *c) {
+    drive_card_raw_t *w = &c->raw;
+    if (!w->on || !disk_queue_any(&w->queue)) {
+        return DOS_OK;
+    }
+    if (c->state != DRIVE_CARD_IDLE) {
+        return DRIVE_CARD_BUSY;  // a request has the file
+    }
+    if (w->status != DOS_OK && w->state == RAW_OPEN && !raw_retry(c)) {
+        return w->status;
+    }
+    if (!c64sd_lock_try()) {
+        const uint32_t now = c->hooks.now_ms(c->hooks.ctx);
+        if (!c->waiting) {
+            c->waiting = true;
+            c->since_ms = now;
+        }
+        if (now - c->since_ms < DRIVE_CARD_LOCK_MS) {
+            return DRIVE_CARD_BUSY;
+        }
+        c->waiting = false;
+        c->file.open = false;  // nothing of FatFs is touched
+        return raw_failed(c, DOS_NOT_READY);
+    }
+    c->waiting = false;
+    int r = raw_step(c);
+    if (r != DRIVE_CARD_BUSY) {
+        c64media_image_close(&c->file);
+        r = raw_failed(c, r);
+    }
+    c64sd_unlock();
+    return r == DRIVE_CARD_BUSY && !disk_queue_any(&w->queue) ? DOS_OK : r;
+}
+
+// A new request: the file is closed for it, and it waits if it is for another disk.
+static void raw_request(drive_card_t *c) {
+    drive_card_raw_t *w = &c->raw;
+    w->state = RAW_OPEN;
+    w->gate = w->on && c->op != DOS_REQ_LIST && c->op != DOS_REQ_WRITE && disk_queue_any(&w->queue);
+    if (w->gate) {
+        c->state = DRIVE_CARD_IDLE;
+        w->failed_as = c->hooks.card_generation(c->hooks.ctx) - 1u;  // try at once
+        w->out = false;
+    }
+}
+
+// DOS_OK: the request can go on.
+static int raw_gate(drive_card_t *c) {
+    drive_card_raw_t *w = &c->raw;
+    const int s = drive_card_save(c);
+    if (s == DRIVE_CARD_BUSY) {
+        return s;
+    }
+    w->gate = false;
+    if (s != DOS_OK && !w->refused) {
+        w->refused = true;
+        raw_log(c, "the next request drops them:", s);
+        return s;
+    }
+    if (s != DOS_OK) {
+        raw_log(c, "given up for a new disk:", s);
+    }
+    c->file.open = false;
+    w->state = RAW_OPEN;
+    c->state = DRIVE_CARD_START;
+    return DOS_OK;
+}
+
+// ---- The steps of a request ----
 
 static int step(drive_card_t *c) {
     if (c->state != DRIVE_CARD_START && c->hooks.card_generation(c->hooks.ctx) != c->generation) {
@@ -748,13 +1140,22 @@ static int step(drive_card_t *c) {
         c->size = c->file.d64.sectors * 256u;
         c->file_size = (uint32_t)f_size(&c->file.fil);
         c->same = false;
+        c->raw.lost += drive_card_unsaved(c);  // given up, see raw_gate()
+        disk_queue_reset(&c->raw.queue);
+        c->raw.on = c->raw.wanted;
+        c->raw.read_only = true;
+        c->raw.status = DOS_OK;
+        c->raw.refused = false;
+        c->raw.fails = 0;
         c->copied = 0;
         c->state = DRIVE_CARD_COPY;
         return DRIVE_CARD_BUSY;
     }
 
     case DRIVE_CARD_COPY: {
-        const uint32_t left = c->size - c->copied;
+        // For the emulation with the error table, if there is room for it.
+        const uint32_t all = c->raw.on && c->file_size <= sizeof(c->data) ? c->file_size : c->size;
+        const uint32_t left = all - c->copied;
         const UINT n = left < DRIVE_CARD_CHUNK ? left : DRIVE_CARD_CHUNK;
         UINT got = 0;
         const FRESULT r = f_read(&c->file.fil, &c->data[c->copied], n, &got);
@@ -765,14 +1166,14 @@ static int step(drive_card_t *c) {
             return DOS_READ_ERROR;
         }
         c->copied += n;
-        if (c->copied < c->size) {
+        if (c->copied < all) {
             return DRIVE_CARD_BUSY;
         }
         strcpy(c->image, c->path);
         c->current = &c->loaded;
         c->same = true;
         c->same_as = c->generation;
-        return DOS_OK;
+        return c->raw.on ? raw_begin(c) : DOS_OK;
     }
 
     case DRIVE_CARD_COMPARE:
@@ -816,6 +1217,16 @@ int drive_card_mount(drive_card_t *c, const dos_request_t *r, bool first, dos_an
         c->skip_status = 0;
         if (r->op == DOS_REQ_LIST) {
             list_name(c->path);
+        }
+        raw_request(c);
+    }
+    if (c->raw.gate) {
+        const int s = raw_gate(c);
+        if (s != DOS_OK) {
+            if (s != DRIVE_CARD_BUSY) {
+                answer(c, a);
+            }
+            return s;
         }
     }
     if (!c64sd_lock_try()) {  // the other core, or a PC, has the card

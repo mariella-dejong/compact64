@@ -54,6 +54,34 @@
 //
 // The disk of a program that the launcher starts (DOS_REQ_INSERT): the image
 // whose path drive_card_insert() was given, as CD: with that path.
+//
+// ---- The emulated 1541 (#408) ----
+//
+// Not connected yet: nothing calls drive_card_raw(). The emulation has no files,
+// it writes single sectors, at any time. Core 1 puts them into data[]
+// (drive_card_write_sector()), which takes effect there at once, and
+// drive_card_save() brings them to the card, by the same rules as above. What
+// differs:
+//
+//   - The order is that of the last writes to the sectors, see disk_queue.h. So
+//     the card never has a BAM or directory sector before the data that the DOS
+//     wrote before it, unless that data is being written again. One exception: if
+//     the block of a failed write has rubbish or cannot be read, it is repaired
+//     first, with what is in RAM then. That can be a BAM newer than data that
+//     still waits. A second loss of power or card before that data is saved leaves
+//     the card so.
+//   - After the card was out, or an error, the whole image on the card must be what
+//     the drive knows to be there, not only the sectors in use: a hash of all of
+//     it, kept up to date with each block written. So a change on a PC is also
+//     found if it is in a sector that waits to be saved. Only the block of a
+//     write that failed may have anything in it, and need not be readable. It is
+//     written again, so a change that a PC made in just that block is lost.
+//   - If the card does not take a sector, the disk is write protected until it
+//     does. Nothing is forgotten: the sectors stay in RAM, and it is tried
+//     again, at the latest when the card is put back in.
+//   - Another disk (any DOS_REQ_... but a listing) waits until all is saved. If
+//     that is not possible, the first request is refused, with the reason as
+//     its status, and the old disk stays. The next one gives the sectors up.
 
 #ifndef DRIVE_CARD_H
 #define DRIVE_CARD_H
@@ -63,6 +91,7 @@
 
 #include "c64media.h"
 #include "d64.h"
+#include "disk_queue.h"
 #include "dos.h"
 
 #ifdef __cplusplus
@@ -76,6 +105,10 @@ extern "C" {
 #define DRIVE_CARD_NAME_MAX 37u   // of a name in it: what fits into CD:
 #define DRIVE_CARD_WRITES 4u      // blocks of 512 bytes written in one step
 #define DRIVE_CARD_LOCK_MS 2000u  // how long a step may find the card busy
+
+#define DRIVE_CARD_SAVES 2u       // sectors of the emulated 1541 saved in one step
+#define DRIVE_CARD_RETRY_MS 1000u  // after a failed save; twice as long each time, up to 32 s
+#define DRIVE_CARD_SETTLE_MS 200u  // after the card was put in
 
 #define DRIVE_CARD_BUSY (-1)  // DRIVE_MOUNT_BUSY of drive.h
 
@@ -103,6 +136,32 @@ typedef enum {
     DRIVE_CARD_PLAN,     // the next round of the job
     DRIVE_CARD_WRITE,    // ... to the card
 } drive_card_state_t;
+
+#define RAW_NO_BLOCK 0xFFFFu
+
+// For the emulated 1541, on core 0 but for what core 1 reads or has in `queue`.
+typedef struct {
+    bool wanted;                // the next image is for it
+    volatile bool on;           // the one in data[] is
+    volatile bool read_only;
+    volatile uint8_t status;    // why sectors cannot be saved (write protected meanwhile), or DOS_OK
+    enum { RAW_OPEN, RAW_COMPARE, RAW_WRITE } state;
+    bool known;                 // the card had what `hash` says when it was card number same_as
+    uint32_t same_as;
+    uint32_t generation;        // of the card with the open file
+    uint32_t hash;              // of all sectors as they are on the card, if none is in doubt
+    uint16_t doubt;             // a block of which that is not known, or RAW_NO_BLOCK
+    uint32_t rest;              // ... then the hash of all others
+    uint32_t there[2], sent;    // of its two sectors before the write, and of what was written
+    uint32_t sum;               // RAW_COMPARE, so far, without that block
+    bool gate;                  // a request waits for the sectors
+    bool refused;               // one was refused: the next one gives them up
+    bool out;                   // the card is out since the last failure
+    uint8_t fails;
+    uint32_t failed_ms, failed_as;  // when, and the card's number after it
+    uint32_t saved, lost;       // sectors, since power-on
+    disk_queue_t queue;
+} drive_card_raw_t;
 
 typedef struct {
     drive_card_hooks_t hooks;
@@ -141,7 +200,10 @@ typedef struct {
     uint16_t list_len;
     uint16_t left_out;          // entries that did not fit into list[]
     uint8_t list[DRIVE_CARD_LIST_MAX];  // read by core 1 until the next "$/"
-    uint8_t data[D64_MAX_SECTORS * 256u];  // core 1 writes into free sectors only
+    // Core 1 writes into free sectors only, or through raw.queue. With raw.on, the
+    // error table is behind the sectors, if there is one and it fits.
+    _Alignas(4) uint8_t data[D64_MAX_SECTORS * 256u];
+    drive_card_raw_t raw;
 } drive_card_t;
 
 // `start` is the disk in the drive until the first CD: (the demo disk).
@@ -166,6 +228,35 @@ void drive_card_insert(drive_card_t *c, const char *path);
 //       marks bad sectors: a write would not be what a 1541 does;
 //   29  the image on the card is gone, or is not the one in RAM any more.
 int drive_card_mount(drive_card_t *c, const dos_request_t *r, bool first, dos_answer_t *a);
+
+// ---- The emulated 1541, core 0 ----
+
+// From the next image on (DOS_REQ_RELOAD loads the same one again), the disk is for
+// the emulation, or for the DOS of dos.h again. The one in the drive does not change.
+void drive_card_raw(drive_card_t *c, bool on);
+// From the main loop: one step of saving, at most DRIVE_CARD_SAVES sectors. DOS_OK if
+// all sectors are on the card, DRIVE_CARD_BUSY if there is more to do, else the
+// reason why it cannot go on for now: 20, 25, 26, 29 or 74, as above.
+int drive_card_save(drive_card_t *c);
+// Sectors that are not on the card yet.
+unsigned drive_card_unsaved(const drive_card_t *c);
+// Some are, and are on their way: power, the card and core 0 should stay for a moment.
+// False when they cannot be saved: nobody should wait for that.
+bool drive_card_busy(const drive_card_t *c);
+
+// ---- Core 1: for gcr_disk_t (gcr1541.h), with the drive_card_t as ctx ----
+// Only from the answer with the image until core 1 lets go of it for the next
+// request.
+
+// NULL: no such sector, or the image is not for the emulation.
+const uint8_t *drive_card_sector(void *ctx, unsigned track, unsigned sector);
+// Runs from RAM, without the DOS or the card. Never waits. Ignored if the image
+// is read-only, as the real drive's electronics do.
+void drive_card_write_sector(void *ctx, unsigned track, unsigned sector, const uint8_t *buf256);
+// The error table's code for a sector, 1 without one.
+uint8_t drive_card_sector_error(void *ctx, unsigned track, unsigned sector);
+// The write protect sensor.
+bool drive_card_protected(const drive_card_t *c);
 
 #ifdef __cplusplus
 }

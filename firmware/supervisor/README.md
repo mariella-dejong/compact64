@@ -401,8 +401,8 @@ is built to lose power at any moment.
   supervisor below 3.02 to 3.14 V, and lets it start 130 to 270 ms after
   `+3V3` is back.
 - **Settings in flash (`settings.c`):** the supervisor stores only small
-  settings: the video standard (`pal`, `ntsc`) and the drive's device
-  number (`drive <n>`).
+  settings: the video standard (`pal`, `ntsc`), the drive's device
+  number (`drive <n>`) and its mode (`drive mode`), and the bring-up options.
   - **Where:** two copies in the last two 4 KB sectors below the end of the
     flash. One is the sector that arduino-pico keeps for its EEPROM
     library, which this firmware does not use; the other is the sector
@@ -944,6 +944,7 @@ the tape is stopped or has ended.
 | `drive` | with `SV_DRIVE=1`: the drive's device number, mode, counters (ATN, bytes in and out, EOI, frame errors, aborts, resets) and `gap_max_us` |
 | `drive <4-30>`, `drive off` | device number, or the drive switched off; kept in flash |
 | `drive swap` | the next disk of a game on several disks, as Alt + F11 on the USB keyboard, see [Swapping disks](#swapping-disks). An event line says which disk is in, or why not |
+| `drive mode dos`, `drive mode 1541` | the drive's own DOS (default), or the emulated 1541; kept in flash. The emulation is not in the firmware yet: `1541` checks the drive's ROM on the card, says what it found, and the drive stays with its own DOS. See [The 1541](#the-1541-408-not-connected-yet) |
 | `drive bench` | the time of a bus step and of the DOS's OPEN of "$" and of a file |
 | `controllers`, `controllers <list>` | asks all controllers, or those in the list (`u1401`, `cia1`, `cia2`, with commas), the questions of the start-up over the I2C link, at any time and whatever the `RUN` lines are; for the bench |
 | `controllers clear` | only in `held` and `fault`: has U1401 clear its RAM and prints how long that took; for the bench (`cold` is the normal way) |
@@ -1404,6 +1405,114 @@ once, a `SAVE` of 1200 bytes takes 0.8 s, nearly all of it on the bus.
   list of sectors, in order.
 - **The comparison with the card** is needed once after the card was out, a PC had it, or a write
   failed. Then the first write takes about as long as a `CD:`.
+
+### The 1541 (#408, not connected yet)
+
+Level 3 of #99 is a complete, emulated 1541 that runs the drive's own ROM on
+core 1. **It is not in the firmware yet.** This section is about core 0's part,
+which is there and has run only in the host tests: saving single sectors, the ROM
+from the card, and the setting.
+
+#### The mode and the ROM
+
+`drive mode 1541` chooses the emulation, `drive mode dos` the DOS above (the default).
+The choice is kept in flash. For now, and later whenever the ROM is missing or wrong,
+the drive stays with its own DOS and an event line says why, once after power-on
+and after the command. `drive` shows both (`runs=dos set=1541`).
+
+The ROM is not part of this project. Put it on the card, beside the
+[C64's ROM images](#rom-images-from-the-sd-card-52):
+
+| File | Size |
+| ---- | ---- |
+| `/roms/1541.bin` | 16384 bytes, `$C000` to `$FFFF` |
+| or `/roms/1541-c000.bin` and `/roms/1541-e000.bin` | 8192 bytes each, as the drive's two chips |
+
+If `1541.bin` is there, the other two are not looked at. `drive_rom.c` refuses
+a file of another size, a half with the same byte throughout, a reset vector that does not
+point into the ROM, and swapped halves.
+
+It also makes the checksum of the drive's own test at power-on: all bytes of a half, added with
+the carry, give `$C0` for the lower half and `$E0` for the upper one
+([funet's notes](https://www.commodore.ca/manuals/funet/cbm/firmware/drives/new/1541/index.html), also for the 1541-II).
+A ROM with another checksum is used, with a warning in the event line, as there are modified ROMs. If
+yours is meant to be an original one, the file is damaged.
+
+| Event line `drive mode 1541: ...` | What to do |
+| --------------------------------- | ---------- |
+| `the ROM is good (/roms/1541.bin)` | |
+| `WARNING: /roms/1541.bin is modified or damaged: checksum $12, not $C0; used anyway` | nothing for a modified ROM, else another file |
+| `no ROM on the SD card: /roms/1541.bin (16384 bytes) is missing`, `/roms/1541-e000.bin is missing` | copy the file |
+| `/roms/1541.bin has 32768 bytes, not 16384`, `... is the same byte throughout`, `... are swapped`, `... its reset vector is $1234` | another file |
+| `no SD card`, `the SD card cannot be read (error 1)`, `the SD card is busy` | the card |
+
+#### Saving sectors
+
+The 1541's DOS writes single sectors when it likes, and nobody knows what they
+belong to. Core 1 puts each into the image in RAM, and core 0 brings it to the
+`.d64` on the card, in steps of two sectors from the main loop
+(`drive_card_save()`), by the rules of [Saving](#saving): straight into the
+file's place, each block read back, no change to the file system, nothing while a rail is low. In the
+host test a step takes at most 2.1 ms of card time, and a single sector 0.9 ms, on a card that answers
+at once. A 1541 needs at least 10 ms to write one.
+
+**The handover (`disk_queue.c`)** has no lock, so core 1 never waits:
+
+- Each sector has a stamp, the number of the last write to it. Core 1 sets the stamp,
+  then copies the 256 bytes, and then counts `seq` up. Core 0 takes the sector with the lowest stamp
+  above `done`, copies it, and looks at the stamp again. If it has changed, the copy may be
+  torn: it is dropped, and the sector's turn comes later, as its new stamp is higher.
+- When a copy is on the card, `done` becomes its stamp. That says at once that it and all before it
+  are saved. A write that comes meanwhile has a higher stamp, so it cannot be forgotten.
+- The stamps and `seq` are written only by core 1, `done` only by core 0.
+
+**The order:** a sector goes to the card at the place of its *last* write. So when a BAM
+or directory sector is on the card, everything that the DOS wrote before it is there too, except
+sectors that the DOS has written once more since: those follow. The one exception is the repair
+of a block whose write failed (below): it gets what is in RAM at that moment, and that can be a BAM newer
+than data that still waits. If the power or the card goes a second time before that data is saved, the
+card has a BAM or directory without its data. When core 0 keeps up, each
+write is on the card before the next one comes, and the card then has
+exactly what a real disk would have.
+
+**The card must be the right one.** After the card was out, a PC had it, or an error, core 0 reads the
+whole image on the card before the next write, and compares a hash of it with that of
+what it had put there. So any change on a PC is found, also in a sector that still waits. If a
+write failed, its block of two sectors may have anything in it, and only the rest must be right;
+that block is then repaired first, also if the card cannot read it any more. If the image is another one, nothing is written (29).
+
+**What can be lost:**
+
+| What happens | What is lost |
+| ------------ | ------------ |
+| Power off, or the supervisor starts again | the sectors that are not on the card yet: usually none or one, more if the card was out or is slow. The image is as if the drive had been switched off a moment earlier, with the limits of the order above. A file that was being saved may be in the directory without an end (`*`), as on a 1541 |
+| The C64 is reset, or switched off while the supervisor runs | nothing that the drive has written: it still goes to the card. What the 1541's DOS has only in its own RAM is lost, as in a real one |
+| The card is pulled out | nothing, if it comes back: the sectors stay in RAM, and the disk is write protected until they are saved, so that programs get `26` instead of losing more. Switched off before that, they are lost |
+| The card has errors | the same. It is tried again after 1 s, 2 s, and so on up to 32 s |
+| The image was changed on a PC, or another card is in | nothing is written. With the right card back, it goes on. The PC's changes and the waiting sectors do not fit together: one of them has to go |
+| The card is pulled out in the very moment of a write, and a PC then changes the same block of two sectors, and nothing else in the image | the PC's change to that block: it counts as damaged and is written again. A change anywhere else is found, and nothing is written |
+| Another disk (launcher, swap key, `CD:`) | nothing: the new disk waits until all is saved. If that is not possible, the first request is refused and the old disk stays. The next one gives the sectors up. An event line says how many, and which block (`17/20 and the next`, which is 18/0) may be left damaged on the card by a write that failed |
+| `usb on` | nothing: it waits until all is saved, but not for a card that does not take them. After a change on the PC it is as above for an image changed on a PC |
+
+As above, all this counts on a card that writes a block whole or not at all when the power goes.
+For a card that is only pulled out, a torn block is repaired when it is back. A torn block that hits
+other parts of the image is seen as another image (29).
+
+Images with errors in their error table, files with the read-only attribute and cards that protect
+themselves are write protected from the start. The demo disk is not for the emulation.
+
+**Memory:** 1.7 KB, most of it for the 802 stamps, and 0.5 KB of code in RAM for
+core 1 once it is used.
+
+`drive_1541_test.c` checks all this: the two cores in random turns at each step of the handover and as
+two threads; random writes, also while core 0 uses the card, with the supply cut, the card stopped,
+blocks torn and the image changed at random; a card model with errors, pulled out and swapped;
+and made-up ROMs. Turns and threads on a PC do not show a missing memory barrier of the RP2350.
+
+What is left for #408: the calls from core 1 (`gcr_disk_t` from `drive_card_sector()`,
+`drive_card_write_sector()` and `drive_card_sector_error()`, the write protect sensor from
+`drive_card_protected()`), the buffer for the ROM, and `drive_card_raw()` with a reload of the image when
+the mode changes.
 
 ### Host test
 
