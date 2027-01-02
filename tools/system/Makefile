@@ -199,16 +199,23 @@ $(B)/cia6526.o: $(CIA)/cia6526.c $(CIA)/cia6526.h
 # The supervisor's media side.
 SD := $(LIB)/Compact64Sd/src
 TAPE := $(LIB)/Compact64Tape/src
+SWD := $(LIB)/Compact64Swd/src
+SWDTEST := ../swd/test
 MEDIASRC := $(addprefix $(FW)/supervisor/,drive_card.c d64.c launch.c launch_card.c u1401_load.c tape.c rom_write.c) \
-            $(TAPE)/c64tape.c \
+            $(FW)/supervisor/firmware_write.c $(SWD)/c64swd.c $(SWD)/c64swd_flash.c $(FW)/swd-flash/flash.c \
+            $(SWDTEST)/target.c $(TAPE)/c64tape.c \
             $(addprefix $(SD)/,c64img.c c64media.c c64sd_lock.c c64sd_disk.c c64sd_card.c c64sd_detect.c fatfs/ff.c \
             fatfs/ffunicode.c)
-MEDIAOBJS := $(addprefix $(B)/,media.o media_scenarios.o fw_u1401_os.o fw_u1401_cd.o fw_u1401_stubs.o \
+MEDIAOBJS := $(addprefix $(B)/,media.o chips.o media_scenarios.o fw_u1401_os.o fw_u1401_cd.o fw_u1401_stubs.o \
              $(addprefix media/,$(notdir $(MEDIASRC:.c=.o))))
-MEDIAINC := $(INC) -I$(B)/launcher -I$(SD) -I$(TAPE) -I../sd/test -I../tape/test -DC64SD_MKFS=1 -pthread
+MEDIAINC := $(INC) -I$(SWD) -I$(SWDTEST) -I$(SWDTEST)/host -I$(FW)/swd-flash -I$(B)/launcher -I$(SD) -I$(TAPE) -I../sd/test -I../tape/test -DC64SD_MKFS=1 -pthread
 $(B)/media.o: media.c media.h $(B)/launcher/launcher.h $(HEADERS) ../sd/test/card_model.h $(wildcard ../tape/test/*.h)
 	$(CC) $(CFLAGS) -Wno-unused-function $(MEDIAINC) -c -o $@ $<
-$(B)/media_scenarios.o: $(B)/media_images.h media.h scenarios.h
+$(B)/chips.o: chips.c chips.h $(HEADERS) $(SWDTEST)/target.h $(SWDTEST)/host/flash_hw.h $(FW)/swd-flash/flash.h $(wildcard $(SWD)/*.h)
+	$(CC) $(CFLAGS) $(MEDIAINC) -c -o $@ $<
+$(B)/media.o: chips.h
+$(B)/media_scenarios.o: $(B)/media_images.h media.h chips.h scenarios.h
+$(B)/media_scenarios.o: INC += -I$(SWD)
 $(B)/main.o: scenarios.h
 vpath %.c $(sort $(dir $(MEDIASRC)))
 $(B)/media/%.o: %.c $(HEADERS)
