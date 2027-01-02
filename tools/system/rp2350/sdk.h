@@ -113,8 +113,11 @@ static struct { uint32_t ispr[2], iser[2]; } nvic_regs;
 #define nvic_hw (&nvic_regs)
 static struct { struct { uint32_t timing; } m[2]; } qmi_regs = {{{3u}, {3u}}};
 #define qmi_hw (&qmi_regs)
+#define XIP_NOCACHE_NOALLOC_BASE ((uintptr_t)&qmi_regs)  // only read, to let the QMI finish
 #define QMI_M0_TIMING_CLKDIV_BITS 0xFFu
 #define QMI_M0_TIMING_CLKDIV_LSB 0
+#define QMI_M0_TIMING_RXDELAY_BITS 0x700u
+#define QMI_M0_TIMING_RXDELAY_LSB 8
 static struct { struct { uint32_t ctrl; } io[48]; } io_bank0_regs;
 #define io_bank0_hw (&io_bank0_regs)
 #define IO_BANK0_GPIO0_CTRL_OEOVER_BITS 0xC000u
