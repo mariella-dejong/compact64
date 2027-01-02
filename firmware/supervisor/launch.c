@@ -1145,6 +1145,9 @@ void launch_step(launch_t *l, uint32_t now) {
         l->t_poll = now;
         uint8_t ndx;
         if (ul_peek(l->cfg.link, NDX, &ndx, 1) == UL_OK && ndx + 5u <= l->tape_keys) {
+            if (!l->cfg.c64_running(l->cfg.ctx)) {
+                break;  // a reset since the look above has set NDX to 0; the next step ends the run
+            }
             const char *err = l->cfg.tape_play(l->cfg.ctx);
             if (err) {
                 fail(l, now, "%s", err);

@@ -53,6 +53,8 @@ typedef struct {
     bool rom_stubs;          // what the last ROM check was told
     bool button;
     bool ext_reset;          // another device holds ~RESET low
+    bool line_was, fell;     // GPIO1's latch of a falling edge
+    bool pulse_in_look;      // a pulse just after the next look at that latch
     bool q1301_open;         // Q1301 does not pull ~RESET low
     unsigned held_logs;      // log lines about ~RESET held from outside
     uint32_t phi0_hz;
@@ -143,6 +145,33 @@ static bool rail(unsigned i) {
 static unsigned run_unpowered;
 static unsigned released_early;
 
+// Brings the latch up to date: after everything that moves ~RESET.
+static void line_moved(void) {
+    const bool high = sv_hw_get(SV_IN_RESET_LINE);
+    b.fell = b.fell || (b.line_was && !high);
+    b.line_was = high;
+}
+
+// Something outside pulls ~RESET low, and lets go before anybody looks.
+static void pulse(void) {
+    line_moved();
+    b.ext_reset = true;
+    line_moved();
+    b.ext_reset = false;
+    line_moved();
+}
+
+bool sv_hw_reset_fell(bool clear) {
+    line_moved();
+    const bool fell = b.fell;
+    b.fell = fell && !clear;
+    if (b.pulse_in_look && clear) {
+        b.pulse_in_look = false;
+        pulse();
+    }
+    return fell;
+}
+
 uint32_t sv_hw_now_ms(void) {
     return b.now;
 }
@@ -175,6 +204,7 @@ void sv_hw_set(sv_out_t out, bool level) {
         run_unpowered++;  // a controller started with a rail off (checked after every test)
     }
     b.out[out] = level;
+    line_moved();
     if (level && b.first_high[out] == NEVER) {
         b.first_high[out] = b.now;
     }
@@ -381,6 +411,7 @@ static void start(void) {
 
 // One millisecond: a pass of the main loop and two ticks of the rail watch.
 static void step_ms(void) {
+    line_moved();
     sv_step(&sv);
     for (unsigned i = 0; i < 1000 / SV_WATCH_TICK_US; i++) {
         sv_watch_tick(&sv);
@@ -817,6 +848,129 @@ static void test_external_reset(void) {
           sv_state_name(sv.state));
 }
 
+// A pulse from outside that is over before the state machine looks (#373).
+static void test_short_external_reset(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    // The supervisor's own pulses do not count.
+    run(100);
+    CHECK(sv.ext_resets == 0 && sv_c64_running(&sv), "after the start-up: %lu", (unsigned long)sv.ext_resets);
+    sv_request_reset(&sv);
+    run(2);
+    CHECK(run_until(SV_RUNNING, 1000), "soft reset");
+    CHECK(sv_c64_running(&sv), "running at once");
+    sv_request_cold_reset(&sv);
+    run(2);
+    CHECK(run_until(SV_RUNNING, 1000), "cold reset");
+    run(100);
+    CHECK(sv.ext_resets == 0 && sv.soft_resets == 2 && sv_c64_running(&sv), "own resets: %lu", (unsigned long)sv.ext_resets);
+
+    pulse();
+    CHECK(sv_hw_get(SV_IN_RESET_LINE) && !sv_c64_running(&sv), "known before the next step");
+    CHECK(!sv_c64_running(&sv), "and asking does not forget it");
+    run(1);
+    CHECK(sv.state == SV_RUNNING && sv.ext_resets == 1 && !sv_c64_running(&sv) && sv_c64_on(&sv),
+          "counted, still on: %s %lu", sv_state_name(sv.state), (unsigned long)sv.ext_resets);
+    run(19);
+    CHECK(!sv_c64_running(&sv), "not settled yet");
+    run(2);
+    CHECK(sv_c64_running(&sv) && sv.ext_resets == 1, "over after 20 ms");
+    pulse();
+    run(1);
+    CHECK(sv.ext_resets == 2, "the next one: %lu", (unsigned long)sv.ext_resets);
+    run(50);
+
+    // Between the look at the latch and the look at the level.
+    b.pulse_in_look = true;
+    run(1);
+    CHECK(!b.pulse_in_look && !sv_c64_running(&sv), "not lost");
+    run(1);
+    CHECK(sv.ext_resets == 3, "found by the next look: %lu", (unsigned long)sv.ext_resets);
+    run(50);
+
+    // A button that bounces for 15 ms at both ends is one reset.
+    for (unsigned end = 0; end < 2; end++) {
+        for (unsigned i = 0; i < 5; i++) {
+            pulse();
+            run(3);
+        }
+        b.ext_reset = !end;
+        run(100);
+    }
+    CHECK(sv.ext_resets == 4 && sv_c64_running(&sv), "a bouncing button: %lu", (unsigned long)sv.ext_resets);
+}
+
+// Pulses around the supervisor's own release.
+static void test_short_external_reset_at_release(void) {
+    board_reset();
+    start();
+    CHECK(run_until(SV_RUNNING, 3000), "state %s", sv_state_name(sv.state));
+    run(100);
+    // While Q1301 holds the line: nothing to see.
+    sv_request_reset(&sv);
+    run(100);
+    pulse();
+    CHECK(run_until(SV_RELEASE_CHECK, 1000), "release");
+    // After the release, before `running`: part of the same reset. The C64
+    // is not in `running` until the line has settled, so nothing is lost.
+    pulse();
+    run(10);
+    CHECK(sv.state == SV_RELEASE_CHECK && !sv_c64_running(&sv), "settling: %s", sv_state_name(sv.state));
+    pulse();
+    run(15);
+    CHECK(sv.state == SV_RELEASE_CHECK && sv.error == SV_ERR_NONE, "still: %s", sv_state_name(sv.state));
+    CHECK(run_until(SV_RUNNING, 10) && sv.ext_resets == 0 && sv_c64_running(&sv), "one reset: %lu",
+          (unsigned long)sv.ext_resets);
+    // Low for 1 ms only, right at the release, and the contact bounces later.
+    sv_request_reset(&sv);
+    run(2);
+    CHECK(run_until(SV_RELEASE_CHECK, 1000), "release");
+    pulse();
+    b.ext_reset = true;
+    run(1);
+    b.ext_reset = false;
+    run(5);
+    pulse();
+    run(10);
+    CHECK(sv.state == SV_RELEASE_CHECK, "settling: %s", sv_state_name(sv.state));
+    CHECK(run_until(SV_RUNNING, 20) && sv.ext_resets == 0, "one reset: %lu", (unsigned long)sv.ext_resets);
+    // The first moment of `running`: another reset.
+    pulse();
+    run(1);
+    CHECK(sv.state == SV_RUNNING && sv.ext_resets == 1 && !sv_c64_running(&sv), "in `running`: %lu",
+          (unsigned long)sv.ext_resets);
+    run(100);
+
+    // Held after the release, then let go with bounces: counted once.
+    b.ext_reset = true;
+    sv_request_reset(&sv);
+    run(700);
+    CHECK(sv_reset_held(&sv) && sv.ext_resets == 2, "held: %lu", (unsigned long)sv.ext_resets);
+    b.ext_reset = false;
+    for (unsigned i = 0; i < 5; i++) {
+        run(3);
+        pulse();
+    }
+    CHECK(sv_reset_held(&sv), "bouncing: %s", sv_state_name(sv.state));
+    run(100);
+    CHECK(sv_c64_running(&sv) && sv.ext_resets == 2 && sv.error == SV_ERR_NONE, "one reset: %lu",
+          (unsigned long)sv.ext_resets);
+
+    // A line that never settles, but is high at every look, is shown too.
+    sv_request_reset(&sv);
+    run(2);
+    CHECK(run_until(SV_RELEASE_CHECK, 1000), "release");
+    for (unsigned i = 0; i < 110; i++) {
+        pulse();
+        run(1);
+    }
+    CHECK(sv_reset_held(&sv) && sv.error == SV_ERR_RESET_STUCK && sv.ext_resets == 3, "unsteady: %s error %d",
+          sv_state_name(sv.state), sv.error);
+    run(30);
+    CHECK(sv_c64_running(&sv) && sv.ext_resets == 3, "steady again: %s", sv_state_name(sv.state));
+}
+
 static void test_reset_line_faults(void) {
     board_reset();
     b.q1301_open = true;
@@ -841,6 +995,8 @@ static void check_let_go(const char *when) {
     const unsigned offs = b.power_downs;
     b.ext_reset = false;
     run(2);
+    CHECK(sv.state == SV_RELEASE_CHECK && !sv_c64_running(&sv), "%s: settling: %s", when, sv_state_name(sv.state));
+    run(20);  // reset_quiet_ms (#373)
     CHECK(sv.state == SV_RUNNING && sv_c64_running(&sv) && sv.error == SV_ERR_NONE && !sv_reset_held(&sv),
           "%s: let go: state %s error %d", when, sv_state_name(sv.state), sv.error);
     CHECK(!b.out[SV_OUT_LED_ERR] && b.out[SV_OUT_LED_RDY] && b.power_downs == offs, "%s: LEDs as normal", when);
@@ -1847,6 +2003,8 @@ int main(int argc, char **argv) {
         {"NTSC", test_ntsc},
         {"soft reset", test_soft_reset},
         {"external reset", test_external_reset},
+        {"short external reset", test_short_external_reset},
+        {"short external reset at the release", test_short_external_reset_at_release},
         {"reset line faults", test_reset_line_faults},
         {"~RESET held from outside at the start-up", test_reset_held_at_start},
         {"~RESET held from outside after a soft reset", test_reset_held_after_soft_reset},

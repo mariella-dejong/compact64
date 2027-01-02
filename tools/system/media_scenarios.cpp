@@ -327,6 +327,84 @@ void external_reset() {
     t.end("media_external_reset");
 }
 
+// The same with pulses that begin and end between two looks of the supervisor
+// at the line (#373): 20 us, some 20 cycles of the 6510.
+void short_reset() {
+    const uint64_t length = 20000;
+    Media t(Config{});
+    if (!t.boot()) {
+        return;
+    }
+    uint32_t resets = 0, failures = 0;
+    const auto unseen = [&](const char *when) {
+        check(!t.m.pulse() && t.m.pulse_looks == 0, "%s: %u looks at the line during the pulse", when, t.m.pulse_looks);
+        check(t.m.sv.state == SV_RUNNING && t.m.sv.ext_resets == resets + 1, "%s: state %s, %u external resets", when,
+              sv_state_name(t.m.sv.state), (unsigned)(t.m.sv.ext_resets - resets));
+    };
+    const auto pulse_in = [&](const char *path, const char *state) {
+        printf("  %s, in '%s'\n", path, state);
+        resets = t.m.sv.ext_resets;
+        failures = media_stats().failures;
+        check(media_run(path, false), "run: %s", media_error());
+        check(t.until(6000, [&] { return !strcmp(media_state(), state); }), "state %s, not %s", media_state(), state);
+        t.m.pulse_reset(700000, length);  // the supervisor's passes begin 1 ms apart
+        t.m.run_ms(1);
+        const uint64_t written = t.m.core0_writes;
+        bool play = false;
+        t.until(3000, [&] { return (play = play || media_sense_low()); });
+        unseen(path);
+        check(!play, "PLAY is pressed at the C64 that has started again");
+        check(t.m.core0_writes == written, "U1401 wrote %llu bytes into it",
+              (unsigned long long)(t.m.core0_writes - written));
+        check(!t.started() && t.on_screen("READY.") && !t.on_screen("LOAD"), "it is not at an empty READY.");
+        check(!strcmp(media_state(), "idle") && media_stats().failures == failures + 1 &&
+                  !strcmp(media_error(), "RESET BEFORE LOAD"),
+              "the run is given up (%s, '%s')", media_state(), media_error());
+    };
+    pulse_in("/GAMES/TEST.PRG", "commit");
+    pulse_in("/TAPES/TEST.TAP", "commit");
+    pulse_in("/TAPES/TEST.TAP", "tape");
+
+    // The launcher asks for a folder; the pulse comes 5 ms later, while the
+    // page is on its way over the I2C link.
+    printf("  an answer to the launcher\n");
+    t.m.button = true;
+    t.m.run_ms(2200);
+    t.m.button = false;
+    check(t.until(8000, [&] { return t.on_screen("GAMES"); }), "the launcher shows the card (%s, '%s')", media_state(),
+          media_error());
+    t.m.run_ms(100);
+    resets = t.m.sv.ext_resets;
+    const uint32_t requests = media_stats().requests;
+    const uint8_t seq = t.m.ram(0xCC00);  // RSP_SEQ (firmware/launcher/README.md)
+    uint64_t at = 0;
+    bool pulsed = false;
+    const std::function<void()> cycle = t.m.each_cycle;
+    t.m.each_cycle = [&] {
+        cycle();
+        if (!at && media_stats().requests != requests) {
+            at = t.m.ns + 5000000u;
+        }
+        if (at && !pulsed && t.m.ns >= at) {
+            pulsed = true;
+            t.m.pulse_reset(0, length);
+        }
+    };
+    t.press(KEY_RETURN);
+    t.m.run_ms(500);
+    t.m.each_cycle = cycle;
+    check(pulsed, "the launcher asked for the folder");
+    unseen("launcher");
+    check(t.m.ram(0xCC00) == seq, "the answer is completed: RSP_SEQ %02x", t.m.ram(0xCC00));
+    check(!strcmp(media_state(), "idle"), "the launcher's service has ended: %s", media_state());
+
+    // And the next run works.
+    check(media_run("/GAMES/TEST.PRG", false), "run: %s", media_error());
+    check(t.until(6000, [&] { return t.started(); }), "the program starts (%s, '%s')", media_state(), media_error());
+    t.loaded(image_basic_prg, sizeof(image_basic_prg));
+    t.end("media_short_reset");
+}
+
 // A ~RESET from outside that lasts longer than the soft reset of a program
 // start (#368). The C64 stays on. A short one only delays the program; after a
 // long one the C64 is at READY and nothing starts by itself.
@@ -596,6 +674,7 @@ void media_scenarios(std::vector<Scenario> &s) {
                  [=] { tape("media_tape_firmware", firmware, true); }});
     s.push_back({"media_cold_reset", "the button for 5 s: RAM as after power-on", cold_reset});
     s.push_back({"media_external_reset", "~RESET pulled from outside while a program or a tape starts", external_reset});
+    s.push_back({"media_short_reset", "the same, 20 us long, also during an answer to the launcher", short_reset});
     s.push_back({"media_reset_held", "~RESET held from outside for longer than the reset of a program start", reset_held});
     s.push_back({"roms_write", "a board without ROM images gets them from the SD card, by `roms write`",
                  [] { roms_write("roms_write", Config()); }});

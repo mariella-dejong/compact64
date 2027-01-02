@@ -87,6 +87,7 @@ void Machine::poll_u1401() {
 }
 
 void Machine::service() {
+    watch_reset();
     while (ns >= next_watch) {
         next_watch += SV_WATCH_TICK_US * 1000u;
         sv_watch_tick(&sv);  // from its timer interrupt, also in the middle of a step
@@ -287,7 +288,9 @@ void Machine::stop_firmware(unsigned n) {
 
 bool Machine::sv_get(sv_in_t in) const {
     switch (in) {
-    case SV_IN_RESET_LINE: return reset_line();
+    case SV_IN_RESET_LINE:
+        pulse_looks += pulse();
+        return reset_line();
     case SV_IN_PGOOD:
     case SV_IN_CAN5V:
     case SV_IN_9V: return rails();
@@ -295,6 +298,13 @@ bool Machine::sv_get(sv_in_t in) const {
     case SV_IN_BUTTON: return button;
     default: return false;
     }
+}
+
+bool Machine::sv_reset_fell(bool clear) {
+    watch_reset();
+    const bool fell = reset_fell;
+    reset_fell = fell && !clear;
+    return fell;
 }
 
 uint32_t Machine::sv_count(sv_in_t, uint32_t window_us) {
@@ -327,6 +337,7 @@ extern "C" {
 uint32_t sv_hw_now_ms(void) { return board->now_ms(); }
 void sv_hw_set(sv_out_t o, bool level) { board->sv_set(o, level); }
 bool sv_hw_get(sv_in_t in) { return board->sv_get(in); }
+bool sv_hw_reset_fell(bool clear) { return board->sv_reset_fell(clear); }
 uint32_t sv_hw_count_edges(sv_in_t in, uint32_t window_us) { return board->sv_count(in, window_us); }
 sv_result_t sv_hw_clock_program(int) { return SV_PASS; }
 void sv_hw_standard(int *, uint32_t *) {}  // the scenario's, from the configuration

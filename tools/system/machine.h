@@ -127,6 +127,16 @@ struct Machine {
     uint8_t joy2 = 0;       // control port 2: lines pressed (bit 0 up ... bit 4 fire)
     bool button = false;
     bool ext_reset = false; // ~RESET, pulled low by the user port, the serial bus or a cartridge
+    // The same for `ns_long`, in `ns_wait` from now; it ends by itself, also inside
+    // the supervisor's code. pulse_looks: how often the supervisor read the
+    // line while it was low.
+    void pulse_reset(uint64_t ns_wait, uint64_t ns_long) {
+        pulse_begin = ns + ns_wait;
+        pulse_end = pulse_begin + ns_long;
+        pulse_looks = 0;
+    }
+    bool pulse() const { return ns >= pulse_begin && ns < pulse_end; }
+    mutable unsigned pulse_looks = 0;
     bool ext_clk_low = false, ext_data_low = false;  // the serial bus, pulled by another device
     bool flag1 = true;      // ~FLAG of CIA 1: the cassette read line and the serial bus's SRQ
     bool serial_atn = true, serial_clk = true, serial_data = true;  // the levels on the bus
@@ -171,6 +181,7 @@ struct Machine {
     uint32_t now_ms() const { return (uint32_t)(ns / 1000000u); }
     void sv_set(sv_out_t out, bool level);
     bool sv_get(sv_in_t in) const;
+    bool sv_reset_fell(bool clear);
     uint32_t sv_count(sv_in_t in, uint32_t window_us);
     sv_result_t sv_clock_outputs(bool on);
     sv_result_t sv_u301_load();
@@ -191,7 +202,15 @@ struct Machine {
     void poll_u1401();
     bool rails() const { return out[SV_OUT_POWER_ON] && ns - t_power > 5000000u; }
     bool clocks() const { return rails() && synth_on; }
-    bool reset_line() const { return !out[SV_OUT_RESET_HOLD] && !ext_reset && rails(); }
+    bool reset_line() const { return !out[SV_OUT_RESET_HOLD] && !ext_reset && !pulse() && rails(); }
+    uint64_t pulse_begin = 0, pulse_end = 0;
+    // The latch of GPIO1's falling edge, brought up to date in every cycle.
+    bool reset_was = false, reset_fell = false;
+    void watch_reset() {
+        const bool high = reset_line();
+        reset_fell = reset_fell || (reset_was && !high);
+        reset_was = high;
+    }
     double cycle_ns, ns_part = 0;
     void run_drive();
     void service();  // the supervisor and U1401's core 0, when they are due

@@ -26,10 +26,12 @@ static void log_line(void *, const char *line) {
 }
 #endif
 
-bool tape_hw_init(FRESULT (*mount)(void *ctx), void (*card_failed)(void *ctx)) {
+bool tape_hw_init(FRESULT (*mount)(void *ctx), void (*card_failed)(void *ctx),
+                  bool (*c64_running)(void *ctx)) {
 #if !COMPACT64_DATASETTE
     (void)mount;
     (void)card_failed;
+    (void)c64_running;
     sv_hw_log("tape: built without the Datasette (COMPACT64_DATASETTE=0)");
     return false;
 #else
@@ -49,6 +51,7 @@ bool tape_hw_init(FRESULT (*mount)(void *ctx), void (*card_failed)(void *ctx)) {
     cfg.deck = &deck;
     cfg.mount = mount;
     cfg.card_failed = card_failed;
+    cfg.c64_running = c64_running;
     cfg.log = log_line;
     sv_tape_init(&tape, &cfg);
     return true;
