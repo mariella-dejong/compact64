@@ -151,6 +151,9 @@ for 14 ms (`sv`), 2.6 ms (`sv-fix`) and 2.3 ms (`sv-12v`).
   starts to fall, and then holds the switch off for at least 120 ms, longer than any
   soft start. 12V_MAIN stays above 10.7 V while the rails switch on, so it does not
   trip there.
+- **C801 is 10 uF on the board now (#279).** The table varies it from 1 to 10 uF.
+  Fixed at 10 uF, `sv-12v` exceeds the limit in 18 instead of 12 of the 200 extreme
+  runs, by at most the same +1.36 V and 0.52 ms, and still in none of the 120 others.
 - **Weak points of the model:** both detectors are latches with a delay; what a
   TLV803E does while its own supply collapses and returns is not modelled. The
   converters are averaged, and the MOSFETs are typical curves with a varied threshold.
@@ -285,10 +288,10 @@ capacitors at 35 to 60 %.
 | Typical | 10 | 18 | 2.2 | 1.9 | 3.3 | 0.4 | 0.02 |
 | Worst | 49 | 70 | 4.2 | 3.4 | 20 | 2.6 | 0.09 |
 | Worst, 12 V ceramics at 18 % | 108 | 129 | 4.2 | 3.4 | 37 | 9.0 | 0.16 |
-| Worst, C801 10 uF (#279) | 49 | 70 | 4.2 | 3.4 | 2.0 | 2.6 | 0.09 |
+| Worst, C801 10 uF (the board since #279) | 49 | 70 | 4.2 | 3.4 | 2.0 | 2.6 | 0.09 |
 
 ST gives the L78M05 58 dB at 100 kHz. Taken down by 40 dB per decade, 32 dB
-remain at 443 kHz, so CAN+5V gets at most 0.5 mV (0.05 mV with 10 uF for C801).
+remain at 443 kHz, so CAN+5V gets at most 0.5 mV with 1 uF for C801, and 0.05 mV with the 10 uF of the board.
 The CJ78M09 has no curve; even without any rejection +9V gets no more than 2.6
 mV. Spikes above 5 MHz depend on the layout and are not included.
 

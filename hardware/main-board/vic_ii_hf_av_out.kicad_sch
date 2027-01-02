@@ -2475,7 +2475,7 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Regulator_Linear:L78L05_SOT89"
+		(symbol "Regulator_Linear:LM78M05_TO252"
 			(pin_names
 				(offset 0.254)
 			)
@@ -2494,8 +2494,8 @@
 					)
 				)
 			)
-			(property "Value" "L78L05_SOT89"
-				(at -0.635 3.175 0)
+			(property "Value" "LM78M05_TO252"
+				(at 0 3.175 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(effects
@@ -2505,8 +2505,8 @@
 					(justify left)
 				)
 			)
-			(property "Footprint" "Package_TO_SOT_SMD:SOT-89-3"
-				(at 0 5.08 0)
+			(property "Footprint" "Package_TO_SOT_SMD:TO-252-2"
+				(at 0 5.715 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(hide yes)
@@ -2517,7 +2517,7 @@
 					)
 				)
 			)
-			(property "Datasheet" "http://www.st.com/content/ccc/resource/technical/document/datasheet/15/55/e5/aa/23/5b/43/fd/CD00000446.pdf/files/CD00000446.pdf/jcr:content/translations/en.CD00000446.pdf"
+			(property "Datasheet" "https://www.onsemi.com/pub/Collateral/MC78M00-D.PDF"
 				(at 0 -1.27 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -2528,7 +2528,7 @@
 					)
 				)
 			)
-			(property "Description" "Positive 100mA 30V Linear Regulator, Fixed Output 5V, SOT-89"
+			(property "Description" "Positive 500mA 35V Linear Regulator, Fixed Output 5V, TO-252 (D-PAK)"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -2539,7 +2539,7 @@
 					)
 				)
 			)
-			(property "ki_keywords" "Voltage Regulator 100mA Positive"
+			(property "ki_keywords" "Voltage Regulator 500mA Positive"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -2550,7 +2550,7 @@
 					)
 				)
 			)
-			(property "ki_fp_filters" "SOT?89*"
+			(property "ki_fp_filters" "TO?252*"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -2561,7 +2561,7 @@
 					)
 				)
 			)
-			(symbol "L78L05_SOT89_0_1"
+			(symbol "LM78M05_TO252_0_1"
 				(rectangle
 					(start -5.08 1.905)
 					(end 5.08 -5.08)
@@ -2574,11 +2574,11 @@
 					)
 				)
 			)
-			(symbol "L78L05_SOT89_1_1"
-				(pin power_out line
-					(at 7.62 0 180)
+			(symbol "LM78M05_TO252_1_1"
+				(pin power_in line
+					(at -7.62 0 0)
 					(length 2.54)
-					(name "OUT"
+					(name "VI"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -2611,10 +2611,10 @@
 						)
 					)
 				)
-				(pin power_in line
-					(at -7.62 0 0)
+				(pin power_out line
+					(at 7.62 0 180)
 					(length 2.54)
-					(name "IN"
+					(name "VO"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -15289,7 +15289,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Regulator_Linear:L78L05_SOT89")
+		(lib_id "Regulator_Linear:LM78M05_TO252")
 		(at 353.695 158.75 0)
 		(unit 1)
 		(body_style 1)
@@ -15309,7 +15309,7 @@
 				)
 			)
 		)
-		(property "Value" "78L05G"
+		(property "Value" "L78M05ABDT-TR"
 			(at 353.695 154.94 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -15319,7 +15319,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Package_TO_SOT_SMD:SOT-89-3"
+		(property "Footprint" "Package_TO_SOT_SMD:TO-252-2"
 			(at 353.695 153.67 0)
 			(hide yes)
 			(show_name no)
@@ -15331,7 +15331,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "http://www.st.com/content/ccc/resource/technical/document/datasheet/15/55/e5/aa/23/5b/43/fd/CD00000446.pdf/files/CD00000446.pdf/jcr:content/translations/en.CD00000446.pdf"
+		(property "Datasheet" "https://www.onsemi.com/pub/Collateral/MC78M00-D.PDF"
 			(at 353.695 160.02 0)
 			(hide yes)
 			(show_name no)
@@ -15342,7 +15342,7 @@
 				)
 			)
 		)
-		(property "Description" "Positive 100mA 30V Linear Regulator, Fixed Output 5V, SOT-89"
+		(property "Description" "Positive 500mA 35V Linear Regulator, Fixed Output 5V, TO-252 (D-PAK)"
 			(at 353.695 158.75 0)
 			(hide yes)
 			(show_name no)
@@ -15353,7 +15353,7 @@
 				)
 			)
 		)
-		(property "LCSC Part #" "C71136"
+		(property "LCSC Part #" "C58069"
 			(at 353.695 158.75 0)
 			(hide yes)
 			(show_name no)

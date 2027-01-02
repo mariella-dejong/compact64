@@ -63,7 +63,7 @@ RAILS = {
     "/Supervisor and SD card slot/VBUS": (5.0, "host"),
     "Net-(D1001-A)": (3.3, "switched"),  # U1002 output, the backup from +5V (#110)
     "Net-(D804-K)": (12.0, "switched"),  # U801 input
-    "Net-(U501-IN)": (12.0, "switched"),  # U501 input, behind R501
+    "Net-(U501-VI)": (12.0, "switched"),  # U501 input, behind R501
     "Net-(U701-VCC)": (5.0, "switched"),  # LM61440 internal bias
     "Net-(U1001-VCC)": (5.0, "main"),
     "Net-(U601-VDD)": (3.4, "main"),  # 12V_MAIN behind the divider R609 and R610 (#333)

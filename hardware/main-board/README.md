@@ -362,7 +362,7 @@ made from it so far are on the `Power Supply` sheet:
 | `CASS_POWER` | TPS562208 synchronous buck converter (U1101), switched on and off by the 6510 | 2 A       | #41   |
 | `+3V3`     | LM61440 synchronous buck converter (U1001), synchronized to the clock synthesizer; backed up from `+5V` by U1002 (#110) | 1 A budget (converter rated 4 A) | #44, #110 |
 
-The HF module replacement (U501, a 78L05 behind R501) also runs from the
+The HF module replacement (U501, an L78M05 behind R501) also runs from the
 switched 12 V input: the `Power Supply` sheet passes `12V_IN_SW` on through a
 sheet pin of the same name to the `VIC-II, HF Module Replacement and AV out`
 sheet. The `5V Buck` sheet's output reaches the root sheet through the `5V_OUT` sheet
@@ -839,8 +839,6 @@ measure on the first prototype. The schematic changes it proposes are in
     The second figure is a typical value for a DPAK and must be checked on
     the layout.
   - CJ78M09 (TO-252): 80 C/W (CJ).
-  - SOT-89: about 125 C/W with about 1 square centimetre of copper on the
-    tab. UTC's 350 mW rating at 25 C implies about 360 C/W on a minimal pad.
   - WSON-6 (TLV75512): 100 C/W (TI, JEDEC board).
   - SOT-23-5 (ME6211): Microne's 300 mW rating implies about 400 C/W.
 - **M7 diodes:** about 0.8 V each at 100 mA and 0.9 V at 260 mA.
@@ -849,21 +847,21 @@ measure on the first prototype. The schematic changes it proposes are in
 | --------- | ----- | ---- | --------------------- | ------------------------ | ---------------- | ------- |
 | U801 L78M05ABDT-TR, `CAN+5V` | `12V_IN_SW` minus four M7 diodes: 7.7 V to 9.5 V | 262 mA budget (6567 maximums); probably about 100 mA with the 8565 | 2.7 V at 262 mA. ST specifies 4.8 V to 5.2 V from 7 V input, so 2 V is needed | 1.1 W at 262 mA, 0.5 W at 100 mA. Each diode about 0.23 W | 101 C with 6 square centimetres of copper, 162 C on a minimal pad (at 262 mA); 73 C and 100 C at 100 mA | Fine with the copper area; the limit is 125 C |
 | U902 CJ78M09, `+9V` | `9V_IN`, through FB901 (7 mV drop) | below 46 mA | 2.2 V. CJ specifies its output tolerance from 11.5 V input; at 46 mA a 78xx needs less than the 2 V it is rated for at 350 mA | 0.24 W | 69 C | Fine; measure `+9V` at the lowest input |
-| U501 78L05G-AB3-R (SOT-89), HF module 5 V | `12V_IN_SW` minus R501 (47 Ohm): 7.9 V to 10.1 V | 52 mA (upstream), about 65 mA with all three video outputs terminated and a white picture (estimate) | 2.9 V at 65 mA. UTC specifies the output from 7 V input | 0.28 W to 0.33 W; R501 0.14 W to 0.23 W of its 0.5 W | 85 C to 91 C with 1 square centimetre of copper; above 150 C on a minimal pad | At the limit: UTC rates the SOT-89 for 350 mW at 25 C, and the part for at most 85 C ambient. A TO-252 part is proposed in #117 |
+| U501 L78M05ABDT-TR (TO-252), HF module 5 V | `12V_IN_SW` minus R501 (47 Ohm): 7.9 V to 10.1 V | 52 mA (upstream), about 65 mA with all three video outputs terminated and a white picture (estimate) | 2.9 V at 65 mA. ST specifies the output from 7 V input | 0.28 W to 0.33 W; R501 0.14 W to 0.23 W of its 0.5 W | 83 C on a minimal pad, 65 C with 6 square centimetres of copper | Fine. It was a 78L05 in SOT-89 at its 350 mW limit until #279 |
 | U302 TLV75512PDRV, `+1.2V` | `+3V3` | below 10 mA: 296 uA static (DS1040), and only 89 of the 1280 logic cells switching at bus rates | 2.1 V; it needs at most 0.67 V at 500 mA | below 0.03 W | about 53 C | Fine |
 | U1002 ME6211C33, `+3V3` backup (#110) | `+5V` | none in normal operation; the `+3V3` load, up to its limit of about 500 mA, while U1001 fails | 1.7 V; it needs 0.26 V at 200 mA | 0 W normally, about 0.85 W while it carries 500 mA | not for long: thermal shutdown | Fine as a short-time backup, see [Backup from `+5V`](#backup-from-5v-110) |
 
 **Capacitors and stability:**
 
 - **U801:** ST characterizes the L78M with 0.33 uF at the input and 0.1 uF
-  at the output, and the 78xx is stable with ceramic capacitors. C801 (1 uF
-  50 V X5R, about 0.8 uF at 8 V to 9 V) is at the input, C802 (100 nF), C803
+  at the output, and the 78xx is stable with ceramic capacitors. C801 (10 uF
+  25 V X5R, 1 uF until #279) is at the input, C802 (100 nF), C803
   (10 uF) and on the VIC-II sheet C513 (10 uF) and the decoupling capacitors
   at the output. The four diodes have a small dynamic resistance, under 1
-  Ohm together at 260 mA, so with C801 they hardly filter the input ripple
-  of the buck converters at about 445 kHz on `12V_IN_SW`, which a 78xx also
-  rejects poorly. `CAN+5V` feeds the VIC-II, so #117 proposes 10 uF for
-  C801.
+  Ohm together at 260 mA, so they need a large C801 to filter the input
+  ripple of the buck converters at about 445 kHz on `12V_IN_SW`, which a 78xx
+  rejects poorly. In simulation the ripple on `CAN+5V` falls from 0.5 mV to
+  0.05 mV with 10 uF (`tools/power`).
 - **U902:** C904 (22 uF) and C905 (1 uF) at the input, C906 (100 nF) and
   C907 (10 uF) at the output, and C1707 (100 nF) and C1710 (22 uF) on the
   SID sheet. Stable. At 445 kHz FB901 acts as a small inductor of about an
@@ -935,10 +933,9 @@ measure on the first prototype. The schematic changes it proposes are in
   outer layers, with an array of vias under and around the tab. Keep it away
   from the clock synthesizer and its crystal (Y1202), the SID and the audio
   circuit. Space D801 to D804 apart, each with some copper of its own.
-- **U501:** give its tab (pin 2, ground) at least 1, better 2, square
-  centimetres of copper, and place R501 a little away from it so the two do
-  not heat each other. If U501 becomes a TO-252 part (#117), treat it like
-  U801.
+- **U501:** its tab (pin 2) is ground. A normal ground pad is enough; about 2
+  square centimetres of copper keep it cooler. Place R501 a little away from
+  it so the two do not heat each other.
 - **U902** needs only a normal ground pad.
 - **U302:** solder its thermal pad (pin 7) to ground with vias, and place it
   near U301's VCC pins.
@@ -961,7 +958,6 @@ measure on the first prototype. The schematic changes it proposes are in
 Datasheets:
 [L78M](https://www.st.com/resource/en/datasheet/l78m.pdf),
 [CJ78M09](https://www.lcsc.com/datasheet/C9071.pdf),
-[UTC 78LXX](https://www.lcsc.com/datasheet/C71136.pdf),
 [TLV755P](https://www.ti.com/lit/ds/symlink/tlv755p.pdf),
 [ME6211](https://www.lcsc.com/datasheet/C82942.pdf),
 [LM340](https://www.ti.com/lit/ds/symlink/lm340.pdf).
@@ -3537,11 +3533,10 @@ up with jumpers. On this board it is fixed to the 250407 long board
 configuration:
 
 - Power comes from the switched 12 V input (`12V_IN_SW`, `+9V_UNREG` until
-  #37) through the on-sheet 78L05 regulator. A 47 Ohm series resistor
-  (R501) in front of the regulator takes part of the voltage drop, because
-  the circuit draws about 52 mA and the SMD (SOT-89) regulator can
-  dissipate less heat than the TO-92 part upstream uses. Even so, U501 is
-  close to its package limit at 12 V, see
+  #37) through the on-sheet 5 V regulator U501, an L78M05 in a TO-252
+  package. Upstream uses a 78L05 in TO-92. A 47 Ohm series resistor (R501)
+  in front of the regulator takes part of the voltage drop of the circuit's
+  52 mA, see
   [Linear regulator review](#linear-regulator-review-117).
 - The VIC-II luma pull-up is a fixed resistor (R512). Upstream selects
   470 Ohm (NMOS 6567/6569) or 1 kOhm (HMOS-II 856x) with a jumper; R512 was
@@ -3581,6 +3576,7 @@ Add an entry here for every change to the design files, newest first.
 | ---------- | ------------------------------------------------------------- |
 | 2026-12-31 | Added an input undervoltage switch-off to the `Power Supply` sheet (#333): U601 (TLV803RDBZR, C702124) on Q603's gate, with the divider R609 (10k, C25744) and R610 (4.02k, C43251) and C606 (10 nF, C15195) on `12V_MAIN`; R608 (3.3k, C22978) and D603 (1N4148W, C81598) empty C603 when Q603 turns off. Named the nets `Q603_G`, `Q603_D` and `RAIL_SW_GATE` |
 | 2026-12-31 | Added a voltage supervisor on U1301's RUN pin to the `Supervisor and SD card slot` sheet (#332): U1305 (TLV803EA30DBZR, C5218924, new symbol `TLV803_DBZ`) with C1325 (100 nF, C1525). Changed the I2C pull-ups R1306 and R1312 on the same sheet from 4.7k (C25900) to 2.2k (C25879) for the rise time at 400 kHz (#334) |
+| 2026-12-31 | Changed U501 on the `VIC-II, HF Module Replacement and AV out` sheet from a 78L05 in SOT-89 (C71136) to an L78M05ABDT-TR in TO-252 (C58069, as U801), because the SOT-89 was at its 350 mW limit, and C801 on the `CAN+5V Supply` sheet from 1 uF 0603 (C15849) to 10 uF 25 V 0805 (C15850) (#279). Changed C1102 on the `Cassette Power (6.2v)` sheet from a 16 V (C1525) to a 50 V part (C307331), because its net can reach 21.5 V (#238) |
 | 2026-12-31 | Changed two values on the `SID and internal audio output` sheet from the 6581's to the 8580's, as on Commodore's schematic 250469 rev. B (#352): R1701 (1k from the SID's AUDIO pin to ground) is DNP and excluded from the BOM and the position files, its footprint stays; C1703 and C1706 (`POTX` and `POTY`) from 1.8 nF (C385028) to 2.2 nF C0G (Murata GRM1555C1H222GA01D, C2987940). The PCB does not have this sheet yet and is not changed |
 | 2026-12-31 | Renumbered pads 2 to 5 of J1601's footprint `compact64:DIN-6_Minlenda_MLD-DS-6-03-08_Horizontal` to Commodore's order round the ring (#350). With the datasheet's numbers, GND, ATN, CLK and DATA were on the wrong contacts. The upstream footprint `SERIAL_CON_DIN6` had them right. The schematic does not change; the PCB is not updated |
 | 2026-12-22 | Added the design of U301 in `cpld/` (#93): Verilog for the 906114-01 PLA equations, U15, U27, the `~AEC` inverter, `AEC_~{OE}`, `PLA_ENABLE`, U305's output enable and the heartbeat LED, a `~CASRAM` delay of 15 logic cells, exhaustive tests, the iCE40 pin constraints, the build script, the timing report, and the `cpld` job in the firmware pipeline that builds, tests and publishes the configuration file `u301.bin`. No change to the schematic or the PCB |
