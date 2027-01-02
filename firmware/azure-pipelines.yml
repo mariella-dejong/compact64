@@ -194,6 +194,15 @@ variables:
   - name: CC65_SHA256
     value: '157b8051aed7f534e5093471e734e7a95e509c577324099c3c81324ed9d0de77'
 
+  # ccache keeps compiled objects on each agent, in its tools directory, for
+  # the next builds (firmware/build.sh, CCACHE).
+  - name: CCACHE_VERSION
+    value: '4.14.4'
+  - name: CCACHE_SHA256
+    value: '0bc8e7d2f7f23a9c31d824955d51e6b61eb4ffbe32ae2615696769d87c3a07a2'
+  - name: CCACHE_MAXSIZE
+    value: '500M'
+
 stages:
   - stage: Firmware
     displayName: Build firmware
@@ -235,6 +244,33 @@ stages:
                 arduino-cli core install "rp2040:rp2040@${CORE_VERSION}"
               fi
             displayName: Install Arduino-Pico $(CORE_VERSION)
+
+          - bash: |
+              set -euo pipefail
+              DEST="$(Agent.ToolsDirectory)/ccache/${CCACHE_VERSION}"
+              if [ -x "${DEST}/ccache" ]; then
+                echo "ccache ${CCACHE_VERSION} already installed in ${DEST}"
+              else
+                NAME="ccache-${CCACHE_VERSION}-linux-x86_64-musl-static"
+                TMP="$(Agent.TempDirectory)/ccache-${CCACHE_VERSION}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}"
+                echo "Downloading ccache ${CCACHE_VERSION}"
+                curl -fsSL --retry 3 -o "${TMP}/${NAME}.tar.gz" \
+                  "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/${NAME}.tar.gz"
+                echo "${CCACHE_SHA256}  ${TMP}/${NAME}.tar.gz" | sha256sum -c -
+                tar -xzf "${TMP}/${NAME}.tar.gz" -C "${TMP}"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/${NAME}" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              "${DEST}/ccache" --version | head -n 1
+              echo "##vso[task.setvariable variable=CCACHE]${DEST}/ccache"
+              echo "##vso[task.setvariable variable=CCACHE_DIR]$(Agent.ToolsDirectory)/ccache/compact64"
+            displayName: Install ccache $(CCACHE_VERSION)
 
           - task: DownloadPipelineArtifact@2
             displayName: Download u301-configuration
@@ -411,8 +447,9 @@ stages:
 
           - bash: |
               set -euo pipefail
-              LOG="$(Agent.TempDirectory)/compile.log"
-              FAILED=0
+              LOGS="$(Agent.TempDirectory)/compile"
+              rm -rf "${LOGS}"
+              mkdir -p "${LOGS}"
               # build.sh target:board:clock in MHz (empty: the sketch's own)[:DEFS,
               # comma separated: a tuning build, compiled only, into a -tune folder]
               BUILDS=(u1401:rp2354b:150 u1401:rp2354b:300 u1401:weact:150 u1401:weact:300
@@ -432,17 +469,34 @@ stages:
                       keymap:rp2354b: keymap:weact:
                       datasette:rp2354b: datasette:weact:
                       usbdisk:rp2354b: usbdisk:weact:)
-              for b in "${BUILDS[@]}"; do
-                IFS=: read -r SKETCH BOARD FREQ DEFS <<< "${b}"
-                echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
-                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" DEFS="${DEFS//,/ }" firmware/build.sh "${SKETCH}" < /dev/null 2>&1 | tee "${LOG}"
-                echo "##[endgroup]"
+              one() {
+                IFS=: read -r SKETCH BOARD FREQ DEFS <<< "$1"
+                LOG="${LOGS}/${1//[:=,]/-}.log"
+                RESULT=0
+                CLEAN=1 BOARD="${BOARD}" FREQ="${FREQ}" DEFS="${DEFS//,/ }" firmware/build.sh "${SKETCH}" \
+                  < /dev/null > "${LOG}" 2>&1 || RESULT=1
                 # arduino-cli doesn't fail on warnings; we do. The warnings of
                 # the core's Adafruit TinyUSB library in cia1-usbhost are
                 # listed in firmware/warnings; any difference fails (check.py).
-                python3 -B firmware/warnings/check.py "${SKETCH}" "${LOG}" || FAILED=1
-              done
-              exit "${FAILED}"
+                CHECK=$(python3 -B firmware/warnings/check.py "${SKETCH}" "${LOG}" 2>&1) || RESULT=1
+                (
+                  flock 9  # one log at a time
+                  echo "##[group]${SKETCH} for ${BOARD}${FREQ:+ at ${FREQ} MHz}${DEFS:+ with ${DEFS}}"
+                  cat "${LOG}"
+                  echo "##[endgroup]"
+                  echo "${CHECK}"
+                  if [ "${RESULT}" != 0 ]; then
+                    echo "##vso[task.logissue type=error]$1 failed"
+                  fi
+                ) 9> "${LOGS}/lock"
+                return "${RESULT}"
+              }
+              export -f one
+              export LOGS
+              "${CCACHE}" --zero-stats > /dev/null
+              # Two at a time. xargs goes on after a failure and then fails.
+              printf '%s\0' "${BUILDS[@]}" | xargs -0 -n 1 -P 2 bash -c 'one "$1"' one
+              "${CCACHE}" --show-stats
             displayName: Compile all sketches
             env:
               # build.sh ice40-loader embeds this file (u301_image.py).
@@ -831,6 +885,37 @@ stages:
               "${DEST}/bin/ca65" --version
               echo "##vso[task.setvariable variable=CC65]${DEST}"
             displayName: Install cc65 $(CC65_VERSION)
+
+          # The same as in the build job.
+          - bash: |
+              set -euo pipefail
+              DEST="$(Agent.ToolsDirectory)/ccache/${CCACHE_VERSION}"
+              if [ -x "${DEST}/ccache" ]; then
+                echo "ccache ${CCACHE_VERSION} already installed in ${DEST}"
+              else
+                NAME="ccache-${CCACHE_VERSION}-linux-x86_64-musl-static"
+                TMP="$(Agent.TempDirectory)/ccache-${CCACHE_VERSION}"
+                rm -rf "${TMP}"
+                mkdir -p "${TMP}"
+                echo "Downloading ccache ${CCACHE_VERSION}"
+                curl -fsSL --retry 3 -o "${TMP}/${NAME}.tar.gz" \
+                  "https://github.com/ccache/ccache/releases/download/v${CCACHE_VERSION}/${NAME}.tar.gz"
+                echo "${CCACHE_SHA256}  ${TMP}/${NAME}.tar.gz" | sha256sum -c -
+                tar -xzf "${TMP}/${NAME}.tar.gz" -C "${TMP}"
+                mkdir -p "$(dirname "${DEST}")"
+                # Another job on this machine may have installed it meanwhile.
+                if [ ! -e "${DEST}" ]; then
+                  mv "${TMP}/${NAME}" "${DEST}"
+                fi
+                rm -rf "${TMP}"
+              fi
+              "${DEST}/ccache" --version | head -n 1
+              echo "##vso[task.setvariable variable=CCACHE]${DEST}/ccache"
+              # For make.
+              echo "##vso[task.setvariable variable=CC]${DEST}/ccache cc"
+              echo "##vso[task.setvariable variable=CXX]${DEST}/ccache g++"
+              echo "##vso[task.setvariable variable=CCACHE_DIR]$(Agent.ToolsDirectory)/ccache/compact64"
+            displayName: Install ccache $(CCACHE_VERSION)
 
           - bash: |
               set -euo pipefail
